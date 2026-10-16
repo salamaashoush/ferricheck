@@ -52,13 +52,21 @@ pub async fn serve(
   if config.role == config::Role::All {
     engine::spawn_all(&state);
   }
+  let shutdown = state.shutdown.clone();
   let app = api::router(state, metrics);
+  tokio::spawn({
+    let shutdown = shutdown.clone();
+    async move {
+      shutdown_signal().await;
+      shutdown.cancel();
+    }
+  });
   let listener = tokio::net::TcpListener::bind(config.bind)
     .await
     .with_context(|| format!("binding {}", config.bind))?;
   tracing::info!(address = %config.bind, "ferricheck control plane listening");
   axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(shutdown.cancelled_owned())
     .await?;
   Ok(())
 }

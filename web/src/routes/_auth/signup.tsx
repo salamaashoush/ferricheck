@@ -7,6 +7,7 @@ import { useAppForm } from "#/components/app/form";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { FieldGroup } from "#/components/ui/field";
+import { ProviderButtons } from "#/components/app/providers";
 import { landing, remember } from "#/lib/session";
 
 export const Route = createFileRoute("/_auth/signup")({
@@ -77,6 +78,7 @@ function Signup() {
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
+            <ProviderButtons redirect={redirect} />
             <form.AppField name="name">
               {(field) => <field.TextField label="Name" autoComplete="name" autoFocus />}
             </form.AppField>

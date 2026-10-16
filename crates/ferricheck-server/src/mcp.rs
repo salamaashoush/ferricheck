@@ -389,7 +389,10 @@ impl ServerHandler for Mcp {
 
 /// The `/mcp` service over the given API router.
 #[must_use]
-pub fn service(api: Router) -> StreamableHttpService<Mcp, LocalSessionManager> {
+pub fn service(
+  api: Router,
+  shutdown: &tokio_util::sync::CancellationToken,
+) -> StreamableHttpService<Mcp, LocalSessionManager> {
   StreamableHttpService::new(
     move || {
       Ok(Mcp {
@@ -401,6 +404,8 @@ pub fn service(api: Router) -> StreamableHttpService<Mcp, LocalSessionManager> {
     // Host checks defend a local server against DNS rebinding, which works by
     // riding the browser's ambient credentials. This endpoint accepts only a
     // bearer API key, never a cookie, and is served under any public host.
-    StreamableHttpServerConfig::default().disable_allowed_hosts(),
+    StreamableHttpServerConfig::default()
+      .disable_allowed_hosts()
+      .with_cancellation_token(shutdown.child_token()),
   )
 }

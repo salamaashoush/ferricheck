@@ -7,19 +7,20 @@ import { useAppForm } from "#/components/app/form";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { FieldGroup } from "#/components/ui/field";
+import { ProviderButtons } from "#/components/app/providers";
 import { landing, remember } from "#/lib/session";
 
 export const Route = createFileRoute("/_auth/login")({
-  validateSearch: z.object({ redirect: z.string().optional() }),
+  validateSearch: z.object({ redirect: z.string().optional(), error: z.string().optional() }),
   head: () => ({ meta: [{ title: "Sign in · ferricheck" }] }),
   component: Login,
 });
 
 function Login() {
-  const { redirect } = Route.useSearch();
+  const { redirect, error: providerError } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | undefined>(providerError);
   const form = useAppForm({
     defaultValues: { email: "", password: "" },
     validators: {
@@ -59,6 +60,7 @@ function Login() {
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
+            <ProviderButtons redirect={redirect} />
             <form.AppField name="email">
               {(field) => <field.TextField label="Email" type="email" autoComplete="email" autoFocus />}
             </form.AppField>

@@ -46,6 +46,19 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_AI_URL", default_value = "https://api.anthropic.com")]
   pub ai_url: url::Url,
 
+  #[arg(long, env = "FERRICHECK_GITHUB_CLIENT_ID")]
+  pub github_client_id: Option<String>,
+  #[arg(long, env = "FERRICHECK_GITHUB_CLIENT_SECRET", hide_env_values = true)]
+  pub github_client_secret: Option<String>,
+  #[arg(long, env = "FERRICHECK_GOOGLE_CLIENT_ID")]
+  pub google_client_id: Option<String>,
+  #[arg(long, env = "FERRICHECK_GOOGLE_CLIENT_SECRET", hide_env_values = true)]
+  pub google_client_secret: Option<String>,
+  /// Overrides every identity provider's endpoints with `{base}/{provider}/...`,
+  /// for tests against a stand-in provider.
+  #[arg(long, env = "FERRICHECK_OAUTH_TEST_BASE", hide = true)]
+  pub oauth_test_base: Option<url::Url>,
+
   /// Days of raw runs to keep; whole monthly partitions older than this go.
   #[arg(long, env = "FERRICHECK_RETENTION_DAYS", default_value_t = 90)]
   pub retention_days: u32,

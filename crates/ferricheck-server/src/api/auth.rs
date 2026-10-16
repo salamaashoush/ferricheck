@@ -80,6 +80,11 @@ pub struct User {
   pub email: String,
   pub email_verified: bool,
   pub is_staff: bool,
+  /// False for an account made through an identity provider that has not
+  /// set a password yet.
+  pub has_password: bool,
+  /// Identity providers linked to the account.
+  pub providers: Vec<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -149,7 +154,12 @@ async fn hash_blocking(password: String) -> ApiResult<String> {
   )
 }
 
-async fn start_session(state: &AppState, user_id: Uuid, user_agent: Option<String>, ip: ClientIp) -> ApiResult<String> {
+pub(crate) async fn start_session(
+  state: &AppState,
+  user_id: Uuid,
+  user_agent: Option<String>,
+  ip: ClientIp,
+) -> ApiResult<String> {
   let token = new_token("fcs");
   sqlx::query!(
     r#"INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at)
@@ -304,7 +314,10 @@ async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<(Sta
 
 pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   let user = sqlx::query!(
-    r#"SELECT id, name, email::text AS "email!", email_verified_at IS NOT NULL AS "verified!", is_staff FROM users WHERE id = $1"#,
+    r#"SELECT id, name, email::text AS "email!", email_verified_at IS NOT NULL AS "verified!", is_staff,
+              password_hash IS NOT NULL AS "has_password!",
+              coalesce((SELECT array_agg(provider ORDER BY provider) FROM identities WHERE user_id = users.id), '{}') AS "providers!"
+       FROM users WHERE id = $1"#,
     user_id
   )
   .fetch_optional(&state.db)
@@ -325,6 +338,8 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
       email: user.email,
       email_verified: user.verified,
       is_staff: user.is_staff,
+      has_password: user.has_password,
+      providers: user.providers,
     },
     organizations,
   })
@@ -355,6 +370,8 @@ async fn update_me(State(state): State<AppState>, auth: Auth, Json(body): Json<U
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangePassword {
+  /// Not needed when the account has no password yet.
+  #[serde(default)]
   pub current_password: String,
   pub new_password: String,
 }
@@ -372,7 +389,8 @@ async fn change_password(
     .fetch_one(&state.db)
     .await?;
   let given = body.current_password;
-  let ok = tokio::task::spawn_blocking(move || current.as_deref().is_some_and(|hash| verify_password(&given, hash)))
+  // An account made through a provider sets its first password without one.
+  let ok = tokio::task::spawn_blocking(move || current.as_deref().is_none_or(|hash| verify_password(&given, hash)))
     .await
     .map_err(anyhow::Error::from)?;
   if !ok {

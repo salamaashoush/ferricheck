@@ -27,6 +27,8 @@ pub struct Inner {
   /// Login, signup and password-reset attempts per address.
   pub auth_limiter: Limiter,
   pub status_cache: crate::api::status_pages::StatusCache,
+  /// Cancelled on shutdown, so long-lived streams end and the server can drain.
+  pub shutdown: tokio_util::sync::CancellationToken,
 }
 
 impl std::ops::Deref for AppState {
@@ -62,6 +64,7 @@ impl AppState {
       ai,
       auth_limiter: Limiter::new(20, std::time::Duration::from_mins(15)),
       status_cache: parking_lot::Mutex::default(),
+      shutdown: tokio_util::sync::CancellationToken::new(),
     })))
   }
 }

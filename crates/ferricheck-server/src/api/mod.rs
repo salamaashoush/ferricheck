@@ -13,6 +13,7 @@ pub mod incidents;
 pub mod keys;
 pub mod locations;
 pub mod maintenance;
+pub mod oauth;
 pub mod orgs;
 pub mod ping;
 pub mod projects;
@@ -80,6 +81,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::with_openapi(ApiDoc::openapi())
     .merge(auth::router())
+    .merge(oauth::router())
     .merge(orgs::router())
     .merge(projects::router())
     .merge(checks::router())
@@ -148,7 +150,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     )
     .layer(DefaultBodyLimit::max(1024 * 1024));
   // The MCP endpoint forwards to the JSON API in-process.
-  let mcp = crate::mcp::service(api.clone().with_state(state.clone()));
+  let mcp = crate::mcp::service(api.clone().with_state(state.clone()), &state.shutdown);
 
   // Bounded, compressed request/response routes. The runner's long-poll
   // stays under the timeout by design (it waits at most 25 seconds).

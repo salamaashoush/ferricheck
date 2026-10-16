@@ -29,6 +29,8 @@
 | `FERRICHECK_STORAGE` | `file:///path` or `s3://bucket/prefix` (AWS variables for credentials) |
 | `FERRICHECK_SMTP_URL`, `FERRICHECK_MAIL_FROM` | Email for verification, invitations and email alerts |
 | `ANTHROPIC_API_KEY` | Enables AI drafts and failure diagnosis |
+| `FERRICHECK_GITHUB_CLIENT_ID`, `FERRICHECK_GITHUB_CLIENT_SECRET` | Sign-in with GitHub; the callback is `{public URL}/api/v1/auth/oauth/github/callback` |
+| `FERRICHECK_GOOGLE_CLIENT_ID`, `FERRICHECK_GOOGLE_CLIENT_SECRET` | Sign-in with Google; the callback is `{public URL}/api/v1/auth/oauth/google/callback` |
 | `FERRICHECK_SIGNUP` | `open` or `invite` |
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept; hourly rollups are kept 400 days |

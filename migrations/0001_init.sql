@@ -55,6 +55,17 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_user ON sessions (user_id);
 CREATE INDEX sessions_expiry ON sessions (expires_at);
 
+-- Sign-in through an identity provider; one user may have several.
+CREATE TABLE identities (
+  provider   text NOT NULL CHECK (provider IN ('github', 'google')),
+  subject    text NOT NULL,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email      citext NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (provider, subject)
+);
+CREATE INDEX identities_user ON identities (user_id);
+
 CREATE TABLE email_tokens (
   id         uuid PRIMARY KEY DEFAULT uuidv7(),
   user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

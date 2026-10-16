@@ -12,6 +12,8 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::{get, post};
+use std::future::IntoFuture as _;
+
 use axum::{Json, Router};
 use common::TestApp;
 use ferricheck_runner::RunnerConfig;
@@ -618,4 +620,182 @@ async fn performance_checks_measure_web_vitals(pool: PgPool) {
 
   shutdown.cancel();
   runner.await.unwrap().unwrap();
+}
+
+/// A stand-in for GitHub: hands out a token and describes one account.
+async fn fake_github(verified: bool) -> SocketAddr {
+  serve(
+    Router::new()
+      .route(
+        "/github/token",
+        post(|| async { Json(json!({ "access_token": "gho_test", "token_type": "bearer" })) }),
+      )
+      .route(
+        "/github/userinfo",
+        get(|| async { Json(json!({ "id": 4242, "login": "salama", "name": "Salama" })) }),
+      )
+      .route(
+        "/github/emails",
+        get(move || async move {
+          Json(json!([
+            { "email": "old@example.com", "primary": false, "verified": true },
+            { "email": "Salama@Example.com", "primary": true, "verified": verified },
+          ]))
+        }),
+      ),
+  )
+  .await
+}
+
+/// Follows `start`, then plays the provider's redirect back to `callback`.
+async fn oauth_round_trip(app: &TestApp, tamper: bool) -> (StatusCode, String, Option<String>) {
+  let start = tower::ServiceExt::oneshot(
+    app.router.clone(),
+    axum::http::Request::get("/api/v1/auth/oauth/github/start?redirect=/acme")
+      .body(axum::body::Body::empty())
+      .unwrap(),
+  )
+  .await
+  .unwrap();
+  assert_eq!(start.status(), StatusCode::SEE_OTHER);
+  let location: url::Url = start.headers()["location"].to_str().unwrap().parse().unwrap();
+  let pairs: std::collections::HashMap<String, String> = location.query_pairs().into_owned().collect();
+  assert_eq!(pairs["code_challenge_method"], "S256");
+  let cookie = start.headers()["set-cookie"]
+    .to_str()
+    .unwrap()
+    .split(';')
+    .next()
+    .unwrap()
+    .to_owned();
+  let state = if tamper {
+    "forged".to_owned()
+  } else {
+    pairs["state"].clone()
+  };
+  let callback = tower::ServiceExt::oneshot(
+    app.router.clone(),
+    axum::http::Request::get(format!("/api/v1/auth/oauth/github/callback?code=abc&state={state}"))
+      .header("cookie", cookie)
+      .body(axum::body::Body::empty())
+      .unwrap(),
+  )
+  .await
+  .unwrap();
+  let to = callback.headers()["location"].to_str().unwrap().to_owned();
+  let session = callback
+    .headers()
+    .get_all("set-cookie")
+    .iter()
+    .filter_map(|v| v.to_str().ok())
+    .find(|v| v.starts_with("fc_session=") && !v.starts_with("fc_session=;"))
+    .map(|v| v.split(';').next().unwrap().to_owned());
+  (callback.status(), to, session)
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sign_in_with_github(pool: PgPool) {
+  let provider = fake_github(true).await;
+  let app = TestApp::with(pool, |config| {
+    config.github_client_id = Some("client".to_owned());
+    config.github_client_secret = Some("secret".to_owned());
+    config.oauth_test_base = Some(format!("http://{provider}").parse().unwrap());
+  });
+  let providers = app.request(Method::GET, "/api/v1/auth/providers", None, None).await;
+  assert_eq!(providers.body, json!(["github"]));
+
+  let (status, to, session) = oauth_round_trip(&app, false).await;
+  assert_eq!(status, StatusCode::SEE_OTHER);
+  assert_eq!(to, "http://localhost:3000/acme");
+  let session = session.expect("a session cookie");
+  let me = app.get("/api/v1/me", &session).await;
+  assert_eq!(me.body["user"]["email"], "salama@example.com");
+  assert_eq!(me.body["user"]["emailVerified"], true);
+  assert_eq!(me.body["user"]["hasPassword"], false);
+  assert_eq!(me.body["user"]["providers"], json!(["github"]));
+  // An account made through a provider sets its first password without one.
+  let set = app
+    .post(
+      "/api/v1/me/password",
+      &session,
+      json!({ "newPassword": "correct horse battery" }),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+  let login = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/login",
+      None,
+      Some(json!({ "email": "salama@example.com", "password": "correct horse battery" })),
+    )
+    .await;
+  assert_eq!(login.status, StatusCode::OK);
+  let wrong = app
+    .post(
+      "/api/v1/me/password",
+      &session,
+      json!({ "currentPassword": "nope", "newPassword": "another long one" }),
+    )
+    .await;
+  assert_eq!(
+    wrong.status,
+    StatusCode::FORBIDDEN,
+    "once set, changing it needs the current one"
+  );
+
+  // The second sign-in finds the linked account rather than making another.
+  let (_, _, again) = oauth_round_trip(&app, false).await;
+  let me_again = app.get("/api/v1/me", &again.unwrap()).await;
+  assert_eq!(me_again.body["user"]["id"], me.body["user"]["id"]);
+
+  let (status, to, session) = oauth_round_trip(&app, true).await;
+  assert_eq!(status, StatusCode::SEE_OTHER);
+  assert!(to.starts_with("http://localhost:3000/login?error="), "{to}");
+  assert!(session.is_none(), "a forged state signs nobody in");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn unverified_provider_emails_are_refused(pool: PgPool) {
+  let provider = fake_github(false).await;
+  let app = TestApp::with(pool, |config| {
+    config.github_client_id = Some("client".to_owned());
+    config.github_client_secret = Some("secret".to_owned());
+    config.oauth_test_base = Some(format!("http://{provider}").parse().unwrap());
+  });
+  let (_, to, session) = oauth_round_trip(&app, false).await;
+  assert!(to.contains("verified%20email") || to.contains("verified+email"), "{to}");
+  assert!(session.is_none());
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn shutdown_ends_live_event_streams(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  let shutdown = app.state.shutdown.clone();
+  let server = tokio::spawn(
+    axum::serve(
+      listener,
+      app.router.clone().into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+    .into_future(),
+  );
+  let stream = reqwest::Client::new()
+    .get(format!("http://{address}/api/v1/orgs/{org}/events"))
+    .header("cookie", &cookie)
+    .send()
+    .await
+    .unwrap();
+  assert_eq!(stream.status(), StatusCode::OK);
+  shutdown.cancel();
+  tokio::time::timeout(Duration::from_secs(5), server)
+    .await
+    .expect("the server drains with an event stream open")
+    .unwrap()
+    .unwrap();
+  drop(stream);
 }

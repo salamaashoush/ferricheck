@@ -32,8 +32,8 @@ function Account() {
   const password = useAction(
     () => unwrap(api.POST("/api/v1/me/password", { body: { currentPassword: current, newPassword: next } })),
     {
-      success: "Password changed; other sessions were signed out",
-      invalidates: [sessionsQuery.queryKey],
+      success: "Password saved; other sessions were signed out",
+      invalidates: [sessionsQuery.queryKey, meQuery.queryKey],
       onSuccess: () => {
         setCurrent("");
         setNext("");
@@ -82,11 +82,17 @@ function Account() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Password</CardTitle>
+            <CardTitle className="text-base">{me.user.hasPassword ? "Password" : "Set a password"}</CardTitle>
+            {me.user.providers.length > 0 && (
+              <CardDescription>
+                You also sign in with{" "}
+                {me.user.providers.map((p) => (p === "github" ? "GitHub" : "Google")).join(" and ")}.
+              </CardDescription>
+            )}
           </CardHeader>
           <CardContent>
             <FieldGroup>
-              <Field>
+              <Field hidden={!me.user.hasPassword}>
                 <FieldLabel htmlFor="current">Current password</FieldLabel>
                 <Input
                   id="current"
@@ -111,7 +117,7 @@ function Account() {
           <CardFooter className="justify-end">
             <Button
               onClick={() => password.mutate(undefined)}
-              disabled={!current || next.length < 10 || password.isPending}
+              disabled={(me.user.hasPassword && !current) || next.length < 10 || password.isPending}
             >
               Change password
             </Button>

@@ -75,6 +75,107 @@
         }
       }
     },
+    "/api/v1/auth/oauth/{provider}/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_callback",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Into the app, signed in"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oauth/{provider}/start": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_start",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect",
+            "in": "query",
+            "description": "A path in the web app to land on afterwards.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the provider"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/providers": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Provider"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/reset-password": {
       "post": {
         "tags": [
@@ -3672,12 +3773,12 @@
       "ChangePassword": {
         "type": "object",
         "required": [
-          "currentPassword",
           "newPassword"
         ],
         "properties": {
           "currentPassword": {
-            "type": "string"
+            "type": "string",
+            "description": "Not needed when the account has no password yet."
           },
           "newPassword": {
             "type": "string"
@@ -6060,6 +6161,13 @@
           }
         }
       },
+      "Provider": {
+        "type": "string",
+        "enum": [
+          "github",
+          "google"
+        ]
+      },
       "PublicComponent": {
         "type": "object",
         "required": [
@@ -7104,7 +7212,9 @@
           "name",
           "email",
           "emailVerified",
-          "isStaff"
+          "isStaff",
+          "hasPassword",
+          "providers"
         ],
         "properties": {
           "id": {
@@ -7122,6 +7232,17 @@
           },
           "isStaff": {
             "type": "boolean"
+          },
+          "hasPassword": {
+            "type": "boolean",
+            "description": "False for an account made through an identity provider that has not\nset a password yet."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Identity providers linked to the account."
           }
         }
       },

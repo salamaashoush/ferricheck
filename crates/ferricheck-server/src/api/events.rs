@@ -24,10 +24,17 @@ async fn stream(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
   let mut events = state.hub.subscribe();
   let org = access.org_id;
+  let shutdown = state.shutdown.clone();
   let stream = async_stream::stream! {
     yield Ok(Event::default().event("ready").data("{}"));
     loop {
-      match events.recv().await {
+      // Ending the stream on shutdown lets the server drain; the client's
+      // EventSource reconnects to whichever replica is up.
+      let next = tokio::select! {
+        next = events.recv() => next,
+        () = shutdown.cancelled() => break,
+      };
+      match next {
         Ok(event) if event.org_id == org => {
           let data = serde_json::to_string(&event.data).unwrap_or_else(|_| "{}".to_owned());
           yield Ok(Event::default().event(event.kind.as_str()).data(data));
