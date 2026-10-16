@@ -30,6 +30,7 @@ function ApiKeys() {
   const [role, setRole] = useState<Schemas["Role"]>("member");
   const [token, setToken] = useState<string>();
   const invalidates = [[...keys.org(org), "api-keys"]];
+  const origin = typeof window === "undefined" ? "https://ferricheck.example.com" : window.location.origin;
   const create = useAction(
     () =>
       unwrap(
@@ -75,7 +76,8 @@ function ApiKeys() {
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             {token && <SecretReveal title="Your new key" value={token} />}
-            <form method="post"
+            <form
+              method="post"
               className="flex flex-wrap gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -102,6 +104,24 @@ function ApiKeys() {
                 <Plus /> Create
               </Button>
             </form>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Coding agents and CI</CardTitle>
+            <CardDescription>
+              Agents reach ferricheck over MCP at <code>/mcp</code> with a key; CI syncs checks declared in a repository
+              with <code>ferricheck deploy</code>.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
+              {`claude mcp add --transport http ferricheck ${origin}/mcp \\
+  --header "Authorization: Bearer ${token ?? "fck_..."}"`}
+            </pre>
+            <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
+              {`FERRICHECK_URL=${origin} FERRICHECK_ORG=${org} FERRICHECK_API_KEY=fck_... ferricheck deploy`}
+            </pre>
           </CardContent>
         </Card>
         <Card>

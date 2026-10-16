@@ -311,7 +311,8 @@ export function CheckForm({
   });
 
   return (
-    <form method="post"
+    <form
+      method="post"
       className="grid gap-6 lg:grid-cols-[1fr_380px]"
       onSubmit={(event) => {
         event.preventDefault();

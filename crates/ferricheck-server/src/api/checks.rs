@@ -255,17 +255,34 @@ const fn yes() -> bool {
   true
 }
 
-struct Validated {
+/// A check input that passed validation, in the shape the database stores.
+pub(crate) struct Validated {
+  project: Uuid,
   name: String,
   config: CheckConfig,
+  enabled: bool,
   interval: i32,
   timeout: i32,
+  retries: i16,
   degraded: Option<i32>,
+  failure_threshold: i16,
+  recovery_threshold: i16,
   tags: Vec<String>,
   locations: Vec<Uuid>,
 }
 
-async fn validate(state: &AppState, org: Uuid, input: CheckInput, existing: Option<Uuid>) -> ApiResult<Validated> {
+impl Validated {
+  pub(crate) const fn kind(&self) -> CheckKind {
+    self.config.kind()
+  }
+}
+
+pub(crate) async fn validate(
+  state: &AppState,
+  org: Uuid,
+  input: CheckInput,
+  existing: Option<Uuid>,
+) -> ApiResult<Validated> {
   let name = non_empty("name", &input.name, 120)?;
   let mut config = input.config;
   config.validate()?;
@@ -318,7 +335,44 @@ async fn validate(state: &AppState, org: Uuid, input: CheckInput, existing: Opti
     )));
   }
 
-  let mut locations = input.locations;
+  let locations = valid_locations(state, org, kind, input.locations, &limits).await?;
+
+  let mut tags: Vec<String> = input
+    .tags
+    .iter()
+    .map(|t| t.trim().to_lowercase())
+    .filter(|t| !t.is_empty())
+    .collect();
+  tags.sort_unstable();
+  tags.dedup();
+  if tags.len() > 20 || tags.iter().any(|t| t.len() > 40) {
+    return Err(ApiError::Unprocessable("at most 20 tags of 40 characters".to_owned()));
+  }
+  Ok(Validated {
+    project: input.project_id,
+    enabled: input.enabled,
+    retries: i16::from(input.retries),
+    failure_threshold: i16::from(input.failure_threshold.unwrap_or(1).clamp(1, 10)),
+    recovery_threshold: i16::from(input.recovery_threshold.unwrap_or(1).clamp(1, 10)),
+    name,
+    config,
+    interval: i32::try_from(input.interval_seconds.max(10)).unwrap_or(i32::MAX),
+    timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
+    degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+    tags,
+    locations,
+  })
+}
+
+/// Deduplicated locations the organization may use; heartbeats get the
+/// control plane's own.
+async fn valid_locations(
+  state: &AppState,
+  org: Uuid,
+  kind: CheckKind,
+  mut locations: Vec<Uuid>,
+  limits: &plans::Limits,
+) -> ApiResult<Vec<Uuid>> {
   locations.sort_unstable();
   locations.dedup();
   if kind == CheckKind::Heartbeat {
@@ -347,26 +401,7 @@ async fn validate(state: &AppState, org: Uuid, input: CheckInput, existing: Opti
     }
   }
 
-  let mut tags: Vec<String> = input
-    .tags
-    .iter()
-    .map(|t| t.trim().to_lowercase())
-    .filter(|t| !t.is_empty())
-    .collect();
-  tags.sort_unstable();
-  tags.dedup();
-  if tags.len() > 20 || tags.iter().any(|t| t.len() > 40) {
-    return Err(ApiError::Unprocessable("at most 20 tags of 40 characters".to_owned()));
-  }
-  Ok(Validated {
-    name,
-    config,
-    interval: i32::try_from(input.interval_seconds.max(10)).unwrap_or(i32::MAX),
-    timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
-    degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
-    tags,
-    locations,
-  })
+  Ok(locations)
 }
 
 /// Brings `schedules` and `heartbeat_deadlines` in line with the check: a
@@ -417,7 +452,11 @@ pub async fn sync_schedules(tx: &mut Transaction<'_, Postgres>, check: Uuid) -> 
   Ok(())
 }
 
-async fn set_locations(tx: &mut Transaction<'_, Postgres>, check: Uuid, locations: &[Uuid]) -> sqlx::Result<()> {
+pub(crate) async fn set_locations(
+  tx: &mut Transaction<'_, Postgres>,
+  check: Uuid,
+  locations: &[Uuid],
+) -> sqlx::Result<()> {
   sqlx::query!(
     "DELETE FROM check_locations WHERE check_id = $1 AND NOT (location_id = ANY($2))",
     check,
@@ -435,6 +474,142 @@ async fn set_locations(tx: &mut Transaction<'_, Postgres>, check: Uuid, location
   Ok(())
 }
 
+async fn insert(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  key: Option<&str>,
+  valid: &Validated,
+) -> ApiResult<Uuid> {
+  let kind = valid.config.kind();
+  let ping_token = (kind == CheckKind::Heartbeat).then(|| crate::crypto::new_token("hb"));
+  let id = sqlx::query_scalar!(
+    r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
+                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id"#,
+    org,
+    valid.project,
+    valid.name,
+    kind.as_str(),
+    valid.config.body(),
+    valid.enabled,
+    valid.interval,
+    valid.timeout,
+    valid.retries,
+    valid.degraded,
+    valid.failure_threshold,
+    valid.recovery_threshold,
+    &valid.tags,
+    ping_token,
+    key,
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  set_locations(tx, id, &valid.locations).await?;
+  sync_schedules(tx, id).await?;
+  Ok(id)
+}
+
+/// Inserts a check, or updates one in place. Returns its id and whether
+/// anything changed, so a deploy of an unchanged definition is a no-op that
+/// neither bumps the version nor reschedules.
+pub(crate) async fn store(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  existing: Option<Uuid>,
+  key: Option<&str>,
+  valid: &Validated,
+) -> ApiResult<(Uuid, bool)> {
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
+    valid.project,
+    org
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  if !owned {
+    return Err(ApiError::Unprocessable("unknown project".to_owned()));
+  }
+  let kind = valid.config.kind();
+  let Some(id) = existing else {
+    return Ok((insert(tx, org, key, valid).await?, true));
+  };
+
+  let previous = sqlx::query!(
+    r#"SELECT kind, enabled,
+              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS "locations!"
+       FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE"#,
+    id,
+    org
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  if previous.kind != kind.as_str() {
+    return Err(ApiError::Unprocessable(
+      "a check cannot change kind; create a new one".to_owned(),
+    ));
+  }
+  let fields_changed = sqlx::query_scalar!(
+    r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
+         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
+         key = coalesce($14, key), version = version + 1, updated_at = now()
+       WHERE id = $1 AND org_id = $2
+         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
+              failure_threshold, recovery_threshold, tags)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING id"#,
+    id,
+    org,
+    valid.project,
+    valid.name,
+    valid.config.body(),
+    valid.enabled,
+    valid.interval,
+    valid.timeout,
+    valid.retries,
+    valid.degraded,
+    valid.failure_threshold,
+    valid.recovery_threshold,
+    &valid.tags,
+    key,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .is_some();
+  let locations_changed = previous.locations != valid.locations;
+  if !fields_changed && !locations_changed {
+    return Ok((id, false));
+  }
+  if locations_changed && !fields_changed {
+    sqlx::query!(
+      "UPDATE checks SET version = version + 1, updated_at = now() WHERE id = $1",
+      id
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  set_locations(tx, id, &valid.locations).await?;
+  // A shorter interval takes effect now rather than after the old one.
+  sqlx::query!(
+    "UPDATE schedules SET next_run_at = least(next_run_at, now() + make_interval(secs => $2)) WHERE check_id = $1",
+    id,
+    f64::from(valid.interval),
+  )
+  .execute(&mut **tx)
+  .await?;
+  sync_schedules(tx, id).await?;
+  if valid.enabled && !previous.enabled && kind == CheckKind::Heartbeat {
+    sqlx::query!(
+      r#"UPDATE heartbeat_deadlines SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)
+         FROM checks c WHERE c.id = heartbeat_deadlines.check_id AND c.id = $1"#,
+      id
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  Ok((id, true))
+}
+
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path)),
   request_body = CheckInput, responses((status = 201, body = Check)))]
 async fn create(
@@ -444,58 +619,16 @@ async fn create(
   Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
   access.write()?;
-  let project = input.project_id;
-  let enabled = input.enabled;
-  let (retries, failure, recovery) = (
-    input.retries,
-    input.failure_threshold.unwrap_or(1),
-    input.recovery_threshold.unwrap_or(1),
-  );
   let valid = validate(&state, access.org_id, input, None).await?;
-  let kind = valid.config.kind();
-  let ping_token = (kind == CheckKind::Heartbeat).then(|| crate::crypto::new_token("hb"));
-
   let mut tx = state.db.begin().await?;
-  let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
-    project,
-    access.org_id
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  if !owned {
-    return Err(ApiError::Unprocessable("unknown project".to_owned()));
-  }
-  let id = sqlx::query_scalar!(
-    r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
-                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id"#,
-    access.org_id,
-    project,
-    valid.name,
-    kind.as_str(),
-    valid.config.body(),
-    enabled,
-    valid.interval,
-    valid.timeout,
-    i16::from(retries),
-    valid.degraded,
-    i16::from(failure.clamp(1, 10)),
-    i16::from(recovery.clamp(1, 10)),
-    &valid.tags,
-    ping_token,
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  set_locations(&mut tx, id, &valid.locations).await?;
-  sync_schedules(&mut tx, id).await?;
+  let (id, _) = store(&mut tx, access.org_id, None, None, &valid).await?;
   audit::record(
     &mut *tx,
     &access,
     ip,
     "check.created",
     id,
-    json!({ "name": valid.name, "kind": kind }),
+    json!({ "name": valid.name, "kind": valid.kind() }),
   )
   .await?;
   publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
@@ -514,80 +647,21 @@ async fn update(
 ) -> ApiResult<Json<Check>> {
   let (_, id) = path;
   access.write()?;
-  let project = input.project_id;
-  let enabled = input.enabled;
-  let (retries, failure, recovery) = (
-    input.retries,
-    input.failure_threshold.unwrap_or(1),
-    input.recovery_threshold.unwrap_or(1),
-  );
   let valid = validate(&state, access.org_id, input, Some(id)).await?;
-  let kind = valid.config.kind();
-
   let mut tx = state.db.begin().await?;
-  let previous = sqlx::query!(
-    "SELECT kind, enabled FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE",
-    id,
-    access.org_id
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("check"))?;
-  if previous.kind != kind.as_str() {
-    return Err(ApiError::Unprocessable(
-      "a check cannot change kind; create a new one".to_owned(),
-    ));
-  }
-  sqlx::query!(
-    r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
-         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
-         version = version + 1, updated_at = now()
-       WHERE id = $1 AND org_id = $2"#,
-    id,
-    access.org_id,
-    project,
-    valid.name,
-    valid.config.body(),
-    enabled,
-    valid.interval,
-    valid.timeout,
-    i16::from(retries),
-    valid.degraded,
-    i16::from(failure.clamp(1, 10)),
-    i16::from(recovery.clamp(1, 10)),
-    &valid.tags,
-  )
-  .execute(&mut *tx)
-  .await?;
-  set_locations(&mut tx, id, &valid.locations).await?;
-  // A shorter interval takes effect now rather than after the old one.
-  sqlx::query!(
-    "UPDATE schedules SET next_run_at = least(next_run_at, now() + make_interval(secs => $2)) WHERE check_id = $1",
-    id,
-    f64::from(valid.interval),
-  )
-  .execute(&mut *tx)
-  .await?;
-  sync_schedules(&mut tx, id).await?;
-  if enabled && !previous.enabled && kind == CheckKind::Heartbeat {
-    sqlx::query!(
-      r#"UPDATE heartbeat_deadlines SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)
-         FROM checks c WHERE c.id = heartbeat_deadlines.check_id AND c.id = $1"#,
-      id
+  let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid).await?;
+  if changed {
+    audit::record(
+      &mut *tx,
+      &access,
+      ip,
+      "check.updated",
+      id,
+      json!({ "name": valid.name, "enabled": valid.enabled }),
     )
-    .execute(&mut *tx)
     .await?;
+    publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   }
-  audit::record(
-    &mut *tx,
-    &access,
-    ip,
-    "check.updated",
-    id,
-    json!({ "name": valid.name, "enabled": enabled }),
-  )
-  .await?;
-  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   tx.commit().await?;
   Ok(Json(load(&state, access.org_id, id).await?))
 }

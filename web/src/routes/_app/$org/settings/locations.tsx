@@ -88,7 +88,8 @@ ferricheck runner`}
           </li>
         ))}
       </ul>
-      <form method="post"
+      <form
+        method="post"
         className="flex gap-2"
         onSubmit={(event) => {
           event.preventDefault();
@@ -185,7 +186,8 @@ function Locations() {
             <CardTitle className="text-base">New private location</CardTitle>
           </CardHeader>
           <CardContent>
-            <form method="post"
+            <form
+              method="post"
               className="flex flex-wrap gap-2"
               onSubmit={(event) => {
                 event.preventDefault();

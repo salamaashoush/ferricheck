@@ -4,4192 +4,4300 @@
  */
 
 export interface paths {
-  "/api/v1/auth/forgot-password": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Always answers 204, so it cannot be used to learn which emails have accounts. */
-    post: operations["auth_forgot_password"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/auth/login": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["auth_login"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/auth/logout": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["auth_logout"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/auth/reset-password": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Sets the password, verifies the email (the link reached it) and signs out
-     *     every session.
-     */
-    post: operations["auth_reset_password"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/auth/signup": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["auth_signup"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/auth/verify-email": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["auth_verify_email"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/invitations/accept": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** For a signed-in user joining another organization. */
-    post: operations["organizations_accept_invitation"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/me": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["auth_me"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch: operations["auth_update_me"];
-    trace?: never;
-  };
-  "/api/v1/me/password": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Signs out every other session. */
-    post: operations["auth_change_password"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/me/resend-verification": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["auth_resend_verification"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/me/sessions": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["auth_list_sessions"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/me/sessions/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete: operations["auth_revoke_session"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["organizations_list_orgs"];
-    put?: never;
-    post: operations["organizations_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["organizations_get_org"];
-    put?: never;
-    post?: never;
-    /** Deletes the organization and everything in it, artifacts included. */
-    delete: operations["organizations_delete_org"];
-    options?: never;
-    head?: never;
-    patch: operations["organizations_update_org"];
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/alert-routes": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["alerting_list_routes"];
-    put?: never;
-    post: operations["alerting_create_route"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/alert-routes/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete: operations["alerting_delete_route"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/api-keys": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["api_keys_list"];
-    put?: never;
-    post: operations["api_keys_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/api-keys/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete: operations["api_keys_revoke"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/audit": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["audit_list"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/channels": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["alerting_list"];
-    put?: never;
-    post: operations["alerting_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/channels/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete: operations["alerting_delete"];
-    options?: never;
-    head?: never;
-    patch: operations["alerting_update"];
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/channels/{id}/test": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Sends a sample alert now and reports what the channel answered. */
-    post: operations["alerting_test"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["checks_list"];
-    put?: never;
-    post: operations["checks_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks/test": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Runs a definition once without saving it; poll the job for its result. */
-    post: operations["checks_test_config"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["checks_get_check"];
-    put: operations["checks_update"];
-    post?: never;
-    delete: operations["checks_delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks/{id}/mute": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Silences notifications; the check keeps running and recording. */
-    post: operations["checks_mute"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks/{id}/run": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["checks_run_now"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks/{id}/runs": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["runs_check_runs"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/checks/{id}/stats": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["checks_check_stats"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/drafts": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["drafts_list"];
-    put?: never;
-    post: operations["drafts_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/drafts/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["drafts_get_draft"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/incidents": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["incidents_list"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/incidents/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["incidents_get_incident"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Tells everyone (and `PagerDuty`) that someone is on it. */
-    post: operations["incidents_acknowledge"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/incidents/{id}/comments": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations["incidents_comment"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/incidents/{id}/resolve": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Closes the incident by hand. If the check is still failing, its next
-     *     failure opens a new one.
-     */
-    post: operations["incidents_resolve"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/invitations": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["organizations_list_invitations"];
-    put?: never;
-    post: operations["organizations_invite"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/invitations/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete: operations["organizations_revoke_invitation"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/jobs/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["checks_get_job"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/locations": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["locations_list"];
-    put?: never;
-    post: operations["locations_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/locations/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Removes the location from every check that used it. */
-    delete: operations["locations_delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/locations/{id}/runners": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["locations_list_runners"];
-    put?: never;
-    post: operations["locations_create_runner"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/maintenance": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["maintenance_list"];
-    put?: never;
-    post: operations["maintenance_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/maintenance/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put: operations["maintenance_update"];
-    post?: never;
-    delete: operations["maintenance_delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/members": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["organizations_list_members"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/members/{user}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Anyone may leave; removing someone else needs admin. */
-    delete: operations["organizations_remove_member"];
-    options?: never;
-    head?: never;
-    /**
-     * Owners manage owners; admins manage everyone else. An organization
-     *     always keeps at least one owner.
-     */
-    patch: operations["organizations_update_member"];
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/notices/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put: operations["status_pages_update_notice"];
-    post?: never;
-    delete: operations["status_pages_delete_notice"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/notifications": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The delivery log: what was sent where, and what failed. */
-    get: operations["alerting_deliveries"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/overview": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["checks_overview"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/projects": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["projects_list"];
-    put?: never;
-    post: operations["projects_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/projects/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Deletes the project's checks with it. */
-    delete: operations["projects_delete"];
-    options?: never;
-    head?: never;
-    patch: operations["projects_update"];
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/runners/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    delete: operations["locations_revoke_runner"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/runs": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Recent runs across the organization, newest first. */
-    get: operations["runs_list_runs"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/runs/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["runs_get_run"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Streams an artifact (trace, screenshot, log) recorded with a run. */
-    get: operations["runs_artifact"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/runs/{id}/diagnose": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Asks the model what went wrong with a failed run. Cached on the run. */
-    post: operations["runs_diagnose"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/secrets": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["secrets_list"];
-    put?: never;
-    post: operations["secrets_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/secrets/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put: operations["secrets_update"];
-    post?: never;
-    delete: operations["secrets_delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/status-pages": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["status_pages_list"];
-    put?: never;
-    post: operations["status_pages_create"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/status-pages/{id}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["status_pages_get_page"];
-    put: operations["status_pages_update"];
-    post?: never;
-    delete: operations["status_pages_delete"];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/status-pages/{id}/components": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    /** Replaces the page's components, in the order given. */
-    put: operations["status_pages_set_components"];
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/status-pages/{id}/notices": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["status_pages_list_notices"];
-    put?: never;
-    post: operations["status_pages_create_notice"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/orgs/{org}/usage": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations["organizations_usage"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/public/status/{slug}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * The data behind a published status page. Cached for 30 seconds, here and
-     *     by any CDN in front, because a status page sees its traffic during outages.
-     */
-    get: operations["status_pages_public_page"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
+    "/api/v1/auth/forgot-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Always answers 204, so it cannot be used to learn which emails have accounts. */
+        post: operations["auth_forgot_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sets the password, verifies the email (the link reached it) and signs out
+         *     every session.
+         */
+        post: operations["auth_reset_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_verify_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** For a signed-in user joining another organization. */
+        post: operations["organizations_accept_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auth_me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["auth_update_me"];
+        trace?: never;
+    };
+    "/api/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Signs out every other session. */
+        post: operations["auth_change_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/resend-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_resend_verification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auth_list_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["auth_revoke_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_list_orgs"];
+        put?: never;
+        post: operations["organizations_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_get_org"];
+        put?: never;
+        post?: never;
+        /** Deletes the organization and everything in it, artifacts included. */
+        delete: operations["organizations_delete_org"];
+        options?: never;
+        head?: never;
+        patch: operations["organizations_update_org"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/alert-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_list_routes"];
+        put?: never;
+        post: operations["alerting_create_route"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/alert-routes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["alerting_delete_route"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["api_keys_list"];
+        put?: never;
+        post: operations["api_keys_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/api-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["api_keys_revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["audit_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_list"];
+        put?: never;
+        post: operations["alerting_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/channels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["alerting_delete"];
+        options?: never;
+        head?: never;
+        patch: operations["alerting_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/channels/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a sample alert now and reports what the channel answered. */
+        post: operations["alerting_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_list"];
+        put?: never;
+        post: operations["checks_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Runs a definition once without saving it; poll the job for its result. */
+        post: operations["checks_test_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_get_check"];
+        put: operations["checks_update"];
+        post?: never;
+        delete: operations["checks_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Silences notifications; the check keeps running and recording. */
+        post: operations["checks_mute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checks_run_now"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_check_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_check_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checks_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["drafts_list"];
+        put?: never;
+        post: operations["drafts_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["drafts_get_draft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["incidents_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/incidents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["incidents_get_incident"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tells everyone (and `PagerDuty`) that someone is on it. */
+        post: operations["incidents_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/incidents/{id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["incidents_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/incidents/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Closes the incident by hand. If the check is still failing, its next
+         *     failure opens a new one.
+         */
+        post: operations["incidents_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_list_invitations"];
+        put?: never;
+        post: operations["organizations_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/invitations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["organizations_revoke_invitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_get_job"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["locations_list"];
+        put?: never;
+        post: operations["locations_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/locations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes the location from every check that used it. */
+        delete: operations["locations_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/locations/{id}/runners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["locations_list_runners"];
+        put?: never;
+        post: operations["locations_create_runner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["maintenance_list"];
+        put?: never;
+        post: operations["maintenance_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/maintenance/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["maintenance_update"];
+        post?: never;
+        delete: operations["maintenance_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_list_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/members/{user}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Anyone may leave; removing someone else needs admin. */
+        delete: operations["organizations_remove_member"];
+        options?: never;
+        head?: never;
+        /**
+         * Owners manage owners; admins manage everyone else. An organization
+         *     always keeps at least one owner.
+         */
+        patch: operations["organizations_update_member"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/notices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["status_pages_update_notice"];
+        post?: never;
+        delete: operations["status_pages_delete_notice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The delivery log: what was sent where, and what failed. */
+        get: operations["alerting_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checks_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects_list"];
+        put?: never;
+        post: operations["projects_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes the project's checks with it. */
+        delete: operations["projects_delete"];
+        options?: never;
+        head?: never;
+        patch: operations["projects_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runners/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["locations_revoke_runner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent runs across the organization, newest first. */
+        get: operations["runs_list_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_get_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Streams an artifact (trace, screenshot, log) recorded with a run. */
+        get: operations["runs_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs/{id}/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks the model what went wrong with a failed run. Cached on the run. */
+        post: operations["runs_diagnose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["secrets_list"];
+        put?: never;
+        post: operations["secrets_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/secrets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["secrets_update"];
+        post?: never;
+        delete: operations["secrets_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status_pages_list"];
+        put?: never;
+        post: operations["status_pages_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status_pages_get_page"];
+        put: operations["status_pages_update"];
+        post?: never;
+        delete: operations["status_pages_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/components": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces the page's components, in the order given. */
+        put: operations["status_pages_set_components"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/status-pages/{id}/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status_pages_list_notices"];
+        put?: never;
+        post: operations["status_pages_create_notice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/status/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The data behind a published status page. Cached for 30 seconds, here and
+         *     by any CDN in front, because a status page sees its traffic during outages.
+         */
+        get: operations["status_pages_public_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/whoami": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who the credentials belong to; lets a tool holding only an API key find
+         *     its organization.
+         */
+        get: operations["auth_whoami"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
-  schemas: {
-    Aggregate: {
-      /** Format: int64 */
-      runs: number;
-      /** Format: int64 */
-      failures: number;
-      /** Format: int64 */
-      degraded: number;
-      /**
-       * Format: double
-       * @description Percent of runs that did not fail; `null` with no runs.
-       */
-      uptime?: number | null;
-      /** Format: double */
-      avgMs?: number | null;
-      /** Format: double */
-      p50Ms?: number | null;
-      /** Format: double */
-      p95Ms?: number | null;
-      /** Format: double */
-      p99Ms?: number | null;
-    };
-    ApiKey: {
-      /** Format: uuid */
-      id: string;
-      name: string;
-      /** @description The first characters, to tell keys apart. */
-      prefix: string;
-      role: string;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      lastUsedAt?: string | null;
-      /** Format: date-time */
-      expiresAt?: string | null;
-    };
-    Artifact: {
-      name: string;
-      key: string;
-      contentType: string;
-      /** Format: int64 */
-      size: number;
-    };
-    Assertion: {
-      source: components["schemas"]["Source"];
-      /** @description Header name for `header`, `JSONPath` for `json_body`; unused otherwise. */
-      property?: string | null;
-      comparison: components["schemas"]["Comparison"];
-      target?: string;
-    };
-    AssertionResult: components["schemas"]["Assertion"] & {
-      actual?: string | null;
-      passed: boolean;
-    };
-    AuditEntry: {
-      /** Format: uuid */
-      id: string;
-      action: string;
-      target: string;
-      data: unknown;
-      actorName?: string | null;
-      actorEmail?: string | null;
-      actorKey?: string | null;
-      ip?: string | null;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    BrowserConfig: {
-      /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
-      script: string;
-      browser?: components["schemas"]["BrowserName"];
-    };
-    /** @enum {string} */
-    BrowserName: "chromium" | "firefox" | "webkit";
-    ChangePassword: {
-      currentPassword: string;
-      newPassword: string;
-    };
-    Channel: {
-      /** Format: uuid */
-      id: string;
-      kind: string;
-      name: string;
-      /** @description The non-secret description, e.g. the webhook's host. */
-      summary: string;
-      enabled: boolean;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    /** @description The secret half of a channel, stored encrypted. */
-    ChannelConfig:
-      | {
-          to: string[];
-          /** @enum {string} */
-          kind: "email";
-        }
-      | {
-          webhookUrl: string;
-          /** @enum {string} */
-          kind: "slack";
-        }
-      | {
-          webhookUrl: string;
-          /** @enum {string} */
-          kind: "discord";
-        }
-      | {
-          webhookUrl: string;
-          /** @enum {string} */
-          kind: "teams";
-        }
-      | {
-          url: string;
-          secret?: string | null;
-          /** @enum {string} */
-          kind: "webhook";
-        }
-      | {
-          routingKey: string;
-          /** @enum {string} */
-          kind: "pagerduty";
+    schemas: {
+        Aggregate: {
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            failures: number;
+            /** Format: int64 */
+            degraded: number;
+            /**
+             * Format: double
+             * @description Percent of runs that did not fail; `null` with no runs.
+             */
+            uptime?: number | null;
+            /** Format: double */
+            avgMs?: number | null;
+            /** Format: double */
+            p50Ms?: number | null;
+            /** Format: double */
+            p95Ms?: number | null;
+            /** Format: double */
+            p99Ms?: number | null;
         };
-    ChannelInput: {
-      name: string;
-      config: components["schemas"]["ChannelConfig"];
-      enabled?: boolean;
-      /** @description Route every check in the organization here on creation. */
-      routeAll?: boolean;
-    };
-    ChannelUpdate: {
-      name?: string | null;
-      config?: components["schemas"]["ChannelConfig"] | null;
-      enabled?: boolean | null;
-    };
-    Check: components["schemas"]["CheckConfig"] & {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      projectId: string;
-      name: string;
-      enabled: boolean;
-      /** Format: int32 */
-      intervalSeconds: number;
-      /** Format: int32 */
-      timeoutMs: number;
-      /** Format: int32 */
-      retries: number;
-      /** Format: int32 */
-      degradedMs?: number | null;
-      /** Format: int32 */
-      failureThreshold: number;
-      /** Format: int32 */
-      recoveryThreshold: number;
-      tags: string[];
-      /** Format: date-time */
-      mutedUntil?: string | null;
-      locations: string[];
-      /** @description Heartbeat checks: where the monitored job reports in. */
-      pingUrl?: string | null;
-      /**
-       * @description Worst status across locations: `passing`, `degraded`, `failing`,
-       *     `pending` (never ran) or `paused`.
-       */
-      status: string;
-      states: components["schemas"]["CheckState"][];
-      /** Format: uuid */
-      openIncident?: string | null;
-      /** Format: double */
-      uptime24h?: number | null;
-      /** Format: int32 */
-      version: number;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      updatedAt: string;
-    };
-    CheckConfig:
-      | {
-          config: components["schemas"]["HttpConfig"];
-          /** @enum {string} */
-          kind: "http";
-        }
-      | {
-          config: components["schemas"]["TcpConfig"];
-          /** @enum {string} */
-          kind: "tcp";
-        }
-      | {
-          config: components["schemas"]["BrowserConfig"];
-          /** @enum {string} */
-          kind: "browser";
-        }
-      | {
-          config: components["schemas"]["HeartbeatConfig"];
-          /** @enum {string} */
-          kind: "heartbeat";
+        ApiKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The first characters, to tell keys apart. */
+            prefix: string;
+            role: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
-    CheckInput: components["schemas"]["CheckConfig"] & {
-      /** Format: uuid */
-      projectId: string;
-      name: string;
-      enabled?: boolean;
-      /** Format: int32 */
-      intervalSeconds: number;
-      /** Format: int32 */
-      timeoutMs?: number | null;
-      /** Format: int32 */
-      retries?: number;
-      /** Format: int32 */
-      degradedMs?: number | null;
-      /** Format: int32 */
-      failureThreshold?: number | null;
-      /** Format: int32 */
-      recoveryThreshold?: number | null;
-      tags?: string[];
-      /** @description Where it runs; ignored for heartbeats. */
-      locations?: string[];
-    };
-    /** @enum {string} */
-    CheckKind: "http" | "tcp" | "browser" | "heartbeat";
-    CheckState: {
-      /** Format: uuid */
-      locationId: string;
-      status: string;
-      /** Format: uuid */
-      lastRunId: string;
-      /** Format: date-time */
-      lastRunAt: string;
-      /** Format: int32 */
-      lastDurationMs: number;
-    };
-    CheckStats: {
-      total: components["schemas"]["Aggregate"];
-      locations: components["schemas"]["LocationStats"][];
-      series: components["schemas"]["Point"][];
-    };
-    CommentRequest: {
-      body: string;
-    };
-    /** @enum {string} */
-    Comparison:
-      | "equals"
-      | "not_equals"
-      | "contains"
-      | "not_contains"
-      | "less_than"
-      | "greater_than"
-      | "matches"
-      | "is_empty"
-      | "not_empty";
-    Component: {
-      /** Format: uuid */
-      checkId: string;
-      name: string;
-      groupName?: string;
-    };
-    CreateOrg: {
-      name: string;
-      slug?: string | null;
-    };
-    Created: {
-      /** Format: uuid */
-      id: string;
-    };
-    DayUptime: {
-      /** Format: date */
-      day: string;
-      /** Format: double */
-      uptime?: number | null;
-    };
-    Delivery: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      channelId: string;
-      channelName: string;
-      /** Format: uuid */
-      incidentId?: string | null;
-      event: string;
-      status: string;
-      /** Format: int32 */
-      attempts: number;
-      lastError?: string | null;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      sentAt?: string | null;
-    };
-    Diagnosis: {
-      category: components["schemas"]["FailureCategory"];
-      /** @description One or two sentences a person on call can act on. */
-      summary: string;
-      /**
-       * Format: float
-       * @description 0 to 1.
-       */
-      confidence: number;
-      /** @description For check drift: the script with the fix applied. */
-      repairedScript?: string | null;
-      model?: string;
-    };
-    Draft: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      projectId: string;
-      goal: string;
-      url: string;
-      /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
-      status: string;
-      script?: string | null;
-      error?: string | null;
-      /** Format: int32 */
-      attempts: number;
-      /** @description What happened at each step, for the user to follow along. */
-      transcript: unknown;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      updatedAt: string;
-    };
-    DraftInput: {
-      /** Format: uuid */
-      projectId: string;
-      /** @description What a user should be able to do, in plain words. */
-      goal: string;
-      url: string;
-      /**
-       * Format: uuid
-       * @description Where to explore and try the script.
-       */
-      locationId: string;
-      browser?: components["schemas"]["BrowserName"];
-    };
-    /** @enum {string} */
-    FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
-    ForgotPassword: {
-      email: string;
-    };
-    Header: {
-      name: string;
-      value: string;
-    };
-    HeartbeatConfig: {
-      /** Format: int32 */
-      periodSeconds: number;
-      /** Format: int32 */
-      graceSeconds?: number;
-    };
-    HttpConfig: {
-      method?: string;
-      /** @description May reference secrets as `{{NAME}}`, as may headers and body. */
-      url: string;
-      headers?: components["schemas"]["Header"][];
-      body?: string | null;
-      followRedirects?: boolean;
-      verifyTls?: boolean;
-      assertions?: components["schemas"]["Assertion"][];
-    };
-    Incident: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      checkId: string;
-      checkName: string;
-      checkKind: string;
-      /** Format: uuid */
-      projectId: string;
-      status: string;
-      title: string;
-      cause?: string | null;
-      /** Format: date-time */
-      openedAt: string;
-      /** Format: date-time */
-      acknowledgedAt?: string | null;
-      acknowledgedBy?: string | null;
-      /** Format: date-time */
-      resolvedAt?: string | null;
-      /** Format: uuid */
-      firstRunId: string;
-      /** Format: uuid */
-      lastRunId: string;
-      failingLocations: string[];
-    };
-    IncidentBrief: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      checkId: string;
-      title: string;
-      status: string;
-      /** Format: date-time */
-      openedAt: string;
-      /** Format: date-time */
-      resolvedAt?: string | null;
-    };
-    IncidentDetail: components["schemas"]["Incident"] & {
-      events: components["schemas"]["IncidentEvent"][];
-    };
-    IncidentEvent: {
-      /** Format: uuid */
-      id: string;
-      /** @description `opened`, `location_failing`, `acknowledged`, `comment`, `resolved`. */
-      kind: string;
-      body: string;
-      author?: string | null;
-      /** Format: uuid */
-      runId?: string | null;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    Invitation: {
-      /** Format: uuid */
-      id: string;
-      email: string;
-      role: string;
-      /** Format: date-time */
-      expiresAt: string;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    Invite: {
-      email: string;
-      role: components["schemas"]["Role"];
-    };
-    JobView: {
-      /** Format: uuid */
-      id: string;
-      kind: string;
-      /** @description `queued`, `leased`, `done`, `cancelled`. */
-      status: string;
-      /** Format: uuid */
-      locationId: string;
-      /** Format: date-time */
-      scheduledAt: string;
-      /** Format: date-time */
-      leasedAt?: string | null;
-      result?: components["schemas"]["RunReport"] | null;
-      /**
-       * Format: uuid
-       * @description Run jobs: the run they produced.
-       */
-      runId?: string | null;
-    };
-    KeyCreated: {
-      key: components["schemas"]["ApiKey"];
-      /** @description Shown once. */
-      token: string;
-    };
-    KeyInput: {
-      name: string;
-      role: components["schemas"]["Role"];
-      /** Format: date-time */
-      expiresAt?: string | null;
-    };
-    Limits: {
-      /** Format: int64 */
-      maxChecks: number;
-      /** Format: int64 */
-      maxBrowserChecks: number;
-      /** Format: int32 */
-      minIntervalSeconds: number;
-      /** Format: int32 */
-      minBrowserIntervalSeconds: number;
-      maxLocationsPerCheck: number;
-      /** Format: int64 */
-      maxMembers: number;
-      /** Format: int32 */
-      retentionDays: number;
-      ai: boolean;
-    };
-    Location: {
-      /** Format: uuid */
-      id: string;
-      slug: string;
-      name: string;
-      region: string;
-      private: boolean;
-      /**
-       * Format: int64
-       * @description Runners seen in the last two minutes.
-       */
-      runnersOnline: number;
-      /**
-       * Format: int64
-       * @description Jobs waiting for a runner right now.
-       */
-      queued: number;
-    };
-    LocationInput: {
-      name: string;
-      slug?: string | null;
-      region?: string;
-      /** @description Staff only: a location every organization can use. */
-      public?: boolean;
-    };
-    LocationStats: components["schemas"]["Aggregate"] & {
-      /** Format: uuid */
-      locationId: string;
-    };
-    LoginRequest: {
-      email: string;
-      password: string;
-    };
-    Me: {
-      user: components["schemas"]["User"];
-      organizations: components["schemas"]["OrgSummary"][];
-    };
-    Member: {
-      /** Format: uuid */
-      userId: string;
-      name: string;
-      email: string;
-      role: string;
-      /** Format: date-time */
-      joinedAt: string;
-    };
-    Mute: {
-      /**
-       * Format: date-time
-       * @description `null` unmutes.
-       */
-      until?: string | null;
-    };
-    Notice: {
-      /** Format: uuid */
-      id: string;
-      title: string;
-      /** @description `investigating`, `identified`, `monitoring`, `resolved`, `scheduled`. */
-      status: string;
-      /** @description `none`, `minor`, `major`, `critical`. */
-      impact: string;
-      body: string;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      updatedAt: string;
-      /** Format: date-time */
-      resolvedAt?: string | null;
-    };
-    NoticeInput: {
-      title: string;
-      status: string;
-      impact: string;
-      body?: string;
-    };
-    OrgSummary: {
-      /** Format: uuid */
-      id: string;
-      slug: string;
-      name: string;
-      plan: string;
-      role: string;
-    };
-    Organization: {
-      /** Format: uuid */
-      id: string;
-      slug: string;
-      name: string;
-      plan: string;
-      role: string;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    Overview: {
-      checks: components["schemas"]["StatusCounts"];
-      /** Format: int64 */
-      openIncidents: number;
-      last24h: components["schemas"]["Aggregate"];
-      last7d: components["schemas"]["Aggregate"];
-      recentIncidents: components["schemas"]["IncidentBrief"][];
-      /** @description Runs per hour over the last day, organization-wide. */
-      series: components["schemas"]["Point"][];
-    };
-    PageInput: {
-      title: string;
-      slug?: string | null;
-      description?: string;
-      customDomain?: string | null;
-      published?: boolean;
-    };
-    Page_AuditEntry: {
-      items: {
-        /** Format: uuid */
-        id: string;
-        action: string;
-        target: string;
-        data: unknown;
-        actorName?: string | null;
-        actorEmail?: string | null;
-        actorKey?: string | null;
-        ip?: string | null;
-        /** Format: date-time */
-        createdAt: string;
-      }[];
-      /** Format: uuid */
-      nextCursor?: string | null;
-    };
-    Page_Delivery: {
-      items: {
-        /** Format: uuid */
-        id: string;
-        /** Format: uuid */
-        channelId: string;
-        channelName: string;
-        /** Format: uuid */
-        incidentId?: string | null;
-        event: string;
-        status: string;
-        /** Format: int32 */
-        attempts: number;
-        lastError?: string | null;
-        /** Format: date-time */
-        createdAt: string;
-        /** Format: date-time */
-        sentAt?: string | null;
-      }[];
-      /** Format: uuid */
-      nextCursor?: string | null;
-    };
-    Page_Draft: {
-      items: {
-        /** Format: uuid */
-        id: string;
-        /** Format: uuid */
-        projectId: string;
-        goal: string;
-        url: string;
-        /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
-        status: string;
-        script?: string | null;
-        error?: string | null;
-        /** Format: int32 */
-        attempts: number;
-        /** @description What happened at each step, for the user to follow along. */
-        transcript: unknown;
-        /** Format: date-time */
-        createdAt: string;
-        /** Format: date-time */
-        updatedAt: string;
-      }[];
-      /** Format: uuid */
-      nextCursor?: string | null;
-    };
-    Page_Incident: {
-      items: {
-        /** Format: uuid */
-        id: string;
-        /** Format: uuid */
-        checkId: string;
-        checkName: string;
-        checkKind: string;
-        /** Format: uuid */
-        projectId: string;
-        status: string;
-        title: string;
-        cause?: string | null;
-        /** Format: date-time */
-        openedAt: string;
-        /** Format: date-time */
-        acknowledgedAt?: string | null;
-        acknowledgedBy?: string | null;
-        /** Format: date-time */
-        resolvedAt?: string | null;
-        /** Format: uuid */
-        firstRunId: string;
-        /** Format: uuid */
-        lastRunId: string;
-        failingLocations: string[];
-      }[];
-      /** Format: uuid */
-      nextCursor?: string | null;
-    };
-    Page_RunSummary: {
-      items: {
-        /** Format: uuid */
-        id: string;
-        /** Format: uuid */
-        checkId: string;
-        checkName: string;
-        /** Format: uuid */
-        locationId?: string | null;
-        trigger: string;
-        status: string;
-        /** Format: int32 */
-        attempt: number;
-        /** Format: date-time */
-        startedAt: string;
-        /** Format: int32 */
-        durationMs: number;
-        error?: string | null;
-        inMaintenance: boolean;
-      }[];
-      /** Format: uuid */
-      nextCursor?: string | null;
-    };
-    Point: components["schemas"]["Aggregate"] & {
-      /** Format: date-time */
-      at: string;
-    };
-    Project: {
-      /** Format: uuid */
-      id: string;
-      slug: string;
-      name: string;
-      /** Format: int64 */
-      checks: number;
-      /** Format: int64 */
-      failing: number;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    ProjectInput: {
-      name: string;
-      slug?: string | null;
-    };
-    PublicComponent: {
-      name: string;
-      groupName: string;
-      /** @description `operational`, `degraded`, `outage`, `unknown`. */
-      status: string;
-      /** Format: double */
-      uptime90d?: number | null;
-      days: components["schemas"]["DayUptime"][];
-    };
-    PublicStatus: {
-      title: string;
-      description: string;
-      /** @description The worst component status. */
-      status: string;
-      components: components["schemas"]["PublicComponent"][];
-      notices: components["schemas"]["Notice"][];
-      /** Format: date-time */
-      generatedAt: string;
-    };
-    Queued: {
-      jobs: string[];
-    };
-    ResetPassword: {
-      token: string;
-      password: string;
-    };
-    ResolveRequest: {
-      note?: string | null;
-    };
-    ResponseSummary: {
-      /** Format: int32 */
-      status: number;
-      headers: [string, string][];
-      /** @description The first bytes of the body, for the run page. */
-      bodyPreview: string;
-      /** Format: int64 */
-      bodyBytes: number;
-      /** Format: date-time */
-      certExpiresAt?: string | null;
-    };
-    /**
-     * @description Ordered from most to least privileged.
-     * @enum {string}
-     */
-    Role: "owner" | "admin" | "member" | "viewer";
-    Route: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      channelId: string;
-      /**
-       * Format: uuid
-       * @description Neither set: every check in the organization.
-       */
-      projectId?: string | null;
-      /** Format: uuid */
-      checkId?: string | null;
-      /** @description Any of `opened`, `acknowledged`, `resolved`. */
-      events: string[];
-    };
-    RouteInput: {
-      /** Format: uuid */
-      channelId: string;
-      /** Format: uuid */
-      projectId?: string | null;
-      /** Format: uuid */
-      checkId?: string | null;
-      events?: string[] | null;
-    };
-    Run: components["schemas"]["RunSummary"] & {
-      detail: components["schemas"]["RunDetail"];
-      artifacts: components["schemas"]["Artifact"][];
-      diagnosis?: components["schemas"]["Diagnosis"] | null;
-    };
-    RunDetail: {
-      assertions?: components["schemas"]["AssertionResult"][];
-      timings?: components["schemas"]["Timings"] | null;
-      response?: components["schemas"]["ResponseSummary"] | null;
-      tests?: components["schemas"]["TestOutcome"][];
-      console?: string[];
-      webVitals?: components["schemas"]["WebVitals"] | null;
-      /** @description Explore jobs: the page's accessibility snapshot. */
-      snapshot?: string | null;
-      /** @description Executor output, trimmed. */
-      log?: string | null;
-    };
-    RunNow: {
-      /** @description Defaults to every location of the check. */
-      locations?: string[] | null;
-    };
-    RunReport: {
-      status: components["schemas"]["RunStatus"];
-      /** Format: date-time */
-      startedAt: string;
-      /** Format: int32 */
-      durationMs: number;
-      error?: string | null;
-      detail?: components["schemas"]["RunDetail"];
-      artifacts?: components["schemas"]["Artifact"][];
-    };
-    /** @enum {string} */
-    RunStatus: "passed" | "degraded" | "failed" | "error";
-    RunSummary: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      checkId: string;
-      checkName: string;
-      /** Format: uuid */
-      locationId?: string | null;
-      trigger: string;
-      status: string;
-      /** Format: int32 */
-      attempt: number;
-      /** Format: date-time */
-      startedAt: string;
-      /** Format: int32 */
-      durationMs: number;
-      error?: string | null;
-      inMaintenance: boolean;
-    };
-    Runner: {
-      /** Format: uuid */
-      id: string;
-      name: string;
-      version?: string | null;
-      /** Format: int32 */
-      capacity: number;
-      online: boolean;
-      /** Format: date-time */
-      lastSeenAt?: string | null;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    RunnerCreated: {
-      runner: components["schemas"]["Runner"];
-      /** @description Shown once. Start the runner with `FERRICHECK_RUNNER_TOKEN=<token>`. */
-      token: string;
-    };
-    RunnerInput: {
-      name: string;
-    };
-    Secret: {
-      /** Format: uuid */
-      id: string;
-      name: string;
-      /**
-       * Format: uuid
-       * @description `null`: shared by every project.
-       */
-      projectId?: string | null;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      updatedAt: string;
-    };
-    SecretInput: {
-      /** @description `UPPER_SNAKE_CASE`. */
-      name: string;
-      value: string;
-      /** Format: uuid */
-      projectId?: string | null;
-    };
-    SecretValue: {
-      value: string;
-    };
-    SessionInfo: {
-      /** Format: uuid */
-      id: string;
-      userAgent?: string | null;
-      ip?: string | null;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      lastSeenAt: string;
-      current: boolean;
-    };
-    SignupRequest: {
-      name: string;
-      email: string;
-      password: string;
-      /** @description Creates this organization with the new user as its owner. */
-      organization?: string | null;
-      /** @description Joins through an invitation instead. */
-      invitation?: string | null;
-    };
-    /** @enum {string} */
-    Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days";
-    StatusCounts: {
-      /** Format: int64 */
-      total: number;
-      /** Format: int64 */
-      passing: number;
-      /** Format: int64 */
-      degraded: number;
-      /** Format: int64 */
-      failing: number;
-      /** Format: int64 */
-      paused: number;
-      /** Format: int64 */
-      pending: number;
-    };
-    StatusPage: {
-      /** Format: uuid */
-      id: string;
-      slug: string;
-      title: string;
-      description: string;
-      customDomain?: string | null;
-      published: boolean;
-      /** Format: date-time */
-      createdAt: string;
-    };
-    StatusPageDetail: components["schemas"]["StatusPage"] & {
-      components: components["schemas"]["Component"][];
-      url: string;
-    };
-    TcpConfig: {
-      host: string;
-      /** Format: int32 */
-      port: number;
-    };
-    TestOutcome: {
-      title: string;
-      status: string;
-      /** Format: int32 */
-      durationMs: number;
-      error?: string | null;
-    };
-    TestRequest: components["schemas"]["CheckConfig"] & {
-      /** Format: uuid */
-      locationId: string;
-      /** Format: int32 */
-      timeoutMs?: number | null;
-      /**
-       * Format: uuid
-       * @description Resolves secrets as this project's checks would.
-       */
-      projectId?: string | null;
-    };
-    /** @description Milliseconds per phase of an HTTP request. */
-    Timings: {
-      /** Format: int32 */
-      dnsMs?: number | null;
-      /** Format: int32 */
-      connectMs?: number | null;
-      /** Format: int32 */
-      tlsMs?: number | null;
-      /** Format: int32 */
-      firstByteMs?: number | null;
-      /** Format: int32 */
-      totalMs: number;
-    };
-    TokenRequest: {
-      token: string;
-    };
-    UpdateMe: {
-      name?: string | null;
-    };
-    UpdateMember: {
-      role: components["schemas"]["Role"];
-    };
-    UpdateOrg: {
-      name?: string | null;
-      slug?: string | null;
-    };
-    Usage: {
-      plan: string;
-      limits: components["schemas"]["Limits"];
-      /** Format: int64 */
-      checks: number;
-      /** Format: int64 */
-      browserChecks: number;
-      /** Format: int64 */
-      members: number;
-      days: components["schemas"]["UsageDay"][];
-    };
-    UsageDay: {
-      /** Format: date */
-      day: string;
-      /** Format: int32 */
-      apiRuns: number;
-      /** Format: int32 */
-      browserRuns: number;
-      /** Format: int64 */
-      browserSeconds: number;
-    };
-    User: {
-      /** Format: uuid */
-      id: string;
-      name: string;
-      email: string;
-      emailVerified: boolean;
-      isStaff: boolean;
-    };
-    WebVitals: {
-      /** Format: double */
-      lcpMs?: number | null;
-      /** Format: double */
-      cls?: number | null;
-      /** Format: double */
-      fcpMs?: number | null;
-      /** Format: double */
-      ttfbMs?: number | null;
-    };
-    Window: {
-      /** Format: uuid */
-      id: string;
-      name: string;
-      /** Format: date-time */
-      startsAt: string;
-      /** Format: date-time */
-      endsAt: string;
-      /** @description Empty: every check. */
-      checkIds: string[];
-      active: boolean;
-    };
-    WindowInput: {
-      name: string;
-      /** Format: date-time */
-      startsAt: string;
-      /** Format: date-time */
-      endsAt: string;
-      checkIds?: string[];
-    };
-  };
-  responses: never;
-  parameters: never;
-  requestBodies: never;
-  headers: never;
-  pathItems: never;
+        Artifact: {
+            name: string;
+            key: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+        };
+        Assertion: {
+            source: components["schemas"]["Source"];
+            /** @description Header name for `header`, `JSONPath` for `json_body`; unused otherwise. */
+            property?: string | null;
+            comparison: components["schemas"]["Comparison"];
+            target?: string;
+        };
+        AssertionResult: components["schemas"]["Assertion"] & {
+            actual?: string | null;
+            passed: boolean;
+        };
+        AuditEntry: {
+            /** Format: uuid */
+            id: string;
+            action: string;
+            target: string;
+            data: unknown;
+            actorName?: string | null;
+            actorEmail?: string | null;
+            actorKey?: string | null;
+            ip?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        BrowserConfig: {
+            /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
+            script: string;
+            browser?: components["schemas"]["BrowserName"];
+        };
+        /** @enum {string} */
+        BrowserName: "chromium" | "firefox" | "webkit";
+        ChangePassword: {
+            currentPassword: string;
+            newPassword: string;
+        };
+        Channel: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            /** @description The non-secret description, e.g. the webhook's host. */
+            summary: string;
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description The secret half of a channel, stored encrypted. */
+        ChannelConfig: {
+            to: string[];
+            /** @enum {string} */
+            kind: "email";
+        } | {
+            webhookUrl: string;
+            /** @enum {string} */
+            kind: "slack";
+        } | {
+            webhookUrl: string;
+            /** @enum {string} */
+            kind: "discord";
+        } | {
+            webhookUrl: string;
+            /** @enum {string} */
+            kind: "teams";
+        } | {
+            url: string;
+            secret?: string | null;
+            /** @enum {string} */
+            kind: "webhook";
+        } | {
+            routingKey: string;
+            /** @enum {string} */
+            kind: "pagerduty";
+        };
+        ChannelInput: {
+            name: string;
+            config: components["schemas"]["ChannelConfig"];
+            enabled?: boolean;
+            /** @description Route every check in the organization here on creation. */
+            routeAll?: boolean;
+        };
+        ChannelUpdate: {
+            name?: string | null;
+            config?: components["schemas"]["ChannelConfig"] | null;
+            enabled?: boolean | null;
+        };
+        Check: components["schemas"]["CheckConfig"] & {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            enabled: boolean;
+            /** Format: int32 */
+            intervalSeconds: number;
+            /** Format: int32 */
+            timeoutMs: number;
+            /** Format: int32 */
+            retries: number;
+            /** Format: int32 */
+            degradedMs?: number | null;
+            /** Format: int32 */
+            failureThreshold: number;
+            /** Format: int32 */
+            recoveryThreshold: number;
+            tags: string[];
+            /** Format: date-time */
+            mutedUntil?: string | null;
+            locations: string[];
+            /** @description Heartbeat checks: where the monitored job reports in. */
+            pingUrl?: string | null;
+            /**
+             * @description Worst status across locations: `passing`, `degraded`, `failing`,
+             *     `pending` (never ran) or `paused`.
+             */
+            status: string;
+            states: components["schemas"]["CheckState"][];
+            /** Format: uuid */
+            openIncident?: string | null;
+            /** Format: double */
+            uptime24h?: number | null;
+            /** Format: int32 */
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CheckConfig: {
+            config: components["schemas"]["HttpConfig"];
+            /** @enum {string} */
+            kind: "http";
+        } | {
+            config: components["schemas"]["TcpConfig"];
+            /** @enum {string} */
+            kind: "tcp";
+        } | {
+            config: components["schemas"]["BrowserConfig"];
+            /** @enum {string} */
+            kind: "browser";
+        } | {
+            config: components["schemas"]["HeartbeatConfig"];
+            /** @enum {string} */
+            kind: "heartbeat";
+        };
+        CheckInput: components["schemas"]["CheckConfig"] & {
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            enabled?: boolean;
+            /** Format: int32 */
+            intervalSeconds: number;
+            /** Format: int32 */
+            timeoutMs?: number | null;
+            /** Format: int32 */
+            retries?: number;
+            /** Format: int32 */
+            degradedMs?: number | null;
+            /** Format: int32 */
+            failureThreshold?: number | null;
+            /** Format: int32 */
+            recoveryThreshold?: number | null;
+            tags?: string[];
+            /** @description Where it runs; ignored for heartbeats. */
+            locations?: string[];
+        };
+        /** @enum {string} */
+        CheckKind: "http" | "tcp" | "browser" | "heartbeat";
+        CheckState: {
+            /** Format: uuid */
+            locationId: string;
+            status: string;
+            /** Format: uuid */
+            lastRunId: string;
+            /** Format: date-time */
+            lastRunAt: string;
+            /** Format: int32 */
+            lastDurationMs: number;
+        };
+        CheckStats: {
+            total: components["schemas"]["Aggregate"];
+            locations: components["schemas"]["LocationStats"][];
+            series: components["schemas"]["Point"][];
+        };
+        CommentRequest: {
+            body: string;
+        };
+        /** @enum {string} */
+        Comparison: "equals" | "not_equals" | "contains" | "not_contains" | "less_than" | "greater_than" | "matches" | "is_empty" | "not_empty";
+        Component: {
+            /** Format: uuid */
+            checkId: string;
+            name: string;
+            groupName?: string;
+        };
+        CreateOrg: {
+            name: string;
+            slug?: string | null;
+        };
+        Created: {
+            /** Format: uuid */
+            id: string;
+        };
+        DayUptime: {
+            /** Format: date */
+            day: string;
+            /** Format: double */
+            uptime?: number | null;
+        };
+        Delivery: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            channelId: string;
+            channelName: string;
+            /** Format: uuid */
+            incidentId?: string | null;
+            event: string;
+            status: string;
+            /** Format: int32 */
+            attempts: number;
+            lastError?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            sentAt?: string | null;
+        };
+        DeployCheck: components["schemas"]["CheckConfig"] & {
+            /** @description Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`. */
+            key: string;
+            name: string;
+            enabled?: boolean;
+            /** Format: int32 */
+            intervalSeconds: number;
+            /** Format: int32 */
+            timeoutMs?: number | null;
+            /** Format: int32 */
+            retries?: number;
+            /** Format: int32 */
+            degradedMs?: number | null;
+            /** Format: int32 */
+            failureThreshold?: number | null;
+            /** Format: int32 */
+            recoveryThreshold?: number | null;
+            tags?: string[];
+            /** @description Location slugs, so a declaration reads the same in every organization. */
+            locations?: string[];
+        };
+        DeployRequest: {
+            /** @description The project's slug. */
+            project: string;
+            checks: components["schemas"]["DeployCheck"][];
+            /** @description Report what would change without changing it. */
+            dryRun?: boolean;
+            /** @description Delete key-managed checks the declaration no longer lists. */
+            prune?: boolean;
+        };
+        DeployResult: {
+            created: string[];
+            updated: string[];
+            unchanged: string[];
+            deleted: string[];
+            dryRun: boolean;
+        };
+        Diagnosis: {
+            category: components["schemas"]["FailureCategory"];
+            /** @description One or two sentences a person on call can act on. */
+            summary: string;
+            /**
+             * Format: float
+             * @description 0 to 1.
+             */
+            confidence: number;
+            /** @description For check drift: the script with the fix applied. */
+            repairedScript?: string | null;
+            model?: string;
+        };
+        Draft: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            goal: string;
+            url: string;
+            /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
+            status: string;
+            script?: string | null;
+            error?: string | null;
+            /** Format: int32 */
+            attempts: number;
+            /** @description What happened at each step, for the user to follow along. */
+            transcript: unknown;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        DraftInput: {
+            /** Format: uuid */
+            projectId: string;
+            /** @description What a user should be able to do, in plain words. */
+            goal: string;
+            url: string;
+            /**
+             * Format: uuid
+             * @description Where to explore and try the script.
+             */
+            locationId: string;
+            browser?: components["schemas"]["BrowserName"];
+        };
+        /** @enum {string} */
+        FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
+        ForgotPassword: {
+            email: string;
+        };
+        Header: {
+            name: string;
+            value: string;
+        };
+        HeartbeatConfig: {
+            /** Format: int32 */
+            periodSeconds: number;
+            /** Format: int32 */
+            graceSeconds?: number;
+        };
+        HttpConfig: {
+            method?: string;
+            /** @description May reference secrets as `{{NAME}}`, as may headers and body. */
+            url: string;
+            headers?: components["schemas"]["Header"][];
+            body?: string | null;
+            followRedirects?: boolean;
+            verifyTls?: boolean;
+            assertions?: components["schemas"]["Assertion"][];
+        };
+        Incident: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            checkId: string;
+            checkName: string;
+            checkKind: string;
+            /** Format: uuid */
+            projectId: string;
+            status: string;
+            title: string;
+            cause?: string | null;
+            /** Format: date-time */
+            openedAt: string;
+            /** Format: date-time */
+            acknowledgedAt?: string | null;
+            acknowledgedBy?: string | null;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            /** Format: uuid */
+            firstRunId: string;
+            /** Format: uuid */
+            lastRunId: string;
+            failingLocations: string[];
+        };
+        IncidentBrief: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            checkId: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            openedAt: string;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+        };
+        IncidentDetail: components["schemas"]["Incident"] & {
+            events: components["schemas"]["IncidentEvent"][];
+        };
+        IncidentEvent: {
+            /** Format: uuid */
+            id: string;
+            /** @description `opened`, `location_failing`, `acknowledged`, `comment`, `resolved`. */
+            kind: string;
+            body: string;
+            author?: string | null;
+            /** Format: uuid */
+            runId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        Invitation: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            role: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        Invite: {
+            email: string;
+            role: components["schemas"]["Role"];
+        };
+        JobView: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** @description `queued`, `leased`, `done`, `cancelled`. */
+            status: string;
+            /** Format: uuid */
+            locationId: string;
+            /** Format: date-time */
+            scheduledAt: string;
+            /** Format: date-time */
+            leasedAt?: string | null;
+            result?: components["schemas"]["RunReport"] | null;
+            /**
+             * Format: uuid
+             * @description Run jobs: the run they produced.
+             */
+            runId?: string | null;
+        };
+        KeyCreated: {
+            key: components["schemas"]["ApiKey"];
+            /** @description Shown once. */
+            token: string;
+        };
+        KeyInput: {
+            name: string;
+            role: components["schemas"]["Role"];
+            /** Format: date-time */
+            expiresAt?: string | null;
+        };
+        Limits: {
+            /** Format: int64 */
+            maxChecks: number;
+            /** Format: int64 */
+            maxBrowserChecks: number;
+            /** Format: int32 */
+            minIntervalSeconds: number;
+            /** Format: int32 */
+            minBrowserIntervalSeconds: number;
+            maxLocationsPerCheck: number;
+            /** Format: int64 */
+            maxMembers: number;
+            /** Format: int32 */
+            retentionDays: number;
+            ai: boolean;
+        };
+        Location: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            region: string;
+            private: boolean;
+            /**
+             * Format: int64
+             * @description Runners seen in the last two minutes.
+             */
+            runnersOnline: number;
+            /**
+             * Format: int64
+             * @description Jobs waiting for a runner right now.
+             */
+            queued: number;
+        };
+        LocationInput: {
+            name: string;
+            slug?: string | null;
+            region?: string;
+            /** @description Staff only: a location every organization can use. */
+            public?: boolean;
+        };
+        LocationStats: components["schemas"]["Aggregate"] & {
+            /** Format: uuid */
+            locationId: string;
+        };
+        LoginRequest: {
+            email: string;
+            password: string;
+        };
+        Me: {
+            user: components["schemas"]["User"];
+            organizations: components["schemas"]["OrgSummary"][];
+        };
+        Member: {
+            /** Format: uuid */
+            userId: string;
+            name: string;
+            email: string;
+            role: string;
+            /** Format: date-time */
+            joinedAt: string;
+        };
+        Mute: {
+            /**
+             * Format: date-time
+             * @description `null` unmutes.
+             */
+            until?: string | null;
+        };
+        Notice: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description `investigating`, `identified`, `monitoring`, `resolved`, `scheduled`. */
+            status: string;
+            /** @description `none`, `minor`, `major`, `critical`. */
+            impact: string;
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+        };
+        NoticeInput: {
+            title: string;
+            status: string;
+            impact: string;
+            body?: string;
+        };
+        OrgSummary: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            plan: string;
+            role: string;
+        };
+        Organization: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            plan: string;
+            role: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        Overview: {
+            checks: components["schemas"]["StatusCounts"];
+            /** Format: int64 */
+            openIncidents: number;
+            last24h: components["schemas"]["Aggregate"];
+            last7d: components["schemas"]["Aggregate"];
+            recentIncidents: components["schemas"]["IncidentBrief"][];
+            /** @description Runs per hour over the last day, organization-wide. */
+            series: components["schemas"]["Point"][];
+        };
+        PageInput: {
+            title: string;
+            slug?: string | null;
+            description?: string;
+            customDomain?: string | null;
+            published?: boolean;
+        };
+        Page_AuditEntry: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                action: string;
+                target: string;
+                data: unknown;
+                actorName?: string | null;
+                actorEmail?: string | null;
+                actorKey?: string | null;
+                ip?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Delivery: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                channelId: string;
+                channelName: string;
+                /** Format: uuid */
+                incidentId?: string | null;
+                event: string;
+                status: string;
+                /** Format: int32 */
+                attempts: number;
+                lastError?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                sentAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Draft: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                goal: string;
+                url: string;
+                /** @description `exploring`, `writing`, `trying`, `ready`, `failed`. */
+                status: string;
+                script?: string | null;
+                error?: string | null;
+                /** Format: int32 */
+                attempts: number;
+                /** @description What happened at each step, for the user to follow along. */
+                transcript: unknown;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Incident: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                checkId: string;
+                checkName: string;
+                checkKind: string;
+                /** Format: uuid */
+                projectId: string;
+                status: string;
+                title: string;
+                cause?: string | null;
+                /** Format: date-time */
+                openedAt: string;
+                /** Format: date-time */
+                acknowledgedAt?: string | null;
+                acknowledgedBy?: string | null;
+                /** Format: date-time */
+                resolvedAt?: string | null;
+                /** Format: uuid */
+                firstRunId: string;
+                /** Format: uuid */
+                lastRunId: string;
+                failingLocations: string[];
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_RunSummary: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                checkId: string;
+                checkName: string;
+                /** Format: uuid */
+                locationId?: string | null;
+                trigger: string;
+                status: string;
+                /** Format: int32 */
+                attempt: number;
+                /** Format: date-time */
+                startedAt: string;
+                /** Format: int32 */
+                durationMs: number;
+                error?: string | null;
+                inMaintenance: boolean;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Point: components["schemas"]["Aggregate"] & {
+            /** Format: date-time */
+            at: string;
+        };
+        Project: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            /** Format: int64 */
+            checks: number;
+            /** Format: int64 */
+            failing: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ProjectInput: {
+            name: string;
+            slug?: string | null;
+        };
+        PublicComponent: {
+            name: string;
+            groupName: string;
+            /** @description `operational`, `degraded`, `outage`, `unknown`. */
+            status: string;
+            /** Format: double */
+            uptime90d?: number | null;
+            days: components["schemas"]["DayUptime"][];
+        };
+        PublicStatus: {
+            title: string;
+            description: string;
+            /** @description The worst component status. */
+            status: string;
+            components: components["schemas"]["PublicComponent"][];
+            notices: components["schemas"]["Notice"][];
+            /** Format: date-time */
+            generatedAt: string;
+        };
+        Queued: {
+            jobs: string[];
+        };
+        ResetPassword: {
+            token: string;
+            password: string;
+        };
+        ResolveRequest: {
+            note?: string | null;
+        };
+        ResponseSummary: {
+            /** Format: int32 */
+            status: number;
+            headers: [
+                string,
+                string
+            ][];
+            /** @description The first bytes of the body, for the run page. */
+            bodyPreview: string;
+            /** Format: int64 */
+            bodyBytes: number;
+            /** Format: date-time */
+            certExpiresAt?: string | null;
+        };
+        /**
+         * @description Ordered from most to least privileged.
+         * @enum {string}
+         */
+        Role: "owner" | "admin" | "member" | "viewer";
+        Route: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            channelId: string;
+            /**
+             * Format: uuid
+             * @description Neither set: every check in the organization.
+             */
+            projectId?: string | null;
+            /** Format: uuid */
+            checkId?: string | null;
+            /** @description Any of `opened`, `acknowledged`, `resolved`. */
+            events: string[];
+        };
+        RouteInput: {
+            /** Format: uuid */
+            channelId: string;
+            /** Format: uuid */
+            projectId?: string | null;
+            /** Format: uuid */
+            checkId?: string | null;
+            events?: string[] | null;
+        };
+        Run: components["schemas"]["RunSummary"] & {
+            detail: components["schemas"]["RunDetail"];
+            artifacts: components["schemas"]["Artifact"][];
+            diagnosis?: components["schemas"]["Diagnosis"] | null;
+        };
+        RunDetail: {
+            assertions?: components["schemas"]["AssertionResult"][];
+            timings?: components["schemas"]["Timings"] | null;
+            response?: components["schemas"]["ResponseSummary"] | null;
+            tests?: components["schemas"]["TestOutcome"][];
+            console?: string[];
+            webVitals?: components["schemas"]["WebVitals"] | null;
+            /** @description Explore jobs: the page's accessibility snapshot. */
+            snapshot?: string | null;
+            /** @description Executor output, trimmed. */
+            log?: string | null;
+        };
+        RunNow: {
+            /** @description Defaults to every location of the check. */
+            locations?: string[] | null;
+        };
+        RunReport: {
+            status: components["schemas"]["RunStatus"];
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
+            detail?: components["schemas"]["RunDetail"];
+            artifacts?: components["schemas"]["Artifact"][];
+        };
+        /** @enum {string} */
+        RunStatus: "passed" | "degraded" | "failed" | "error";
+        RunSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            checkId: string;
+            checkName: string;
+            /** Format: uuid */
+            locationId?: string | null;
+            trigger: string;
+            status: string;
+            /** Format: int32 */
+            attempt: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
+            inMaintenance: boolean;
+        };
+        Runner: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            version?: string | null;
+            /** Format: int32 */
+            capacity: number;
+            online: boolean;
+            /** Format: date-time */
+            lastSeenAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        RunnerCreated: {
+            runner: components["schemas"]["Runner"];
+            /** @description Shown once. Start the runner with `FERRICHECK_RUNNER_TOKEN=<token>`. */
+            token: string;
+        };
+        RunnerInput: {
+            name: string;
+        };
+        Secret: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description `null`: shared by every project.
+             */
+            projectId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SecretInput: {
+            /** @description `UPPER_SNAKE_CASE`. */
+            name: string;
+            value: string;
+            /** Format: uuid */
+            projectId?: string | null;
+        };
+        SecretValue: {
+            value: string;
+        };
+        SessionInfo: {
+            /** Format: uuid */
+            id: string;
+            userAgent?: string | null;
+            ip?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastSeenAt: string;
+            current: boolean;
+        };
+        SignupRequest: {
+            name: string;
+            email: string;
+            password: string;
+            /** @description Creates this organization with the new user as its owner. */
+            organization?: string | null;
+            /** @description Joins through an invitation instead. */
+            invitation?: string | null;
+        };
+        /** @enum {string} */
+        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days";
+        StatusCounts: {
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            passing: number;
+            /** Format: int64 */
+            degraded: number;
+            /** Format: int64 */
+            failing: number;
+            /** Format: int64 */
+            paused: number;
+            /** Format: int64 */
+            pending: number;
+        };
+        StatusPage: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            title: string;
+            description: string;
+            customDomain?: string | null;
+            published: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        StatusPageDetail: components["schemas"]["StatusPage"] & {
+            components: components["schemas"]["Component"][];
+            url: string;
+        };
+        TcpConfig: {
+            host: string;
+            /** Format: int32 */
+            port: number;
+        };
+        TestOutcome: {
+            title: string;
+            status: string;
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
+        };
+        TestRequest: components["schemas"]["CheckConfig"] & {
+            /** Format: uuid */
+            locationId: string;
+            /** Format: int32 */
+            timeoutMs?: number | null;
+            /**
+             * Format: uuid
+             * @description Resolves secrets as this project's checks would.
+             */
+            projectId?: string | null;
+        };
+        /** @description Milliseconds per phase of an HTTP request. */
+        Timings: {
+            /** Format: int32 */
+            dnsMs?: number | null;
+            /** Format: int32 */
+            connectMs?: number | null;
+            /** Format: int32 */
+            tlsMs?: number | null;
+            /** Format: int32 */
+            firstByteMs?: number | null;
+            /** Format: int32 */
+            totalMs: number;
+        };
+        TokenRequest: {
+            token: string;
+        };
+        UpdateMe: {
+            name?: string | null;
+        };
+        UpdateMember: {
+            role: components["schemas"]["Role"];
+        };
+        UpdateOrg: {
+            name?: string | null;
+            slug?: string | null;
+        };
+        Usage: {
+            plan: string;
+            limits: components["schemas"]["Limits"];
+            /** Format: int64 */
+            checks: number;
+            /** Format: int64 */
+            browserChecks: number;
+            /** Format: int64 */
+            members: number;
+            days: components["schemas"]["UsageDay"][];
+        };
+        UsageDay: {
+            /** Format: date */
+            day: string;
+            /** Format: int32 */
+            apiRuns: number;
+            /** Format: int32 */
+            browserRuns: number;
+            /** Format: int64 */
+            browserSeconds: number;
+        };
+        User: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            email: string;
+            emailVerified: boolean;
+            isStaff: boolean;
+        };
+        WebVitals: {
+            /** Format: double */
+            lcpMs?: number | null;
+            /** Format: double */
+            cls?: number | null;
+            /** Format: double */
+            fcpMs?: number | null;
+            /** Format: double */
+            ttfbMs?: number | null;
+        };
+        WhoAmI: {
+            /** @description `user` or `api_key`. */
+            kind: string;
+            /** @description For an API key: the organization it belongs to. */
+            org?: string | null;
+            role?: string | null;
+        };
+        Window: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description Empty: every check. */
+            checkIds: string[];
+            active: boolean;
+        };
+        WindowInput: {
+            name: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            checkIds?: string[];
+        };
+    };
+    responses: never;
+    parameters: never;
+    requestBodies: never;
+    headers: never;
+    pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
-  auth_forgot_password: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ForgotPassword"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_login: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["LoginRequest"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Me"];
-        };
-      };
-      /** @description Wrong email or password */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_logout: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_reset_password: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ResetPassword"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_signup: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SignupRequest"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Me"];
-        };
-      };
-      /** @description Email taken */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_verify_email: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["TokenRequest"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  organizations_accept_invitation: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["TokenRequest"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["OrgSummary"];
-        };
-      };
-    };
-  };
-  auth_me: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Me"];
-        };
-      };
-    };
-  };
-  auth_update_me: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["UpdateMe"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Me"];
-        };
-      };
-    };
-  };
-  auth_change_password: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ChangePassword"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_resend_verification: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  auth_list_sessions: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SessionInfo"][];
-        };
-      };
-    };
-  };
-  auth_revoke_session: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  organizations_list_orgs: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["OrgSummary"][];
-        };
-      };
-    };
-  };
-  organizations_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CreateOrg"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["OrgSummary"];
-        };
-      };
-    };
-  };
-  organizations_get_org: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Organization"];
-        };
-      };
-    };
-  };
-  organizations_delete_org: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  organizations_update_org: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["UpdateOrg"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Organization"];
-        };
-      };
-    };
-  };
-  alerting_list_routes: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Route"][];
-        };
-      };
-    };
-  };
-  alerting_create_route: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RouteInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Route"];
-        };
-      };
-    };
-  };
-  alerting_delete_route: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  api_keys_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ApiKey"][];
-        };
-      };
-    };
-  };
-  api_keys_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["KeyInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["KeyCreated"];
-        };
-      };
-    };
-  };
-  api_keys_revoke: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  audit_list: {
-    parameters: {
-      query?: {
-        before?: string;
-        limit?: number;
-      };
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Page_AuditEntry"];
-        };
-      };
-    };
-  };
-  alerting_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Channel"][];
-        };
-      };
-    };
-  };
-  alerting_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ChannelInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Channel"];
-        };
-      };
-    };
-  };
-  alerting_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  alerting_update: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ChannelUpdate"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Channel"];
-        };
-      };
-    };
-  };
-  alerting_test: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Delivery failed */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  checks_list: {
-    parameters: {
-      query?: {
-        project?: string;
-        kind?: components["schemas"]["CheckKind"];
-        /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
-        status?: string;
-        tag?: string;
-        /** @description Matches the name, case-insensitively. */
-        q?: string;
-      };
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Check"][];
-        };
-      };
-    };
-  };
-  checks_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CheckInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Check"];
-        };
-      };
-    };
-  };
-  checks_test_config: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["TestRequest"];
-      };
-    };
-    responses: {
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Created"];
-        };
-      };
-    };
-  };
-  checks_get_check: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Check"];
-        };
-      };
-    };
-  };
-  checks_update: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CheckInput"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Check"];
-        };
-      };
-    };
-  };
-  checks_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  checks_mute: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["Mute"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  checks_run_now: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RunNow"];
-      };
-    };
-    responses: {
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Queued"];
-        };
-      };
-    };
-  };
-  runs_check_runs: {
-    parameters: {
-      query?: {
-        before?: string;
-        limit?: number;
-        /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
-        status?: string;
-        location?: string;
-      };
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Page_RunSummary"];
-        };
-      };
-    };
-  };
-  checks_check_stats: {
-    parameters: {
-      query?: {
-        /** @description `24h`, `7d`, `30d` or `90d`. */
-        window?: string;
-      };
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["CheckStats"];
-        };
-      };
-    };
-  };
-  drafts_list: {
-    parameters: {
-      query?: {
-        before?: string;
-        limit?: number;
-      };
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Page_Draft"];
-        };
-      };
-    };
-  };
-  drafts_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["DraftInput"];
-      };
-    };
-    responses: {
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Draft"];
-        };
-      };
-    };
-  };
-  drafts_get_draft: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Draft"];
-        };
-      };
-    };
-  };
-  incidents_list: {
-    parameters: {
-      query?: {
-        before?: string;
-        limit?: number;
-        /** @description `open` (open or acknowledged), `resolved`, or omitted for all. */
-        status?: string;
-        check?: string;
-      };
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Page_Incident"];
-        };
-      };
-    };
-  };
-  incidents_get_incident: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["IncidentDetail"];
-        };
-      };
-    };
-  };
-  incidents_acknowledge: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["IncidentDetail"];
-        };
-      };
-    };
-  };
-  incidents_comment: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CommentRequest"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["IncidentEvent"];
-        };
-      };
-    };
-  };
-  incidents_resolve: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ResolveRequest"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["IncidentDetail"];
-        };
-      };
-    };
-  };
-  organizations_list_invitations: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Invitation"][];
-        };
-      };
-    };
-  };
-  organizations_invite: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["Invite"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Invitation"];
-        };
-      };
-    };
-  };
-  organizations_revoke_invitation: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  checks_get_job: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["JobView"];
-        };
-      };
-    };
-  };
-  locations_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Location"][];
-        };
-      };
-    };
-  };
-  locations_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["LocationInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Location"];
-        };
-      };
-    };
-  };
-  locations_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  locations_list_runners: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Runner"][];
-        };
-      };
-    };
-  };
-  locations_create_runner: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RunnerInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["RunnerCreated"];
-        };
-      };
-    };
-  };
-  maintenance_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Window"][];
-        };
-      };
-    };
-  };
-  maintenance_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["WindowInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Window"];
-        };
-      };
-    };
-  };
-  maintenance_update: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["WindowInput"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Window"];
-        };
-      };
-    };
-  };
-  maintenance_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  organizations_list_members: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Member"][];
-        };
-      };
-    };
-  };
-  organizations_remove_member: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        user: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  organizations_update_member: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        user: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["UpdateMember"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  status_pages_update_notice: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["NoticeInput"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Notice"];
-        };
-      };
-    };
-  };
-  status_pages_delete_notice: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  alerting_deliveries: {
-    parameters: {
-      query?: {
-        before?: string;
-        limit?: number;
-      };
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Page_Delivery"];
-        };
-      };
-    };
-  };
-  checks_overview: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Overview"];
-        };
-      };
-    };
-  };
-  projects_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Project"][];
-        };
-      };
-    };
-  };
-  projects_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ProjectInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Project"];
-        };
-      };
-    };
-  };
-  projects_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  projects_update: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ProjectInput"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  locations_revoke_runner: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  runs_list_runs: {
-    parameters: {
-      query?: {
-        before?: string;
-        limit?: number;
-        /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
-        status?: string;
-        location?: string;
-      };
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Page_RunSummary"];
-        };
-      };
-    };
-  };
-  runs_get_run: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Run"];
-        };
-      };
-    };
-  };
-  runs_artifact: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-        name: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/octet-stream": unknown;
-        };
-      };
-    };
-  };
-  runs_diagnose: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Diagnosis"];
-        };
-      };
-    };
-  };
-  secrets_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Secret"][];
-        };
-      };
-    };
-  };
-  secrets_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SecretInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Secret"];
-        };
-      };
-    };
-  };
-  secrets_update: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SecretValue"];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  secrets_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  status_pages_list: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StatusPage"][];
-        };
-      };
-    };
-  };
-  status_pages_create: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["PageInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StatusPage"];
-        };
-      };
-    };
-  };
-  status_pages_get_page: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StatusPageDetail"];
-        };
-      };
-    };
-  };
-  status_pages_update: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["PageInput"];
-      };
-    };
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StatusPage"];
-        };
-      };
-    };
-  };
-  status_pages_delete: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  status_pages_set_components: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["Component"][];
-      };
-    };
-    responses: {
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-    };
-  };
-  status_pages_list_notices: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Notice"][];
-        };
-      };
-    };
-  };
-  status_pages_create_notice: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["NoticeInput"];
-      };
-    };
-    responses: {
-      201: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Notice"];
-        };
-      };
-    };
-  };
-  organizations_usage: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        org: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Usage"];
-        };
-      };
-    };
-  };
-  status_pages_public_page: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        slug: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["PublicStatus"];
-        };
-      };
-    };
-  };
+    auth_forgot_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPassword"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Wrong email or password */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_reset_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPassword"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Email taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_verify_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_accept_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSummary"];
+                };
+            };
+        };
+    };
+    auth_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    auth_update_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMe"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    auth_change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePassword"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_resend_verification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_list_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"][];
+                };
+            };
+        };
+    };
+    auth_revoke_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_list_orgs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSummary"][];
+                };
+            };
+        };
+    };
+    organizations_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrg"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSummary"];
+                };
+            };
+        };
+    };
+    organizations_get_org: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+        };
+    };
+    organizations_delete_org: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_update_org: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrg"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+        };
+    };
+    alerting_list_routes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"][];
+                };
+            };
+        };
+    };
+    alerting_create_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"];
+                };
+            };
+        };
+    };
+    alerting_delete_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_keys_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"][];
+                };
+            };
+        };
+    };
+    api_keys_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyCreated"];
+                };
+            };
+        };
+    };
+    api_keys_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    audit_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditEntry"];
+                };
+            };
+        };
+    };
+    alerting_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channel"][];
+                };
+            };
+        };
+    };
+    alerting_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channel"];
+                };
+            };
+        };
+    };
+    alerting_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    alerting_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channel"];
+                };
+            };
+        };
+    };
+    alerting_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Delivery failed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_list: {
+        parameters: {
+            query?: {
+                project?: string;
+                kind?: components["schemas"]["CheckKind"];
+                /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
+                status?: string;
+                tag?: string;
+                /** @description Matches the name, case-insensitively. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"][];
+                };
+            };
+        };
+    };
+    checks_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_test_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+        };
+    };
+    checks_get_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_mute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Mute"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_run_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunNow"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queued"];
+                };
+            };
+        };
+    };
+    runs_check_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
+                status?: string;
+                location?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RunSummary"];
+                };
+            };
+        };
+    };
+    checks_check_stats: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckStats"];
+                };
+            };
+        };
+    };
+    checks_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployResult"];
+                };
+            };
+        };
+    };
+    drafts_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Draft"];
+                };
+            };
+        };
+    };
+    drafts_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+        };
+    };
+    drafts_get_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+        };
+    };
+    incidents_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `open` (open or acknowledged), `resolved`, or omitted for all. */
+                status?: string;
+                check?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Incident"];
+                };
+            };
+        };
+    };
+    incidents_get_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentEvent"];
+                };
+            };
+        };
+    };
+    incidents_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    organizations_list_invitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"][];
+                };
+            };
+        };
+    };
+    organizations_invite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Invite"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+        };
+    };
+    organizations_revoke_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checks_get_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+        };
+    };
+    locations_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"][];
+                };
+            };
+        };
+    };
+    locations_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+        };
+    };
+    locations_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    locations_list_runners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runner"][];
+                };
+            };
+        };
+    };
+    locations_create_runner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerCreated"];
+                };
+            };
+        };
+    };
+    maintenance_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"][];
+                };
+            };
+        };
+    };
+    maintenance_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WindowInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"];
+                };
+            };
+        };
+    };
+    maintenance_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WindowInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"];
+                };
+            };
+        };
+    };
+    maintenance_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_list_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"][];
+                };
+            };
+        };
+    };
+    organizations_remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_update_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMember"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_pages_update_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notice"];
+                };
+            };
+        };
+    };
+    status_pages_delete_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    alerting_deliveries: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Delivery"];
+                };
+            };
+        };
+    };
+    checks_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
+                };
+            };
+        };
+    };
+    projects_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"][];
+                };
+            };
+        };
+    };
+    projects_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+        };
+    };
+    projects_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    locations_revoke_runner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    runs_list_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
+                status?: string;
+                location?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RunSummary"];
+                };
+            };
+        };
+    };
+    runs_get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+        };
+    };
+    runs_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    runs_diagnose: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diagnosis"];
+                };
+            };
+        };
+    };
+    secrets_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Secret"][];
+                };
+            };
+        };
+    };
+    secrets_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+        };
+    };
+    secrets_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretValue"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    secrets_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_pages_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPage"][];
+                };
+            };
+        };
+    };
+    status_pages_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPage"];
+                };
+            };
+        };
+    };
+    status_pages_get_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPageDetail"];
+                };
+            };
+        };
+    };
+    status_pages_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPage"];
+                };
+            };
+        };
+    };
+    status_pages_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_pages_set_components: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Component"][];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_pages_list_notices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notice"][];
+                };
+            };
+        };
+    };
+    status_pages_create_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notice"];
+                };
+            };
+        };
+    };
+    organizations_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
+            };
+        };
+    };
+    status_pages_public_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStatus"];
+                };
+            };
+        };
+    };
+    auth_whoami: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhoAmI"];
+                };
+            };
+        };
+    };
 }

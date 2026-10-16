@@ -36,6 +36,40 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_sessions))
     .routes(routes!(revoke_session))
     .routes(routes!(accept_invitation))
+    .routes(routes!(whoami))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmI {
+  /// `user` or `api_key`.
+  pub kind: &'static str,
+  /// For an API key: the organization it belongs to.
+  pub org: Option<String>,
+  pub role: Option<String>,
+}
+
+/// Who the credentials belong to; lets a tool holding only an API key find
+/// its organization.
+#[utoipa::path(get, path = "/api/v1/whoami", tag = "auth", responses((status = 200, body = WhoAmI)))]
+async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<WhoAmI>> {
+  Ok(Json(match auth.0 {
+    crate::auth::Actor::User { .. } => WhoAmI {
+      kind: "user",
+      org: None,
+      role: None,
+    },
+    crate::auth::Actor::ApiKey { org_id, role, .. } => {
+      let slug = sqlx::query_scalar!("SELECT slug FROM organizations WHERE id = $1", org_id)
+        .fetch_one(&state.db)
+        .await?;
+      WhoAmI {
+        kind: "api_key",
+        org: Some(slug),
+        role: Some(role.as_str().to_owned()),
+      }
+    },
+  }))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

@@ -169,7 +169,8 @@ function IncidentDetail() {
                 );
               })}
             </ol>
-            <form method="post"
+            <form
+              method="post"
               className="mt-6 flex flex-col gap-2"
               onSubmit={(event) => {
                 event.preventDefault();

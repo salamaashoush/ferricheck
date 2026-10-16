@@ -1,5 +1,7 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
 
+mod deploy;
+
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use ferricheck_runner::RunnerConfig;
@@ -44,6 +46,8 @@ enum Command {
     #[arg(long, env = "DATABASE_URL")]
     database_url: String,
   },
+  /// Sync the checks declared in a file to a project.
+  Deploy(deploy::DeployArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
 }
@@ -110,6 +114,7 @@ async fn main() -> anyhow::Result<()> {
       tracing::info!("migrations applied");
       Ok(())
     },
+    Command::Deploy(args) => deploy::run(args).await,
     Command::Openapi => {
       println!("{}", serde_json::to_string_pretty(&ferricheck_server::api::openapi())?);
       Ok(())

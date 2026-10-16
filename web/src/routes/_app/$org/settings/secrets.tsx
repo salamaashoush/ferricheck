@@ -98,7 +98,8 @@ function Secrets() {
             <CardDescription>Values are encrypted at rest and never shown again.</CardDescription>
           </CardHeader>
           <CardContent>
-            <form method="post"
+            <form
+              method="post"
               className="flex flex-wrap gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -167,7 +168,8 @@ function Secrets() {
                       <TableCell className="text-muted-foreground">{ago(secret.updatedAt)}</TableCell>
                       <TableCell className="text-right">
                         {replacing === secret.id ? (
-                          <form method="post"
+                          <form
+                            method="post"
                             className="flex justify-end gap-2"
                             onSubmit={(event) => {
                               event.preventDefault();

@@ -43,7 +43,8 @@ function Onboarding() {
           <CardDescription>Checks, alerts and teammates live in an organization.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form method="post"
+          <form
+            method="post"
             onSubmit={(event) => {
               event.preventDefault();
               void form.handleSubmit();

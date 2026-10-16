@@ -140,12 +140,15 @@ CREATE TABLE checks (
   muted_until        timestamptz,
   -- heartbeat checks: the secret path segment the monitored job pings.
   ping_token         text UNIQUE,
+  -- set by `ferricheck deploy`: the check's name in the code that declares it.
+  key                text CHECK (key ~ '^[a-z0-9][a-z0-9_-]{0,62}$'),
   version            integer NOT NULL DEFAULT 1,
   created_at         timestamptz NOT NULL DEFAULT now(),
   updated_at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX checks_org ON checks (org_id, project_id);
 CREATE INDEX checks_tags ON checks USING gin (tags);
+CREATE UNIQUE INDEX checks_key ON checks (project_id, key) WHERE key IS NOT NULL;
 
 CREATE TABLE check_locations (
   check_id    uuid NOT NULL REFERENCES checks(id) ON DELETE CASCADE,

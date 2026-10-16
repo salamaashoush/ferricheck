@@ -77,7 +77,8 @@ function Drafts() {
             <CardDescription>The model writes the script once; scheduled runs never call it.</CardDescription>
           </CardHeader>
           <CardContent>
-            <form method="post"
+            <form
+              method="post"
               onSubmit={(event) => {
                 event.preventDefault();
                 void form.handleSubmit();

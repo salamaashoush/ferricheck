@@ -5,6 +5,7 @@ pub mod audit;
 pub mod auth;
 pub mod channels;
 pub mod checks;
+pub mod deploy;
 pub mod drafts;
 pub mod events;
 pub mod health;
@@ -82,6 +83,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(orgs::router())
     .merge(projects::router())
     .merge(checks::router())
+    .merge(deploy::router())
     .merge(runs::router())
     .merge(stats::router())
     .merge(incidents::router())
@@ -145,6 +147,8 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
       axum::routing::get(move || std::future::ready(axum::Json(doc.clone()))),
     )
     .layer(DefaultBodyLimit::max(1024 * 1024));
+  // The MCP endpoint forwards to the JSON API in-process.
+  let mcp = crate::mcp::service(api.clone().with_state(state.clone()));
 
   // Bounded, compressed request/response routes. The runner's long-poll
   // stays under the timeout by design (it waits at most 25 seconds).
@@ -162,11 +166,12 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
         )),
     );
 
-  // Server-sent events live as long as the client stays, and must not sit
-  // in a compressor's buffer.
+  // Server-sent events (and MCP's streams) live as long as the client
+  // stays, and must not sit in a compressor's buffer.
   Router::new()
     .merge(bounded)
     .merge(events::router())
+    .nest_service("/mcp", mcp)
     .with_state(state)
     .layer(
       ServiceBuilder::new()

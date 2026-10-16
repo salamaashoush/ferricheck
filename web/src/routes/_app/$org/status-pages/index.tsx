@@ -68,7 +68,8 @@ function StatusPages() {
         ))}
         <Card>
           <CardContent>
-            <form method="post"
+            <form
+              method="post"
               className="flex gap-2"
               onSubmit={(event) => {
                 event.preventDefault();

@@ -12,7 +12,9 @@
   "paths": {
     "/api/v1/auth/forgot-password": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "summary": "Always answers 204, so it cannot be used to learn which emails have accounts.",
         "operationId": "auth_forgot_password",
         "requestBody": {
@@ -32,7 +34,9 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_login",
         "requestBody": {
           "content": {
@@ -62,7 +66,9 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_logout",
         "responses": {
           "204": {}
@@ -71,7 +77,9 @@
     },
     "/api/v1/auth/reset-password": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "summary": "Sets the password, verifies the email (the link reached it) and signs out\nevery session.",
         "operationId": "auth_reset_password",
         "requestBody": {
@@ -91,7 +99,9 @@
     },
     "/api/v1/auth/signup": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_signup",
         "requestBody": {
           "content": {
@@ -121,7 +131,9 @@
     },
     "/api/v1/auth/verify-email": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_verify_email",
         "requestBody": {
           "content": {
@@ -140,7 +152,9 @@
     },
     "/api/v1/invitations/accept": {
       "post": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "summary": "For a signed-in user joining another organization.",
         "operationId": "organizations_accept_invitation",
         "requestBody": {
@@ -168,7 +182,9 @@
     },
     "/api/v1/me": {
       "get": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_me",
         "responses": {
           "200": {
@@ -183,7 +199,9 @@
         }
       },
       "patch": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_update_me",
         "requestBody": {
           "content": {
@@ -210,7 +228,9 @@
     },
     "/api/v1/me/password": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "summary": "Signs out every other session.",
         "operationId": "auth_change_password",
         "requestBody": {
@@ -230,7 +250,9 @@
     },
     "/api/v1/me/resend-verification": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_resend_verification",
         "responses": {
           "204": {}
@@ -239,7 +261,9 @@
     },
     "/api/v1/me/sessions": {
       "get": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_list_sessions",
         "responses": {
           "200": {
@@ -259,7 +283,9 @@
     },
     "/api/v1/me/sessions/{id}": {
       "delete": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth_revoke_session",
         "parameters": [
           {
@@ -279,7 +305,9 @@
     },
     "/api/v1/orgs": {
       "get": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_list_orgs",
         "responses": {
           "200": {
@@ -297,7 +325,9 @@
         }
       },
       "post": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_create",
         "requestBody": {
           "content": {
@@ -324,7 +354,9 @@
     },
     "/api/v1/orgs/{org}": {
       "get": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_get_org",
         "parameters": [
           {
@@ -349,7 +381,9 @@
         }
       },
       "delete": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "summary": "Deletes the organization and everything in it, artifacts included.",
         "operationId": "organizations_delete_org",
         "parameters": [
@@ -367,7 +401,9 @@
         }
       },
       "patch": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_update_org",
         "parameters": [
           {
@@ -404,7 +440,9 @@
     },
     "/api/v1/orgs/{org}/alert-routes": {
       "get": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_list_routes",
         "parameters": [
           {
@@ -432,7 +470,9 @@
         }
       },
       "post": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_create_route",
         "parameters": [
           {
@@ -469,7 +509,9 @@
     },
     "/api/v1/orgs/{org}/alert-routes/{id}": {
       "delete": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_delete_route",
         "parameters": [
           {
@@ -497,7 +539,9 @@
     },
     "/api/v1/orgs/{org}/api-keys": {
       "get": {
-        "tags": ["api-keys"],
+        "tags": [
+          "api-keys"
+        ],
         "operationId": "api_keys_list",
         "parameters": [
           {
@@ -525,7 +569,9 @@
         }
       },
       "post": {
-        "tags": ["api-keys"],
+        "tags": [
+          "api-keys"
+        ],
         "operationId": "api_keys_create",
         "parameters": [
           {
@@ -562,7 +608,9 @@
     },
     "/api/v1/orgs/{org}/api-keys/{id}": {
       "delete": {
-        "tags": ["api-keys"],
+        "tags": [
+          "api-keys"
+        ],
         "operationId": "api_keys_revoke",
         "parameters": [
           {
@@ -590,7 +638,9 @@
     },
     "/api/v1/orgs/{org}/audit": {
       "get": {
-        "tags": ["audit"],
+        "tags": [
+          "audit"
+        ],
         "operationId": "audit_list",
         "parameters": [
           {
@@ -636,7 +686,9 @@
     },
     "/api/v1/orgs/{org}/channels": {
       "get": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_list",
         "parameters": [
           {
@@ -664,7 +716,9 @@
         }
       },
       "post": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_create",
         "parameters": [
           {
@@ -701,7 +755,9 @@
     },
     "/api/v1/orgs/{org}/channels/{id}": {
       "delete": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_delete",
         "parameters": [
           {
@@ -727,7 +783,9 @@
         }
       },
       "patch": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "operationId": "alerting_update",
         "parameters": [
           {
@@ -773,7 +831,9 @@
     },
     "/api/v1/orgs/{org}/channels/{id}/test": {
       "post": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "summary": "Sends a sample alert now and reports what the channel answered.",
         "operationId": "alerting_test",
         "parameters": [
@@ -805,7 +865,9 @@
     },
     "/api/v1/orgs/{org}/checks": {
       "get": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_list",
         "parameters": [
           {
@@ -876,7 +938,9 @@
         }
       },
       "post": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_create",
         "parameters": [
           {
@@ -913,7 +977,9 @@
     },
     "/api/v1/orgs/{org}/checks/test": {
       "post": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "summary": "Runs a definition once without saving it; poll the job for its result.",
         "operationId": "checks_test_config",
         "parameters": [
@@ -951,7 +1017,9 @@
     },
     "/api/v1/orgs/{org}/checks/{id}": {
       "get": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_get_check",
         "parameters": [
           {
@@ -985,7 +1053,9 @@
         }
       },
       "put": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_update",
         "parameters": [
           {
@@ -1029,7 +1099,9 @@
         }
       },
       "delete": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_delete",
         "parameters": [
           {
@@ -1057,7 +1129,9 @@
     },
     "/api/v1/orgs/{org}/checks/{id}/mute": {
       "post": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "summary": "Silences notifications; the check keeps running and recording.",
         "operationId": "checks_mute",
         "parameters": [
@@ -1096,7 +1170,9 @@
     },
     "/api/v1/orgs/{org}/checks/{id}/run": {
       "post": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_run_now",
         "parameters": [
           {
@@ -1142,7 +1218,9 @@
     },
     "/api/v1/orgs/{org}/checks/{id}/runs": {
       "get": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "operationId": "runs_check_runs",
         "parameters": [
           {
@@ -1215,7 +1293,9 @@
     },
     "/api/v1/orgs/{org}/checks/{id}/stats": {
       "get": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_check_stats",
         "parameters": [
           {
@@ -1258,9 +1338,50 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/deploy": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "operationId": "checks_deploy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/drafts": {
       "get": {
-        "tags": ["drafts"],
+        "tags": [
+          "drafts"
+        ],
         "operationId": "drafts_list",
         "parameters": [
           {
@@ -1304,7 +1425,9 @@
         }
       },
       "post": {
-        "tags": ["drafts"],
+        "tags": [
+          "drafts"
+        ],
         "operationId": "drafts_create",
         "parameters": [
           {
@@ -1341,7 +1464,9 @@
     },
     "/api/v1/orgs/{org}/drafts/{id}": {
       "get": {
-        "tags": ["drafts"],
+        "tags": [
+          "drafts"
+        ],
         "operationId": "drafts_get_draft",
         "parameters": [
           {
@@ -1377,7 +1502,9 @@
     },
     "/api/v1/orgs/{org}/incidents": {
       "get": {
-        "tags": ["incidents"],
+        "tags": [
+          "incidents"
+        ],
         "operationId": "incidents_list",
         "parameters": [
           {
@@ -1441,7 +1568,9 @@
     },
     "/api/v1/orgs/{org}/incidents/{id}": {
       "get": {
-        "tags": ["incidents"],
+        "tags": [
+          "incidents"
+        ],
         "operationId": "incidents_get_incident",
         "parameters": [
           {
@@ -1477,7 +1606,9 @@
     },
     "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
       "post": {
-        "tags": ["incidents"],
+        "tags": [
+          "incidents"
+        ],
         "summary": "Tells everyone (and `PagerDuty`) that someone is on it.",
         "operationId": "incidents_acknowledge",
         "parameters": [
@@ -1514,7 +1645,9 @@
     },
     "/api/v1/orgs/{org}/incidents/{id}/comments": {
       "post": {
-        "tags": ["incidents"],
+        "tags": [
+          "incidents"
+        ],
         "operationId": "incidents_comment",
         "parameters": [
           {
@@ -1560,7 +1693,9 @@
     },
     "/api/v1/orgs/{org}/incidents/{id}/resolve": {
       "post": {
-        "tags": ["incidents"],
+        "tags": [
+          "incidents"
+        ],
         "summary": "Closes the incident by hand. If the check is still failing, its next\nfailure opens a new one.",
         "operationId": "incidents_resolve",
         "parameters": [
@@ -1607,7 +1742,9 @@
     },
     "/api/v1/orgs/{org}/invitations": {
       "get": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_list_invitations",
         "parameters": [
           {
@@ -1635,7 +1772,9 @@
         }
       },
       "post": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_invite",
         "parameters": [
           {
@@ -1672,7 +1811,9 @@
     },
     "/api/v1/orgs/{org}/invitations/{id}": {
       "delete": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_revoke_invitation",
         "parameters": [
           {
@@ -1700,7 +1841,9 @@
     },
     "/api/v1/orgs/{org}/jobs/{id}": {
       "get": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_get_job",
         "parameters": [
           {
@@ -1736,7 +1879,9 @@
     },
     "/api/v1/orgs/{org}/locations": {
       "get": {
-        "tags": ["locations"],
+        "tags": [
+          "locations"
+        ],
         "operationId": "locations_list",
         "parameters": [
           {
@@ -1764,7 +1909,9 @@
         }
       },
       "post": {
-        "tags": ["locations"],
+        "tags": [
+          "locations"
+        ],
         "operationId": "locations_create",
         "parameters": [
           {
@@ -1801,7 +1948,9 @@
     },
     "/api/v1/orgs/{org}/locations/{id}": {
       "delete": {
-        "tags": ["locations"],
+        "tags": [
+          "locations"
+        ],
         "summary": "Removes the location from every check that used it.",
         "operationId": "locations_delete",
         "parameters": [
@@ -1830,7 +1979,9 @@
     },
     "/api/v1/orgs/{org}/locations/{id}/runners": {
       "get": {
-        "tags": ["locations"],
+        "tags": [
+          "locations"
+        ],
         "operationId": "locations_list_runners",
         "parameters": [
           {
@@ -1867,7 +2018,9 @@
         }
       },
       "post": {
-        "tags": ["locations"],
+        "tags": [
+          "locations"
+        ],
         "operationId": "locations_create_runner",
         "parameters": [
           {
@@ -1913,7 +2066,9 @@
     },
     "/api/v1/orgs/{org}/maintenance": {
       "get": {
-        "tags": ["maintenance"],
+        "tags": [
+          "maintenance"
+        ],
         "operationId": "maintenance_list",
         "parameters": [
           {
@@ -1941,7 +2096,9 @@
         }
       },
       "post": {
-        "tags": ["maintenance"],
+        "tags": [
+          "maintenance"
+        ],
         "operationId": "maintenance_create",
         "parameters": [
           {
@@ -1978,7 +2135,9 @@
     },
     "/api/v1/orgs/{org}/maintenance/{id}": {
       "put": {
-        "tags": ["maintenance"],
+        "tags": [
+          "maintenance"
+        ],
         "operationId": "maintenance_update",
         "parameters": [
           {
@@ -2022,7 +2181,9 @@
         }
       },
       "delete": {
-        "tags": ["maintenance"],
+        "tags": [
+          "maintenance"
+        ],
         "operationId": "maintenance_delete",
         "parameters": [
           {
@@ -2050,7 +2211,9 @@
     },
     "/api/v1/orgs/{org}/members": {
       "get": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_list_members",
         "parameters": [
           {
@@ -2080,7 +2243,9 @@
     },
     "/api/v1/orgs/{org}/members/{user}": {
       "delete": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "summary": "Anyone may leave; removing someone else needs admin.",
         "operationId": "organizations_remove_member",
         "parameters": [
@@ -2107,7 +2272,9 @@
         }
       },
       "patch": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "summary": "Owners manage owners; admins manage everyone else. An organization\nalways keeps at least one owner.",
         "operationId": "organizations_update_member",
         "parameters": [
@@ -2146,7 +2313,9 @@
     },
     "/api/v1/orgs/{org}/notices/{id}": {
       "put": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_update_notice",
         "parameters": [
           {
@@ -2190,7 +2359,9 @@
         }
       },
       "delete": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_delete_notice",
         "parameters": [
           {
@@ -2218,7 +2389,9 @@
     },
     "/api/v1/orgs/{org}/notifications": {
       "get": {
-        "tags": ["alerting"],
+        "tags": [
+          "alerting"
+        ],
         "summary": "The delivery log: what was sent where, and what failed.",
         "operationId": "alerting_deliveries",
         "parameters": [
@@ -2265,7 +2438,9 @@
     },
     "/api/v1/orgs/{org}/overview": {
       "get": {
-        "tags": ["checks"],
+        "tags": [
+          "checks"
+        ],
         "operationId": "checks_overview",
         "parameters": [
           {
@@ -2292,7 +2467,9 @@
     },
     "/api/v1/orgs/{org}/projects": {
       "get": {
-        "tags": ["projects"],
+        "tags": [
+          "projects"
+        ],
         "operationId": "projects_list",
         "parameters": [
           {
@@ -2320,7 +2497,9 @@
         }
       },
       "post": {
-        "tags": ["projects"],
+        "tags": [
+          "projects"
+        ],
         "operationId": "projects_create",
         "parameters": [
           {
@@ -2357,7 +2536,9 @@
     },
     "/api/v1/orgs/{org}/projects/{id}": {
       "delete": {
-        "tags": ["projects"],
+        "tags": [
+          "projects"
+        ],
         "summary": "Deletes the project's checks with it.",
         "operationId": "projects_delete",
         "parameters": [
@@ -2384,7 +2565,9 @@
         }
       },
       "patch": {
-        "tags": ["projects"],
+        "tags": [
+          "projects"
+        ],
         "operationId": "projects_update",
         "parameters": [
           {
@@ -2422,7 +2605,9 @@
     },
     "/api/v1/orgs/{org}/runners/{id}": {
       "delete": {
-        "tags": ["locations"],
+        "tags": [
+          "locations"
+        ],
         "operationId": "locations_revoke_runner",
         "parameters": [
           {
@@ -2450,7 +2635,9 @@
     },
     "/api/v1/orgs/{org}/runs": {
       "get": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Recent runs across the organization, newest first.",
         "operationId": "runs_list_runs",
         "parameters": [
@@ -2515,7 +2702,9 @@
     },
     "/api/v1/orgs/{org}/runs/{id}": {
       "get": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "operationId": "runs_get_run",
         "parameters": [
           {
@@ -2551,7 +2740,9 @@
     },
     "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}": {
       "get": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Streams an artifact (trace, screenshot, log) recorded with a run.",
         "operationId": "runs_artifact",
         "parameters": [
@@ -2592,7 +2783,9 @@
     },
     "/api/v1/orgs/{org}/runs/{id}/diagnose": {
       "post": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Asks the model what went wrong with a failed run. Cached on the run.",
         "operationId": "runs_diagnose",
         "parameters": [
@@ -2629,7 +2822,9 @@
     },
     "/api/v1/orgs/{org}/secrets": {
       "get": {
-        "tags": ["secrets"],
+        "tags": [
+          "secrets"
+        ],
         "operationId": "secrets_list",
         "parameters": [
           {
@@ -2657,7 +2852,9 @@
         }
       },
       "post": {
-        "tags": ["secrets"],
+        "tags": [
+          "secrets"
+        ],
         "operationId": "secrets_create",
         "parameters": [
           {
@@ -2694,7 +2891,9 @@
     },
     "/api/v1/orgs/{org}/secrets/{id}": {
       "put": {
-        "tags": ["secrets"],
+        "tags": [
+          "secrets"
+        ],
         "operationId": "secrets_update",
         "parameters": [
           {
@@ -2730,7 +2929,9 @@
         }
       },
       "delete": {
-        "tags": ["secrets"],
+        "tags": [
+          "secrets"
+        ],
         "operationId": "secrets_delete",
         "parameters": [
           {
@@ -2758,7 +2959,9 @@
     },
     "/api/v1/orgs/{org}/status-pages": {
       "get": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_list",
         "parameters": [
           {
@@ -2786,7 +2989,9 @@
         }
       },
       "post": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_create",
         "parameters": [
           {
@@ -2823,7 +3028,9 @@
     },
     "/api/v1/orgs/{org}/status-pages/{id}": {
       "get": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_get_page",
         "parameters": [
           {
@@ -2857,7 +3064,9 @@
         }
       },
       "put": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_update",
         "parameters": [
           {
@@ -2901,7 +3110,9 @@
         }
       },
       "delete": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_delete",
         "parameters": [
           {
@@ -2929,7 +3140,9 @@
     },
     "/api/v1/orgs/{org}/status-pages/{id}/components": {
       "put": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "summary": "Replaces the page's components, in the order given.",
         "operationId": "status_pages_set_components",
         "parameters": [
@@ -2971,7 +3184,9 @@
     },
     "/api/v1/orgs/{org}/status-pages/{id}/notices": {
       "get": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_list_notices",
         "parameters": [
           {
@@ -3008,7 +3223,9 @@
         }
       },
       "post": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "operationId": "status_pages_create_notice",
         "parameters": [
           {
@@ -3054,7 +3271,9 @@
     },
     "/api/v1/orgs/{org}/usage": {
       "get": {
-        "tags": ["organizations"],
+        "tags": [
+          "organizations"
+        ],
         "operationId": "organizations_usage",
         "parameters": [
           {
@@ -3081,7 +3300,9 @@
     },
     "/api/v1/public/status/{slug}": {
       "get": {
-        "tags": ["status-pages"],
+        "tags": [
+          "status-pages"
+        ],
         "summary": "The data behind a published status page. Cached for 30 seconds, here and\nby any CDN in front, because a status page sees its traffic during outages.",
         "operationId": "status_pages_public_page",
         "parameters": [
@@ -3106,13 +3327,37 @@
           }
         }
       }
+    },
+    "/api/v1/whoami": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Who the credentials belong to; lets a tool holding only an API key find\nits organization.",
+        "operationId": "auth_whoami",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoAmI"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
       "Aggregate": {
         "type": "object",
-        "required": ["runs", "failures", "degraded"],
+        "required": [
+          "runs",
+          "failures",
+          "degraded"
+        ],
         "properties": {
           "runs": {
             "type": "integer",
@@ -3127,31 +3372,52 @@
             "format": "int64"
           },
           "uptime": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double",
             "description": "Percent of runs that did not fail; `null` with no runs."
           },
           "avgMs": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "p50Ms": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "p95Ms": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "p99Ms": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           }
         }
       },
       "ApiKey": {
         "type": "object",
-        "required": ["id", "name", "prefix", "role", "createdAt"],
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "role",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -3172,18 +3438,29 @@
             "format": "date-time"
           },
           "lastUsedAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "expiresAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
       },
       "Artifact": {
         "type": "object",
-        "required": ["name", "key", "contentType", "size"],
+        "required": [
+          "name",
+          "key",
+          "contentType",
+          "size"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -3203,13 +3480,19 @@
       },
       "Assertion": {
         "type": "object",
-        "required": ["source", "comparison"],
+        "required": [
+          "source",
+          "comparison"
+        ],
         "properties": {
           "source": {
             "$ref": "#/components/schemas/Source"
           },
           "property": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Header name for `header`, `JSONPath` for `json_body`; unused otherwise."
           },
           "comparison": {
@@ -3227,10 +3510,15 @@
           },
           {
             "type": "object",
-            "required": ["passed"],
+            "required": [
+              "passed"
+            ],
             "properties": {
               "actual": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "passed": {
                 "type": "boolean"
@@ -3241,7 +3529,13 @@
       },
       "AuditEntry": {
         "type": "object",
-        "required": ["id", "action", "target", "data", "createdAt"],
+        "required": [
+          "id",
+          "action",
+          "target",
+          "data",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -3255,16 +3549,28 @@
           },
           "data": {},
           "actorName": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "actorEmail": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "actorKey": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ip": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -3274,7 +3580,9 @@
       },
       "BrowserConfig": {
         "type": "object",
-        "required": ["script"],
+        "required": [
+          "script"
+        ],
         "properties": {
           "script": {
             "type": "string",
@@ -3287,11 +3595,18 @@
       },
       "BrowserName": {
         "type": "string",
-        "enum": ["chromium", "firefox", "webkit"]
+        "enum": [
+          "chromium",
+          "firefox",
+          "webkit"
+        ]
       },
       "ChangePassword": {
         "type": "object",
-        "required": ["currentPassword", "newPassword"],
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
         "properties": {
           "currentPassword": {
             "type": "string"
@@ -3303,7 +3618,14 @@
       },
       "Channel": {
         "type": "object",
-        "required": ["id", "kind", "name", "summary", "enabled", "createdAt"],
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "summary",
+          "enabled",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -3332,7 +3654,10 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["to", "kind"],
+            "required": [
+              "to",
+              "kind"
+            ],
             "properties": {
               "to": {
                 "type": "array",
@@ -3342,76 +3667,106 @@
               },
               "kind": {
                 "type": "string",
-                "enum": ["email"]
+                "enum": [
+                  "email"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["webhookUrl", "kind"],
+            "required": [
+              "webhookUrl",
+              "kind"
+            ],
             "properties": {
               "webhookUrl": {
                 "type": "string"
               },
               "kind": {
                 "type": "string",
-                "enum": ["slack"]
+                "enum": [
+                  "slack"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["webhookUrl", "kind"],
+            "required": [
+              "webhookUrl",
+              "kind"
+            ],
             "properties": {
               "webhookUrl": {
                 "type": "string"
               },
               "kind": {
                 "type": "string",
-                "enum": ["discord"]
+                "enum": [
+                  "discord"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["webhookUrl", "kind"],
+            "required": [
+              "webhookUrl",
+              "kind"
+            ],
             "properties": {
               "webhookUrl": {
                 "type": "string"
               },
               "kind": {
                 "type": "string",
-                "enum": ["teams"]
+                "enum": [
+                  "teams"
+                ]
               }
             }
           },
           {
             "type": "object",
             "description": "Signed with `X-Ferricheck-Signature: t=<unix>,v1=<hex hmac-sha256 of \"t.body\">`.",
-            "required": ["url", "kind"],
+            "required": [
+              "url",
+              "kind"
+            ],
             "properties": {
               "url": {
                 "type": "string"
               },
               "secret": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "kind": {
                 "type": "string",
-                "enum": ["webhook"]
+                "enum": [
+                  "webhook"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["routingKey", "kind"],
+            "required": [
+              "routingKey",
+              "kind"
+            ],
             "properties": {
               "routingKey": {
                 "type": "string"
               },
               "kind": {
                 "type": "string",
-                "enum": ["pagerduty"]
+                "enum": [
+                  "pagerduty"
+                ]
               }
             }
           }
@@ -3420,7 +3775,10 @@
       },
       "ChannelInput": {
         "type": "object",
-        "required": ["name", "config"],
+        "required": [
+          "name",
+          "config"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -3441,7 +3799,10 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config": {
             "oneOf": [
@@ -3455,7 +3816,10 @@
             ]
           },
           "enabled": {
-            "type": ["boolean", "null"]
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -3512,7 +3876,10 @@
                 "format": "int32"
               },
               "degradedMs": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "format": "int32"
               },
               "failureThreshold": {
@@ -3530,7 +3897,10 @@
                 }
               },
               "mutedUntil": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date-time"
               },
               "locations": {
@@ -3541,7 +3911,10 @@
                 }
               },
               "pingUrl": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "description": "Heartbeat checks: where the monitored job reports in."
               },
               "status": {
@@ -3555,11 +3928,17 @@
                 }
               },
               "openIncident": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "uuid"
               },
               "uptime24h": {
-                "type": ["number", "null"],
+                "type": [
+                  "number",
+                  "null"
+                ],
                 "format": "double"
               },
               "version": {
@@ -3582,53 +3961,73 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["config", "kind"],
+            "required": [
+              "config",
+              "kind"
+            ],
             "properties": {
               "config": {
                 "$ref": "#/components/schemas/HttpConfig"
               },
               "kind": {
                 "type": "string",
-                "enum": ["http"]
+                "enum": [
+                  "http"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["config", "kind"],
+            "required": [
+              "config",
+              "kind"
+            ],
             "properties": {
               "config": {
                 "$ref": "#/components/schemas/TcpConfig"
               },
               "kind": {
                 "type": "string",
-                "enum": ["tcp"]
+                "enum": [
+                  "tcp"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["config", "kind"],
+            "required": [
+              "config",
+              "kind"
+            ],
             "properties": {
               "config": {
                 "$ref": "#/components/schemas/BrowserConfig"
               },
               "kind": {
                 "type": "string",
-                "enum": ["browser"]
+                "enum": [
+                  "browser"
+                ]
               }
             }
           },
           {
             "type": "object",
-            "required": ["config", "kind"],
+            "required": [
+              "config",
+              "kind"
+            ],
             "properties": {
               "config": {
                 "$ref": "#/components/schemas/HeartbeatConfig"
               },
               "kind": {
                 "type": "string",
-                "enum": ["heartbeat"]
+                "enum": [
+                  "heartbeat"
+                ]
               }
             }
           }
@@ -3641,7 +4040,11 @@
           },
           {
             "type": "object",
-            "required": ["projectId", "name", "intervalSeconds"],
+            "required": [
+              "projectId",
+              "name",
+              "intervalSeconds"
+            ],
             "properties": {
               "projectId": {
                 "type": "string",
@@ -3659,7 +4062,10 @@
                 "minimum": 0
               },
               "timeoutMs": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "format": "int32",
                 "minimum": 0
               },
@@ -3669,17 +4075,26 @@
                 "minimum": 0
               },
               "degradedMs": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "format": "int32",
                 "minimum": 0
               },
               "failureThreshold": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "format": "int32",
                 "minimum": 0
               },
               "recoveryThreshold": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "format": "int32",
                 "minimum": 0
               },
@@ -3703,11 +4118,22 @@
       },
       "CheckKind": {
         "type": "string",
-        "enum": ["http", "tcp", "browser", "heartbeat"]
+        "enum": [
+          "http",
+          "tcp",
+          "browser",
+          "heartbeat"
+        ]
       },
       "CheckState": {
         "type": "object",
-        "required": ["locationId", "status", "lastRunId", "lastRunAt", "lastDurationMs"],
+        "required": [
+          "locationId",
+          "status",
+          "lastRunId",
+          "lastRunAt",
+          "lastDurationMs"
+        ],
         "properties": {
           "locationId": {
             "type": "string",
@@ -3732,7 +4158,11 @@
       },
       "CheckStats": {
         "type": "object",
-        "required": ["total", "locations", "series"],
+        "required": [
+          "total",
+          "locations",
+          "series"
+        ],
         "properties": {
           "total": {
             "$ref": "#/components/schemas/Aggregate"
@@ -3753,7 +4183,9 @@
       },
       "CommentRequest": {
         "type": "object",
-        "required": ["body"],
+        "required": [
+          "body"
+        ],
         "properties": {
           "body": {
             "type": "string"
@@ -3776,7 +4208,10 @@
       },
       "Component": {
         "type": "object",
-        "required": ["checkId", "name"],
+        "required": [
+          "checkId",
+          "name"
+        ],
         "properties": {
           "checkId": {
             "type": "string",
@@ -3792,19 +4227,26 @@
       },
       "CreateOrg": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string"
           },
           "slug": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "Created": {
         "type": "object",
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -3814,21 +4256,34 @@
       },
       "DayUptime": {
         "type": "object",
-        "required": ["day"],
+        "required": [
+          "day"
+        ],
         "properties": {
           "day": {
             "type": "string",
             "format": "date"
           },
           "uptime": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           }
         }
       },
       "Delivery": {
         "type": "object",
-        "required": ["id", "channelId", "channelName", "event", "status", "attempts", "createdAt"],
+        "required": [
+          "id",
+          "channelId",
+          "channelName",
+          "event",
+          "status",
+          "attempts",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -3842,7 +4297,10 @@
             "type": "string"
           },
           "incidentId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "event": {
@@ -3856,21 +4314,179 @@
             "format": "int32"
           },
           "lastError": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "createdAt": {
             "type": "string",
             "format": "date-time"
           },
           "sentAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
+          }
+        }
+      },
+      "DeployCheck": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckConfig"
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "name",
+              "intervalSeconds"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`."
+              },
+              "name": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalSeconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "timeoutMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "retries": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "degradedMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "failureThreshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "recoveryThreshold": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Location slugs, so a declaration reads the same in every organization."
+              }
+            }
+          }
+        ]
+      },
+      "DeployRequest": {
+        "type": "object",
+        "required": [
+          "project",
+          "checks"
+        ],
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "The project's slug."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeployCheck"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Report what would change without changing it."
+          },
+          "prune": {
+            "type": "boolean",
+            "description": "Delete key-managed checks the declaration no longer lists."
+          }
+        }
+      },
+      "DeployResult": {
+        "type": "object",
+        "required": [
+          "created",
+          "updated",
+          "unchanged",
+          "deleted",
+          "dryRun"
+        ],
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dryRun": {
+            "type": "boolean"
           }
         }
       },
       "Diagnosis": {
         "type": "object",
-        "required": ["category", "summary", "confidence"],
+        "required": [
+          "category",
+          "summary",
+          "confidence"
+        ],
         "properties": {
           "category": {
             "$ref": "#/components/schemas/FailureCategory"
@@ -3885,7 +4501,10 @@
             "description": "0 to 1."
           },
           "repairedScript": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "For check drift: the script with the fix applied."
           },
           "model": {
@@ -3926,10 +4545,16 @@
             "description": "`exploring`, `writing`, `trying`, `ready`, `failed`."
           },
           "script": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "attempts": {
             "type": "integer",
@@ -3950,7 +4575,12 @@
       },
       "DraftInput": {
         "type": "object",
-        "required": ["projectId", "goal", "url", "locationId"],
+        "required": [
+          "projectId",
+          "goal",
+          "url",
+          "locationId"
+        ],
         "properties": {
           "projectId": {
             "type": "string",
@@ -3975,11 +4605,19 @@
       },
       "FailureCategory": {
         "type": "string",
-        "enum": ["app_regression", "check_drift", "network", "flaky", "unknown"]
+        "enum": [
+          "app_regression",
+          "check_drift",
+          "network",
+          "flaky",
+          "unknown"
+        ]
       },
       "ForgotPassword": {
         "type": "object",
-        "required": ["email"],
+        "required": [
+          "email"
+        ],
         "properties": {
           "email": {
             "type": "string"
@@ -3988,7 +4626,10 @@
       },
       "Header": {
         "type": "object",
-        "required": ["name", "value"],
+        "required": [
+          "name",
+          "value"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -4000,7 +4641,9 @@
       },
       "HeartbeatConfig": {
         "type": "object",
-        "required": ["periodSeconds"],
+        "required": [
+          "periodSeconds"
+        ],
         "properties": {
           "periodSeconds": {
             "type": "integer",
@@ -4016,7 +4659,9 @@
       },
       "HttpConfig": {
         "type": "object",
-        "required": ["url"],
+        "required": [
+          "url"
+        ],
         "properties": {
           "method": {
             "type": "string"
@@ -4032,7 +4677,10 @@
             }
           },
           "body": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "followRedirects": {
             "type": "boolean"
@@ -4089,21 +4737,33 @@
             "type": "string"
           },
           "cause": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "openedAt": {
             "type": "string",
             "format": "date-time"
           },
           "acknowledgedAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "acknowledgedBy": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "resolvedAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "firstRunId": {
@@ -4125,7 +4785,13 @@
       },
       "IncidentBrief": {
         "type": "object",
-        "required": ["id", "checkId", "title", "status", "openedAt"],
+        "required": [
+          "id",
+          "checkId",
+          "title",
+          "status",
+          "openedAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4146,7 +4812,10 @@
             "format": "date-time"
           },
           "resolvedAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
@@ -4158,7 +4827,9 @@
           },
           {
             "type": "object",
-            "required": ["events"],
+            "required": [
+              "events"
+            ],
             "properties": {
               "events": {
                 "type": "array",
@@ -4172,7 +4843,12 @@
       },
       "IncidentEvent": {
         "type": "object",
-        "required": ["id", "kind", "body", "createdAt"],
+        "required": [
+          "id",
+          "kind",
+          "body",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4186,10 +4862,16 @@
             "type": "string"
           },
           "author": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "runId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "createdAt": {
@@ -4200,7 +4882,13 @@
       },
       "Invitation": {
         "type": "object",
-        "required": ["id", "email", "role", "expiresAt", "createdAt"],
+        "required": [
+          "id",
+          "email",
+          "role",
+          "expiresAt",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4224,7 +4912,10 @@
       },
       "Invite": {
         "type": "object",
-        "required": ["email", "role"],
+        "required": [
+          "email",
+          "role"
+        ],
         "properties": {
           "email": {
             "type": "string"
@@ -4236,7 +4927,13 @@
       },
       "JobView": {
         "type": "object",
-        "required": ["id", "kind", "status", "locationId", "scheduledAt"],
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "locationId",
+          "scheduledAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4258,7 +4955,10 @@
             "format": "date-time"
           },
           "leasedAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "result": {
@@ -4273,7 +4973,10 @@
             ]
           },
           "runId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
             "description": "Run jobs: the run they produced."
           }
@@ -4281,7 +4984,10 @@
       },
       "KeyCreated": {
         "type": "object",
-        "required": ["key", "token"],
+        "required": [
+          "key",
+          "token"
+        ],
         "properties": {
           "key": {
             "$ref": "#/components/schemas/ApiKey"
@@ -4294,7 +5000,10 @@
       },
       "KeyInput": {
         "type": "object",
-        "required": ["name", "role"],
+        "required": [
+          "name",
+          "role"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -4303,7 +5012,10 @@
             "$ref": "#/components/schemas/Role"
           },
           "expiresAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
@@ -4359,7 +5071,15 @@
       },
       "Location": {
         "type": "object",
-        "required": ["id", "slug", "name", "region", "private", "runnersOnline", "queued"],
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "region",
+          "private",
+          "runnersOnline",
+          "queued"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4391,13 +5111,18 @@
       },
       "LocationInput": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string"
           },
           "slug": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "region": {
             "type": "string"
@@ -4415,7 +5140,9 @@
           },
           {
             "type": "object",
-            "required": ["locationId"],
+            "required": [
+              "locationId"
+            ],
             "properties": {
               "locationId": {
                 "type": "string",
@@ -4427,7 +5154,10 @@
       },
       "LoginRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": [
+          "email",
+          "password"
+        ],
         "properties": {
           "email": {
             "type": "string"
@@ -4439,7 +5169,10 @@
       },
       "Me": {
         "type": "object",
-        "required": ["user", "organizations"],
+        "required": [
+          "user",
+          "organizations"
+        ],
         "properties": {
           "user": {
             "$ref": "#/components/schemas/User"
@@ -4454,7 +5187,13 @@
       },
       "Member": {
         "type": "object",
-        "required": ["userId", "name", "email", "role", "joinedAt"],
+        "required": [
+          "userId",
+          "name",
+          "email",
+          "role",
+          "joinedAt"
+        ],
         "properties": {
           "userId": {
             "type": "string",
@@ -4479,7 +5218,10 @@
         "type": "object",
         "properties": {
           "until": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
             "description": "`null` unmutes."
           }
@@ -4487,7 +5229,15 @@
       },
       "Notice": {
         "type": "object",
-        "required": ["id", "title", "status", "impact", "body", "createdAt", "updatedAt"],
+        "required": [
+          "id",
+          "title",
+          "status",
+          "impact",
+          "body",
+          "createdAt",
+          "updatedAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4516,14 +5266,21 @@
             "format": "date-time"
           },
           "resolvedAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
       },
       "NoticeInput": {
         "type": "object",
-        "required": ["title", "status", "impact"],
+        "required": [
+          "title",
+          "status",
+          "impact"
+        ],
         "properties": {
           "title": {
             "type": "string"
@@ -4541,7 +5298,13 @@
       },
       "OrgSummary": {
         "type": "object",
-        "required": ["id", "slug", "name", "plan", "role"],
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "plan",
+          "role"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4563,7 +5326,14 @@
       },
       "Organization": {
         "type": "object",
-        "required": ["id", "slug", "name", "plan", "role", "createdAt"],
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "plan",
+          "role",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -4589,7 +5359,14 @@
       },
       "Overview": {
         "type": "object",
-        "required": ["checks", "openIncidents", "last24h", "last7d", "recentIncidents", "series"],
+        "required": [
+          "checks",
+          "openIncidents",
+          "last24h",
+          "last7d",
+          "recentIncidents",
+          "series"
+        ],
         "properties": {
           "checks": {
             "$ref": "#/components/schemas/StatusCounts"
@@ -4621,19 +5398,27 @@
       },
       "PageInput": {
         "type": "object",
-        "required": ["title"],
+        "required": [
+          "title"
+        ],
         "properties": {
           "title": {
             "type": "string"
           },
           "slug": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
             "type": "string"
           },
           "customDomain": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "published": {
             "type": "boolean"
@@ -4642,13 +5427,21 @@
       },
       "Page_AuditEntry": {
         "type": "object",
-        "required": ["items"],
+        "required": [
+          "items"
+        ],
         "properties": {
           "items": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "action", "target", "data", "createdAt"],
+              "required": [
+                "id",
+                "action",
+                "target",
+                "data",
+                "createdAt"
+              ],
               "properties": {
                 "id": {
                   "type": "string",
@@ -4662,16 +5455,28 @@
                 },
                 "data": {},
                 "actorName": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "actorEmail": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "actorKey": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "ip": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "createdAt": {
                   "type": "string",
@@ -4681,14 +5486,19 @@
             }
           },
           "nextCursor": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
       },
       "Page_Delivery": {
         "type": "object",
-        "required": ["items"],
+        "required": [
+          "items"
+        ],
         "properties": {
           "items": {
             "type": "array",
@@ -4716,7 +5526,10 @@
                   "type": "string"
                 },
                 "incidentId": {
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "uuid"
                 },
                 "event": {
@@ -4730,28 +5543,39 @@
                   "format": "int32"
                 },
                 "lastError": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "createdAt": {
                   "type": "string",
                   "format": "date-time"
                 },
                 "sentAt": {
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "date-time"
                 }
               }
             }
           },
           "nextCursor": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
       },
       "Page_Draft": {
         "type": "object",
-        "required": ["items"],
+        "required": [
+          "items"
+        ],
         "properties": {
           "items": {
             "type": "array",
@@ -4788,10 +5612,16 @@
                   "description": "`exploring`, `writing`, `trying`, `ready`, `failed`."
                 },
                 "script": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "error": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "attempts": {
                   "type": "integer",
@@ -4812,14 +5642,19 @@
             }
           },
           "nextCursor": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
       },
       "Page_Incident": {
         "type": "object",
-        "required": ["items"],
+        "required": [
+          "items"
+        ],
         "properties": {
           "items": {
             "type": "array",
@@ -4864,21 +5699,33 @@
                   "type": "string"
                 },
                 "cause": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "openedAt": {
                   "type": "string",
                   "format": "date-time"
                 },
                 "acknowledgedAt": {
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "date-time"
                 },
                 "acknowledgedBy": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "resolvedAt": {
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "date-time"
                 },
                 "firstRunId": {
@@ -4900,14 +5747,19 @@
             }
           },
           "nextCursor": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
       },
       "Page_RunSummary": {
         "type": "object",
-        "required": ["items"],
+        "required": [
+          "items"
+        ],
         "properties": {
           "items": {
             "type": "array",
@@ -4937,7 +5789,10 @@
                   "type": "string"
                 },
                 "locationId": {
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "uuid"
                 },
                 "trigger": {
@@ -4959,7 +5814,10 @@
                   "format": "int32"
                 },
                 "error": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "inMaintenance": {
                   "type": "boolean"
@@ -4968,7 +5826,10 @@
             }
           },
           "nextCursor": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
@@ -4980,7 +5841,9 @@
           },
           {
             "type": "object",
-            "required": ["at"],
+            "required": [
+              "at"
+            ],
             "properties": {
               "at": {
                 "type": "string",
@@ -4992,7 +5855,14 @@
       },
       "Project": {
         "type": "object",
-        "required": ["id", "slug", "name", "checks", "failing", "createdAt"],
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "checks",
+          "failing",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5020,19 +5890,29 @@
       },
       "ProjectInput": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string"
           },
           "slug": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "PublicComponent": {
         "type": "object",
-        "required": ["name", "groupName", "status", "days"],
+        "required": [
+          "name",
+          "groupName",
+          "status",
+          "days"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -5045,7 +5925,10 @@
             "description": "`operational`, `degraded`, `outage`, `unknown`."
           },
           "uptime90d": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "days": {
@@ -5058,7 +5941,14 @@
       },
       "PublicStatus": {
         "type": "object",
-        "required": ["title", "description", "status", "components", "notices", "generatedAt"],
+        "required": [
+          "title",
+          "description",
+          "status",
+          "components",
+          "notices",
+          "generatedAt"
+        ],
         "properties": {
           "title": {
             "type": "string"
@@ -5090,7 +5980,9 @@
       },
       "Queued": {
         "type": "object",
-        "required": ["jobs"],
+        "required": [
+          "jobs"
+        ],
         "properties": {
           "jobs": {
             "type": "array",
@@ -5103,7 +5995,10 @@
       },
       "ResetPassword": {
         "type": "object",
-        "required": ["token", "password"],
+        "required": [
+          "token",
+          "password"
+        ],
         "properties": {
           "token": {
             "type": "string"
@@ -5117,13 +6012,21 @@
         "type": "object",
         "properties": {
           "note": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "ResponseSummary": {
         "type": "object",
-        "required": ["status", "headers", "bodyPreview", "bodyBytes"],
+        "required": [
+          "status",
+          "headers",
+          "bodyPreview",
+          "bodyBytes"
+        ],
         "properties": {
           "status": {
             "type": "integer",
@@ -5155,7 +6058,10 @@
             "minimum": 0
           },
           "certExpiresAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
@@ -5163,11 +6069,20 @@
       "Role": {
         "type": "string",
         "description": "Ordered from most to least privileged.",
-        "enum": ["owner", "admin", "member", "viewer"]
+        "enum": [
+          "owner",
+          "admin",
+          "member",
+          "viewer"
+        ]
       },
       "Route": {
         "type": "object",
-        "required": ["id", "channelId", "events"],
+        "required": [
+          "id",
+          "channelId",
+          "events"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5178,12 +6093,18 @@
             "format": "uuid"
           },
           "projectId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
             "description": "Neither set: every check in the organization."
           },
           "checkId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "events": {
@@ -5197,22 +6118,33 @@
       },
       "RouteInput": {
         "type": "object",
-        "required": ["channelId"],
+        "required": [
+          "channelId"
+        ],
         "properties": {
           "channelId": {
             "type": "string",
             "format": "uuid"
           },
           "projectId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "checkId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "events": {
-            "type": ["array", "null"],
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "string"
             }
@@ -5226,7 +6158,10 @@
           },
           {
             "type": "object",
-            "required": ["detail", "artifacts"],
+            "required": [
+              "detail",
+              "artifacts"
+            ],
             "properties": {
               "detail": {
                 "$ref": "#/components/schemas/RunDetail"
@@ -5303,11 +6238,17 @@
             ]
           },
           "snapshot": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Explore jobs: the page's accessibility snapshot."
           },
           "log": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Executor output, trimmed."
           }
         }
@@ -5316,7 +6257,10 @@
         "type": "object",
         "properties": {
           "locations": {
-            "type": ["array", "null"],
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "string",
               "format": "uuid"
@@ -5327,7 +6271,11 @@
       },
       "RunReport": {
         "type": "object",
-        "required": ["status", "startedAt", "durationMs"],
+        "required": [
+          "status",
+          "startedAt",
+          "durationMs"
+        ],
         "properties": {
           "status": {
             "$ref": "#/components/schemas/RunStatus"
@@ -5342,7 +6290,10 @@
             "minimum": 0
           },
           "error": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "detail": {
             "$ref": "#/components/schemas/RunDetail"
@@ -5357,7 +6308,12 @@
       },
       "RunStatus": {
         "type": "string",
-        "enum": ["passed", "degraded", "failed", "error"]
+        "enum": [
+          "passed",
+          "degraded",
+          "failed",
+          "error"
+        ]
       },
       "RunSummary": {
         "type": "object",
@@ -5385,7 +6341,10 @@
             "type": "string"
           },
           "locationId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "trigger": {
@@ -5407,7 +6366,10 @@
             "format": "int32"
           },
           "error": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "inMaintenance": {
             "type": "boolean"
@@ -5416,7 +6378,13 @@
       },
       "Runner": {
         "type": "object",
-        "required": ["id", "name", "capacity", "online", "createdAt"],
+        "required": [
+          "id",
+          "name",
+          "capacity",
+          "online",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5426,7 +6394,10 @@
             "type": "string"
           },
           "version": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "capacity": {
             "type": "integer",
@@ -5436,7 +6407,10 @@
             "type": "boolean"
           },
           "lastSeenAt": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "createdAt": {
@@ -5447,7 +6421,10 @@
       },
       "RunnerCreated": {
         "type": "object",
-        "required": ["runner", "token"],
+        "required": [
+          "runner",
+          "token"
+        ],
         "properties": {
           "runner": {
             "$ref": "#/components/schemas/Runner"
@@ -5460,7 +6437,9 @@
       },
       "RunnerInput": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -5469,7 +6448,12 @@
       },
       "Secret": {
         "type": "object",
-        "required": ["id", "name", "createdAt", "updatedAt"],
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "updatedAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5479,7 +6463,10 @@
             "type": "string"
           },
           "projectId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
             "description": "`null`: shared by every project."
           },
@@ -5495,7 +6482,10 @@
       },
       "SecretInput": {
         "type": "object",
-        "required": ["name", "value"],
+        "required": [
+          "name",
+          "value"
+        ],
         "properties": {
           "name": {
             "type": "string",
@@ -5505,14 +6495,19 @@
             "type": "string"
           },
           "projectId": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
       },
       "SecretValue": {
         "type": "object",
-        "required": ["value"],
+        "required": [
+          "value"
+        ],
         "properties": {
           "value": {
             "type": "string"
@@ -5521,17 +6516,28 @@
       },
       "SessionInfo": {
         "type": "object",
-        "required": ["id", "createdAt", "lastSeenAt", "current"],
+        "required": [
+          "id",
+          "createdAt",
+          "lastSeenAt",
+          "current"
+        ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "userAgent": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ip": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -5548,7 +6554,11 @@
       },
       "SignupRequest": {
         "type": "object",
-        "required": ["name", "email", "password"],
+        "required": [
+          "name",
+          "email",
+          "password"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -5560,22 +6570,42 @@
             "type": "string"
           },
           "organization": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Creates this organization with the new user as its owner."
           },
           "invitation": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Joins through an invitation instead."
           }
         }
       },
       "Source": {
         "type": "string",
-        "enum": ["status_code", "response_time", "header", "body", "json_body", "cert_expiry_days"]
+        "enum": [
+          "status_code",
+          "response_time",
+          "header",
+          "body",
+          "json_body",
+          "cert_expiry_days"
+        ]
       },
       "StatusCounts": {
         "type": "object",
-        "required": ["total", "passing", "degraded", "failing", "paused", "pending"],
+        "required": [
+          "total",
+          "passing",
+          "degraded",
+          "failing",
+          "paused",
+          "pending"
+        ],
         "properties": {
           "total": {
             "type": "integer",
@@ -5605,7 +6635,14 @@
       },
       "StatusPage": {
         "type": "object",
-        "required": ["id", "slug", "title", "description", "published", "createdAt"],
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "description",
+          "published",
+          "createdAt"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5621,7 +6658,10 @@
             "type": "string"
           },
           "customDomain": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "published": {
             "type": "boolean"
@@ -5639,7 +6679,10 @@
           },
           {
             "type": "object",
-            "required": ["components", "url"],
+            "required": [
+              "components",
+              "url"
+            ],
             "properties": {
               "components": {
                 "type": "array",
@@ -5656,7 +6699,10 @@
       },
       "TcpConfig": {
         "type": "object",
-        "required": ["host", "port"],
+        "required": [
+          "host",
+          "port"
+        ],
         "properties": {
           "host": {
             "type": "string"
@@ -5670,7 +6716,11 @@
       },
       "TestOutcome": {
         "type": "object",
-        "required": ["title", "status", "durationMs"],
+        "required": [
+          "title",
+          "status",
+          "durationMs"
+        ],
         "properties": {
           "title": {
             "type": "string"
@@ -5684,7 +6734,10 @@
             "minimum": 0
           },
           "error": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -5695,19 +6748,27 @@
           },
           {
             "type": "object",
-            "required": ["locationId"],
+            "required": [
+              "locationId"
+            ],
             "properties": {
               "locationId": {
                 "type": "string",
                 "format": "uuid"
               },
               "timeoutMs": {
-                "type": ["integer", "null"],
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "format": "int32",
                 "minimum": 0
               },
               "projectId": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "uuid",
                 "description": "Resolves secrets as this project's checks would."
               }
@@ -5718,25 +6779,39 @@
       "Timings": {
         "type": "object",
         "description": "Milliseconds per phase of an HTTP request.",
-        "required": ["totalMs"],
+        "required": [
+          "totalMs"
+        ],
         "properties": {
           "dnsMs": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
             "minimum": 0
           },
           "connectMs": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
             "minimum": 0
           },
           "tlsMs": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
             "minimum": 0
           },
           "firstByteMs": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
             "minimum": 0
           },
@@ -5749,7 +6824,9 @@
       },
       "TokenRequest": {
         "type": "object",
-        "required": ["token"],
+        "required": [
+          "token"
+        ],
         "properties": {
           "token": {
             "type": "string"
@@ -5760,13 +6837,18 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "UpdateMember": {
         "type": "object",
-        "required": ["role"],
+        "required": [
+          "role"
+        ],
         "properties": {
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -5777,16 +6859,29 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "slug": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "Usage": {
         "type": "object",
-        "required": ["plan", "limits", "checks", "browserChecks", "members", "days"],
+        "required": [
+          "plan",
+          "limits",
+          "checks",
+          "browserChecks",
+          "members",
+          "days"
+        ],
         "properties": {
           "plan": {
             "type": "string"
@@ -5816,7 +6911,12 @@
       },
       "UsageDay": {
         "type": "object",
-        "required": ["day", "apiRuns", "browserRuns", "browserSeconds"],
+        "required": [
+          "day",
+          "apiRuns",
+          "browserRuns",
+          "browserSeconds"
+        ],
         "properties": {
           "day": {
             "type": "string",
@@ -5838,7 +6938,13 @@
       },
       "User": {
         "type": "object",
-        "required": ["id", "name", "email", "emailVerified", "isStaff"],
+        "required": [
+          "id",
+          "name",
+          "email",
+          "emailVerified",
+          "isStaff"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5862,26 +6968,70 @@
         "type": "object",
         "properties": {
           "lcpMs": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "cls": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "fcpMs": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
           },
           "ttfbMs": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double"
+          }
+        }
+      },
+      "WhoAmI": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`user` or `api_key`."
+          },
+          "org": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an API key: the organization it belongs to."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "Window": {
         "type": "object",
-        "required": ["id", "name", "startsAt", "endsAt", "checkIds", "active"],
+        "required": [
+          "id",
+          "name",
+          "startsAt",
+          "endsAt",
+          "checkIds",
+          "active"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -5913,7 +7063,11 @@
       },
       "WindowInput": {
         "type": "object",
-        "required": ["name", "startsAt", "endsAt"],
+        "required": [
+          "name",
+          "startsAt",
+          "endsAt"
+        ],
         "properties": {
           "name": {
             "type": "string"

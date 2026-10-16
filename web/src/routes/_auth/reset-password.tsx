@@ -39,7 +39,8 @@ function ResetPassword() {
         <CardTitle className="text-xl">Choose a new password</CardTitle>
       </CardHeader>
       <CardContent>
-        <form method="post"
+        <form
+          method="post"
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();

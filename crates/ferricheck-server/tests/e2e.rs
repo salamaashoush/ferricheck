@@ -202,7 +202,10 @@ async fn checks_run_open_incidents_and_alert(pool: PgPool) {
   let incident = &incidents.body["items"][0];
   assert_eq!(incident["checkId"], id.as_str());
   assert!(
-    incident["title"].as_str().unwrap().contains("Expected status code equals 200, got 503"),
+    incident["title"]
+      .as_str()
+      .unwrap()
+      .contains("Expected status code equals 200, got 503"),
     "{incident}"
   );
   let detail = app.get(&format!("/api/v1/orgs/{org}/checks/{id}"), &cookie).await;

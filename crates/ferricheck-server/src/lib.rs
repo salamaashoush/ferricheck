@@ -11,6 +11,7 @@ pub mod error;
 pub mod events;
 pub mod limiter;
 pub mod mail;
+pub mod mcp;
 pub mod notify;
 pub mod plans;
 pub mod state;

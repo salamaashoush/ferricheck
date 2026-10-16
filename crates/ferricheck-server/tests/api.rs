@@ -310,3 +310,200 @@ async fn members_invite_and_keep_an_owner(pool: PgPool) {
     .await;
   assert_eq!(demote.status, StatusCode::CONFLICT, "the last owner cannot step down");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn deploy_syncs_declared_checks(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  app.location(&cookie, &org).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "ci", "role": "member" }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let deploy = |checks: serde_json::Value, dry_run: bool| {
+    let (app, token, org) = (&app, token.clone(), org.clone());
+    async move {
+      app
+        .post(
+          &format!("/api/v1/orgs/{org}/deploy"),
+          &token,
+          json!({ "project": "default", "checks": checks, "dryRun": dry_run }),
+        )
+        .await
+    }
+  };
+  let home = |url: &str| {
+    json!({ "key": "home", "name": "Home", "kind": "http", "config": { "url": url },
+            "intervalSeconds": 300, "locations": ["office"] })
+  };
+  let api = json!({ "key": "api", "name": "API", "kind": "tcp", "config": { "host": "example.com", "port": 443 },
+                    "intervalSeconds": 300, "locations": ["office"] });
+
+  let planned = deploy(json!([home("https://example.com/"), api.clone()]), true).await;
+  assert_eq!(planned.status, StatusCode::OK, "{}", planned.body);
+  assert_eq!(planned.body["created"], json!(["home", "api"]));
+  let none = app.get(&format!("/api/v1/orgs/{org}/checks"), &cookie).await;
+  assert_eq!(none.body.as_array().unwrap().len(), 0, "a dry run changes nothing");
+
+  let first = deploy(json!([home("https://example.com/"), api.clone()]), false).await;
+  assert_eq!(first.body["created"], json!(["home", "api"]));
+  let again = deploy(json!([home("https://example.com/"), api.clone()]), false).await;
+  assert_eq!(again.body["unchanged"], json!(["home", "api"]), "{}", again.body);
+
+  // A check made by hand is not the declaration's to delete.
+  let project = app.project(&cookie, &org).await;
+  let manual = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Manual", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
+    )
+    .await;
+  assert_eq!(manual.status, StatusCode::CREATED);
+
+  let changed = deploy(json!([home("https://example.com/v2")]), false).await;
+  assert_eq!(changed.body["updated"], json!(["home"]));
+  assert_eq!(changed.body["deleted"], json!(["api"]));
+  let checks = app.get(&format!("/api/v1/orgs/{org}/checks"), &cookie).await;
+  let names: Vec<&str> = checks
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|c| c["name"].as_str().unwrap())
+    .collect();
+  assert_eq!(names, ["Home", "Manual"]);
+  assert_eq!(checks.body[0]["version"], 2);
+
+  let bad = deploy(
+    json!([{ "key": "x", "name": "x", "kind": "http", "config": { "url": "https://example.com" },
+                             "intervalSeconds": 300, "locations": ["mars"] }]),
+    false,
+  )
+  .await;
+  assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert!(bad.body["error"]["message"].as_str().unwrap().contains("mars"));
+}
+
+/// One JSON-RPC exchange with the MCP endpoint; answers may come as JSON or
+/// as a single server-sent event.
+async fn mcp(
+  app: &TestApp,
+  token: &str,
+  session: Option<&str>,
+  message: serde_json::Value,
+) -> (Option<String>, serde_json::Value) {
+  let mut request = axum::http::Request::builder()
+    .method(Method::POST)
+    .uri("/mcp")
+    .header("host", "ferricheck.example.com")
+    .header("authorization", format!("Bearer {token}"))
+    .header("content-type", "application/json")
+    .header("accept", "application/json, text/event-stream");
+  if let Some(session) = session {
+    request = request.header("mcp-session-id", session);
+  }
+  let response = tower::ServiceExt::oneshot(
+    app.router.clone(),
+    request.body(axum::body::Body::from(message.to_string())).unwrap(),
+  )
+  .await
+  .unwrap();
+  let session = response
+    .headers()
+    .get("mcp-session-id")
+    .map(|v| v.to_str().unwrap().to_owned());
+  let bytes = http_body_util::BodyExt::collect(response.into_body())
+    .await
+    .unwrap()
+    .to_bytes();
+  let text = String::from_utf8_lossy(&bytes);
+  // A stream opens with an empty priming event before the answer.
+  let json = text
+    .lines()
+    .filter_map(|line| line.strip_prefix("data:"))
+    .find_map(|data| serde_json::from_str::<serde_json::Value>(data.trim()).ok())
+    .unwrap_or_else(|| serde_json::from_str(&text).unwrap_or_default());
+  (session, json)
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn agents_reach_checks_over_mcp(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Backups", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED);
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "role": "viewer" }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap().to_owned();
+
+  let (session, init) = mcp(
+    &app,
+    &token,
+    None,
+    json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
+  )
+  .await;
+  assert_eq!(init["result"]["serverInfo"]["name"], "ferricheck", "{init}");
+  let session = session.as_deref();
+  mcp(
+    &app,
+    &token,
+    session,
+    json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+  )
+  .await;
+
+  let (_, tools) = mcp(
+    &app,
+    &token,
+    session,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  let names: Vec<&str> = tools["result"]["tools"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|t| t["name"].as_str().unwrap())
+    .collect();
+  assert!(names.contains(&"list_checks") && names.contains(&"deploy"), "{names:?}");
+
+  let (_, listed) = mcp(
+    &app,
+    &token,
+    session,
+    json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_checks", "arguments": {} } }),
+  )
+  .await;
+  let text = listed["result"]["content"][0]["text"].as_str().unwrap();
+  assert!(text.contains("Backups"), "{text}");
+
+  // A viewer key cannot run checks through MCP either.
+  let id = created.body["id"].as_str().unwrap();
+  let (_, denied) = mcp(
+    &app,
+    &token,
+    session,
+    json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "run_check", "arguments": { "id": id } } }),
+  )
+  .await;
+  assert!(denied.to_string().contains("viewers cannot make changes"), "{denied}");
+}

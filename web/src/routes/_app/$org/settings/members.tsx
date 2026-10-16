@@ -93,7 +93,8 @@ function Members() {
               <CardDescription>They get an email with a link that works for 7 days.</CardDescription>
             </CardHeader>
             <CardContent>
-              <form method="post"
+              <form
+                method="post"
                 className="flex flex-wrap gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();

@@ -41,7 +41,8 @@ function ForgotPassword() {
             </AlertDescription>
           </Alert>
         ) : (
-          <form method="post"
+          <form
+            method="post"
             onSubmit={(event) => {
               event.preventDefault();
               void form.handleSubmit();
