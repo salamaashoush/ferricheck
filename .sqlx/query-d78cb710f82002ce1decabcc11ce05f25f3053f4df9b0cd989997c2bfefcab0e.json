@@ -1,0 +1,87 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO maintenance_windows (org_id, name, starts_at, ends_at, check_ids) VALUES ($1, $2, $3, $4, $5)\n       RETURNING id, name, starts_at, ends_at, check_ids, (starts_at <= now() AND ends_at > now()) AS \"active!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "check_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "check_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "d78cb710f82002ce1decabcc11ce05f25f3053f4df9b0cd989997c2bfefcab0e"
+}

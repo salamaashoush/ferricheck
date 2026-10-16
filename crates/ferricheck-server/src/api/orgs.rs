@@ -1,0 +1,487 @@
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use ferricheck_core::Role;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{Postgres, Transaction};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::audit;
+use crate::api::types::{non_empty, slugify};
+use crate::auth::{Auth, ClientIp, OrgAccess};
+use crate::crypto::{hash_token, new_token};
+use crate::error::{ApiError, ApiResult};
+use crate::mail::Mail;
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(list_orgs, create))
+    .routes(routes!(get_org, update_org, delete_org))
+    .routes(routes!(list_members))
+    .routes(routes!(update_member, remove_member))
+    .routes(routes!(list_invitations, invite))
+    .routes(routes!(revoke_invitation))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgSummary {
+  pub id: Uuid,
+  pub slug: String,
+  pub name: String,
+  pub plan: String,
+  pub role: String,
+}
+
+/// Creates an organization owned by `owner` with one project, inside `tx`.
+pub async fn create_org(
+  tx: &mut Transaction<'_, Postgres>,
+  owner: Uuid,
+  name: &str,
+  slug: Option<&str>,
+) -> ApiResult<OrgSummary> {
+  let name = non_empty("organization name", name, 80)?;
+  let base = slug.map_or_else(|| slugify(&name), slugify);
+  if base.len() < 3 {
+    return Err(ApiError::Unprocessable(
+      "pick a slug of at least 3 letters or digits".to_owned(),
+    ));
+  }
+  // An explicit slug must be free; a derived one gets a suffix until it is.
+  let mut candidate = base.clone();
+  for attempt in 1..=20 {
+    let taken = sqlx::query_scalar!(
+      r#"SELECT EXISTS (SELECT 1 FROM organizations WHERE slug = $1) AS "e!""#,
+      candidate
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if !taken {
+      break;
+    }
+    if slug.is_some() {
+      return Err(ApiError::Conflict("that organization slug is taken".to_owned()));
+    }
+    candidate = format!("{base}-{}", attempt + 1);
+  }
+  let id = sqlx::query_scalar!(
+    "INSERT INTO organizations (slug, name) VALUES ($1, $2) RETURNING id",
+    candidate,
+    name
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')",
+    id,
+    owner
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'default', 'Default')",
+    id
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(OrgSummary {
+    id,
+    slug: candidate,
+    name,
+    plan: "free".to_owned(),
+    role: Role::Owner.as_str().to_owned(),
+  })
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs", tag = "organizations", responses((status = 200, body = Vec<OrgSummary>)))]
+async fn list_orgs(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<OrgSummary>>> {
+  Ok(Json(
+    crate::api::auth::load_me(&state, auth.user()?).await?.organizations,
+  ))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CreateOrg {
+  pub name: String,
+  pub slug: Option<String>,
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs", tag = "organizations", request_body = CreateOrg,
+  responses((status = 201, body = OrgSummary)))]
+async fn create(
+  State(state): State<AppState>,
+  auth: Auth,
+  Json(body): Json<CreateOrg>,
+) -> ApiResult<(StatusCode, Json<OrgSummary>)> {
+  let user = auth.user()?;
+  let mut tx = state.db.begin().await?;
+  let org = create_org(&mut tx, user, &body.name, body.slug.as_deref()).await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(org)))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Organization {
+  pub id: Uuid,
+  pub slug: String,
+  pub name: String,
+  pub plan: String,
+  pub role: String,
+  pub created_at: DateTime<Utc>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = Organization)))]
+async fn get_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Organization>> {
+  let row = sqlx::query!(
+    "SELECT id, slug, name, plan, created_at FROM organizations WHERE id = $1",
+    access.org_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(Json(Organization {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    plan: row.plan,
+    role: access.role.as_str().to_owned(),
+    created_at: row.created_at,
+  }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateOrg {
+  pub name: Option<String>,
+  pub slug: Option<String>,
+}
+
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
+  request_body = UpdateOrg, responses((status = 200, body = Organization)))]
+async fn update_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Json(body): Json<UpdateOrg>,
+) -> ApiResult<Json<Organization>> {
+  access.require(Role::Admin)?;
+  let name = body
+    .name
+    .as_deref()
+    .map(|name| non_empty("organization name", name, 80))
+    .transpose()?;
+  let slug = body.slug.as_deref().map(slugify);
+  if slug.as_ref().is_some_and(|slug| slug.len() < 3) {
+    return Err(ApiError::Unprocessable(
+      "pick a slug of at least 3 letters or digits".to_owned(),
+    ));
+  }
+  let mut tx = state.db.begin().await?;
+  let row = sqlx::query!(
+    "UPDATE organizations SET name = coalesce($2, name), slug = coalesce($3, slug) WHERE id = $1
+     RETURNING id, slug, name, plan, created_at",
+    access.org_id,
+    name,
+    slug,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "organization.updated",
+    &row.slug,
+    json!({ "name": row.name }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(Organization {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    plan: row.plan,
+    role: access.role.as_str().to_owned(),
+    created_at: row.created_at,
+  }))
+}
+
+/// Deletes the organization and everything in it, artifacts included.
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 204)))]
+async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
+  access.require(Role::Owner)?;
+  let mut tx = state.db.begin().await?;
+  // runs and jobs reference no foreign keys (partitioned / hot tables), so
+  // they are cleared explicitly.
+  sqlx::query!("DELETE FROM runs WHERE org_id = $1", access.org_id)
+    .execute(&mut *tx)
+    .await?;
+  sqlx::query!("DELETE FROM organizations WHERE id = $1", access.org_id)
+    .execute(&mut *tx)
+    .await?;
+  tx.commit().await?;
+  let storage = state.storage.clone();
+  let prefix = format!("orgs/{}", access.org_id);
+  tokio::spawn(async move {
+    if let Err(error) = storage.delete_prefix(&prefix).await {
+      tracing::error!(%error, prefix, "deleting an organization's artifacts failed");
+    }
+  });
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+  pub user_id: Uuid,
+  pub name: String,
+  pub email: String,
+  pub role: String,
+  pub joined_at: DateTime<Utc>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/members", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = Vec<Member>)))]
+async fn list_members(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Member>>> {
+  let members = sqlx::query_as!(
+    Member,
+    r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.created_at AS joined_at
+       FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.org_id = $1 ORDER BY m.created_at"#,
+    access.org_id,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(members))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateMember {
+  pub role: Role,
+}
+
+/// Owners manage owners; admins manage everyone else. An organization
+/// always keeps at least one owner.
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/members/{user}", tag = "organizations",
+  params(("org" = String, Path), ("user" = Uuid, Path)), request_body = UpdateMember, responses((status = 204)))]
+async fn update_member(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+  Json(body): Json<UpdateMember>,
+) -> ApiResult<StatusCode> {
+  let (_, user) = path;
+  access.require(Role::Admin)?;
+  let mut tx = state.db.begin().await?;
+  let current: Role = sqlx::query_scalar!(
+    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
+    access.org_id,
+    user
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("member"))?
+  .parse()?;
+  if (current == Role::Owner || body.role == Role::Owner) && access.role != Role::Owner {
+    return Err(ApiError::Forbidden("only an owner can do this"));
+  }
+  if current == Role::Owner && body.role != Role::Owner {
+    ensure_another_owner(&mut tx, access.org_id, user).await?;
+  }
+  sqlx::query!(
+    "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
+    access.org_id,
+    user,
+    body.role.as_str()
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "member.role_changed",
+    user,
+    json!({ "from": current, "to": body.role }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+async fn ensure_another_owner(tx: &mut Transaction<'_, Postgres>, org: Uuid, leaving: Uuid) -> ApiResult<()> {
+  let others = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2"#,
+    org,
+    leaving
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  if others == 0 {
+    return Err(ApiError::Conflict(
+      "an organization needs at least one owner".to_owned(),
+    ));
+  }
+  Ok(())
+}
+
+/// Anyone may leave; removing someone else needs admin.
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/members/{user}", tag = "organizations",
+  params(("org" = String, Path), ("user" = Uuid, Path)), responses((status = 204)))]
+async fn remove_member(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, user) = path;
+  if access.actor.user_id() != Some(user) {
+    access.require(Role::Admin)?;
+  }
+  let mut tx = state.db.begin().await?;
+  let role: Role = sqlx::query_scalar!(
+    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
+    access.org_id,
+    user
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("member"))?
+  .parse()?;
+  if role == Role::Owner {
+    if access.role != Role::Owner {
+      return Err(ApiError::Forbidden("only an owner can do this"));
+    }
+    ensure_another_owner(&mut tx, access.org_id, user).await?;
+  }
+  sqlx::query!(
+    "DELETE FROM memberships WHERE org_id = $1 AND user_id = $2",
+    access.org_id,
+    user
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(&mut *tx, &access, ip, "member.removed", user, json!({})).await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Invitation {
+  pub id: Uuid,
+  pub email: String,
+  pub role: String,
+  pub expires_at: DateTime<Utc>,
+  pub created_at: DateTime<Utc>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/invitations", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = Vec<Invitation>)))]
+async fn list_invitations(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Invitation>>> {
+  access.require(Role::Admin)?;
+  let rows = sqlx::query_as!(
+    Invitation,
+    r#"SELECT id, email::text AS "email!", role, expires_at, created_at FROM invitations
+       WHERE org_id = $1 AND accepted_at IS NULL AND expires_at > now() ORDER BY id DESC"#,
+    access.org_id,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(rows))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct Invite {
+  pub email: String,
+  pub role: Role,
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/invitations", tag = "organizations", params(("org" = String, Path)),
+  request_body = Invite, responses((status = 201, body = Invitation)))]
+async fn invite(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Json(body): Json<Invite>,
+) -> ApiResult<(StatusCode, Json<Invitation>)> {
+  access.require(Role::Admin)?;
+  if body.role == Role::Owner {
+    return Err(ApiError::Unprocessable(
+      "invite as admin, then promote to owner".to_owned(),
+    ));
+  }
+  let email = body.email.trim().to_lowercase();
+  email
+    .parse::<lettre::Address>()
+    .map_err(|_| ApiError::Unprocessable("that is not an email address".to_owned()))?;
+  let token = new_token("fci");
+  let mut tx = state.db.begin().await?;
+  let invitation = sqlx::query_as!(
+    Invitation,
+    r#"INSERT INTO invitations (org_id, email, role, token_hash, invited_by, expires_at)
+       VALUES ($1, $2, $3, $4, $5, now() + interval '7 days')
+       RETURNING id, email::text AS "email!", role, expires_at, created_at"#,
+    access.org_id,
+    email,
+    body.role.as_str(),
+    hash_token(&token),
+    access.actor.user_id(),
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "member.invited",
+    &email,
+    json!({ "role": body.role }),
+  )
+  .await?;
+  let org_name = sqlx::query_scalar!("SELECT name FROM organizations WHERE id = $1", access.org_id)
+    .fetch_one(&mut *tx)
+    .await?;
+  tx.commit().await?;
+  let link = state.config.link(&format!("/invite?token={token}"));
+  state
+    .mailer
+    .send(Mail {
+      to: email,
+      subject: format!("You are invited to {org_name} on ferricheck"),
+      text: format!(
+        "You have been invited to join {org_name} as {}.\n\nAccept: {link}\n\nThe invitation expires in 7 days.",
+        body.role
+      ),
+      html: None,
+    })
+    .await
+    .map_err(ApiError::Internal)?;
+  Ok((StatusCode::CREATED, Json(invitation)))
+}
+
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/invitations/{id}", tag = "organizations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+async fn revoke_invitation(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  sqlx::query!(
+    "DELETE FROM invitations WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(StatusCode::NO_CONTENT)
+}

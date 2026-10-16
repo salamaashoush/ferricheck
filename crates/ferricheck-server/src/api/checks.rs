@@ -1,0 +1,868 @@
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use ferricheck_core::{CheckConfig, CheckKind};
+use rand::RngExt;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{Postgres, Transaction};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::audit;
+use crate::api::types::non_empty;
+use crate::auth::{ClientIp, OrgAccess};
+use crate::engine::record::CONTROL_PLANE_LOCATION;
+use crate::error::{ApiError, ApiResult};
+use crate::events::{publish, wake_location};
+use crate::plans;
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(list, create))
+    .routes(routes!(get_check, update, delete))
+    .routes(routes!(run_now))
+    .routes(routes!(mute))
+    .routes(routes!(test_config))
+    .routes(routes!(get_job))
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckState {
+  pub location_id: Uuid,
+  pub status: String,
+  pub last_run_id: Uuid,
+  pub last_run_at: DateTime<Utc>,
+  pub last_duration_ms: i32,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+  pub id: Uuid,
+  pub project_id: Uuid,
+  pub name: String,
+  #[serde(flatten)]
+  pub config: CheckConfig,
+  pub enabled: bool,
+  pub interval_seconds: i32,
+  pub timeout_ms: i32,
+  pub retries: i16,
+  pub degraded_ms: Option<i32>,
+  pub failure_threshold: i16,
+  pub recovery_threshold: i16,
+  pub tags: Vec<String>,
+  pub muted_until: Option<DateTime<Utc>>,
+  pub locations: Vec<Uuid>,
+  /// Heartbeat checks: where the monitored job reports in.
+  pub ping_url: Option<String>,
+  /// Worst status across locations: `passing`, `degraded`, `failing`,
+  /// `pending` (never ran) or `paused`.
+  pub status: String,
+  pub states: Vec<CheckState>,
+  pub open_incident: Option<Uuid>,
+  pub uptime_24h: Option<f64>,
+  pub version: i32,
+  pub created_at: DateTime<Utc>,
+  pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct CheckFilter {
+  pub project: Option<Uuid>,
+  pub kind: Option<CheckKind>,
+  /// `passing`, `degraded`, `failing`, `pending`, `paused`.
+  pub status: Option<String>,
+  pub tag: Option<String>,
+  /// Matches the name, case-insensitively.
+  pub q: Option<String>,
+}
+
+struct CheckRow {
+  id: Uuid,
+  project_id: Uuid,
+  name: String,
+  kind: String,
+  config: serde_json::Value,
+  enabled: bool,
+  interval_seconds: i32,
+  timeout_ms: i32,
+  retries: i16,
+  degraded_ms: Option<i32>,
+  failure_threshold: i16,
+  recovery_threshold: i16,
+  tags: Vec<String>,
+  muted_until: Option<DateTime<Utc>>,
+  ping_token: Option<String>,
+  version: i32,
+  created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+  locations: Vec<Uuid>,
+  states: serde_json::Value,
+  open_incident: Option<Uuid>,
+  uptime_24h: Option<f64>,
+}
+
+/// One query for everything a list or detail page shows: the check, its
+/// locations, per-location state, open incident and last-day uptime.
+async fn fetch(state: &AppState, org: Uuid, id: Option<Uuid>, filter: &CheckFilter) -> ApiResult<Vec<Check>> {
+  let rows = sqlx::query_as!(
+    CheckRow,
+    r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
+              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.tags, c.muted_until, c.ping_token, c.version,
+              c.created_at, c.updated_at,
+              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
+              coalesce((SELECT jsonb_agg(jsonb_build_object(
+                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,
+                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))
+                FROM check_state s WHERE s.check_id = c.id), '[]') AS "states!",
+              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,
+              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h
+       FROM checks c
+       LEFT JOIN LATERAL (
+         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly
+         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')
+       ) h ON true
+       WHERE c.org_id = $1
+         AND ($2::uuid IS NULL OR c.id = $2)
+         AND ($3::uuid IS NULL OR c.project_id = $3)
+         AND ($4::text IS NULL OR c.kind = $4)
+         AND ($5::text IS NULL OR $5 = ANY(c.tags))
+         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')
+       ORDER BY c.name, c.id"#,
+    org,
+    id,
+    filter.project,
+    filter.kind.map(CheckKind::as_str),
+    filter.tag,
+    filter.q,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut checks = Vec::with_capacity(rows.len());
+  for row in rows {
+    let check = to_check(state, row)?;
+    if filter.status.as_ref().is_none_or(|status| *status == check.status) {
+      checks.push(check);
+    }
+  }
+  Ok(checks)
+}
+
+fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
+  let kind: CheckKind = row.kind.parse()?;
+  let per_location: Vec<CheckState> = serde_json::from_value(row.states).map_err(anyhow::Error::from)?;
+  let status = if !row.enabled {
+    "paused"
+  } else if per_location.iter().any(|s| s.status == "failed" || s.status == "error") {
+    "failing"
+  } else if per_location.iter().any(|s| s.status == "degraded") {
+    "degraded"
+  } else if per_location.is_empty() {
+    "pending"
+  } else {
+    "passing"
+  };
+  Ok(Check {
+    id: row.id,
+    project_id: row.project_id,
+    name: row.name,
+    config: CheckConfig::from_parts(kind, row.config)?,
+    enabled: row.enabled,
+    interval_seconds: row.interval_seconds,
+    timeout_ms: row.timeout_ms,
+    retries: row.retries,
+    degraded_ms: row.degraded_ms,
+    failure_threshold: row.failure_threshold,
+    recovery_threshold: row.recovery_threshold,
+    tags: row.tags,
+    muted_until: row.muted_until,
+    locations: row
+      .locations
+      .into_iter()
+      .filter(|l| *l != CONTROL_PLANE_LOCATION)
+      .collect(),
+    ping_url: row.ping_token.map(|token| state.config.link(&format!("/ping/{token}"))),
+    status: status.to_owned(),
+    states: per_location,
+    open_incident: row.open_incident,
+    uptime_24h: row.uptime_24h,
+    version: row.version,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  })
+}
+
+pub async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Check> {
+  fetch(state, org, Some(id), &CheckFilter::default())
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(ApiError::NotFound("check"))
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path), CheckFilter),
+  responses((status = 200, body = Vec<Check>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(filter): Query<CheckFilter>,
+) -> ApiResult<Json<Vec<Check>>> {
+  Ok(Json(fetch(&state, access.org_id, None, &filter).await?))
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Check)))]
+async fn get_check(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Check>> {
+  let (_, id) = path;
+  Ok(Json(load(&state, access.org_id, id).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckInput {
+  pub project_id: Uuid,
+  pub name: String,
+  #[serde(flatten)]
+  pub config: CheckConfig,
+  #[serde(default = "yes")]
+  pub enabled: bool,
+  pub interval_seconds: u32,
+  pub timeout_ms: Option<u32>,
+  #[serde(default)]
+  pub retries: u8,
+  pub degraded_ms: Option<u32>,
+  pub failure_threshold: Option<u8>,
+  pub recovery_threshold: Option<u8>,
+  #[serde(default)]
+  pub tags: Vec<String>,
+  /// Where it runs; ignored for heartbeats.
+  #[serde(default)]
+  pub locations: Vec<Uuid>,
+}
+
+const fn yes() -> bool {
+  true
+}
+
+struct Validated {
+  name: String,
+  config: CheckConfig,
+  interval: i32,
+  timeout: i32,
+  degraded: Option<i32>,
+  tags: Vec<String>,
+  locations: Vec<Uuid>,
+}
+
+async fn validate(state: &AppState, org: Uuid, input: CheckInput, existing: Option<Uuid>) -> ApiResult<Validated> {
+  let name = non_empty("name", &input.name, 120)?;
+  let mut config = input.config;
+  config.validate()?;
+  let kind = config.kind();
+  let plan = sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1", org)
+    .fetch_one(&state.db)
+    .await?;
+  let limits = plans::limits(&plan);
+
+  if kind == CheckKind::Heartbeat {
+    // A heartbeat's schedule is its period; the interval only bounds the sweep.
+  } else if input.interval_seconds < limits.min_interval(kind) {
+    return Err(ApiError::Unprocessable(format!(
+      "your plan runs {kind} checks at most every {} seconds",
+      limits.min_interval(kind)
+    )));
+  }
+  if input.interval_seconds > 24 * 3600 {
+    return Err(ApiError::Unprocessable("the interval is at most a day".to_owned()));
+  }
+  let default_timeout = if kind == CheckKind::Browser { 60_000 } else { 10_000 };
+  let timeout = input.timeout_ms.unwrap_or(default_timeout);
+  if !(1_000..=300_000).contains(&timeout) {
+    return Err(ApiError::Unprocessable(
+      "the timeout is between 1 and 300 seconds".to_owned(),
+    ));
+  }
+  if input.retries > 3 {
+    return Err(ApiError::Unprocessable("at most 3 retries".to_owned()));
+  }
+
+  let counts = sqlx::query!(
+    r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind = 'browser') AS "browser!"
+       FROM checks WHERE org_id = $1 AND ($2::uuid IS NULL OR id <> $2)"#,
+    org,
+    existing,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if counts.all >= limits.max_checks {
+    return Err(ApiError::Unprocessable(format!(
+      "your plan allows {} checks",
+      limits.max_checks
+    )));
+  }
+  if kind == CheckKind::Browser && counts.browser >= limits.max_browser_checks {
+    return Err(ApiError::Unprocessable(format!(
+      "your plan allows {} browser checks",
+      limits.max_browser_checks
+    )));
+  }
+
+  let mut locations = input.locations;
+  locations.sort_unstable();
+  locations.dedup();
+  if kind == CheckKind::Heartbeat {
+    locations = vec![CONTROL_PLANE_LOCATION];
+  } else {
+    if locations.is_empty() {
+      return Err(ApiError::Unprocessable("pick at least one location".to_owned()));
+    }
+    if locations.len() > limits.max_locations_per_check {
+      return Err(ApiError::Unprocessable(format!(
+        "your plan runs a check from at most {} locations",
+        limits.max_locations_per_check
+      )));
+    }
+    let usable = sqlx::query_scalar!(
+      r#"SELECT count(*) AS "n!" FROM locations
+         WHERE id = ANY($1) AND id <> $3 AND (org_id IS NULL OR org_id = $2)"#,
+      &locations,
+      org,
+      CONTROL_PLANE_LOCATION,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if usize::try_from(usable).unwrap_or(0) != locations.len() {
+      return Err(ApiError::Unprocessable("unknown location".to_owned()));
+    }
+  }
+
+  let mut tags: Vec<String> = input
+    .tags
+    .iter()
+    .map(|t| t.trim().to_lowercase())
+    .filter(|t| !t.is_empty())
+    .collect();
+  tags.sort_unstable();
+  tags.dedup();
+  if tags.len() > 20 || tags.iter().any(|t| t.len() > 40) {
+    return Err(ApiError::Unprocessable("at most 20 tags of 40 characters".to_owned()));
+  }
+  Ok(Validated {
+    name,
+    config,
+    interval: i32::try_from(input.interval_seconds.max(10)).unwrap_or(i32::MAX),
+    timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
+    degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+    tags,
+    locations,
+  })
+}
+
+/// Brings `schedules` and `heartbeat_deadlines` in line with the check: a
+/// row per enabled location, removed when disabled or the location dropped.
+/// New rows run within the next few seconds, spread so a batch of new
+/// checks does not land on one tick.
+pub async fn sync_schedules(tx: &mut Transaction<'_, Postgres>, check: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    r#"DELETE FROM schedules s USING checks c
+       WHERE s.check_id = $1 AND c.id = s.check_id
+         AND (NOT c.enabled OR c.kind = 'heartbeat'
+              OR NOT EXISTS (SELECT 1 FROM check_locations cl WHERE cl.check_id = s.check_id AND cl.location_id = s.location_id))"#,
+    check
+  )
+  .execute(&mut **tx)
+  .await?;
+  let jitter_ms = f64::from(rand::rng().random_range(0..5_000_u32));
+  let added = sqlx::query_scalar!(
+    r#"INSERT INTO schedules (check_id, location_id, next_run_at)
+       SELECT c.id, cl.location_id, now() + make_interval(secs => $2::float8 / 1000)
+       FROM checks c JOIN check_locations cl ON cl.check_id = c.id
+       WHERE c.id = $1 AND c.enabled AND c.kind <> 'heartbeat'
+       ON CONFLICT DO NOTHING
+       RETURNING location_id"#,
+    check,
+    jitter_ms,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  for location in added {
+    wake_location(&mut **tx, location).await?;
+  }
+  sqlx::query!(
+    r#"INSERT INTO heartbeat_deadlines (check_id, deadline_at)
+       SELECT id, now() + make_interval(secs => (config->>'periodSeconds')::int + coalesce((config->>'graceSeconds')::int, 0))
+       FROM checks WHERE id = $1 AND kind = 'heartbeat' AND enabled
+       ON CONFLICT (check_id) DO NOTHING"#,
+    check
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "DELETE FROM heartbeat_deadlines d USING checks c WHERE d.check_id = $1 AND c.id = d.check_id AND NOT c.enabled",
+    check
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+async fn set_locations(tx: &mut Transaction<'_, Postgres>, check: Uuid, locations: &[Uuid]) -> sqlx::Result<()> {
+  sqlx::query!(
+    "DELETE FROM check_locations WHERE check_id = $1 AND NOT (location_id = ANY($2))",
+    check,
+    locations
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO check_locations (check_id, location_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
+    check,
+    locations
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path)),
+  request_body = CheckInput, responses((status = 201, body = Check)))]
+async fn create(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Json(input): Json<CheckInput>,
+) -> ApiResult<(StatusCode, Json<Check>)> {
+  access.write()?;
+  let project = input.project_id;
+  let enabled = input.enabled;
+  let (retries, failure, recovery) = (
+    input.retries,
+    input.failure_threshold.unwrap_or(1),
+    input.recovery_threshold.unwrap_or(1),
+  );
+  let valid = validate(&state, access.org_id, input, None).await?;
+  let kind = valid.config.kind();
+  let ping_token = (kind == CheckKind::Heartbeat).then(|| crate::crypto::new_token("hb"));
+
+  let mut tx = state.db.begin().await?;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
+    project,
+    access.org_id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  if !owned {
+    return Err(ApiError::Unprocessable("unknown project".to_owned()));
+  }
+  let id = sqlx::query_scalar!(
+    r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
+                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id"#,
+    access.org_id,
+    project,
+    valid.name,
+    kind.as_str(),
+    valid.config.body(),
+    enabled,
+    valid.interval,
+    valid.timeout,
+    i16::from(retries),
+    valid.degraded,
+    i16::from(failure.clamp(1, 10)),
+    i16::from(recovery.clamp(1, 10)),
+    &valid.tags,
+    ping_token,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  set_locations(&mut tx, id, &valid.locations).await?;
+  sync_schedules(&mut tx, id).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "check.created",
+    id,
+    json!({ "name": valid.name, "kind": kind }),
+  )
+  .await?;
+  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(load(&state, access.org_id, id).await?)))
+}
+
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = CheckInput, responses((status = 200, body = Check)))]
+async fn update(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+  Json(input): Json<CheckInput>,
+) -> ApiResult<Json<Check>> {
+  let (_, id) = path;
+  access.write()?;
+  let project = input.project_id;
+  let enabled = input.enabled;
+  let (retries, failure, recovery) = (
+    input.retries,
+    input.failure_threshold.unwrap_or(1),
+    input.recovery_threshold.unwrap_or(1),
+  );
+  let valid = validate(&state, access.org_id, input, Some(id)).await?;
+  let kind = valid.config.kind();
+
+  let mut tx = state.db.begin().await?;
+  let previous = sqlx::query!(
+    "SELECT kind, enabled FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  if previous.kind != kind.as_str() {
+    return Err(ApiError::Unprocessable(
+      "a check cannot change kind; create a new one".to_owned(),
+    ));
+  }
+  sqlx::query!(
+    r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
+         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
+         version = version + 1, updated_at = now()
+       WHERE id = $1 AND org_id = $2"#,
+    id,
+    access.org_id,
+    project,
+    valid.name,
+    valid.config.body(),
+    enabled,
+    valid.interval,
+    valid.timeout,
+    i16::from(retries),
+    valid.degraded,
+    i16::from(failure.clamp(1, 10)),
+    i16::from(recovery.clamp(1, 10)),
+    &valid.tags,
+  )
+  .execute(&mut *tx)
+  .await?;
+  set_locations(&mut tx, id, &valid.locations).await?;
+  // A shorter interval takes effect now rather than after the old one.
+  sqlx::query!(
+    "UPDATE schedules SET next_run_at = least(next_run_at, now() + make_interval(secs => $2)) WHERE check_id = $1",
+    id,
+    f64::from(valid.interval),
+  )
+  .execute(&mut *tx)
+  .await?;
+  sync_schedules(&mut tx, id).await?;
+  if enabled && !previous.enabled && kind == CheckKind::Heartbeat {
+    sqlx::query!(
+      r#"UPDATE heartbeat_deadlines SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)
+         FROM checks c WHERE c.id = heartbeat_deadlines.check_id AND c.id = $1"#,
+      id
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "check.updated",
+    id,
+    json!({ "name": valid.name, "enabled": enabled }),
+  )
+  .await?;
+  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+  tx.commit().await?;
+  Ok(Json(load(&state, access.org_id, id).await?))
+}
+
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+async fn delete(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, id) = path;
+  access.write()?;
+  let mut tx = state.db.begin().await?;
+  let name = sqlx::query_scalar!(
+    "DELETE FROM checks WHERE id = $1 AND org_id = $2 RETURNING name",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  sqlx::query!("DELETE FROM runs WHERE check_id = $1", id)
+    .execute(&mut *tx)
+    .await?;
+  audit::record(&mut *tx, &access, ip, "check.deleted", id, json!({ "name": name })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "check.updated",
+    json!({ "checkId": id, "deleted": true }),
+  )
+  .await?;
+  tx.commit().await?;
+  let storage = state.storage.clone();
+  let prefix = format!("orgs/{}/checks/{id}", access.org_id);
+  tokio::spawn(async move {
+    if let Err(error) = storage.delete_prefix(&prefix).await {
+      tracing::warn!(%error, prefix, "deleting a check's artifacts failed");
+    }
+  });
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub struct RunNow {
+  /// Defaults to every location of the check.
+  pub locations: Option<Vec<Uuid>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct Queued {
+  pub jobs: Vec<Uuid>,
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/{id}/run", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RunNow, responses((status = 202, body = Queued)))]
+async fn run_now(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  body: Option<Json<RunNow>>,
+) -> ApiResult<(StatusCode, Json<Queued>)> {
+  let (_, id) = path;
+  access.write()?;
+  let wanted = body.and_then(|Json(body)| body.locations);
+  let mut tx = state.db.begin().await?;
+  let kind = sqlx::query_scalar!(
+    "SELECT kind FROM checks WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  if kind == CheckKind::Heartbeat.as_str() {
+    return Err(ApiError::Unprocessable(
+      "heartbeat checks run when their job pings them".to_owned(),
+    ));
+  }
+  let jobs = sqlx::query!(
+    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by)
+       SELECT $1, $2, cl.location_id, 'run', 'manual', $4 FROM check_locations cl
+       WHERE cl.check_id = $2 AND ($3::uuid[] IS NULL OR cl.location_id = ANY($3))
+       RETURNING id, location_id"#,
+    access.org_id,
+    id,
+    wanted.as_deref(),
+    access.actor.user_id(),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  for job in &jobs {
+    wake_location(&mut *tx, job.location_id).await?;
+  }
+  tx.commit().await?;
+  Ok((
+    StatusCode::ACCEPTED,
+    Json(Queued {
+      jobs: jobs.into_iter().map(|job| job.id).collect(),
+    }),
+  ))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct Mute {
+  /// `null` unmutes.
+  pub until: Option<DateTime<Utc>>,
+}
+
+/// Silences notifications; the check keeps running and recording.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/{id}/mute", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Mute, responses((status = 204)))]
+async fn mute(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+  Json(body): Json<Mute>,
+) -> ApiResult<StatusCode> {
+  let (_, id) = path;
+  access.write()?;
+  let mut tx = state.db.begin().await?;
+  let updated = sqlx::query!(
+    "UPDATE checks SET muted_until = $3 WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id,
+    body.until
+  )
+  .execute(&mut *tx)
+  .await?;
+  if updated.rows_affected() == 0 {
+    return Err(ApiError::NotFound("check"));
+  }
+  audit::record(&mut *tx, &access, ip, "check.muted", id, json!({ "until": body.until })).await?;
+  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestRequest {
+  #[serde(flatten)]
+  pub config: CheckConfig,
+  pub location_id: Uuid,
+  pub timeout_ms: Option<u32>,
+  /// Resolves secrets as this project's checks would.
+  pub project_id: Option<Uuid>,
+}
+
+/// Runs a definition once without saving it; poll the job for its result.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/test", tag = "checks", params(("org" = String, Path)),
+  request_body = TestRequest, responses((status = 202, body = crate::api::types::Created)))]
+async fn test_config(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Json(mut body): Json<TestRequest>,
+) -> ApiResult<(StatusCode, Json<crate::api::types::Created>)> {
+  access.write()?;
+  body.config.validate()?;
+  if body.config.kind() == CheckKind::Heartbeat {
+    return Err(ApiError::Unprocessable(
+      "heartbeat checks cannot be tested this way; ping their URL".to_owned(),
+    ));
+  }
+  let id = enqueue_trial(
+    &state,
+    access.org_id,
+    Trial {
+      location: body.location_id,
+      config: &body.config,
+      timeout_ms: body.timeout_ms,
+      project: body.project_id,
+      draft: None,
+      user: access.actor.user_id(),
+    },
+  )
+  .await?;
+  Ok((StatusCode::ACCEPTED, Json(crate::api::types::Created { id })))
+}
+
+pub struct Trial<'a> {
+  pub location: Uuid,
+  pub config: &'a CheckConfig,
+  pub timeout_ms: Option<u32>,
+  pub project: Option<Uuid>,
+  pub draft: Option<Uuid>,
+  pub user: Option<Uuid>,
+}
+
+/// Queues a one-off job carrying its own definition (`kind = trial`).
+pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> ApiResult<Uuid> {
+  let Trial {
+    location,
+    config,
+    timeout_ms,
+    project,
+    draft,
+    user,
+  } = trial;
+  let usable = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
+    location,
+    org,
+    CONTROL_PLANE_LOCATION,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !usable {
+    return Err(ApiError::Unprocessable("unknown location".to_owned()));
+  }
+  let default_timeout = if config.kind() == CheckKind::Browser {
+    60_000
+  } else {
+    10_000
+  };
+  let payload = json!({
+    "config": config,
+    "timeoutMs": timeout_ms.unwrap_or(default_timeout).clamp(1_000, 300_000),
+    "projectId": project,
+  });
+  let mut tx = state.db.begin().await?;
+  let id = sqlx::query_scalar!(
+    r#"INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)
+       VALUES ($1, $2, 'trial', $3, $4, $5, $6) RETURNING id"#,
+    org,
+    location,
+    if draft.is_some() { "draft" } else { "manual" },
+    payload,
+    draft,
+    user,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  wake_location(&mut *tx, location).await?;
+  tx.commit().await?;
+  Ok(id)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+  pub id: Uuid,
+  pub kind: String,
+  pub status: String,
+  pub location_id: Uuid,
+  pub scheduled_at: DateTime<Utc>,
+  pub leased_at: Option<DateTime<Utc>>,
+  /// Trial and explore jobs: the runner's report.
+  pub result: Option<serde_json::Value>,
+  /// Run jobs: the run they produced.
+  pub run_id: Option<Uuid>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = JobView)))]
+async fn get_job(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<JobView>> {
+  let (_, id) = path;
+  let job = sqlx::query_as!(
+    JobView,
+    r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result,
+              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
+               ORDER BY r.id LIMIT 1) AS run_id
+       FROM jobs j WHERE j.id = $1 AND j.org_id = $2"#,
+    id,
+    access.org_id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("job"))?;
+  Ok(Json(job))
+}

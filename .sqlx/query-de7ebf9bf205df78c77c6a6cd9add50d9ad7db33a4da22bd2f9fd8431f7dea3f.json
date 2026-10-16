@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM schedules s USING checks c\n       WHERE s.check_id = $1 AND c.id = s.check_id\n         AND (NOT c.enabled OR c.kind = 'heartbeat'\n              OR NOT EXISTS (SELECT 1 FROM check_locations cl WHERE cl.check_id = s.check_id AND cl.location_id = s.location_id))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de7ebf9bf205df78c77c6a6cd9add50d9ad7db33a4da22bd2f9fd8431f7dea3f"
+}

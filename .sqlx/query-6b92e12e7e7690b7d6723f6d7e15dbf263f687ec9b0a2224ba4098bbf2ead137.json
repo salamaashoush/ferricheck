@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO schedules (check_id, location_id, next_run_at)\n       SELECT c.id, cl.location_id, now() + make_interval(secs => $2::float8 / 1000)\n       FROM checks c JOIN check_locations cl ON cl.check_id = c.id\n       WHERE c.id = $1 AND c.enabled AND c.kind <> 'heartbeat'\n       ON CONFLICT DO NOTHING\n       RETURNING location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "location_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6b92e12e7e7690b7d6723f6d7e15dbf263f687ec9b0a2224ba4098bbf2ead137"
+}

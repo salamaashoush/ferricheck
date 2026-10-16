@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE heartbeat_deadlines SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)\n         FROM checks c WHERE c.id = heartbeat_deadlines.check_id AND c.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "18ae203593bd6b62b8366789d3dbad316d119f90306a824dcaddea7ea08c6297"
+}

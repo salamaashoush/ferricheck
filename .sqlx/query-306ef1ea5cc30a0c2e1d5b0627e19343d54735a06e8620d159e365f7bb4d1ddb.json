@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO usage_daily (org_id, day, api_runs, browser_runs, browser_seconds)\n       VALUES ($1, (now() AT TIME ZONE 'utc')::date, $2, $3, $4)\n       ON CONFLICT (org_id, day) DO UPDATE SET\n         api_runs = usage_daily.api_runs + EXCLUDED.api_runs,\n         browser_runs = usage_daily.browser_runs + EXCLUDED.browser_runs,\n         browser_seconds = usage_daily.browser_seconds + EXCLUDED.browser_seconds",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "306ef1ea5cc30a0c2e1d5b0627e19343d54735a06e8620d159e365f7bb4d1ddb"
+}

@@ -1,0 +1,583 @@
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum_extra::TypedHeader;
+use axum_extra::extract::CookieJar;
+use axum_extra::extract::cookie::{Cookie, SameSite};
+use axum_extra::headers::UserAgent;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::orgs::{OrgSummary, create_org};
+use crate::api::types::non_empty;
+use crate::auth::{Auth, ClientIp, SESSION_COOKIE};
+use crate::config::SESSION_TTL;
+use crate::crypto::{burn_password_check, hash_password, hash_token, new_token, verify_password};
+use crate::error::{ApiError, ApiResult};
+use crate::mail::Mail;
+use crate::state::AppState;
+
+const MIN_PASSWORD: usize = 10;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(signup))
+    .routes(routes!(login))
+    .routes(routes!(logout))
+    .routes(routes!(me, update_me))
+    .routes(routes!(change_password))
+    .routes(routes!(verify_email))
+    .routes(routes!(resend_verification))
+    .routes(routes!(forgot_password))
+    .routes(routes!(reset_password))
+    .routes(routes!(list_sessions))
+    .routes(routes!(revoke_session))
+    .routes(routes!(accept_invitation))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+  pub id: Uuid,
+  pub name: String,
+  pub email: String,
+  pub email_verified: bool,
+  pub is_staff: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Me {
+  pub user: User,
+  pub organizations: Vec<OrgSummary>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SignupRequest {
+  pub name: String,
+  pub email: String,
+  pub password: String,
+  /// Creates this organization with the new user as its owner.
+  pub organization: Option<String>,
+  /// Joins through an invitation instead.
+  pub invitation: Option<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct LoginRequest {
+  pub email: String,
+  pub password: String,
+}
+
+fn session_cookie(state: &AppState, token: String) -> Cookie<'static> {
+  Cookie::build((SESSION_COOKIE, token))
+    .http_only(true)
+    .secure(state.config.cookie_secure())
+    .same_site(SameSite::Lax)
+    .path("/")
+    .max_age(time_duration(SESSION_TTL))
+    .build()
+}
+
+fn time_duration(duration: std::time::Duration) -> time::Duration {
+  time::Duration::seconds(i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
+}
+
+fn check_password(password: &str) -> ApiResult<()> {
+  if password.chars().count() < MIN_PASSWORD {
+    return Err(ApiError::Unprocessable(format!(
+      "passwords need at least {MIN_PASSWORD} characters"
+    )));
+  }
+  if password.len() > 1024 {
+    return Err(ApiError::Unprocessable("that password is too long".to_owned()));
+  }
+  Ok(())
+}
+
+fn normalize_email(email: &str) -> ApiResult<String> {
+  let email = email.trim().to_lowercase();
+  email
+    .parse::<lettre::Address>()
+    .map_err(|_| ApiError::Unprocessable("that is not an email address".to_owned()))?;
+  Ok(email)
+}
+
+async fn hash_blocking(password: String) -> ApiResult<String> {
+  Ok(
+    tokio::task::spawn_blocking(move || hash_password(&password))
+      .await
+      .map_err(anyhow::Error::from)??,
+  )
+}
+
+async fn start_session(state: &AppState, user_id: Uuid, user_agent: Option<String>, ip: ClientIp) -> ApiResult<String> {
+  let token = new_token("fcs");
+  sqlx::query!(
+    r#"INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at)
+       VALUES ($1, $2, $3, $4::text::inet, now() + make_interval(secs => $5))"#,
+    user_id,
+    hash_token(&token),
+    user_agent,
+    ip.0.map(|ip| ip.to_string()),
+    SESSION_TTL.as_secs_f64(),
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(token)
+}
+
+#[utoipa::path(post, path = "/api/v1/auth/signup", tag = "auth", request_body = SignupRequest,
+  responses((status = 201, body = Me), (status = 409, description = "Email taken")))]
+async fn signup(
+  State(state): State<AppState>,
+  ip: ClientIp,
+  agent: Option<TypedHeader<UserAgent>>,
+  jar: CookieJar,
+  Json(body): Json<SignupRequest>,
+) -> ApiResult<(StatusCode, CookieJar, Json<Me>)> {
+  if !state.auth_limiter.allow(&format!("signup:{:?}", ip.0)) {
+    return Err(ApiError::TooMany("too many attempts, try again later"));
+  }
+  let name = non_empty("name", &body.name, 100)?;
+  let email = normalize_email(&body.email)?;
+  check_password(&body.password)?;
+
+  let invitation = match &body.invitation {
+    Some(token) => Some(
+      sqlx::query!(
+        "SELECT id, org_id, email::text AS \"email!\", role FROM invitations
+         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+        hash_token(token),
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or(ApiError::BadRequest("that invitation is invalid or expired".to_owned()))?,
+    ),
+    None => None,
+  };
+  let first_user = !sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "exists!""#)
+    .fetch_one(&state.db)
+    .await?;
+  if invitation.is_none() && !first_user && state.config.signup == crate::config::Signup::Invite {
+    return Err(ApiError::Forbidden("signup is by invitation only"));
+  }
+  let password_hash = hash_blocking(body.password).await?;
+
+  let mut tx = state.db.begin().await?;
+  // An invited address is verified by the invitation having reached it.
+  let verified = invitation.as_ref().is_some_and(|inv| inv.email == email);
+  let user_id = sqlx::query_scalar!(
+    r#"INSERT INTO users (email, name, password_hash, email_verified_at, is_staff)
+       VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END, $5) RETURNING id"#,
+    email,
+    name,
+    password_hash,
+    verified,
+    first_user,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  if let Some(invitation) = &invitation {
+    sqlx::query!(
+      "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+      invitation.org_id,
+      user_id,
+      invitation.role,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+      "UPDATE invitations SET accepted_at = now() WHERE id = $1",
+      invitation.id
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  if let Some(org_name) = &body.organization {
+    create_org(&mut tx, user_id, org_name, None).await?;
+  }
+  tx.commit().await?;
+
+  if !verified {
+    send_verification(&state, user_id, &email).await?;
+  }
+  let token = start_session(&state, user_id, agent.map(|TypedHeader(a)| a.to_string()), ip).await?;
+  let me = load_me(&state, user_id).await?;
+  Ok((StatusCode::CREATED, jar.add(session_cookie(&state, token)), Json(me)))
+}
+
+#[utoipa::path(post, path = "/api/v1/auth/login", tag = "auth", request_body = LoginRequest,
+  responses((status = 200, body = Me), (status = 401, description = "Wrong email or password")))]
+async fn login(
+  State(state): State<AppState>,
+  ip: ClientIp,
+  agent: Option<TypedHeader<UserAgent>>,
+  jar: CookieJar,
+  Json(body): Json<LoginRequest>,
+) -> ApiResult<(CookieJar, Json<Me>)> {
+  let email = body.email.trim().to_lowercase();
+  let key = format!("login:{:?}:{email}", ip.0);
+  if !state.auth_limiter.allow(&key) {
+    return Err(ApiError::TooMany("too many attempts, try again in a few minutes"));
+  }
+  let row = sqlx::query!("SELECT id, password_hash FROM users WHERE email = $1", email)
+    .fetch_optional(&state.db)
+    .await?;
+  let password = body.password;
+  let user_id = tokio::task::spawn_blocking(move || match row {
+    Some(row)
+      if row
+        .password_hash
+        .as_deref()
+        .is_some_and(|hash| verify_password(&password, hash)) =>
+    {
+      Some(row.id)
+    },
+    Some(_) => None,
+    None => {
+      burn_password_check(&password);
+      None
+    },
+  })
+  .await
+  .map_err(anyhow::Error::from)?
+  .ok_or(ApiError::Unauthenticated)?;
+  state.auth_limiter.reset(&key);
+  let token = start_session(&state, user_id, agent.map(|TypedHeader(a)| a.to_string()), ip).await?;
+  Ok((
+    jar.add(session_cookie(&state, token)),
+    Json(load_me(&state, user_id).await?),
+  ))
+}
+
+#[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204)))]
+async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<(StatusCode, CookieJar)> {
+  if let Some(cookie) = jar.get(SESSION_COOKIE) {
+    sqlx::query!("DELETE FROM sessions WHERE token_hash = $1", hash_token(cookie.value()))
+      .execute(&state.db)
+      .await?;
+  }
+  Ok((
+    StatusCode::NO_CONTENT,
+    jar.remove(Cookie::build(SESSION_COOKIE).path("/")),
+  ))
+}
+
+pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
+  let user = sqlx::query!(
+    r#"SELECT id, name, email::text AS "email!", email_verified_at IS NOT NULL AS "verified!", is_staff FROM users WHERE id = $1"#,
+    user_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::Unauthenticated)?;
+  let organizations = sqlx::query_as!(
+    OrgSummary,
+    r#"SELECT o.id, o.slug, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
+       WHERE m.user_id = $1 ORDER BY o.name"#,
+    user_id,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Me {
+    user: User {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      email_verified: user.verified,
+      is_staff: user.is_staff,
+    },
+    organizations,
+  })
+}
+
+#[utoipa::path(get, path = "/api/v1/me", tag = "auth", responses((status = 200, body = Me)))]
+async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Me>> {
+  Ok(Json(load_me(&state, auth.user()?).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateMe {
+  pub name: Option<String>,
+}
+
+#[utoipa::path(patch, path = "/api/v1/me", tag = "auth", request_body = UpdateMe, responses((status = 200, body = Me)))]
+async fn update_me(State(state): State<AppState>, auth: Auth, Json(body): Json<UpdateMe>) -> ApiResult<Json<Me>> {
+  let user_id = auth.user()?;
+  if let Some(name) = body.name {
+    let name = non_empty("name", &name, 100)?;
+    sqlx::query!("UPDATE users SET name = $2 WHERE id = $1", user_id, name)
+      .execute(&state.db)
+      .await?;
+  }
+  Ok(Json(load_me(&state, user_id).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePassword {
+  pub current_password: String,
+  pub new_password: String,
+}
+
+/// Signs out every other session.
+#[utoipa::path(post, path = "/api/v1/me/password", tag = "auth", request_body = ChangePassword, responses((status = 204)))]
+async fn change_password(
+  State(state): State<AppState>,
+  auth: Auth,
+  Json(body): Json<ChangePassword>,
+) -> ApiResult<StatusCode> {
+  let user_id = auth.user()?;
+  check_password(&body.new_password)?;
+  let current = sqlx::query_scalar!("SELECT password_hash FROM users WHERE id = $1", user_id)
+    .fetch_one(&state.db)
+    .await?;
+  let given = body.current_password;
+  let ok = tokio::task::spawn_blocking(move || current.as_deref().is_some_and(|hash| verify_password(&given, hash)))
+    .await
+    .map_err(anyhow::Error::from)?;
+  if !ok {
+    return Err(ApiError::Forbidden("the current password is wrong"));
+  }
+  let hash = hash_blocking(body.new_password).await?;
+  let mut tx = state.db.begin().await?;
+  sqlx::query!("UPDATE users SET password_hash = $2 WHERE id = $1", user_id, hash)
+    .execute(&mut *tx)
+    .await?;
+  if let crate::auth::Actor::User { session_id, .. } = auth.0 {
+    sqlx::query!(
+      "DELETE FROM sessions WHERE user_id = $1 AND id <> $2",
+      user_id,
+      session_id
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+async fn issue_email_token(state: &AppState, user_id: Uuid, purpose: &str, hours: f64) -> ApiResult<String> {
+  let token = new_token("fce");
+  sqlx::query!(
+    "INSERT INTO email_tokens (user_id, purpose, token_hash, expires_at) VALUES ($1, $2, $3, now() + make_interval(hours => $4::float8::int))",
+    user_id,
+    purpose,
+    hash_token(&token),
+    hours,
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(token)
+}
+
+async fn send_verification(state: &AppState, user_id: Uuid, email: &str) -> ApiResult<()> {
+  let token = issue_email_token(state, user_id, "verify", 48.0).await?;
+  let link = state.config.link(&format!("/verify-email?token={token}"));
+  state
+    .mailer
+    .send(Mail {
+      to: email.to_owned(),
+      subject: "Confirm your email for ferricheck".to_owned(),
+      text: format!("Confirm your email address by opening this link:\n\n{link}\n\nIt expires in 48 hours."),
+      html: None,
+    })
+    .await
+    .map_err(ApiError::Internal)
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct TokenRequest {
+  pub token: String,
+}
+
+#[utoipa::path(post, path = "/api/v1/auth/verify-email", tag = "auth", request_body = TokenRequest, responses((status = 204)))]
+async fn verify_email(State(state): State<AppState>, Json(body): Json<TokenRequest>) -> ApiResult<StatusCode> {
+  let user = sqlx::query_scalar!(
+    "UPDATE email_tokens SET used_at = now()
+     WHERE token_hash = $1 AND purpose = 'verify' AND used_at IS NULL AND expires_at > now() RETURNING user_id",
+    hash_token(&body.token),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::BadRequest("that link is invalid or expired".to_owned()))?;
+  sqlx::query!(
+    "UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
+    user
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/api/v1/me/resend-verification", tag = "auth", responses((status = 204)))]
+async fn resend_verification(State(state): State<AppState>, auth: Auth) -> ApiResult<StatusCode> {
+  let user_id = auth.user()?;
+  if !state.auth_limiter.allow(&format!("verify:{user_id}")) {
+    return Err(ApiError::TooMany("too many emails, try again later"));
+  }
+  let row = sqlx::query!(
+    r#"SELECT email::text AS "email!", email_verified_at FROM users WHERE id = $1"#,
+    user_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if row.email_verified_at.is_none() {
+    send_verification(&state, user_id, &row.email).await?;
+  }
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ForgotPassword {
+  pub email: String,
+}
+
+/// Always answers 204, so it cannot be used to learn which emails have accounts.
+#[utoipa::path(post, path = "/api/v1/auth/forgot-password", tag = "auth", request_body = ForgotPassword, responses((status = 204)))]
+async fn forgot_password(
+  State(state): State<AppState>,
+  ip: ClientIp,
+  Json(body): Json<ForgotPassword>,
+) -> ApiResult<StatusCode> {
+  let email = body.email.trim().to_lowercase();
+  if !state.auth_limiter.allow(&format!("forgot:{:?}", ip.0)) {
+    return Err(ApiError::TooMany("too many attempts, try again later"));
+  }
+  if let Some(user) = sqlx::query_scalar!("SELECT id FROM users WHERE email = $1", email)
+    .fetch_optional(&state.db)
+    .await?
+  {
+    let token = issue_email_token(&state, user, "reset", 1.0).await?;
+    let link = state.config.link(&format!("/reset-password?token={token}"));
+    state
+      .mailer
+      .send(Mail {
+        to: email,
+        subject: "Reset your ferricheck password".to_owned(),
+        text: format!("Choose a new password here:\n\n{link}\n\nThe link expires in an hour. If you did not ask for this, ignore it."),
+        html: None,
+      })
+      .await
+      .map_err(ApiError::Internal)?;
+  }
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ResetPassword {
+  pub token: String,
+  pub password: String,
+}
+
+/// Sets the password, verifies the email (the link reached it) and signs out
+/// every session.
+#[utoipa::path(post, path = "/api/v1/auth/reset-password", tag = "auth", request_body = ResetPassword, responses((status = 204)))]
+async fn reset_password(State(state): State<AppState>, Json(body): Json<ResetPassword>) -> ApiResult<StatusCode> {
+  check_password(&body.password)?;
+  let hash = hash_blocking(body.password).await?;
+  let mut tx = state.db.begin().await?;
+  let user = sqlx::query_scalar!(
+    "UPDATE email_tokens SET used_at = now()
+     WHERE token_hash = $1 AND purpose = 'reset' AND used_at IS NULL AND expires_at > now() RETURNING user_id",
+    hash_token(&body.token),
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::BadRequest("that link is invalid or expired".to_owned()))?;
+  sqlx::query!(
+    "UPDATE users SET password_hash = $2, email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
+    user,
+    hash
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!("DELETE FROM sessions WHERE user_id = $1", user)
+    .execute(&mut *tx)
+    .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+  pub id: Uuid,
+  pub user_agent: Option<String>,
+  pub ip: Option<String>,
+  pub created_at: DateTime<Utc>,
+  pub last_seen_at: DateTime<Utc>,
+  pub current: bool,
+}
+
+#[utoipa::path(get, path = "/api/v1/me/sessions", tag = "auth", responses((status = 200, body = Vec<SessionInfo>)))]
+async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Vec<SessionInfo>>> {
+  let user_id = auth.user()?;
+  let current = match auth.0 {
+    crate::auth::Actor::User { session_id, .. } => session_id,
+    crate::auth::Actor::ApiKey { .. } => Uuid::nil(),
+  };
+  let sessions = sqlx::query_as!(
+    SessionInfo,
+    r#"SELECT id, user_agent, host(ip) AS ip, created_at, last_seen_at, id = $2 AS "current!"
+       FROM sessions WHERE user_id = $1 AND expires_at > now() ORDER BY last_seen_at DESC"#,
+    user_id,
+    current,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(sessions))
+}
+
+#[utoipa::path(delete, path = "/api/v1/me/sessions/{id}", tag = "auth", params(("id" = Uuid, Path)), responses((status = 204)))]
+async fn revoke_session(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+  let user_id = auth.user()?;
+  sqlx::query!("DELETE FROM sessions WHERE id = $1 AND user_id = $2", id, user_id)
+    .execute(&state.db)
+    .await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// For a signed-in user joining another organization.
+#[utoipa::path(post, path = "/api/v1/invitations/accept", tag = "organizations", request_body = TokenRequest,
+  responses((status = 200, body = OrgSummary)))]
+async fn accept_invitation(
+  State(state): State<AppState>,
+  auth: Auth,
+  Json(body): Json<TokenRequest>,
+) -> ApiResult<Json<OrgSummary>> {
+  let user_id = auth.user()?;
+  let mut tx = state.db.begin().await?;
+  let invitation = sqlx::query!(
+    "UPDATE invitations SET accepted_at = now()
+     WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING org_id, role",
+    hash_token(&body.token),
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::BadRequest("that invitation is invalid or expired".to_owned()))?;
+  sqlx::query!(
+    "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    invitation.org_id,
+    user_id,
+    invitation.role,
+  )
+  .execute(&mut *tx)
+  .await?;
+  let org = sqlx::query_as!(
+    OrgSummary,
+    r#"SELECT o.id, o.slug, o.name, o.plan, m.role FROM organizations o
+       JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 WHERE o.id = $1"#,
+    invitation.org_id,
+    user_id,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  tx.commit().await?;
+  Ok(Json(org))
+}

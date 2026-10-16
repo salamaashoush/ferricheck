@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM heartbeat_deadlines d USING checks c WHERE d.check_id = $1 AND c.id = d.check_id AND NOT c.enabled",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4112b18ee3e954d92317d76504815ee3ae0b8e512c48e38fc4e54bab9f267c16"
+}

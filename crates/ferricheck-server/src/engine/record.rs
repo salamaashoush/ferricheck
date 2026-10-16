@@ -1,0 +1,470 @@
+//! Turning one result into everything that follows from it, in one
+//! transaction: the run row, the hourly rollup, the check's state, the
+//! incident it opens or resolves, and the notifications that go out.
+
+use chrono::{DateTime, Utc};
+use ferricheck_core::protocol::RunReport;
+use ferricheck_core::stats;
+use ferricheck_core::{CheckKind, RunStatus, Trigger};
+use serde_json::json;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::events::{publish, wake_location};
+use crate::state::AppState;
+
+pub const CONTROL_PLANE_LOCATION: Uuid = Uuid::from_u128(1);
+
+#[derive(Debug)]
+pub struct Outcome {
+  pub run_id: Uuid,
+  pub opened_incident: Option<Uuid>,
+  pub resolved_incident: Option<Uuid>,
+}
+
+#[derive(Debug)]
+pub struct RunInput {
+  pub org_id: Uuid,
+  pub check_id: Uuid,
+  pub location_id: Uuid,
+  pub job_id: Option<Uuid>,
+  pub trigger: Trigger,
+  pub attempt: u16,
+  pub report: RunReport,
+}
+
+struct CheckFacts {
+  name: String,
+  project_id: Uuid,
+  kind: String,
+  retries: i16,
+  degraded_ms: Option<i32>,
+  failure_threshold: i16,
+  recovery_threshold: i16,
+  muted_until: Option<DateTime<Utc>>,
+}
+
+pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
+  let mut tx = state.db.begin().await?;
+  let Some(check) = sqlx::query_as!(
+    CheckFacts,
+    r#"SELECT name, project_id, kind, retries, degraded_ms, failure_threshold, recovery_threshold, muted_until
+       FROM checks WHERE id = $1 AND org_id = $2 FOR SHARE"#,
+    input.check_id,
+    input.org_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  else {
+    // Deleted while the run was in flight.
+    if let Some(job) = input.job_id {
+      sqlx::query!("UPDATE jobs SET status = 'cancelled' WHERE id = $1", job)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    return Ok(Outcome {
+      run_id: Uuid::nil(),
+      opened_incident: None,
+      resolved_incident: None,
+    });
+  };
+
+  // Slow but correct is degraded, judged here so one threshold rules every runner.
+  if input.report.status == RunStatus::Passed
+    && check
+      .degraded_ms
+      .is_some_and(|limit| i64::from(input.report.duration_ms) > i64::from(limit))
+  {
+    input.report.status = RunStatus::Degraded;
+  }
+  let status = input.report.status;
+
+  let run_id = Uuid::now_v7();
+  let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
+  let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration).await?;
+
+  if let Some(job) = input.job_id {
+    sqlx::query!("UPDATE jobs SET status = 'done', lease_until = NULL WHERE id = $1", job)
+      .execute(&mut *tx)
+      .await?;
+  }
+
+  let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
+  let retry_left = status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
+  if retry_left {
+    // An attempt with retries left is shown but judged by its retry.
+    sqlx::query!(
+      r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt)
+         VALUES ($1, $2, $3, 'run', 'retry', $4)"#,
+      input.org_id,
+      input.check_id,
+      input.location_id,
+      i16::try_from(input.attempt + 1).unwrap_or(i16::MAX),
+    )
+    .execute(&mut *tx)
+    .await?;
+    wake_location(&mut *tx, input.location_id).await?;
+    publish_run(&mut tx, &input, run_id, status).await?;
+    tx.commit().await?;
+    return Ok(Outcome {
+      run_id,
+      opened_incident: None,
+      resolved_incident: None,
+    });
+  }
+
+  rollup(&mut tx, &input, status, duration).await?;
+  let (failures, passes) = advance_state(&mut tx, &input, run_id, status, duration).await?;
+  usage(&mut tx, &input, &check, duration).await?;
+
+  let silenced = in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
+  let mut outcome = Outcome {
+    run_id,
+    opened_incident: None,
+    resolved_incident: None,
+  };
+  if status.is_failure() && failures >= i32::from(check.failure_threshold) {
+    outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id, silenced).await?;
+  } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
+    outcome.resolved_incident = recover(&mut tx, &input, &check, run_id, silenced).await?;
+  }
+
+  publish_run(&mut tx, &input, run_id, status).await?;
+  tx.commit().await?;
+  metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
+  Ok(outcome)
+}
+
+/// Inserts the run row; returns whether a maintenance window covers it.
+async fn insert_run(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  run_id: Uuid,
+  status: RunStatus,
+  duration: i32,
+) -> anyhow::Result<bool> {
+  let in_maintenance = sqlx::query_scalar!(
+    r#"SELECT EXISTS (
+         SELECT 1 FROM maintenance_windows
+         WHERE org_id = $1 AND starts_at <= now() AND ends_at > now()
+           AND (cardinality(check_ids) = 0 OR $2 = ANY(check_ids))
+       ) AS "exists!""#,
+    input.org_id,
+    input.check_id,
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  sqlx::query!(
+    r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
+                         duration_ms, error, detail, artifacts, in_maintenance)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"#,
+    run_id,
+    input.org_id,
+    input.check_id,
+    input.location_id,
+    input.job_id,
+    input.trigger.as_str(),
+    status.as_str(),
+    i16::try_from(input.attempt).unwrap_or(i16::MAX),
+    input.report.started_at,
+    duration,
+    input.report.error.as_deref(),
+    serde_json::to_value(&input.report.detail)?,
+    serde_json::to_value(&input.report.artifacts)?,
+    in_maintenance,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(in_maintenance)
+}
+
+async fn publish_run(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  run_id: Uuid,
+  status: RunStatus,
+) -> sqlx::Result<()> {
+  publish(
+    &mut **tx,
+    input.org_id,
+    "run.completed",
+    json!({
+      "runId": run_id,
+      "checkId": input.check_id,
+      "locationId": input.location_id,
+      "status": status,
+      "durationMs": input.report.duration_ms,
+      "attempt": input.attempt,
+    }),
+  )
+  .await
+}
+
+async fn rollup(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  status: RunStatus,
+  duration: i32,
+) -> sqlx::Result<()> {
+  let histogram = stats::single(u32::try_from(duration).unwrap_or(0));
+  sqlx::query!(
+    r#"INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram)
+       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4, $5, $6, $7)
+       ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
+         runs = check_stats_hourly.runs + 1,
+         failures = check_stats_hourly.failures + EXCLUDED.failures,
+         degraded = check_stats_hourly.degraded + EXCLUDED.degraded,
+         duration_sum = check_stats_hourly.duration_sum + EXCLUDED.duration_sum,
+         histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram)"#,
+    input.check_id,
+    input.location_id,
+    input.report.started_at,
+    i32::from(status.is_failure()),
+    i32::from(status == RunStatus::Degraded),
+    i64::from(duration),
+    &histogram[..],
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+async fn advance_state(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  run_id: Uuid,
+  status: RunStatus,
+  duration: i32,
+) -> sqlx::Result<(i32, i32)> {
+  let failed = status.is_failure();
+  let row = sqlx::query!(
+    r#"INSERT INTO check_state (check_id, location_id, status, consecutive_failures, consecutive_passes,
+                                last_run_id, last_run_at, last_duration_ms)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (check_id, location_id) DO UPDATE SET
+         status = EXCLUDED.status,
+         consecutive_failures = CASE WHEN $9 THEN check_state.consecutive_failures + 1 ELSE 0 END,
+         consecutive_passes = CASE WHEN $9 THEN 0 ELSE check_state.consecutive_passes + 1 END,
+         last_run_id = EXCLUDED.last_run_id,
+         last_run_at = EXCLUDED.last_run_at,
+         last_duration_ms = EXCLUDED.last_duration_ms
+       RETURNING consecutive_failures, consecutive_passes"#,
+    input.check_id,
+    input.location_id,
+    status.as_str(),
+    i32::from(failed),
+    i32::from(!failed),
+    run_id,
+    input.report.started_at,
+    duration,
+    failed,
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  Ok((row.consecutive_failures, row.consecutive_passes))
+}
+
+async fn usage(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  duration: i32,
+) -> sqlx::Result<()> {
+  let browser = check.kind == CheckKind::Browser.as_str();
+  sqlx::query!(
+    r#"INSERT INTO usage_daily (org_id, day, api_runs, browser_runs, browser_seconds)
+       VALUES ($1, (now() AT TIME ZONE 'utc')::date, $2, $3, $4)
+       ON CONFLICT (org_id, day) DO UPDATE SET
+         api_runs = usage_daily.api_runs + EXCLUDED.api_runs,
+         browser_runs = usage_daily.browser_runs + EXCLUDED.browser_runs,
+         browser_seconds = usage_daily.browser_seconds + EXCLUDED.browser_seconds"#,
+    input.org_id,
+    i32::from(!browser),
+    i32::from(browser),
+    if browser { (i64::from(duration) + 999) / 1000 } else { 0 },
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// Opens an incident, or adds this location to the open one. Returns the id
+/// only when this run opened it.
+async fn open_or_extend(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+  silenced: bool,
+) -> anyhow::Result<Option<Uuid>> {
+  let existing = sqlx::query!(
+    r#"WITH current AS (
+         SELECT id, ($3 = ANY(failing_locations)) AS already FROM incidents
+         WHERE check_id = $1 AND status <> 'resolved' FOR UPDATE
+       )
+       UPDATE incidents i SET
+         last_run_id = $2,
+         failing_locations = CASE WHEN current.already THEN i.failing_locations
+                                  ELSE array_append(i.failing_locations, $3) END
+       FROM current WHERE i.id = current.id
+       RETURNING i.id, current.already AS "already!""#,
+    input.check_id,
+    run_id,
+    input.location_id,
+  )
+  .fetch_optional(&mut **tx)
+  .await?;
+  if let Some(existing) = existing {
+    if !existing.already {
+      sqlx::query!(
+        "INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'location_failing', $2, $3)",
+        existing.id,
+        input.report.error.as_deref().unwrap_or(""),
+        run_id,
+      )
+      .execute(&mut **tx)
+      .await?;
+    }
+    return Ok(None);
+  }
+
+  let title = match &input.report.error {
+    Some(error) => format!("{} is failing: {}", check.name, first_line(error, 140)),
+    None => format!("{} is failing", check.name),
+  };
+  let Some(incident) = sqlx::query_scalar!(
+    r#"INSERT INTO incidents (org_id, check_id, status, title, first_run_id, last_run_id, failing_locations)
+       VALUES ($1, $2, 'open', $3, $4, $4, ARRAY[$5::uuid])
+       ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING
+       RETURNING id"#,
+    input.org_id,
+    input.check_id,
+    title,
+    run_id,
+    input.location_id,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  else {
+    return Ok(None);
+  };
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'opened', $2, $3)",
+    incident,
+    input.report.error.as_deref().unwrap_or(""),
+    run_id,
+  )
+  .execute(&mut **tx)
+  .await?;
+  if !silenced {
+    enqueue(tx, input.org_id, check.project_id, input.check_id, incident, "opened").await?;
+  }
+  publish(
+    &mut **tx,
+    input.org_id,
+    "incident.opened",
+    json!({ "incidentId": incident, "checkId": input.check_id }),
+  )
+  .await?;
+  metrics::counter!("ferricheck_incidents_opened_total").increment(1);
+  Ok(Some(incident))
+}
+
+async fn recover(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+  silenced: bool,
+) -> anyhow::Result<Option<Uuid>> {
+  let Some(row) = sqlx::query!(
+    r#"UPDATE incidents SET
+         failing_locations = array_remove(failing_locations, $2),
+         last_run_id = $3,
+         status = CASE WHEN failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0
+                       THEN 'resolved' ELSE status END,
+         resolved_at = CASE WHEN failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0
+                            THEN now() ELSE resolved_at END
+       WHERE check_id = $1 AND status <> 'resolved'
+       RETURNING id, status"#,
+    input.check_id,
+    input.location_id,
+    run_id,
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  else {
+    return Ok(None);
+  };
+  if row.status != "resolved" {
+    return Ok(None);
+  }
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'resolved', 'Recovered', $2)",
+    row.id,
+    run_id,
+  )
+  .execute(&mut **tx)
+  .await?;
+  if !silenced {
+    enqueue(tx, input.org_id, check.project_id, input.check_id, row.id, "resolved").await?;
+  }
+  publish(
+    &mut **tx,
+    input.org_id,
+    "incident.resolved",
+    json!({ "incidentId": row.id, "checkId": input.check_id }),
+  )
+  .await?;
+  Ok(Some(row.id))
+}
+
+/// One notification per channel routed to this check for `event`. The payload
+/// is assembled by the notifier at delivery time, so it carries only ids.
+pub async fn enqueue(
+  tx: &mut Transaction<'_, Postgres>,
+  org_id: Uuid,
+  project_id: Uuid,
+  check_id: Uuid,
+  incident_id: Uuid,
+  event: &str,
+) -> sqlx::Result<u64> {
+  let inserted = sqlx::query!(
+    r#"INSERT INTO notifications (org_id, channel_id, incident_id, event, payload)
+       SELECT DISTINCT $1::uuid, r.channel_id, $4::uuid, $5::text, '{}'::jsonb
+       FROM alert_routes r JOIN alert_channels c ON c.id = r.channel_id AND c.enabled
+       WHERE r.org_id = $1
+         AND $5 = ANY(r.events)
+         AND (r.check_id = $3 OR r.project_id = $2 OR (r.check_id IS NULL AND r.project_id IS NULL))"#,
+    org_id,
+    project_id,
+    check_id,
+    incident_id,
+    event,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(inserted.rows_affected())
+}
+
+fn first_line(text: &str, max: usize) -> String {
+  let line = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("").trim();
+  if line.chars().count() <= max {
+    return line.to_owned();
+  }
+  let mut cut: String = line.chars().take(max).collect();
+  cut.push('…');
+  cut
+}
+
+#[cfg(test)]
+mod tests {
+  use super::first_line;
+
+  #[test]
+  fn titles_take_the_first_meaningful_line() {
+    assert_eq!(first_line("\n  boom\nstack", 10), "boom");
+    assert_eq!(first_line("abcdef", 3), "abc…");
+  }
+}

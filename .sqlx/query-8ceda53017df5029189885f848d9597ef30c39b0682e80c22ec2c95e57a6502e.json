@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedules SET next_run_at = least(next_run_at, now() + make_interval(secs => $2)) WHERE check_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ceda53017df5029189885f848d9597ef30c39b0682e80c22ec2c95e57a6502e"
+}

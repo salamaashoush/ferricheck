@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pc.name, pc.group_name, pc.check_id,\n              (SELECT CASE WHEN bool_or(s.status IN ('failed', 'error')) THEN 'outage'\n                           WHEN bool_or(s.status = 'degraded') THEN 'degraded'\n                           WHEN count(*) > 0 THEN 'operational' ELSE 'unknown' END\n               FROM check_state s WHERE s.check_id = pc.check_id) AS \"status!\"\n       FROM status_page_components pc WHERE pc.page_id = $1 ORDER BY pc.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_page_components",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "group_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "status_page_components",
+            "name": "group_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "status_page_components",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "37f10bb23de8fb33f50020bc55cda3291b0ab802f45344e98764d24513237554"
+}

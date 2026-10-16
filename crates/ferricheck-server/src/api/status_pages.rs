@@ -1,0 +1,555 @@
+//! Public status pages: which components are up, 90 days of daily uptime,
+//! and notices posted by the team.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, NaiveDate, Utc};
+use ferricheck_core::Role;
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::audit;
+use crate::api::types::{non_empty, slugify};
+use crate::auth::{ClientIp, OrgAccess};
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(list, create))
+    .routes(routes!(get_page, update, delete))
+    .routes(routes!(set_components))
+    .routes(routes!(list_notices, create_notice))
+    .routes(routes!(update_notice, delete_notice))
+    .routes(routes!(public_page))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusPage {
+  pub id: Uuid,
+  pub slug: String,
+  pub title: String,
+  pub description: String,
+  pub custom_domain: Option<String>,
+  pub published: bool,
+  pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Component {
+  pub check_id: Uuid,
+  pub name: String,
+  #[serde(default)]
+  pub group_name: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusPageDetail {
+  #[serde(flatten)]
+  pub page: StatusPage,
+  pub components: Vec<Component>,
+  pub url: String,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path)),
+  responses((status = 200, body = Vec<StatusPage>)))]
+async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<StatusPage>>> {
+  let pages = sqlx::query_as!(
+    StatusPage,
+    "SELECT id, slug, title, description, custom_domain, published, created_at FROM status_pages WHERE org_id = $1 ORDER BY title",
+    access.org_id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(pages))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInput {
+  pub title: String,
+  pub slug: Option<String>,
+  #[serde(default)]
+  pub description: String,
+  pub custom_domain: Option<String>,
+  #[serde(default)]
+  pub published: bool,
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path)),
+  request_body = PageInput, responses((status = 201, body = StatusPage)))]
+async fn create(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Json(input): Json<PageInput>,
+) -> ApiResult<(StatusCode, Json<StatusPage>)> {
+  access.require(Role::Admin)?;
+  let title = non_empty("title", &input.title, 100)?;
+  let slug = slugify(input.slug.as_deref().unwrap_or(&title));
+  if slug.len() < 2 {
+    return Err(ApiError::Unprocessable(
+      "the slug needs at least two letters or digits".to_owned(),
+    ));
+  }
+  let mut tx = state.db.begin().await?;
+  let page = sqlx::query_as!(
+    StatusPage,
+    "INSERT INTO status_pages (org_id, slug, title, description, custom_domain, published) VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, slug, title, description, custom_domain, published, created_at",
+    access.org_id,
+    slug,
+    title,
+    input.description.trim(),
+    input.custom_domain.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+    input.published,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "status_page.created",
+    page.id,
+    json!({ "slug": page.slug }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(page)))
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = StatusPageDetail)))]
+async fn get_page(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<StatusPageDetail>> {
+  let (_, id) = path;
+  let page = sqlx::query_as!(
+    StatusPage,
+    "SELECT id, slug, title, description, custom_domain, published, created_at FROM status_pages WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("status page"))?;
+  let components = sqlx::query_as!(
+    Component,
+    "SELECT check_id, name, group_name FROM status_page_components WHERE page_id = $1 ORDER BY position",
+    id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let url = state.config.link(&format!("/status/{}", page.slug));
+  Ok(Json(StatusPageDetail { page, components, url }))
+}
+
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = PageInput, responses((status = 200, body = StatusPage)))]
+async fn update(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(input): Json<PageInput>,
+) -> ApiResult<Json<StatusPage>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let title = non_empty("title", &input.title, 100)?;
+  let slug = input.slug.as_deref().map(slugify);
+  let page = sqlx::query_as!(
+    StatusPage,
+    "UPDATE status_pages SET title = $3, slug = coalesce($4, slug), description = $5, custom_domain = $6, published = $7
+     WHERE id = $1 AND org_id = $2
+     RETURNING id, slug, title, description, custom_domain, published, created_at",
+    id,
+    access.org_id,
+    title,
+    slug,
+    input.description.trim(),
+    input.custom_domain.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+    input.published,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("status page"))?;
+  state.status_cache.lock().clear();
+  Ok(Json(page))
+}
+
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+async fn delete(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  sqlx::query!(
+    "DELETE FROM status_pages WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .execute(&state.db)
+  .await?;
+  state.status_cache.lock().clear();
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// Replaces the page's components, in the order given.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Vec<Component>, responses((status = 204)))]
+async fn set_components(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(components): Json<Vec<Component>>,
+) -> ApiResult<StatusCode> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  if components.len() > 100 {
+    return Err(ApiError::Unprocessable("at most 100 components".to_owned()));
+  }
+  let mut tx = state.db.begin().await?;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM status_pages WHERE id = $1 AND org_id = $2) AS "e!""#,
+    id,
+    access.org_id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("status page"));
+  }
+  let checks: Vec<Uuid> = components.iter().map(|c| c.check_id).collect();
+  let found = sqlx::query_scalar!(
+    r#"SELECT count(DISTINCT id) AS "n!" FROM checks WHERE org_id = $1 AND id = ANY($2)"#,
+    access.org_id,
+    &checks
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  let mut distinct = checks.clone();
+  distinct.sort_unstable();
+  distinct.dedup();
+  if usize::try_from(found).unwrap_or(0) != distinct.len() {
+    return Err(ApiError::Unprocessable("unknown check".to_owned()));
+  }
+  sqlx::query!("DELETE FROM status_page_components WHERE page_id = $1", id)
+    .execute(&mut *tx)
+    .await?;
+  for (position, component) in components.iter().enumerate() {
+    let name = non_empty("component name", &component.name, 100)?;
+    sqlx::query!(
+      "INSERT INTO status_page_components (page_id, check_id, name, group_name, position) VALUES ($1, $2, $3, $4, $5)",
+      id,
+      component.check_id,
+      name,
+      component.group_name.trim(),
+      i32::try_from(position).unwrap_or(i32::MAX),
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  tx.commit().await?;
+  state.status_cache.lock().clear();
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+  pub id: Uuid,
+  pub title: String,
+  /// `investigating`, `identified`, `monitoring`, `resolved`, `scheduled`.
+  pub status: String,
+  /// `none`, `minor`, `major`, `critical`.
+  pub impact: String,
+  pub body: String,
+  pub created_at: DateTime<Utc>,
+  pub updated_at: DateTime<Utc>,
+  pub resolved_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct NoticeInput {
+  pub title: String,
+  pub status: String,
+  pub impact: String,
+  #[serde(default)]
+  pub body: String,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/notices", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<Notice>)))]
+async fn list_notices(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<Notice>>> {
+  let (_, id) = path;
+  let notices = sqlx::query_as!(
+    Notice,
+    "SELECT n.id, n.title, n.status, n.impact, n.body, n.created_at, n.updated_at, n.resolved_at
+     FROM status_page_notices n JOIN status_pages p ON p.id = n.page_id
+     WHERE n.page_id = $1 AND p.org_id = $2 ORDER BY n.id DESC LIMIT 100",
+    id,
+    access.org_id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(notices))
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/notices", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = NoticeInput, responses((status = 201, body = Notice)))]
+async fn create_notice(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(input): Json<NoticeInput>,
+) -> ApiResult<(StatusCode, Json<Notice>)> {
+  let (_, id) = path;
+  access.write()?;
+  let title = non_empty("title", &input.title, 200)?;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM status_pages WHERE id = $1 AND org_id = $2) AS "e!""#,
+    id,
+    access.org_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("status page"));
+  }
+  let notice = sqlx::query_as!(
+    Notice,
+    "INSERT INTO status_page_notices (page_id, title, status, impact, body, resolved_at)
+     VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'resolved' THEN now() END)
+     RETURNING id, title, status, impact, body, created_at, updated_at, resolved_at",
+    id,
+    title,
+    input.status,
+    input.impact,
+    input.body.trim(),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  state.status_cache.lock().clear();
+  Ok((StatusCode::CREATED, Json(notice)))
+}
+
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/notices/{id}", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = NoticeInput, responses((status = 200, body = Notice)))]
+async fn update_notice(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(input): Json<NoticeInput>,
+) -> ApiResult<Json<Notice>> {
+  let (_, id) = path;
+  access.write()?;
+  let title = non_empty("title", &input.title, 200)?;
+  let notice = sqlx::query_as!(
+    Notice,
+    "UPDATE status_page_notices n SET title = $3, status = $4, impact = $5, body = $6, updated_at = now(),
+            resolved_at = CASE WHEN $4 = 'resolved' THEN coalesce(n.resolved_at, now()) END
+     FROM status_pages p WHERE n.id = $1 AND p.id = n.page_id AND p.org_id = $2
+     RETURNING n.id, n.title, n.status, n.impact, n.body, n.created_at, n.updated_at, n.resolved_at",
+    id,
+    access.org_id,
+    title,
+    input.status,
+    input.impact,
+    input.body.trim(),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("notice"))?;
+  state.status_cache.lock().clear();
+  Ok(Json(notice))
+}
+
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/notices/{id}", tag = "status-pages",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+async fn delete_notice(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<StatusCode> {
+  let (_, id) = path;
+  access.write()?;
+  sqlx::query!(
+    "DELETE FROM status_page_notices n USING status_pages p WHERE n.id = $1 AND p.id = n.page_id AND p.org_id = $2",
+    id,
+    access.org_id
+  )
+  .execute(&state.db)
+  .await?;
+  state.status_cache.lock().clear();
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DayUptime {
+  pub day: NaiveDate,
+  pub uptime: Option<f64>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicComponent {
+  pub name: String,
+  pub group_name: String,
+  /// `operational`, `degraded`, `outage`, `unknown`.
+  pub status: String,
+  pub uptime_90d: Option<f64>,
+  pub days: Vec<DayUptime>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicStatus {
+  pub title: String,
+  pub description: String,
+  /// The worst component status.
+  pub status: String,
+  pub components: Vec<PublicComponent>,
+  pub notices: Vec<Notice>,
+  pub generated_at: DateTime<Utc>,
+}
+
+pub type StatusCache = Mutex<FxHashMap<String, (Instant, Arc<PublicStatus>)>>;
+const CACHE_FOR: Duration = Duration::from_secs(30);
+
+/// The data behind a published status page. Cached for 30 seconds, here and
+/// by any CDN in front, because a status page sees its traffic during outages.
+#[utoipa::path(get, path = "/api/v1/public/status/{slug}", tag = "status-pages", params(("slug" = String, Path)),
+  responses((status = 200, body = PublicStatus)))]
+async fn public_page(State(state): State<AppState>, Path(slug): Path<String>) -> ApiResult<Response> {
+  if let Some((at, cached)) = state.status_cache.lock().get(&slug).cloned()
+    && at.elapsed() < CACHE_FOR
+  {
+    return Ok(cached_response(&cached));
+  }
+  let status = Arc::new(build_public(&state, &slug).await?);
+  state.status_cache.lock().insert(slug, (Instant::now(), status.clone()));
+  Ok(cached_response(&status))
+}
+
+fn cached_response(status: &PublicStatus) -> Response {
+  (
+    [(header::CACHE_CONTROL, "public, max-age=30, stale-while-revalidate=60")],
+    Json(status),
+  )
+    .into_response()
+}
+
+async fn build_public(state: &AppState, slug: &str) -> ApiResult<PublicStatus> {
+  let page = sqlx::query!(
+    "SELECT id, title, description FROM status_pages WHERE slug = $1 AND published",
+    slug
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("status page"))?;
+  let components = sqlx::query!(
+    r#"SELECT pc.name, pc.group_name, pc.check_id,
+              (SELECT CASE WHEN bool_or(s.status IN ('failed', 'error')) THEN 'outage'
+                           WHEN bool_or(s.status = 'degraded') THEN 'degraded'
+                           WHEN count(*) > 0 THEN 'operational' ELSE 'unknown' END
+               FROM check_state s WHERE s.check_id = pc.check_id) AS "status!"
+       FROM status_page_components pc WHERE pc.page_id = $1 ORDER BY pc.position"#,
+    page.id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let checks: Vec<Uuid> = components.iter().map(|c| c.check_id).collect();
+  let days = sqlx::query!(
+    r#"SELECT check_id, (hour AT TIME ZONE 'utc')::date AS "day!", sum(runs)::bigint AS "runs!", sum(failures)::bigint AS "failures!"
+       FROM check_stats_hourly WHERE check_id = ANY($1) AND hour >= date_trunc('day', now() - interval '89 days')
+       GROUP BY check_id, 2 ORDER BY 2"#,
+    &checks
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let today = Utc::now().date_naive();
+  let mut by_check: FxHashMap<Uuid, FxHashMap<NaiveDate, (i64, i64)>> = FxHashMap::default();
+  for row in days {
+    by_check
+      .entry(row.check_id)
+      .or_default()
+      .insert(row.day, (row.runs, row.failures));
+  }
+  let ratio = |runs: i64, failures: i64| -> Option<f64> {
+    let runs = u32::try_from(runs).ok().filter(|&r| r > 0)?;
+    let failures = u32::try_from(failures).unwrap_or(runs).min(runs);
+    Some(100.0 * f64::from(runs - failures) / f64::from(runs))
+  };
+  let components: Vec<PublicComponent> = components
+    .into_iter()
+    .map(|component| {
+      let history = by_check.get(&component.check_id);
+      let (mut runs, mut failures) = (0, 0);
+      let days = (0..90_u64)
+        .rev()
+        .map(|back| {
+          let day = today - chrono::Days::new(back);
+          let (r, f) = history.and_then(|h| h.get(&day)).copied().unwrap_or((0, 0));
+          runs += r;
+          failures += f;
+          DayUptime {
+            day,
+            uptime: ratio(r, f),
+          }
+        })
+        .collect();
+      PublicComponent {
+        name: component.name,
+        group_name: component.group_name,
+        status: component.status,
+        uptime_90d: ratio(runs, failures),
+        days,
+      }
+    })
+    .collect();
+  let status = ["outage", "degraded", "operational"]
+    .into_iter()
+    .find(|level| components.iter().any(|c| c.status == *level))
+    .unwrap_or("unknown")
+    .to_owned();
+  let notices = sqlx::query_as!(
+    Notice,
+    "SELECT id, title, status, impact, body, created_at, updated_at, resolved_at FROM status_page_notices
+     WHERE page_id = $1 AND (resolved_at IS NULL OR resolved_at > now() - interval '14 days')
+     ORDER BY id DESC LIMIT 20",
+    page.id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(PublicStatus {
+    title: page.title,
+    description: page.description,
+    status,
+    components,
+    notices,
+    generated_at: Utc::now(),
+  })
+}

@@ -1,0 +1,518 @@
+//! The whole system on real sockets: control plane, background loops, a
+//! runner, a target site and a webhook receiver.
+#![cfg(test)]
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use common::TestApp;
+use ferricheck_runner::RunnerConfig;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+async fn serve(router: Router) -> SocketAddr {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+      .await
+      .unwrap();
+  });
+  address
+}
+
+/// A site whose `/health` answers 200 or 503 as the test says.
+async fn target(healthy: Arc<AtomicBool>) -> SocketAddr {
+  serve(Router::new().route(
+    "/health",
+    get(move || {
+      let healthy = healthy.clone();
+      async move {
+        if healthy.load(Ordering::SeqCst) {
+          (StatusCode::OK, axum::Json(json!({ "status": "ok" })))
+        } else {
+          (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "status": "down" })))
+        }
+      }
+    }),
+  ))
+  .await
+}
+
+async fn webhook_receiver() -> (SocketAddr, mpsc::UnboundedReceiver<(HeaderMap, Bytes)>) {
+  let (sender, receiver) = mpsc::unbounded_channel();
+  let address = serve(Router::new().route(
+    "/hook",
+    post(move |headers: HeaderMap, body: Bytes| {
+      let sender = sender.clone();
+      async move {
+        let _ = sender.send((headers, body));
+        StatusCode::OK
+      }
+    }),
+  ))
+  .await;
+  (address, receiver)
+}
+
+async fn eventually<F, Fut>(what: &str, mut probe: F) -> Value
+where
+  F: FnMut() -> Fut,
+  Fut: std::future::Future<Output = Option<Value>>,
+{
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+  loop {
+    if let Some(value) = probe().await {
+      return value;
+    }
+    assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {what}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+  }
+}
+
+async fn next_hook(
+  app: &TestApp,
+  receiver: &mut mpsc::UnboundedReceiver<(HeaderMap, Bytes)>,
+) -> (HeaderMap, Bytes, Value) {
+  let Ok(Some((headers, body))) = tokio::time::timeout(Duration::from_secs(30), receiver.recv()).await else {
+    let runs: Vec<(String, Option<String>)> = sqlx::query_as("SELECT status, error FROM runs ORDER BY id")
+      .fetch_all(&app.state.db)
+      .await
+      .unwrap();
+    let incidents: Vec<(String,)> = sqlx::query_as("SELECT status FROM incidents")
+      .fetch_all(&app.state.db)
+      .await
+      .unwrap();
+    let notifications: Vec<(String, Option<String>)> = sqlx::query_as("SELECT status, last_error FROM notifications")
+      .fetch_all(&app.state.db)
+      .await
+      .unwrap();
+    panic!("no webhook arrived; runs {runs:?}, incidents {incidents:?}, notifications {notifications:?}");
+  };
+  let value = serde_json::from_slice(&body).unwrap();
+  (headers, body, value)
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn checks_run_open_incidents_and_alert(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_all(&app.state);
+  let plane = serve(app.router.clone()).await;
+
+  let healthy = Arc::new(AtomicBool::new(true));
+  let site = target(healthy.clone()).await;
+  let (hook, mut hooks) = webhook_receiver().await;
+
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, token) = app.location(&cookie, &org).await;
+  let channel = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Ops hook", "routeAll": true,
+              "config": { "kind": "webhook", "url": format!("http://{hook}/hook"), "secret": "hook-secret" } }),
+    )
+    .await;
+  assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.body);
+
+  let check = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Health", "kind": "http",
+              "config": { "url": format!("http://{site}/health"), "assertions": [
+                { "source": "status_code", "comparison": "equals", "target": "200" },
+                { "source": "json_body", "property": "$.status", "comparison": "equals", "target": "ok" }
+              ] },
+              "intervalSeconds": 3600, "locations": [location] }),
+    )
+    .await;
+  assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+  let id = check.body["id"].as_str().unwrap().to_owned();
+
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 4,
+      browsers: 1,
+      ferridriver: "ferridriver".into(),
+      work_dir: None,
+      allow_private_targets: true,
+    },
+    shutdown.clone(),
+  ));
+
+  // The schedule's first run lands within a few seconds of creation.
+  let runs_url = format!("/api/v1/orgs/{org}/checks/{id}/runs");
+  let first = eventually("the first scheduled run", || async {
+    let runs = app.get(&runs_url, &cookie).await;
+    runs.body["items"].as_array().and_then(|items| items.first().cloned())
+  })
+  .await;
+  assert_eq!(first["status"], "passed", "{first}");
+  assert_eq!(first["trigger"], "schedule");
+  let run = app
+    .get(
+      &format!("/api/v1/orgs/{org}/runs/{}", first["id"].as_str().unwrap()),
+      &cookie,
+    )
+    .await;
+  assert!(run.body["detail"]["timings"]["connectMs"].is_number(), "{}", run.body);
+  assert_eq!(run.body["detail"]["assertions"].as_array().unwrap().len(), 2);
+
+  // Break the site and run by hand: the failure opens an incident and alerts.
+  healthy.store(false, Ordering::SeqCst);
+  let queued = app
+    .post(&format!("/api/v1/orgs/{org}/checks/{id}/run"), &cookie, json!({}))
+    .await;
+  assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+  let (headers, raw, opened) = next_hook(&app, &mut hooks).await;
+  assert_eq!(opened["event"], "opened");
+  assert_eq!(opened["checkName"], "Health");
+  let signature = headers.get("x-ferricheck-signature").unwrap().to_str().unwrap();
+  let timestamp: i64 = signature
+    .split(',')
+    .next()
+    .unwrap()
+    .trim_start_matches("t=")
+    .parse()
+    .unwrap();
+  assert_eq!(
+    signature,
+    ferricheck_server::notify::channels::sign("hook-secret", timestamp, &raw).unwrap()
+  );
+
+  let incidents = app
+    .get(&format!("/api/v1/orgs/{org}/incidents?status=open"), &cookie)
+    .await;
+  let incident = &incidents.body["items"][0];
+  assert_eq!(incident["checkId"], id.as_str());
+  assert!(
+    incident["title"].as_str().unwrap().contains("Assertion failed"),
+    "{incident}"
+  );
+  let detail = app.get(&format!("/api/v1/orgs/{org}/checks/{id}"), &cookie).await;
+  assert_eq!(detail.body["status"], "failing");
+
+  // Recover: the next pass resolves it and says so.
+  healthy.store(true, Ordering::SeqCst);
+  app
+    .post(&format!("/api/v1/orgs/{org}/checks/{id}/run"), &cookie, json!({}))
+    .await;
+  let (_, _, resolved) = next_hook(&app, &mut hooks).await;
+  assert_eq!(resolved["event"], "resolved");
+  let incident_id = incident["id"].as_str().unwrap();
+  let closed = app
+    .get(&format!("/api/v1/orgs/{org}/incidents/{incident_id}"), &cookie)
+    .await;
+  assert_eq!(closed.body["status"], "resolved");
+  let kinds: Vec<&str> = closed.body["events"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|e| e["kind"].as_str().unwrap())
+    .collect();
+  assert_eq!(kinds, ["opened", "resolved"]);
+
+  let stats = app
+    .get(&format!("/api/v1/orgs/{org}/checks/{id}/stats?window=24h"), &cookie)
+    .await;
+  assert_eq!(stats.body["total"]["runs"], 3, "{}", stats.body);
+  assert_eq!(stats.body["total"]["failures"], 1);
+  let deliveries = app.get(&format!("/api/v1/orgs/{org}/notifications"), &cookie).await;
+  assert!(
+    deliveries.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .all(|d| d["status"] == "sent"),
+    "{}",
+    deliveries.body
+  );
+
+  shutdown.cancel();
+  runner.await.unwrap().unwrap();
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn heartbeats_pass_on_ping_and_fail_when_told(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let check = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Nightly backup", "kind": "heartbeat",
+              "config": { "periodSeconds": 3600, "graceSeconds": 300 }, "intervalSeconds": 60 }),
+    )
+    .await;
+  assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+  let ping = check.body["pingUrl"].as_str().unwrap().replace(common::ORIGIN, "");
+  assert_eq!(app.request(Method::GET, &ping, None, None).await.status, StatusCode::OK);
+  assert_eq!(
+    app
+      .request(Method::POST, &format!("{ping}/fail"), None, None)
+      .await
+      .status,
+    StatusCode::OK
+  );
+  let id = check.body["id"].as_str().unwrap();
+  let runs = app.get(&format!("/api/v1/orgs/{org}/checks/{id}/runs"), &cookie).await;
+  let statuses: Vec<&str> = runs.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|r| r["status"].as_str().unwrap())
+    .collect();
+  assert_eq!(statuses, ["failed", "passed"]);
+  assert_eq!(
+    app.request(Method::GET, "/ping/hb_unknown", None, None).await.status,
+    StatusCode::NOT_FOUND
+  );
+
+  // A deadline in the past fails the check without any ping.
+  sqlx::query("UPDATE heartbeat_deadlines SET deadline_at = now() - interval '1 second' WHERE check_id = $1::uuid")
+    .bind(id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    ferricheck_server::engine::scheduler::missed_heartbeats(&app.state)
+      .await
+      .unwrap(),
+    1
+  );
+  let runs = app.get(&format!("/api/v1/orgs/{org}/checks/{id}/runs"), &cookie).await;
+  assert!(
+    runs.body["items"][0]["error"]
+      .as_str()
+      .unwrap()
+      .starts_with("No ping since")
+  );
+}
+
+fn ferridriver() -> std::path::PathBuf {
+  std::env::var_os("FERRICHECK_FERRIDRIVER").map_or_else(|| "ferridriver".into(), Into::into)
+}
+
+const PAGE: &str = r#"<!doctype html><title>Acme shop</title>
+<h1>Welcome to Acme</h1>
+<label>Email <input name="email"></label>
+<button onclick="document.querySelector('#out').textContent = 'Signed up ' + document.querySelector('input').value">Sign up</button>
+<p id="out"></p>"#;
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_run_through_ferridriver(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_all(&app.state);
+  let plane = serve(app.router.clone()).await;
+  let site = serve(Router::new().route("/", get(|| async { axum::response::Html(PAGE) }))).await;
+
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, token) = app.location(&cookie, &org).await;
+  let secret = app
+    .post(
+      &format!("/api/v1/orgs/{org}/secrets"),
+      &cookie,
+      json!({ "name": "SIGNUP_EMAIL", "value": "salama@example.com" }),
+    )
+    .await;
+  assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 2,
+      browsers: 1,
+      ferridriver: ferridriver(),
+      work_dir: None,
+      allow_private_targets: true,
+    },
+    shutdown.clone(),
+  ));
+
+  let script = |expected: &str| {
+    format!(
+      r"import {{ test, expect }} from '@ferridriver/test';
+test('signs up', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await page.getByLabel('Email').fill(process.env.SIGNUP_EMAIL);
+  await page.getByRole('button', {{ name: 'Sign up' }}).click();
+  await expect(page.locator('#out')).toHaveText('{expected}', {{ timeout: 2000 }});
+}});
+"
+    )
+  };
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  let create = |name: &str, script: String| {
+    app.post(
+      &checks,
+      &cookie,
+      json!({ "projectId": project, "name": name, "kind": "browser", "config": { "script": script },
+              "intervalSeconds": 3600, "locations": [location] }),
+    )
+  };
+  let good = create("Signup", script("Signed up salama@example.com")).await;
+  assert_eq!(good.status, StatusCode::CREATED, "{}", good.body);
+  let bad = create("Signup (broken)", script("Welcome back")).await;
+  assert_eq!(bad.status, StatusCode::CREATED, "{}", bad.body);
+
+  let latest = |id: String| {
+    let url = format!("/api/v1/orgs/{org}/checks/{id}/runs");
+    let (app, cookie) = (&app, &cookie);
+    async move {
+      eventually("a browser run", || async {
+        app.get(&url, cookie).await.body["items"]
+          .as_array()
+          .and_then(|items| items.first().cloned())
+      })
+      .await
+    }
+  };
+  let passed = latest(good.body["id"].as_str().unwrap().to_owned()).await;
+  assert_eq!(passed["status"], "passed", "{passed}");
+
+  let failed = latest(bad.body["id"].as_str().unwrap().to_owned()).await;
+  assert_eq!(failed["status"], "failed", "{failed}");
+  let run = app
+    .get(
+      &format!("/api/v1/orgs/{org}/runs/{}", failed["id"].as_str().unwrap()),
+      &cookie,
+    )
+    .await;
+  assert_eq!(run.body["detail"]["tests"][0]["title"], "signs up");
+  let log = run.body["detail"]["log"].as_str().unwrap_or_default();
+  assert!(!log.contains("salama@example.com"), "secrets are scrubbed from the log");
+  let names: Vec<&str> = run.body["artifacts"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|a| a["name"].as_str().unwrap())
+    .collect();
+  assert!(
+    names.contains(&"trace-1.zip") && names.contains(&"screenshot-1.png"),
+    "{names:?}"
+  );
+  let trace = app
+    .request(
+      Method::GET,
+      &format!(
+        "/api/v1/orgs/{org}/runs/{}/artifacts/trace-1.zip",
+        failed["id"].as_str().unwrap()
+      ),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  assert_eq!(trace.status, StatusCode::OK);
+
+  shutdown.cancel();
+  runner.await.unwrap().unwrap();
+}
+
+/// Stands in for the Messages API: answers every request with a script that
+/// passes on the test page, and counts the requests.
+async fn fake_model(site: SocketAddr, calls: Arc<std::sync::atomic::AtomicUsize>) -> SocketAddr {
+  let script = format!(
+    "import {{ test, expect }} from '@ferridriver/test';\ntest('welcome', async ({{ page }}) => {{\n  await page.goto('http://{site}/');\n  await expect(page.getByRole('heading', {{ name: 'Welcome to Acme' }})).toBeVisible();\n}});\n"
+  );
+  serve(Router::new().route(
+    "/v1/messages",
+    post(move |Json(request): Json<Value>| {
+      let script = script.clone();
+      calls.fetch_add(1, Ordering::SeqCst);
+      async move {
+        let prompt = request["messages"][0]["content"]
+          .as_str()
+          .unwrap_or_default()
+          .to_owned();
+        assert!(
+          prompt.contains("Welcome to Acme"),
+          "the model sees the explored page: {prompt}"
+        );
+        Json(json!({ "content": [{ "type": "text", "text": format!("Here it is:\n```ts\n{script}```\n") }] }))
+      }
+    }),
+  ))
+  .await
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn drafts_explore_write_and_try_a_check(pool: PgPool) {
+  let site = serve(Router::new().route("/", get(|| async { axum::response::Html(PAGE) }))).await;
+  let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  let model = fake_model(site, calls.clone()).await;
+  let app = TestApp::with(pool.clone(), |config| {
+    config.anthropic_api_key = Some("test-key".to_owned());
+    config.ai_url = format!("http://{model}").parse().unwrap();
+  });
+  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_all(&app.state);
+  let plane = serve(app.router.clone()).await;
+
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, token) = app.location(&cookie, &org).await;
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 2,
+      browsers: 1,
+      ferridriver: ferridriver(),
+      work_dir: None,
+      allow_private_targets: true,
+    },
+    shutdown.clone(),
+  ));
+
+  let draft = app
+    .post(
+      &format!("/api/v1/orgs/{org}/drafts"),
+      &cookie,
+      json!({ "projectId": project, "goal": "The home page welcomes visitors", "url": format!("http://{site}/"),
+              "locationId": location }),
+    )
+    .await;
+  assert_eq!(draft.status, StatusCode::ACCEPTED, "{}", draft.body);
+  let url = format!("/api/v1/orgs/{org}/drafts/{}", draft.body["id"].as_str().unwrap());
+  let settled = eventually("the draft to settle", || async {
+    let draft = app.get(&url, &cookie).await.body;
+    matches!(draft["status"].as_str(), Some("ready" | "failed")).then_some(draft)
+  })
+  .await;
+  assert_eq!(settled["status"], "ready", "{settled}");
+  assert!(settled["script"].as_str().unwrap().contains("Welcome to Acme"));
+  assert_eq!(settled["attempts"], 1);
+  assert_eq!(calls.load(Ordering::SeqCst), 1);
+  let steps: Vec<&str> = settled["transcript"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|s| s["step"].as_str().unwrap())
+    .collect();
+  assert_eq!(steps, ["explore", "explored", "wrote", "passed"]);
+
+  shutdown.cancel();
+  runner.await.unwrap().unwrap();
+}

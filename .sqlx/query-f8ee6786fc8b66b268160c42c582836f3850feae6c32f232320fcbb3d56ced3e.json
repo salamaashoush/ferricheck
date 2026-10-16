@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incidents SET\n         failing_locations = array_remove(failing_locations, $2),\n         last_run_id = $3,\n         status = CASE WHEN failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0\n                       THEN 'resolved' ELSE status END,\n         resolved_at = CASE WHEN failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0\n                            THEN now() ELSE resolved_at END\n       WHERE check_id = $1 AND status <> 'resolved'\n       RETURNING id, status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f8ee6786fc8b66b268160c42c582836f3850feae6c32f232320fcbb3d56ced3e"
+}

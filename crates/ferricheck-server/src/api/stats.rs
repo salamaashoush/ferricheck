@@ -1,0 +1,381 @@
+//! Dashboards read the hourly rollup and the current state, never raw runs.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use chrono::{DateTime, Duration, DurationRound, Utc};
+use ferricheck_core::stats::{BUCKETS, quantile};
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::auth::OrgAccess;
+use crate::error::{ApiError, ApiResult};
+use crate::plans::{self, Limits};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(check_stats))
+    .routes(routes!(overview))
+    .routes(routes!(usage))
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, utoipa::ToSchema)]
+pub enum Window {
+  #[serde(rename = "24h")]
+  #[default]
+  Day,
+  #[serde(rename = "7d")]
+  Week,
+  #[serde(rename = "30d")]
+  Month,
+  #[serde(rename = "90d")]
+  Quarter,
+}
+
+impl Window {
+  const fn span(self) -> Duration {
+    match self {
+      Self::Day => Duration::hours(24),
+      Self::Week => Duration::days(7),
+      Self::Month => Duration::days(30),
+      Self::Quarter => Duration::days(90),
+    }
+  }
+
+  /// Hourly points up to a week, daily beyond.
+  const fn step(self) -> Duration {
+    match self {
+      Self::Day | Self::Week => Duration::hours(1),
+      Self::Month | Self::Quarter => Duration::days(1),
+    }
+  }
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct WindowQuery {
+  /// `24h`, `7d`, `30d` or `90d`.
+  #[serde(default)]
+  #[param(value_type = Option<String>)]
+  pub window: Window,
+}
+
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Aggregate {
+  pub runs: i64,
+  pub failures: i64,
+  pub degraded: i64,
+  /// Percent of runs that did not fail; `null` with no runs.
+  pub uptime: Option<f64>,
+  pub avg_ms: Option<f64>,
+  pub p50_ms: Option<f64>,
+  pub p95_ms: Option<f64>,
+  pub p99_ms: Option<f64>,
+}
+
+#[derive(Default)]
+struct Accumulator {
+  runs: i64,
+  failures: i64,
+  degraded: i64,
+  duration_sum: i64,
+  histogram: [u32; BUCKETS],
+}
+
+impl Accumulator {
+  fn add(&mut self, runs: i32, failures: i32, degraded: i32, duration_sum: i64, histogram: &[i32]) {
+    self.runs += i64::from(runs);
+    self.failures += i64::from(failures);
+    self.degraded += i64::from(degraded);
+    self.duration_sum += duration_sum;
+    for (slot, &count) in self.histogram.iter_mut().zip(histogram) {
+      *slot = slot.saturating_add(u32::try_from(count).unwrap_or(0));
+    }
+  }
+
+  fn finish(&self) -> Aggregate {
+    let runs = u32::try_from(self.runs).unwrap_or(u32::MAX);
+    let failures = u32::try_from(self.failures).unwrap_or(u32::MAX);
+    let sum = u32::try_from(self.duration_sum / self.runs.max(1)).unwrap_or(u32::MAX);
+    Aggregate {
+      runs: self.runs,
+      failures: self.failures,
+      degraded: self.degraded,
+      uptime: (runs > 0).then(|| 100.0 * f64::from(runs - failures.min(runs)) / f64::from(runs)),
+      avg_ms: (runs > 0).then(|| f64::from(sum)),
+      p50_ms: quantile(&self.histogram, 0.5),
+      p95_ms: quantile(&self.histogram, 0.95),
+      p99_ms: quantile(&self.histogram, 0.99),
+    }
+  }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationStats {
+  pub location_id: Uuid,
+  #[serde(flatten)]
+  pub stats: Aggregate,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Point {
+  pub at: DateTime<Utc>,
+  #[serde(flatten)]
+  pub stats: Aggregate,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckStats {
+  pub total: Aggregate,
+  pub locations: Vec<LocationStats>,
+  pub series: Vec<Point>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/stats", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = CheckStats)))]
+async fn check_stats(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Query(query): Query<WindowQuery>,
+) -> ApiResult<Json<CheckStats>> {
+  let (_, id) = path;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND org_id = $2) AS "e!""#,
+    id,
+    access.org_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("check"));
+  }
+  let window = query.window;
+  let since = (Utc::now() - window.span())
+    .duration_trunc(Duration::hours(1))
+    .unwrap_or_else(|_| Utc::now() - window.span());
+  let rows = sqlx::query!(
+    "SELECT location_id, hour, runs, failures, degraded, duration_sum, histogram
+     FROM check_stats_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY hour",
+    id,
+    since,
+  )
+  .fetch_all(&state.db)
+  .await?;
+
+  let mut total = Accumulator::default();
+  let mut locations: FxHashMap<Uuid, Accumulator> = FxHashMap::default();
+  let mut series: Vec<(DateTime<Utc>, Accumulator)> = Vec::new();
+  for row in &rows {
+    total.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+    locations.entry(row.location_id).or_default().add(
+      row.runs,
+      row.failures,
+      row.degraded,
+      row.duration_sum,
+      &row.histogram,
+    );
+    let at = row.hour.duration_trunc(window.step()).unwrap_or(row.hour);
+    if series.last().is_none_or(|(last, _)| *last != at) {
+      series.push((at, Accumulator::default()));
+    }
+    if let Some((_, point)) = series.last_mut() {
+      point.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+    }
+  }
+  let mut locations: Vec<LocationStats> = locations
+    .into_iter()
+    .map(|(location_id, acc)| LocationStats {
+      location_id,
+      stats: acc.finish(),
+    })
+    .collect();
+  locations.sort_by_key(|l| l.location_id);
+  Ok(Json(CheckStats {
+    total: total.finish(),
+    locations,
+    series: series
+      .into_iter()
+      .map(|(at, acc)| Point {
+        at,
+        stats: acc.finish(),
+      })
+      .collect(),
+  }))
+}
+
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusCounts {
+  pub total: i64,
+  pub passing: i64,
+  pub degraded: i64,
+  pub failing: i64,
+  pub paused: i64,
+  pub pending: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IncidentBrief {
+  pub id: Uuid,
+  pub check_id: Uuid,
+  pub title: String,
+  pub status: String,
+  pub opened_at: DateTime<Utc>,
+  pub resolved_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+  pub checks: StatusCounts,
+  pub open_incidents: i64,
+  pub last_24h: Aggregate,
+  pub last_7d: Aggregate,
+  pub recent_incidents: Vec<IncidentBrief>,
+  /// Runs per hour over the last day, organization-wide.
+  pub series: Vec<Point>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/overview", tag = "checks", params(("org" = String, Path)),
+  responses((status = 200, body = Overview)))]
+async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Overview>> {
+  let counts = sqlx::query!(
+    r#"WITH per_check AS (
+         SELECT c.enabled,
+                bool_or(s.status IN ('failed', 'error')) AS failing,
+                bool_or(s.status = 'degraded') AS degraded,
+                count(s.check_id) AS states
+         FROM checks c LEFT JOIN check_state s ON s.check_id = c.id
+         WHERE c.org_id = $1 GROUP BY c.id
+       )
+       SELECT count(*) AS "total!",
+              count(*) FILTER (WHERE NOT enabled) AS "paused!",
+              count(*) FILTER (WHERE enabled AND failing) AS "failing!",
+              count(*) FILTER (WHERE enabled AND NOT coalesce(failing, false) AND degraded) AS "degraded!",
+              count(*) FILTER (WHERE enabled AND states = 0) AS "pending!"
+       FROM per_check"#,
+    access.org_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let checks = StatusCounts {
+    total: counts.total,
+    passing: counts.total - counts.paused - counts.failing - counts.degraded - counts.pending,
+    degraded: counts.degraded,
+    failing: counts.failing,
+    paused: counts.paused,
+    pending: counts.pending,
+  };
+  let open_incidents = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM incidents WHERE org_id = $1 AND status <> 'resolved'"#,
+    access.org_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let rows = sqlx::query!(
+    r#"SELECT h.hour, sum(h.runs)::int AS "runs!", sum(h.failures)::int AS "failures!", sum(h.degraded)::int AS "degraded!",
+              sum(h.duration_sum)::bigint AS "duration_sum!", histogram_sum(h.histogram) AS "histogram!"
+       FROM check_stats_hourly h JOIN checks c ON c.id = h.check_id
+       WHERE c.org_id = $1 AND h.hour >= date_trunc('hour', now() - interval '7 days')
+       GROUP BY h.hour ORDER BY h.hour"#,
+    access.org_id,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let day_start = Utc::now() - Duration::hours(24);
+  let (mut week, mut day) = (Accumulator::default(), Accumulator::default());
+  let mut series: Vec<(DateTime<Utc>, Accumulator)> = Vec::new();
+  for row in &rows {
+    week.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+    if row.hour >= day_start.duration_trunc(Duration::hours(1)).unwrap_or(day_start) {
+      day.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+      if series.last().is_none_or(|(last, _)| *last != row.hour) {
+        series.push((row.hour, Accumulator::default()));
+      }
+      if let Some((_, point)) = series.last_mut() {
+        point.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+      }
+    }
+  }
+  let recent_incidents = sqlx::query_as!(
+    IncidentBrief,
+    "SELECT id, check_id, title, status, opened_at, resolved_at FROM incidents WHERE org_id = $1 ORDER BY id DESC LIMIT 8",
+    access.org_id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(Overview {
+    checks,
+    open_incidents,
+    last_24h: day.finish(),
+    last_7d: week.finish(),
+    recent_incidents,
+    series: series
+      .into_iter()
+      .map(|(at, acc)| Point {
+        at,
+        stats: acc.finish(),
+      })
+      .collect(),
+  }))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageDay {
+  pub day: chrono::NaiveDate,
+  pub api_runs: i32,
+  pub browser_runs: i32,
+  pub browser_seconds: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+  pub plan: String,
+  pub limits: Limits,
+  pub checks: i64,
+  pub browser_checks: i64,
+  pub members: i64,
+  pub days: Vec<UsageDay>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/usage", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = Usage)))]
+async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Usage>> {
+  let row = sqlx::query!(
+    r#"SELECT o.plan,
+              (SELECT count(*) FROM checks WHERE org_id = o.id) AS "checks!",
+              (SELECT count(*) FROM checks WHERE org_id = o.id AND kind = 'browser') AS "browser!",
+              (SELECT count(*) FROM memberships WHERE org_id = o.id) AS "members!"
+       FROM organizations o WHERE o.id = $1"#,
+    access.org_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let days = sqlx::query_as!(
+    UsageDay,
+    "SELECT day, api_runs, browser_runs, browser_seconds FROM usage_daily
+     WHERE org_id = $1 AND day >= current_date - 30 ORDER BY day",
+    access.org_id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(Usage {
+    limits: plans::limits(&row.plan),
+    plan: row.plan,
+    checks: row.checks,
+    browser_checks: row.browser,
+    members: row.members,
+    days,
+  }))
+}

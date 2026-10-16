@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM check_locations WHERE check_id = $1 AND NOT (location_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "386426940454c1e39ef292d4039c562520666a0beaa7be319b64e0996f5803d6"
+}

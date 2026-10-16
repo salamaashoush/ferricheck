@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE check_state SET consecutive_failures = 0 WHERE check_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3bdb00135bcfe018cebd092f77f64f663998f0ad13c7c89282f7338484af2672"
+}

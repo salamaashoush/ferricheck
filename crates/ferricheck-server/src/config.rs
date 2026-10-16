@@ -1,0 +1,104 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct ServerConfig {
+  #[arg(long, env = "DATABASE_URL")]
+  pub database_url: String,
+
+  #[arg(long, env = "FERRICHECK_DATABASE_POOL", default_value_t = 32)]
+  pub database_pool: u32,
+
+  #[arg(long, env = "FERRICHECK_BIND", default_value = "0.0.0.0:8080")]
+  pub bind: SocketAddr,
+
+  /// Where people reach the web app; links in emails and alerts start here,
+  /// and cookie-authenticated writes must come from this origin.
+  #[arg(long, env = "FERRICHECK_PUBLIC_URL", default_value = "http://localhost:3000")]
+  pub public_url: url::Url,
+
+  /// 32 bytes, base64: encrypts secrets and channel credentials at rest.
+  #[arg(long, env = "FERRICHECK_SECRET_KEY", hide_env_values = true)]
+  pub secret_key: String,
+
+  /// `file:///abs/path`, `file://./relative`, or `s3://bucket/prefix`
+  /// (credentials from the usual AWS environment).
+  #[arg(long, env = "FERRICHECK_STORAGE", default_value = "file://./data/artifacts")]
+  pub storage: String,
+
+  #[arg(long, env = "FERRICHECK_SMTP_URL")]
+  pub smtp_url: Option<String>,
+
+  #[arg(
+    long,
+    env = "FERRICHECK_MAIL_FROM",
+    default_value = "ferricheck <alerts@example.com>"
+  )]
+  pub mail_from: String,
+
+  #[arg(long, env = "ANTHROPIC_API_KEY", hide_env_values = true)]
+  pub anthropic_api_key: Option<String>,
+
+  #[arg(long, env = "FERRICHECK_AI_MODEL", default_value = "claude-sonnet-5-5")]
+  pub ai_model: String,
+
+  /// The Messages API's base URL (a proxy or gateway in front of it).
+  #[arg(long, env = "FERRICHECK_AI_URL", default_value = "https://api.anthropic.com")]
+  pub ai_url: url::Url,
+
+  /// Days of raw runs to keep; whole monthly partitions older than this go.
+  #[arg(long, env = "FERRICHECK_RETENTION_DAYS", default_value_t = 90)]
+  pub retention_days: u32,
+
+  /// Who may create an account. The first account is always allowed.
+  #[arg(long, env = "FERRICHECK_SIGNUP", value_enum, default_value_t = Signup::Open)]
+  pub signup: Signup,
+
+  /// Take the client address from `X-Forwarded-For` (set only behind a proxy
+  /// that overwrites it).
+  #[arg(long, env = "FERRICHECK_TRUST_PROXY", default_value_t = false)]
+  pub trust_proxy: bool,
+
+  /// Let webhooks reach private and loopback addresses. For development and
+  /// self-hosting inside a trusted network only.
+  #[arg(long, env = "FERRICHECK_ALLOW_PRIVATE_EGRESS", default_value_t = false)]
+  pub allow_private_egress: bool,
+
+  /// `all` serves the API and runs the scheduler, notifier and maintenance
+  /// loops; `api` only serves, for replicas that scale with traffic alone.
+  #[arg(long, env = "FERRICHECK_ROLE", value_enum, default_value_t = Role::All)]
+  pub role: Role,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Signup {
+  Open,
+  Invite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Role {
+  All,
+  Api,
+}
+
+impl ServerConfig {
+  #[must_use]
+  pub fn cookie_secure(&self) -> bool {
+    self.public_url.scheme() == "https"
+  }
+
+  #[must_use]
+  pub fn public_origin(&self) -> String {
+    self.public_url.origin().ascii_serialization()
+  }
+
+  #[must_use]
+  pub fn link(&self, path: &str) -> String {
+    format!("{}{path}", self.public_url.as_str().trim_end_matches('/'))
+  }
+}
+
+pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
+pub const RUNNER_LEASE: Duration = Duration::from_secs(90);
+pub const MAX_CLAIM_WAIT: Duration = Duration::from_secs(25);

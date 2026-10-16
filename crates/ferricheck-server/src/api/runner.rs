@@ -1,0 +1,428 @@
+//! The runner protocol (see `ferricheck_core::protocol`).
+
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::routing::{post, put};
+use axum::{Json, Router};
+use ferricheck_core::protocol::{Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, RunReport, Task};
+use ferricheck_core::{BrowserName, CheckConfig, CheckKind, JobKind, Trigger};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::config::{MAX_CLAIM_WAIT, RUNNER_LEASE};
+use crate::crypto::hash_token;
+use crate::engine::record::{RunInput, record_run};
+use crate::error::{ApiError, ApiResult};
+use crate::events::publish;
+use crate::state::AppState;
+use crate::storage::{Storage, valid_artifact_name};
+
+const MAX_ARTIFACT: usize = 64 * 1024 * 1024;
+const MAX_JOBS_PER_CLAIM: u32 = 32;
+
+pub fn router() -> Router<AppState> {
+  Router::new()
+    .route("/runner/v1/claim", post(claim))
+    .route(
+      "/runner/v1/jobs/{job}/artifacts/{name}",
+      put(upload).layer(DefaultBodyLimit::max(MAX_ARTIFACT)),
+    )
+    .route(
+      "/runner/v1/jobs/{job}/report",
+      post(report).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RunnerAuth {
+  pub runner: Uuid,
+  pub location: Uuid,
+  /// Private locations belong to one organization; jobs from no other
+  /// organization ever reach their runners.
+  pub org: Option<Uuid>,
+}
+
+impl FromRequestParts<AppState> for RunnerAuth {
+  type Rejection = ApiError;
+
+  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    let token = parts
+      .headers
+      .get(header::AUTHORIZATION)
+      .and_then(|v| v.to_str().ok())
+      .and_then(|v| v.strip_prefix("Bearer "))
+      .ok_or(ApiError::Unauthenticated)?;
+    let row = sqlx::query!(
+      "SELECT r.id, r.location_id, l.org_id FROM runners r JOIN locations l ON l.id = r.location_id
+       WHERE r.token_hash = $1 AND r.revoked_at IS NULL",
+      hash_token(token.trim()),
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthenticated)?;
+    Ok(Self {
+      runner: row.id,
+      location: row.location_id,
+      org: row.org_id,
+    })
+  }
+}
+
+async fn claim(
+  State(state): State<AppState>,
+  runner: RunnerAuth,
+  Json(request): Json<ClaimRequest>,
+) -> ApiResult<Json<ClaimResponse>> {
+  let lease = RUNNER_LEASE.as_secs_f64();
+  sqlx::query!(
+    "UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3 WHERE id = $1",
+    runner.runner,
+    request.version,
+    i32::try_from(request.capacity).unwrap_or(i32::MAX),
+  )
+  .execute(&state.db)
+  .await?;
+
+  // Renewing doubles as finding out which in-flight jobs were taken away.
+  let renewed = sqlx::query_scalar!(
+    "UPDATE jobs SET lease_until = now() + make_interval(secs => $3)
+     WHERE id = ANY($1) AND runner_id = $2 AND status = 'leased' RETURNING id",
+    &request.in_flight,
+    runner.runner,
+    lease,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let cancelled: Vec<Uuid> = request
+    .in_flight
+    .iter()
+    .filter(|id| !renewed.contains(id))
+    .copied()
+    .collect();
+
+  let capacity = request.capacity.min(MAX_JOBS_PER_CLAIM);
+  if capacity == 0 {
+    return Ok(Json(ClaimResponse {
+      jobs: Vec::new(),
+      cancelled,
+    }));
+  }
+  let wait = Duration::from_millis(u64::from(request.wait_ms)).min(MAX_CLAIM_WAIT);
+  let deadline = tokio::time::Instant::now() + wait;
+  let waker = state.hub.waker(runner.location);
+  loop {
+    // Registered before looking, so a job queued between the look and the
+    // wait still wakes us.
+    let notified = waker.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    let jobs = take_jobs(&state, runner, capacity).await?;
+    if !jobs.is_empty() {
+      return Ok(Json(ClaimResponse { jobs, cancelled }));
+    }
+    if tokio::time::timeout_at(deadline, notified).await.is_err() {
+      return Ok(Json(ClaimResponse {
+        jobs: Vec::new(),
+        cancelled,
+      }));
+    }
+  }
+}
+
+struct Claimed {
+  id: Uuid,
+  org_id: Uuid,
+  check_id: Option<Uuid>,
+  kind: String,
+  attempt: i16,
+  payload: Option<serde_json::Value>,
+  check_kind: Option<String>,
+  config: Option<serde_json::Value>,
+  timeout_ms: Option<i32>,
+  degraded_ms: Option<i32>,
+  project_id: Option<Uuid>,
+}
+
+async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiResult<Vec<Job>> {
+  let lease = RUNNER_LEASE.as_secs_f64();
+  let rows = sqlx::query_as!(
+    Claimed,
+    r#"WITH picked AS (
+         SELECT id FROM jobs
+         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()
+           AND ($4::uuid IS NULL OR org_id = $4)
+         ORDER BY scheduled_at
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       ),
+       leased AS (
+         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),
+                           lease_until = now() + make_interval(secs => $5)
+         FROM picked WHERE j.id = picked.id
+         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.payload
+       )
+       SELECT l.id AS "id!", l.org_id AS "org_id!", l.check_id, l.kind AS "kind!", l.attempt AS "attempt!", l.payload,
+              c.kind AS "check_kind?", c.config AS "config?", c.timeout_ms AS "timeout_ms?", c.degraded_ms,
+              c.project_id AS "project_id?"
+       FROM leased l LEFT JOIN checks c ON c.id = l.check_id"#,
+    runner.location,
+    i64::from(capacity),
+    runner.runner,
+    runner.org,
+    lease,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut jobs = Vec::with_capacity(rows.len());
+  for row in rows {
+    match build_job(state, &row).await {
+      Ok(job) => jobs.push(job),
+      Err(error) => {
+        // A job that cannot be described cannot run; record why instead of
+        // handing a runner something broken.
+        tracing::error!(job = %row.id, %error, "unrunnable job");
+        sqlx::query!(
+          "UPDATE jobs SET status = 'cancelled', result = $2 WHERE id = $1",
+          row.id,
+          json!({ "error": error.to_string() })
+        )
+        .execute(&state.db)
+        .await?;
+      },
+    }
+  }
+  if !jobs.is_empty() {
+    metrics::counter!("ferricheck_jobs_claimed_total").increment(jobs.len() as u64);
+  }
+  Ok(jobs)
+}
+
+async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
+  let kind: JobKind = row.kind.parse()?;
+  let (task, project) = match kind {
+    JobKind::Run => {
+      let check_kind: CheckKind = row
+        .check_kind
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("check deleted"))?
+        .parse()?;
+      let config = CheckConfig::from_parts(check_kind, row.config.clone().unwrap_or_default())?;
+      let spec = CheckSpec {
+        check_id: row.check_id,
+        config,
+        timeout_ms: u32::try_from(row.timeout_ms.unwrap_or(10_000)).unwrap_or(10_000),
+        degraded_ms: row.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
+      };
+      (Task::Check { spec }, row.project_id)
+    },
+    JobKind::Trial => {
+      let payload = row
+        .payload
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("trial without payload"))?;
+      let config: CheckConfig = serde_json::from_value(payload["config"].clone())?;
+      let spec = CheckSpec {
+        check_id: None,
+        config,
+        timeout_ms: payload["timeoutMs"]
+          .as_u64()
+          .and_then(|v| u32::try_from(v).ok())
+          .unwrap_or(10_000),
+        degraded_ms: None,
+      };
+      let project = payload["projectId"].as_str().and_then(|p| p.parse().ok());
+      (Task::Check { spec }, project)
+    },
+    JobKind::Explore => {
+      let payload = row
+        .payload
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("explore without payload"))?;
+      let url = payload["url"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("explore without url"))?
+        .to_owned();
+      let browser: BrowserName = serde_json::from_value(payload["browser"].clone()).unwrap_or_default();
+      (Task::Explore { url, browser }, None)
+    },
+  };
+  let env = secrets_for(state, row.org_id, project, &task).await?;
+  Ok(Job {
+    id: row.id,
+    kind,
+    attempt: u16::try_from(row.attempt).unwrap_or(0),
+    task,
+    env,
+    lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
+  })
+}
+
+/// Only the secrets the definition mentions by name: a runner never holds
+/// more of an organization's secrets than the job in hand needs.
+async fn secrets_for(state: &AppState, org: Uuid, project: Option<Uuid>, task: &Task) -> anyhow::Result<Vec<EnvVar>> {
+  let Task::Check { spec } = task else {
+    return Ok(Vec::new());
+  };
+  let text = serde_json::to_string(&spec.config)?;
+  let rows = sqlx::query!(
+    "SELECT DISTINCT ON (name) name, ciphertext FROM secrets
+     WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
+     ORDER BY name, project_id NULLS LAST",
+    org,
+    project,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut env = Vec::new();
+  for row in rows {
+    if mentions(&text, &row.name) {
+      env.push(EnvVar {
+        name: row.name,
+        value: String::from_utf8(state.crypto.open(&row.ciphertext)?)?,
+      });
+    }
+  }
+  Ok(env)
+}
+
+/// `NAME` as a whole identifier, so `TOKEN` does not match `API_TOKEN_2`.
+fn mentions(text: &str, name: &str) -> bool {
+  let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+  text.match_indices(name).any(|(at, _)| {
+    let before = text[..at].chars().next_back();
+    let after = text[at + name.len()..].chars().next();
+    !before.is_some_and(ident) && !after.is_some_and(ident)
+  })
+}
+
+struct LeasedJob {
+  org_id: Uuid,
+  check_id: Option<Uuid>,
+  location_id: Uuid,
+  kind: String,
+  trigger: String,
+  attempt: i16,
+  draft_id: Option<Uuid>,
+}
+
+async fn leased_job(state: &AppState, runner: RunnerAuth, job: Uuid) -> ApiResult<LeasedJob> {
+  sqlx::query_as!(
+    LeasedJob,
+    "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id FROM jobs
+     WHERE id = $1 AND runner_id = $2 AND status = 'leased'",
+    job,
+    runner.runner,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::Conflict("the job is not leased to this runner".to_owned()))
+}
+
+async fn upload(
+  State(state): State<AppState>,
+  runner: RunnerAuth,
+  Path(path): Path<(Uuid, String)>,
+  headers: HeaderMap,
+  body: Bytes,
+) -> ApiResult<Json<Artifact>> {
+  let (job, name) = path;
+  if !valid_artifact_name(&name) {
+    return Err(ApiError::BadRequest("invalid artifact name".to_owned()));
+  }
+  let leased = leased_job(&state, runner, job).await?;
+  let content_type = headers
+    .get(header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .unwrap_or("application/octet-stream")
+    .to_owned();
+  let key = Storage::artifact_key(leased.org_id, leased.check_id, job, &name);
+  let size = body.len() as u64;
+  state.storage.put(&key, body).await?;
+  Ok(Json(Artifact {
+    name,
+    key,
+    content_type,
+    size,
+  }))
+}
+
+async fn report(
+  State(state): State<AppState>,
+  runner: RunnerAuth,
+  Path(job): Path<Uuid>,
+  Json(report): Json<RunReport>,
+) -> ApiResult<StatusCode> {
+  let leased = leased_job(&state, runner, job).await?;
+  // Artifacts must be ones this job uploaded.
+  let prefix = Storage::artifact_key(leased.org_id, leased.check_id, job, "");
+  if report.artifacts.iter().any(|a| !a.key.starts_with(&prefix)) {
+    return Err(ApiError::BadRequest("artifact from another job".to_owned()));
+  }
+  match leased.kind.parse::<JobKind>()? {
+    JobKind::Run => {
+      let check_id = leased
+        .check_id
+        .ok_or(ApiError::Conflict("job has no check".to_owned()))?;
+      let outcome = record_run(
+        &state,
+        RunInput {
+          org_id: leased.org_id,
+          check_id,
+          location_id: leased.location_id,
+          job_id: Some(job),
+          trigger: leased.trigger.parse().unwrap_or(Trigger::Schedule),
+          attempt: u16::try_from(leased.attempt).unwrap_or(0),
+          report,
+        },
+      )
+      .await?;
+      if outcome.opened_incident.is_some() && state.ai.is_some() {
+        let (state, org, run) = (state.clone(), leased.org_id, outcome.run_id);
+        tokio::spawn(async move {
+          if let Err(error) = crate::api::runs::diagnose_run(&state, org, run).await {
+            tracing::warn!(%error, "automatic diagnosis failed");
+          }
+        });
+      }
+    },
+    JobKind::Trial | JobKind::Explore => {
+      let mut tx = state.db.begin().await?;
+      sqlx::query!(
+        "UPDATE jobs SET status = 'done', lease_until = NULL, result = $2 WHERE id = $1",
+        job,
+        serde_json::to_value(&report).map_err(anyhow::Error::from)?,
+      )
+      .execute(&mut *tx)
+      .await?;
+      publish(
+        &mut *tx,
+        leased.org_id,
+        "job.completed",
+        json!({ "jobId": job, "status": report.status }),
+      )
+      .await?;
+      tx.commit().await?;
+      if let Some(draft) = leased.draft_id {
+        crate::api::drafts::advance(state.clone(), draft, job);
+      }
+    },
+  }
+  Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::mentions;
+
+  #[test]
+  fn secret_names_match_whole_identifiers() {
+    assert!(mentions(r#"{"url":"https://x/{{TOKEN}}"}"#, "TOKEN"));
+    assert!(mentions("process.env.TOKEN)", "TOKEN"));
+    assert!(!mentions("process.env.API_TOKEN_2", "TOKEN"));
+    assert!(!mentions("TOKENS", "TOKEN"));
+  }
+}

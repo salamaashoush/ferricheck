@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incidents i SET status = 'resolved', resolved_at = now(), failing_locations = '{}'\n       FROM checks c WHERE i.id = $1 AND i.org_id = $2 AND i.status <> 'resolved' AND c.id = i.check_id\n       RETURNING i.check_id, c.project_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "bce61a6127d52eec99fe1bfa3ba3b1c625f2d435d5d8bf87614ce85ad85ff6fc"
+}

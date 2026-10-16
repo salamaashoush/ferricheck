@@ -1,0 +1,153 @@
+//! HTTP surface: the JSON API under `/api/v1`, the runner protocol under
+//! `/runner/v1`, heartbeat pings, health and metrics.
+
+pub mod audit;
+pub mod auth;
+pub mod channels;
+pub mod checks;
+pub mod drafts;
+pub mod events;
+pub mod health;
+pub mod incidents;
+pub mod keys;
+pub mod locations;
+pub mod maintenance;
+pub mod orgs;
+pub mod ping;
+pub mod projects;
+pub mod runner;
+pub mod runs;
+pub mod secrets;
+pub mod stats;
+pub mod status_pages;
+pub mod types;
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderName, header};
+use metrics_exporter_prometheus::PrometheusHandle;
+use tower::ServiceBuilder;
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::compression::CompressionLayer;
+use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
+use tower_http::timeout::TimeoutLayer;
+use tower_http::trace::TraceLayer;
+use utoipa::OpenApi;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_scalar::{Scalar, Servable};
+
+use crate::state::AppState;
+
+#[derive(OpenApi)]
+#[openapi(
+  info(title = "ferricheck", description = "Synthetic monitoring: checks, runs, incidents and alerts."),
+  modifiers(&Security),
+  tags(
+    (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
+    (name = "incidents"), (name = "alerting"), (name = "maintenance"), (name = "secrets"), (name = "locations"),
+    (name = "api-keys"), (name = "status-pages"), (name = "drafts"), (name = "audit")
+  )
+)]
+struct ApiDoc;
+
+struct Security;
+
+impl utoipa::Modify for Security {
+  fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+    let components = openapi.components.get_or_insert_default();
+    components.add_security_scheme(
+      "api_key",
+      SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+    );
+    components.add_security_scheme(
+      "session",
+      SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(crate::auth::SESSION_COOKIE))),
+    );
+  }
+}
+
+const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+#[must_use]
+pub fn openapi_router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::with_openapi(ApiDoc::openapi())
+    .merge(auth::router())
+    .merge(orgs::router())
+    .merge(projects::router())
+    .merge(checks::router())
+    .merge(runs::router())
+    .merge(stats::router())
+    .merge(incidents::router())
+    .merge(channels::router())
+    .merge(maintenance::router())
+    .merge(secrets::router())
+    .merge(locations::router())
+    .merge(keys::router())
+    .merge(status_pages::router())
+    .merge(drafts::router())
+    .merge(audit::router())
+}
+
+/// The `OpenAPI` document, for `ferricheck openapi` and the web client's types.
+#[must_use]
+pub fn openapi() -> utoipa::openapi::OpenApi {
+  openapi_router().into_openapi()
+}
+
+pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
+  let (api, doc) = openapi_router().split_for_parts();
+  let api = api
+    .merge(Scalar::with_url("/api/docs", doc.clone()))
+    .route(
+      "/api/openapi.json",
+      axum::routing::get(move || std::future::ready(axum::Json(doc.clone()))),
+    )
+    .layer(DefaultBodyLimit::max(1024 * 1024));
+
+  // Bounded, compressed request/response routes. The runner's long-poll
+  // stays under the timeout by design (it waits at most 25 seconds).
+  let bounded = Router::new()
+    .merge(api)
+    .merge(runner::router())
+    .merge(ping::router())
+    .merge(health::router(metrics))
+    .layer(
+      ServiceBuilder::new()
+        .layer(CompressionLayer::new())
+        .layer(TimeoutLayer::with_status_code(
+          axum::http::StatusCode::REQUEST_TIMEOUT,
+          Duration::from_secs(60),
+        )),
+    );
+
+  // Server-sent events live as long as the client stays, and must not sit
+  // in a compressor's buffer.
+  Router::new()
+    .merge(bounded)
+    .merge(events::router())
+    .with_state(state)
+    .layer(
+      ServiceBuilder::new()
+        .layer(SetSensitiveRequestHeadersLayer::new([
+          header::AUTHORIZATION,
+          header::COOKIE,
+        ]))
+        .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
+        .layer(
+          TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+            let id = request
+              .headers()
+              .get(REQUEST_ID)
+              .and_then(|v| v.to_str().ok())
+              .unwrap_or("");
+            tracing::info_span!("http", method = %request.method(), path = %request.uri().path(), request_id = %id)
+          }),
+        )
+        .layer(PropagateRequestIdLayer::new(REQUEST_ID))
+        .layer(CatchPanicLayer::new()),
+    )
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO heartbeat_deadlines (check_id, deadline_at)\n       SELECT id, now() + make_interval(secs => (config->>'periodSeconds')::int + coalesce((config->>'graceSeconds')::int, 0))\n       FROM checks WHERE id = $1 AND kind = 'heartbeat' AND enabled\n       ON CONFLICT (check_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9ba4f1286ff4bdd237b058b804e8780223a39204f6381bff96201ca8a6f1da12"
+}

@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n         SELECT d.check_id FROM heartbeat_deadlines d\n         WHERE d.deadline_at <= now()\n         LIMIT 500\n         FOR UPDATE SKIP LOCKED\n       )\n       UPDATE heartbeat_deadlines d\n       SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)\n       FROM due JOIN checks c ON c.id = due.check_id\n       WHERE d.check_id = due.check_id AND c.enabled\n       RETURNING c.id, c.org_id, d.last_ping_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_ping_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "heartbeat_deadlines",
+            "name": "last_ping_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "092427fc8214aa2ba74c4336bc980a42c20151f32789ed505eb86a6a18af2eea"
+}

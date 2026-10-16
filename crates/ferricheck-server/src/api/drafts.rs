@@ -1,0 +1,396 @@
+//! Checks written by the model. A draft explores its start page on a runner,
+//! has the model write a script from what is there, tries the script on the
+//! runner, and feeds any failure back for a rewrite, up to three tries. The
+//! result is a plain script the user reviews and saves as a check.
+
+use std::fmt::Write as _;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use ferricheck_core::protocol::RunReport;
+use ferricheck_core::{BrowserConfig, BrowserName, CheckConfig, RunStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::checks::{Trial, enqueue_trial};
+use crate::api::types::{Cursor, Page, non_empty};
+use crate::auth::OrgAccess;
+use crate::engine::record::CONTROL_PLANE_LOCATION;
+use crate::error::{ApiError, ApiResult};
+use crate::events::{publish, wake_location};
+use crate::state::AppState;
+
+const MAX_ATTEMPTS: i16 = 3;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(list, create))
+    .routes(routes!(get_draft))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+  pub id: Uuid,
+  pub project_id: Uuid,
+  pub goal: String,
+  pub url: String,
+  /// `exploring`, `writing`, `trying`, `ready`, `failed`.
+  pub status: String,
+  pub script: Option<String>,
+  pub error: Option<String>,
+  pub attempts: i16,
+  /// What happened at each step, for the user to follow along.
+  pub transcript: serde_json::Value,
+  pub created_at: DateTime<Utc>,
+  pub updated_at: DateTime<Utc>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/drafts", tag = "drafts", params(("org" = String, Path), Cursor),
+  responses((status = 200, body = Page<Draft>)))]
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+) -> ApiResult<Json<Page<Draft>>> {
+  let limit = cursor.limit();
+  let rows = sqlx::query_as!(
+    Draft,
+    "SELECT id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at
+     FROM check_drafts WHERE org_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3",
+    access.org_id,
+    cursor.before(),
+    limit + 1,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/drafts/{id}", tag = "drafts",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Draft)))]
+async fn get_draft(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Draft>> {
+  let (_, id) = path;
+  let draft = sqlx::query_as!(
+    Draft,
+    "SELECT id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at
+     FROM check_drafts WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("draft"))?;
+  Ok(Json(draft))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftInput {
+  pub project_id: Uuid,
+  /// What a user should be able to do, in plain words.
+  pub goal: String,
+  pub url: String,
+  /// Where to explore and try the script.
+  pub location_id: Uuid,
+  #[serde(default)]
+  pub browser: BrowserName,
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/drafts", tag = "drafts", params(("org" = String, Path)),
+  request_body = DraftInput, responses((status = 202, body = Draft)))]
+async fn create(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Json(input): Json<DraftInput>,
+) -> ApiResult<(StatusCode, Json<Draft>)> {
+  access.write()?;
+  if state.ai.is_none() {
+    return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
+  }
+  let goal = non_empty("goal", &input.goal, 2000)?;
+  let url = url::Url::parse(input.url.trim()).map_err(|e| ApiError::Unprocessable(format!("invalid URL: {e}")))?;
+  if !matches!(url.scheme(), "http" | "https") {
+    return Err(ApiError::Unprocessable("the URL must be http or https".to_owned()));
+  }
+  let mut tx = state.db.begin().await?;
+  let usable = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2)
+          AND EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)) AS "ok!""#,
+    input.project_id,
+    access.org_id,
+    input.location_id,
+    CONTROL_PLANE_LOCATION,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  if !usable {
+    return Err(ApiError::Unprocessable("unknown project or location".to_owned()));
+  }
+  let draft = sqlx::query_as!(
+    Draft,
+    "INSERT INTO check_drafts (org_id, project_id, goal, url, status, created_by, transcript)
+     VALUES ($1, $2, $3, $4, 'exploring', $5, $6)
+     RETURNING id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at",
+    access.org_id,
+    input.project_id,
+    goal,
+    url.as_str(),
+    access.actor.user_id(),
+    json!([{ "step": "explore", "at": Utc::now(), "locationId": input.location_id, "browser": input.browser }]),
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)
+     VALUES ($1, $2, 'explore', 'draft', $3, $4, $5)",
+    access.org_id,
+    input.location_id,
+    json!({ "url": url.as_str(), "browser": input.browser }),
+    draft.id,
+    access.actor.user_id(),
+  )
+  .execute(&mut *tx)
+  .await?;
+  wake_location(&mut *tx, input.location_id).await?;
+  tx.commit().await?;
+  Ok((StatusCode::ACCEPTED, Json(draft)))
+}
+
+/// Moves a draft forward after one of its jobs finished. Runs off the
+/// request path: the model takes seconds.
+pub fn advance(state: AppState, draft: Uuid, job: Uuid) {
+  tokio::spawn(async move {
+    if let Err(error) = step(&state, draft, job).await {
+      tracing::warn!(%error, %draft, "draft step failed");
+      let _ = fail(&state, draft, &format!("{error:#}")).await;
+    }
+  });
+}
+
+struct DraftRow {
+  org_id: Uuid,
+  project_id: Uuid,
+  goal: String,
+  url: String,
+  script: Option<String>,
+  attempts: i16,
+  transcript: serde_json::Value,
+  created_by: Option<Uuid>,
+}
+
+/// What the next write needs: the page snapshot, and the previous script
+/// with how it failed when this is a rewrite.
+type NextWrite = (String, Option<(String, String)>);
+
+async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<()> {
+  let ai = state
+    .ai
+    .as_ref()
+    .ok_or_else(|| anyhow::anyhow!("AI is not configured"))?;
+  let draft = sqlx::query_as!(
+    DraftRow,
+    "SELECT org_id, project_id, goal, url, script, attempts, transcript, created_by FROM check_drafts WHERE id = $1",
+    draft_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let job = sqlx::query!("SELECT kind, location_id, result FROM jobs WHERE id = $1", job_id)
+    .fetch_one(&state.db)
+    .await?;
+  let report: RunReport = serde_json::from_value(job.result.unwrap_or_default())?;
+  let mut transcript = draft.transcript.as_array().cloned().unwrap_or_default();
+  let browser: BrowserName = transcript
+    .first()
+    .and_then(|first| serde_json::from_value(first["browser"].clone()).ok())
+    .unwrap_or_default();
+
+  let Some((snapshot, previous)) = judge(state, draft_id, &draft, &job.kind, report, &mut transcript).await? else {
+    return Ok(());
+  };
+  update(
+    state,
+    draft.org_id,
+    draft_id,
+    "writing",
+    draft.script.as_deref(),
+    None,
+    &transcript,
+  )
+  .await?;
+  let script = ai
+    .write_check(
+      &draft.goal,
+      &draft.url,
+      &snapshot,
+      previous.as_ref().map(|(s, e)| (s.as_str(), e.as_str())),
+    )
+    .await?;
+  transcript.push(json!({ "step": "wrote", "at": Utc::now(), "script": script }));
+  sqlx::query!(
+    "UPDATE check_drafts SET attempts = attempts + 1 WHERE id = $1",
+    draft_id
+  )
+  .execute(&state.db)
+  .await?;
+  update(
+    state,
+    draft.org_id,
+    draft_id,
+    "trying",
+    Some(&script),
+    None,
+    &transcript,
+  )
+  .await?;
+  let config = CheckConfig::Browser(BrowserConfig { script, browser });
+  enqueue_trial(
+    state,
+    draft.org_id,
+    Trial {
+      location: job.location_id,
+      config: &config,
+      timeout_ms: Some(90_000),
+      project: Some(draft.project_id),
+      draft: Some(draft_id),
+      user: draft.created_by,
+    },
+  )
+  .await
+  .map_err(|e| anyhow::anyhow!("{e}"))?;
+  Ok(())
+}
+
+/// Records what the finished job says. `None` when the draft is settled
+/// (ready, or out of attempts); otherwise what to write next.
+async fn judge(
+  state: &AppState,
+  draft_id: Uuid,
+  draft: &DraftRow,
+  job_kind: &str,
+  report: RunReport,
+  transcript: &mut Vec<serde_json::Value>,
+) -> anyhow::Result<Option<NextWrite>> {
+  if job_kind == "explore" {
+    let (RunStatus::Passed, Some(snapshot)) = (report.status, report.detail.snapshot) else {
+      let reason = format!("could not open {}: {}", draft.url, report.error.unwrap_or_default());
+      fail(state, draft_id, &reason).await?;
+      return Ok(None);
+    };
+    transcript.push(json!({ "step": "explored", "at": Utc::now(), "snapshot": truncate(&snapshot, 60_000) }));
+    return Ok(Some((snapshot, None)));
+  }
+  let script = draft.script.clone().unwrap_or_default();
+  if report.status == RunStatus::Passed {
+    transcript.push(json!({ "step": "passed", "at": Utc::now(), "durationMs": report.duration_ms }));
+    update(state, draft.org_id, draft_id, "ready", Some(&script), None, transcript).await?;
+    return Ok(None);
+  }
+  let failure = failure_text(&report);
+  transcript.push(json!({ "step": "failed", "at": Utc::now(), "error": failure }));
+  if draft.attempts >= MAX_ATTEMPTS {
+    update(
+      state,
+      draft.org_id,
+      draft_id,
+      "failed",
+      Some(&script),
+      Some(&failure),
+      transcript,
+    )
+    .await?;
+    return Ok(None);
+  }
+  let snapshot = transcript
+    .iter()
+    .find(|entry| entry["step"] == "explored")
+    .and_then(|entry| entry["snapshot"].as_str())
+    .unwrap_or("")
+    .to_owned();
+  Ok(Some((snapshot, Some((script, failure)))))
+}
+
+fn failure_text(report: &RunReport) -> String {
+  let mut text = report.error.clone().unwrap_or_default();
+  for test in &report.detail.tests {
+    if let Some(error) = &test.error {
+      let _ = write!(text, "\n{}: {error}", test.title);
+    }
+  }
+  if let Some(log) = &report.detail.log {
+    text.push_str("\n\nOutput:\n");
+    text.push_str(truncate(log, 4_000));
+  }
+  text
+}
+
+fn truncate(text: &str, max: usize) -> &str {
+  if text.len() <= max {
+    return text;
+  }
+  let mut end = max;
+  while !text.is_char_boundary(end) {
+    end -= 1;
+  }
+  &text[..end]
+}
+
+async fn update(
+  state: &AppState,
+  org: Uuid,
+  id: Uuid,
+  status: &str,
+  script: Option<&str>,
+  error: Option<&str>,
+  transcript: &[serde_json::Value],
+) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE check_drafts SET status = $2, script = $3, error = $4, transcript = $5, updated_at = now() WHERE id = $1",
+    id,
+    status,
+    script,
+    error,
+    serde_json::Value::Array(transcript.to_vec()),
+  )
+  .execute(&mut *tx)
+  .await?;
+  publish(
+    &mut *tx,
+    org,
+    "draft.updated",
+    json!({ "draftId": id, "status": status }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(())
+}
+
+async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Result<()> {
+  let org = sqlx::query_scalar!(
+    "UPDATE check_drafts SET status = 'failed', error = $2, updated_at = now() WHERE id = $1 RETURNING org_id",
+    id,
+    error
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let mut tx = state.db.begin().await?;
+  publish(
+    &mut *tx,
+    org,
+    "draft.updated",
+    json!({ "draftId": id, "status": "failed" }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(())
+}

@@ -1,0 +1,153 @@
+//! Cross-replica signalling over Postgres `LISTEN/NOTIFY`.
+//!
+//! Writers call `pg_notify` inside their transaction, so a notification is
+//! delivered on commit and never for work that rolled back. One listener per
+//! replica fans notifications out: organization events to SSE subscribers,
+//! job wakeups to the runners long-polling on that location.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgListener;
+use sqlx::{PgPool, Postgres};
+use tokio::sync::{Notify, broadcast};
+use uuid::Uuid;
+
+pub const EVENTS_CHANNEL: &str = "fc_events";
+pub const JOBS_CHANNEL: &str = "fc_jobs";
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+  #[serde(skip_serializing)]
+  pub org_id: Uuid,
+  /// `run.completed`, `incident.opened`, `incident.updated`, `incident.resolved`,
+  /// `check.updated`, `draft.updated`.
+  #[serde(rename = "type")]
+  pub kind: String,
+  pub data: serde_json::Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Wire {
+  org: Uuid,
+  kind: String,
+  data: serde_json::Value,
+}
+
+/// Queues an event for delivery when `tx` commits.
+pub async fn publish<'e, E>(executor: E, org_id: Uuid, kind: &str, data: serde_json::Value) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  let payload = serde_json::to_string(&Wire {
+    org: org_id,
+    kind: kind.to_owned(),
+    data,
+  })
+  .unwrap_or_default();
+  sqlx::query("SELECT pg_notify($1, $2)")
+    .bind(EVENTS_CHANNEL)
+    .bind(payload)
+    .execute(executor)
+    .await?;
+  Ok(())
+}
+
+pub async fn wake_location<'e, E>(executor: E, location_id: Uuid) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  sqlx::query("SELECT pg_notify($1, $2)")
+    .bind(JOBS_CHANNEL)
+    .bind(location_id.to_string())
+    .execute(executor)
+    .await?;
+  Ok(())
+}
+
+#[derive(Clone)]
+pub struct EventHub {
+  events: broadcast::Sender<Arc<Event>>,
+  wakers: Arc<parking_lot::Mutex<FxHashMap<Uuid, Arc<Notify>>>>,
+}
+
+impl Default for EventHub {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl EventHub {
+  #[must_use]
+  pub fn new() -> Self {
+    Self {
+      events: broadcast::channel(4096).0,
+      wakers: Arc::default(),
+    }
+  }
+
+  #[must_use]
+  pub fn subscribe(&self) -> broadcast::Receiver<Arc<Event>> {
+    self.events.subscribe()
+  }
+
+  /// The `Notify` a runner on `location` parks on while it long-polls.
+  #[must_use]
+  pub fn waker(&self, location: Uuid) -> Arc<Notify> {
+    self.wakers.lock().entry(location).or_default().clone()
+  }
+
+  fn wake(&self, location: Uuid) {
+    if let Some(notify) = self.wakers.lock().get(&location) {
+      notify.notify_waiters();
+    }
+  }
+
+  fn wake_all(&self) {
+    for notify in self.wakers.lock().values() {
+      notify.notify_waiters();
+    }
+  }
+
+  /// Listens until the process ends, reconnecting after a dropped connection.
+  pub async fn run(self, pool: PgPool) {
+    loop {
+      if let Err(error) = self.listen(&pool).await {
+        tracing::warn!(%error, "event listener lost its connection; reconnecting");
+      }
+      // Whatever arrived while disconnected is lost, so let every parked
+      // runner look at the queue again.
+      self.wake_all();
+      tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+  }
+
+  async fn listen(&self, pool: &PgPool) -> sqlx::Result<()> {
+    let mut listener = PgListener::connect_with(pool).await?;
+    listener.listen_all([EVENTS_CHANNEL, JOBS_CHANNEL]).await?;
+    loop {
+      let notification = listener.recv().await?;
+      match notification.channel() {
+        JOBS_CHANNEL => {
+          if let Ok(location) = notification.payload().parse() {
+            self.wake(location);
+          }
+        },
+        _ => match serde_json::from_str::<Wire>(notification.payload()) {
+          Ok(wire) => {
+            // No subscribers is not an error.
+            let _ = self.events.send(Arc::new(Event {
+              org_id: wire.org,
+              kind: wire.kind,
+              data: wire.data,
+            }));
+          },
+          Err(error) => tracing::warn!(%error, "malformed event notification"),
+        },
+      }
+    }
+  }
+}

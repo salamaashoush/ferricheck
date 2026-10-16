@@ -1,0 +1,26 @@
+[package]
+name = "ferricheck"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ferricheck-core.workspace = true
+ferricheck-runner.workspace = true
+ferricheck-server.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+metrics-exporter-prometheus.workspace = true
+mimalloc.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

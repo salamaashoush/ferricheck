@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH current AS (\n         SELECT id, ($3 = ANY(failing_locations)) AS already FROM incidents\n         WHERE check_id = $1 AND status <> 'resolved' FOR UPDATE\n       )\n       UPDATE incidents i SET\n         last_run_id = $2,\n         failing_locations = CASE WHEN current.already THEN i.failing_locations\n                                  ELSE array_append(i.failing_locations, $3) END\n       FROM current WHERE i.id = current.id\n       RETURNING i.id, current.already AS \"already!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "already!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "b0813d7ef6899c5c1e01d6b29a7e636fa90171b593c1516c379707d91deac17e"
+}

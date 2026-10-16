@@ -1,0 +1,80 @@
+//! The ferricheck control plane.
+
+pub mod ai;
+pub mod api;
+pub mod auth;
+pub mod config;
+pub mod crypto;
+pub mod egress;
+pub mod engine;
+pub mod error;
+pub mod events;
+pub mod limiter;
+pub mod mail;
+pub mod notify;
+pub mod plans;
+pub mod state;
+pub mod storage;
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use anyhow::Context;
+use sqlx::postgres::PgPoolOptions;
+
+pub use config::ServerConfig;
+pub use state::AppState;
+
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+pub async fn connect(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
+  PgPoolOptions::new()
+    .max_connections(config.database_pool)
+    .min_connections(2)
+    .acquire_timeout(Duration::from_secs(10))
+    .connect(&config.database_url)
+    .await
+    .context("connecting to Postgres")
+}
+
+/// Migrates, starts the background loops (unless API-only) and serves until
+/// SIGINT or SIGTERM, then drains in-flight requests.
+pub async fn serve(
+  config: ServerConfig,
+  metrics: Option<metrics_exporter_prometheus::PrometheusHandle>,
+) -> anyhow::Result<()> {
+  let pool = connect(&config).await?;
+  MIGRATOR.run(&pool).await.context("running migrations")?;
+  let state = AppState::new(pool.clone(), config.clone())?;
+  engine::maintenance::ensure_partitions(&state).await?;
+  tokio::spawn(state.hub.clone().run(pool));
+  if config.role == config::Role::All {
+    engine::spawn_all(&state);
+  }
+  let app = api::router(state, metrics);
+  let listener = tokio::net::TcpListener::bind(config.bind)
+    .await
+    .with_context(|| format!("binding {}", config.bind))?;
+  tracing::info!(address = %config.bind, "ferricheck control plane listening");
+  axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+  Ok(())
+}
+
+pub async fn shutdown_signal() {
+  let interrupt = tokio::signal::ctrl_c();
+  #[cfg(unix)]
+  let terminate = async {
+    if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+      signal.recv().await;
+    }
+  };
+  #[cfg(not(unix))]
+  let terminate = std::future::pending::<()>();
+  tokio::select! {
+    _ = interrupt => {},
+    () = terminate => {},
+  }
+  tracing::info!("shutting down");
+}

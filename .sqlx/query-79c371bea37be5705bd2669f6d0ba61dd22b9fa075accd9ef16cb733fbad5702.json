@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "79c371bea37be5705bd2669f6d0ba61dd22b9fa075accd9ef16cb733fbad5702"
+}

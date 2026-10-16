@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT location_id, hour, runs, failures, degraded, duration_sum, histogram\n     FROM check_stats_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY hour",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "hour"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "runs",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "runs"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "failures"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "degraded",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "degraded"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "duration_sum",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "duration_sum"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "histogram",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "histogram"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "15cd7dff4365a24d121b979620b6eb4d96a0f445447fa45e7db99b1be19f8038"
+}

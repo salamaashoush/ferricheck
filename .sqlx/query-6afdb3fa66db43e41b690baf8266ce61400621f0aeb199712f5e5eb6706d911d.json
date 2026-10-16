@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a->>'key' AS \"key!\" FROM runs, jsonb_array_elements(artifacts) AS a\n         WHERE id >= uuid_floor($1::date) AND id < uuid_floor($2::date) AND a ? 'key'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6afdb3fa66db43e41b690baf8266ce61400621f0aeb199712f5e5eb6706d911d"
+}

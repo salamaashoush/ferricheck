@@ -1,0 +1,154 @@
+#![cfg(test)]
+// Each test binary uses part of these helpers.
+#![allow(dead_code)]
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use ferricheck_server::config::{Role, ServerConfig, Signup};
+use ferricheck_server::{AppState, api};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+pub const ORIGIN: &str = "http://localhost:3000";
+
+pub fn config(database_url: String) -> ServerConfig {
+  ServerConfig {
+    database_url,
+    database_pool: 8,
+    bind: "127.0.0.1:0".parse().unwrap(),
+    public_url: ORIGIN.parse().unwrap(),
+    secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    storage: format!(
+      "file://{}",
+      std::env::temp_dir()
+        .join(format!("ferricheck-test-{}", uuid::Uuid::now_v7()))
+        .display()
+    ),
+    smtp_url: None,
+    mail_from: "ferricheck <alerts@example.com>".to_owned(),
+    anthropic_api_key: None,
+    ai_model: "test".to_owned(),
+    ai_url: "https://api.anthropic.com".parse().unwrap(),
+    retention_days: 90,
+    signup: Signup::Open,
+    trust_proxy: false,
+    allow_private_egress: true,
+    role: Role::All,
+  }
+}
+
+pub struct TestApp {
+  pub state: AppState,
+  pub router: Router,
+}
+
+pub struct Response {
+  pub status: StatusCode,
+  pub body: Value,
+  pub set_cookie: Option<String>,
+}
+
+impl TestApp {
+  pub fn new(pool: PgPool) -> Self {
+    Self::with(pool, |_| {})
+  }
+
+  pub fn with(pool: PgPool, tweak: impl FnOnce(&mut ServerConfig)) -> Self {
+    let mut config = config("postgres://unused".to_owned());
+    tweak(&mut config);
+    let state = AppState::new(pool, config).unwrap();
+    let router = api::router(state.clone(), None);
+    Self { state, router }
+  }
+
+  pub async fn request(&self, method: Method, path: &str, auth: Option<&str>, body: Option<Value>) -> Response {
+    let mut builder = Request::builder()
+      .method(method)
+      .uri(path)
+      .header(header::ORIGIN, ORIGIN);
+    if let Some(auth) = auth {
+      builder = if auth.starts_with("fck_") || auth.starts_with("fcr_") {
+        builder.header(header::AUTHORIZATION, format!("Bearer {auth}"))
+      } else {
+        builder.header(header::COOKIE, auth)
+      };
+    }
+    let request = match body {
+      Some(body) => builder
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string())),
+      None => builder.body(Body::empty()),
+    }
+    .unwrap();
+    let response = self.router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let set_cookie = response
+      .headers()
+      .get(header::SET_COOKIE)
+      .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned());
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() {
+      Value::Null
+    } else {
+      serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    Response {
+      status,
+      body,
+      set_cookie,
+    }
+  }
+
+  pub async fn get(&self, path: &str, auth: &str) -> Response {
+    self.request(Method::GET, path, Some(auth), None).await
+  }
+
+  pub async fn post(&self, path: &str, auth: &str, body: Value) -> Response {
+    self.request(Method::POST, path, Some(auth), Some(body)).await
+  }
+
+  /// Signs up and returns the session cookie and the new organization's slug.
+  pub async fn signup(&self, email: &str, org: &str) -> (String, String) {
+    let response = self
+      .request(
+        Method::POST,
+        "/api/v1/auth/signup",
+        None,
+        Some(json!({ "name": "Salama", "email": email, "password": "correct horse battery", "organization": org })),
+      )
+      .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    let slug = response.body["organizations"][0]["slug"].as_str().unwrap().to_owned();
+    (response.set_cookie.unwrap(), slug)
+  }
+
+  pub async fn project(&self, cookie: &str, org: &str) -> String {
+    let projects = self.get(&format!("/api/v1/orgs/{org}/projects"), cookie).await;
+    projects.body[0]["id"].as_str().unwrap().to_owned()
+  }
+
+  /// A private location with one runner; returns (location id, runner token).
+  pub async fn location(&self, cookie: &str, org: &str) -> (String, String) {
+    let location = self
+      .post(
+        &format!("/api/v1/orgs/{org}/locations"),
+        cookie,
+        json!({ "name": "Office" }),
+      )
+      .await;
+    assert_eq!(location.status, StatusCode::CREATED, "{}", location.body);
+    let id = location.body["id"].as_str().unwrap().to_owned();
+    let runner = self
+      .post(
+        &format!("/api/v1/orgs/{org}/locations/{id}/runners"),
+        cookie,
+        json!({ "name": "runner-1" }),
+      )
+      .await;
+    assert_eq!(runner.status, StatusCode::CREATED, "{}", runner.body);
+    (id, runner.body["token"].as_str().unwrap().to_owned())
+  }
+}

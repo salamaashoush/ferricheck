@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt)\n         VALUES ($1, $2, $3, 'run', 'retry', $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f381ed32d54f986172301d3c67453f3f71c7f301ca54a5014ae0db83bb30289"
+}

@@ -1,0 +1,40 @@
+set dotenv-load
+
+default:
+  @just --list
+
+# Postgres and a mail catcher for development.
+up:
+  docker compose up -d postgres mailpit
+
+down:
+  docker compose down
+
+# Control plane with a runner in the same process, on :8080.
+serve:
+  cargo run -p ferricheck -- serve --embedded-runner
+
+runner:
+  cargo run -p ferricheck -- runner
+
+web:
+  cd web && bun run dev
+
+migrate:
+  sqlx migrate run
+
+# Regenerates the offline query data CI builds against.
+prepare:
+  cargo sqlx prepare --workspace -- --all-targets
+
+openapi:
+  cargo run -q -p ferricheck -- openapi > web/src/api/openapi.json
+
+check:
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo fmt --all --check
+
+test:
+  cargo test --workspace
+
+ready: check test

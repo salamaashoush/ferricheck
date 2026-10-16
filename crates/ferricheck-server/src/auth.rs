@@ -1,0 +1,299 @@
+//! Who is calling, and with what role in which organization.
+//!
+//! A browser carries a session cookie; CI, the CLI and agents carry an API key
+//! as a bearer token. [`Auth`] resolves either to an [`Actor`]; [`OrgAccess`]
+//! additionally resolves the `{org}` path segment and the caller's role in it.
+
+use axum::extract::{FromRequestParts, RawPathParams};
+use axum::http::request::Parts;
+use axum::http::{Method, header};
+use axum_extra::extract::CookieJar;
+use chrono::{DateTime, Utc};
+use ferricheck_core::Role;
+use uuid::Uuid;
+
+use crate::crypto::hash_token;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+pub const SESSION_COOKIE: &str = "fc_session";
+pub const API_KEY_PREFIX: &str = "fck";
+
+#[derive(Debug, Clone)]
+pub enum Actor {
+  User {
+    user_id: Uuid,
+    session_id: Uuid,
+    is_staff: bool,
+  },
+  ApiKey {
+    key_id: Uuid,
+    org_id: Uuid,
+    role: Role,
+  },
+}
+
+impl Actor {
+  #[must_use]
+  pub const fn user_id(&self) -> Option<Uuid> {
+    match self {
+      Self::User { user_id, .. } => Some(*user_id),
+      Self::ApiKey { .. } => None,
+    }
+  }
+
+  #[must_use]
+  pub const fn key_id(&self) -> Option<Uuid> {
+    match self {
+      Self::ApiKey { key_id, .. } => Some(*key_id),
+      Self::User { .. } => None,
+    }
+  }
+}
+
+#[derive(Debug, Clone)]
+pub struct Auth(pub Actor);
+
+impl Auth {
+  /// Routes that only make sense for a person (profile, organization list).
+  pub fn user(&self) -> Result<Uuid, ApiError> {
+    self
+      .0
+      .user_id()
+      .ok_or(ApiError::Forbidden("API keys cannot use this endpoint"))
+  }
+}
+
+impl FromRequestParts<AppState> for Auth {
+  type Rejection = ApiError;
+
+  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    if let Some(cached) = parts.extensions.get::<Self>() {
+      return Ok(cached.clone());
+    }
+    let actor = if let Some(token) = bearer(parts) {
+      api_key(state, token).await?
+    } else {
+      let jar = CookieJar::from_headers(&parts.headers);
+      let token = jar
+        .get(SESSION_COOKIE)
+        .ok_or(ApiError::Unauthenticated)?
+        .value()
+        .to_owned();
+      check_origin(parts, state)?;
+      session(state, &token).await?
+    };
+    let auth = Self(actor);
+    parts.extensions.insert(auth.clone());
+    Ok(auth)
+  }
+}
+
+fn bearer(parts: &Parts) -> Option<&str> {
+  parts
+    .headers
+    .get(header::AUTHORIZATION)?
+    .to_str()
+    .ok()?
+    .strip_prefix("Bearer ")
+    .map(str::trim)
+}
+
+/// A cookie rides along on any request the browser makes, so a write that
+/// relies on one must prove it came from our own pages.
+fn check_origin(parts: &Parts, state: &AppState) -> Result<(), ApiError> {
+  if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    return Ok(());
+  }
+  let origin = parts.headers.get(header::ORIGIN).and_then(|value| value.to_str().ok());
+  let same_site = parts
+    .headers
+    .get("sec-fetch-site")
+    .and_then(|value| value.to_str().ok())
+    .is_some_and(|site| site == "same-origin");
+  match origin {
+    Some(origin) if origin == state.config.public_origin() => Ok(()),
+    None if same_site => Ok(()),
+    _ => Err(ApiError::Forbidden("cross-origin request refused")),
+  }
+}
+
+async fn session(state: &AppState, token: &str) -> Result<Actor, ApiError> {
+  let row = sqlx::query!(
+    r#"SELECT s.id, s.user_id, s.last_seen_at, u.is_staff
+       FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = $1 AND s.expires_at > now()"#,
+    hash_token(token),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::Unauthenticated)?;
+  touch_session(state, row.id, row.last_seen_at);
+  Ok(Actor::User {
+    user_id: row.user_id,
+    session_id: row.id,
+    is_staff: row.is_staff,
+  })
+}
+
+/// Records activity at most every five minutes, off the request path.
+fn touch_session(state: &AppState, id: Uuid, last_seen: DateTime<Utc>) {
+  if Utc::now() - last_seen < chrono::Duration::minutes(5) {
+    return;
+  }
+  let db = state.db.clone();
+  tokio::spawn(async move {
+    if let Err(error) = sqlx::query!("UPDATE sessions SET last_seen_at = now() WHERE id = $1", id)
+      .execute(&db)
+      .await
+    {
+      tracing::debug!(%error, "session touch failed");
+    }
+  });
+}
+
+async fn api_key(state: &AppState, token: &str) -> Result<Actor, ApiError> {
+  if !token.starts_with(API_KEY_PREFIX) {
+    return Err(ApiError::Unauthenticated);
+  }
+  let row = sqlx::query!(
+    r#"SELECT id, org_id, role, last_used_at FROM api_keys
+       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())"#,
+    hash_token(token),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::Unauthenticated)?;
+  if row
+    .last_used_at
+    .is_none_or(|at| Utc::now() - at > chrono::Duration::minutes(5))
+  {
+    let db = state.db.clone();
+    let id = row.id;
+    tokio::spawn(async move {
+      let _ = sqlx::query!("UPDATE api_keys SET last_used_at = now() WHERE id = $1", id)
+        .execute(&db)
+        .await;
+    });
+  }
+  let role = row.role.parse()?;
+  Ok(Actor::ApiKey {
+    key_id: row.id,
+    org_id: row.org_id,
+    role,
+  })
+}
+
+/// The caller's access to the organization named by the `{org}` path segment.
+#[derive(Debug, Clone)]
+pub struct OrgAccess {
+  pub org_id: Uuid,
+  pub slug: String,
+  pub role: Role,
+  pub actor: Actor,
+}
+
+impl OrgAccess {
+  pub fn require(&self, role: Role) -> Result<(), ApiError> {
+    if self.role.at_least(role) {
+      Ok(())
+    } else {
+      Err(ApiError::Forbidden(match role {
+        Role::Owner => "only an owner can do this",
+        Role::Admin => "only an admin can do this",
+        Role::Member | Role::Viewer => "viewers cannot make changes",
+      }))
+    }
+  }
+
+  /// Writes need at least member.
+  pub fn write(&self) -> Result<(), ApiError> {
+    self.require(Role::Member)
+  }
+}
+
+impl FromRequestParts<AppState> for OrgAccess {
+  type Rejection = ApiError;
+
+  async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    let Auth(actor) = Auth::from_request_parts(parts, state).await?;
+    let params = RawPathParams::from_request_parts(parts, state)
+      .await
+      .map_err(|_| ApiError::BadRequest("missing organization".to_owned()))?;
+    let slug = params
+      .iter()
+      .find(|(name, _)| *name == "org")
+      .map(|(_, value)| value.to_owned())
+      .ok_or_else(|| ApiError::BadRequest("missing organization".to_owned()))?;
+    let (org_id, role) = match &actor {
+      Actor::User { user_id, is_staff, .. } => {
+        let row = sqlx::query!(
+          r#"SELECT o.id, m.role AS "role?" FROM organizations o
+             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2
+             WHERE o.slug = $1"#,
+          slug,
+          user_id,
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("organization"))?;
+        let role = match row.role {
+          Some(role) => role.parse()?,
+          // Staff can look, never touch.
+          None if *is_staff => Role::Viewer,
+          None => return Err(ApiError::NotFound("organization")),
+        };
+        (row.id, role)
+      },
+      Actor::ApiKey { org_id, role, .. } => {
+        let found = sqlx::query_scalar!("SELECT id FROM organizations WHERE slug = $1", slug)
+          .fetch_optional(&state.db)
+          .await?
+          .filter(|id| id == org_id)
+          .ok_or(ApiError::NotFound("organization"))?;
+        (found, *role)
+      },
+    };
+    Ok(Self {
+      org_id,
+      slug,
+      role,
+      actor,
+    })
+  }
+}
+
+/// The client address, trusting `X-Forwarded-For` only from a configured proxy.
+#[derive(Debug, Clone, Copy)]
+pub struct ClientIp(pub Option<std::net::IpAddr>);
+
+impl FromRequestParts<AppState> for ClientIp {
+  type Rejection = std::convert::Infallible;
+
+  fn from_request_parts(
+    parts: &mut Parts,
+    state: &AppState,
+  ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+    let forwarded = state
+      .config
+      .trust_proxy
+      .then(|| {
+        parts
+          .headers
+          .get("x-forwarded-for")?
+          .to_str()
+          .ok()?
+          .split(',')
+          .next()?
+          .trim()
+          .parse()
+          .ok()
+      })
+      .flatten();
+    let peer = parts
+      .extensions
+      .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+      .map(|info| info.0.ip());
+    std::future::ready(Ok(Self(forwarded.or(peer))))
+  }
+}
