@@ -1,4 +1,5 @@
 import createClient from "openapi-fetch";
+import { notFound } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import type { components, paths } from "./schema";
@@ -48,6 +49,19 @@ export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
     throw new ApiError(response.status, body?.error?.code ?? "error", body?.error?.message ?? response.statusText);
   }
   return data as T;
+}
+
+/**
+ * For page data: like `unwrap`, but a 404 becomes the router's not-found,
+ * which survives server rendering where a custom error class does not.
+ */
+export async function load<T>(call: Promise<Result<T>>): Promise<T> {
+  try {
+    return await unwrap(call);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) throw notFound();
+    throw error;
+  }
 }
 
 export function errorMessage(error: unknown): string {
