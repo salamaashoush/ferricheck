@@ -40,9 +40,12 @@ pub async fn connect(config: &ServerConfig) -> anyhow::Result<sqlx::PgPool> {
 
 /// Migrates, starts the background loops (unless API-only) and serves until
 /// SIGINT or SIGTERM, then drains in-flight requests.
+/// Runs the control plane until shutdown. `listening` fires once the port
+/// accepts connections.
 pub async fn serve(
   config: ServerConfig,
   metrics: Option<metrics_exporter_prometheus::PrometheusHandle>,
+  listening: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
   let pool = connect(&config).await?;
   MIGRATOR.run(&pool).await.context("running migrations")?;
@@ -65,6 +68,9 @@ pub async fn serve(
     .await
     .with_context(|| format!("binding {}", config.bind))?;
   tracing::info!(address = %config.bind, "ferricheck control plane listening");
+  if let Some(listening) = listening {
+    let _ = listening.send(());
+  }
   axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
     .with_graceful_shutdown(shutdown.cancelled_owned())
     .await?;

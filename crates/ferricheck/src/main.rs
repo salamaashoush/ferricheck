@@ -88,13 +88,21 @@ async fn main() -> anyhow::Result<()> {
         };
         let shutdown = CancellationToken::new();
         let runner_shutdown = shutdown.clone();
-        let runner_task = tokio::spawn(async move { ferricheck_runner::run(runner, runner_shutdown).await });
-        let served = ferricheck_server::serve(*server, Some(metrics)).await;
+        let (listening, ready) = tokio::sync::oneshot::channel();
+        // A runner that starts before the port is open backs off, and its
+        // location reads offline for that long.
+        let runner_task = tokio::spawn(async move {
+          if ready.await.is_err() {
+            return Ok(());
+          }
+          ferricheck_runner::run(runner, runner_shutdown).await
+        });
+        let served = ferricheck_server::serve(*server, Some(metrics), Some(listening)).await;
         shutdown.cancel();
         runner_task.await??;
         served
       } else {
-        ferricheck_server::serve(*server, Some(metrics)).await
+        ferricheck_server::serve(*server, Some(metrics), None).await
       }
     },
     Command::Runner { runner } => {
