@@ -44,6 +44,7 @@ pub fn config(database_url: String) -> ServerConfig {
     stripe_api_base: "https://api.stripe.com".parse().unwrap(),
     signup: Signup::Open,
     trust_proxy: false,
+    auth_attempts: 20,
     allow_private_egress: true,
     role: Role::All,
   }

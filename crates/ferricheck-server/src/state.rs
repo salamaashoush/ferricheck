@@ -41,6 +41,7 @@ impl std::ops::Deref for AppState {
 impl AppState {
   pub fn new(db: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     let crypto = Crypto::from_base64(&config.secret_key)?;
+    let auth_limiter = Limiter::new(config.auth_attempts, std::time::Duration::from_mins(15));
     let storage = Storage::from_url(&config.storage)?;
     let mailer = Mailer::new(config.smtp_url.as_deref(), &config.mail_from)?;
     let http = reqwest::Client::builder()
@@ -62,7 +63,7 @@ impl AppState {
       http,
       egress,
       ai,
-      auth_limiter: Limiter::new(20, std::time::Duration::from_mins(15)),
+      auth_limiter,
       status_cache: parking_lot::Mutex::default(),
       shutdown: tokio_util::sync::CancellationToken::new(),
     })))

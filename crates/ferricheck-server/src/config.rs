@@ -78,6 +78,11 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_SIGNUP", value_enum, default_value_t = Signup::Open)]
   pub signup: Signup,
 
+  /// Sign-in, signup and password-reset attempts allowed per address in
+  /// fifteen minutes.
+  #[arg(long, env = "FERRICHECK_AUTH_ATTEMPTS", default_value_t = 20)]
+  pub auth_attempts: u32,
+
   /// Take the client address from `X-Forwarded-For` (set only behind a proxy
   /// that overwrites it).
   #[arg(long, env = "FERRICHECK_TRUST_PROXY", default_value_t = false)]
