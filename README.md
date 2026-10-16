@@ -20,8 +20,8 @@ just serve                      # control plane plus a runner, :8080
 cd web && bun install && bun run dev   # web app, :3000
 ```
 
-Browser checks need the `ferridriver` binary (`cargo install ferridriver-cli`)
-and its browsers (`ferridriver install chromium`). Set `ANTHROPIC_API_KEY` to
+Browser checks need a recent `ferridriver` binary (built from its repository;
+the Dockerfile pins the commit) and its browsers (`ferridriver install chromium`). Set `ANTHROPIC_API_KEY` to
 enable AI drafts and diagnosis.
 
 ## Test
