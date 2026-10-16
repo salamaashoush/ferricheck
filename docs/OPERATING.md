@@ -16,7 +16,7 @@
   ferridriver installs the x86-64 Chrome for Testing build, which cannot run
   there, so arm64 runners handle HTTP, TCP and heartbeat work only until
   ferridriver installs an arm64 Chromium.
-- **Postgres** 17 or newer (the schema uses `uuidv7()`), and an S3-compatible
+- **Postgres** 18 or newer (the schema uses `uuidv7()`), and an S3-compatible
   bucket or a volume for artifacts.
 
 ## Configuration
