@@ -18,6 +18,7 @@ import {
   Plus,
   ScrollText,
   Settings,
+  Shield,
   Sparkles,
   Sun,
   User,
@@ -218,6 +219,12 @@ function UserMenu({ me, org }: { me: Schemas["Me"]; org: string }) {
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {me.user.isStaff && (
+          <DropdownMenuItem onSelect={() => navigate({ to: "/$org/admin", params: { org } })}>
+            <Shield />
+            Admin
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <a href="/api/docs" target="_blank" rel="noreferrer">
             <BookOpen />

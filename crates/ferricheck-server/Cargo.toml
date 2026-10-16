@@ -52,6 +52,9 @@ utoipa-scalar.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+hex.workspace = true
+hmac.workspace = true
+sha2.workspace = true
 ferricheck-runner.workspace = true
 http-body-util.workspace = true
 

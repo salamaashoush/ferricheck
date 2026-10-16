@@ -23,6 +23,7 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as StatusSlugRouteImport } from './routes/status.$slug'
 import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
 import { Route as AppOrgAccountRouteImport } from './routes/_app/$org/account'
+import { Route as AppOrgAdminRouteImport } from './routes/_app/$org/admin'
 import { Route as AppOrgMaintenanceRouteImport } from './routes/_app/$org/maintenance'
 import { Route as AppOrgChecksIndexRouteImport } from './routes/_app/$org/checks/index'
 import { Route as AppOrgChecksNewRouteImport } from './routes/_app/$org/checks/new'
@@ -111,6 +112,11 @@ const AppOrgIndexRoute = AppOrgIndexRouteImport.update({
 const AppOrgAccountRoute = AppOrgAccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => AppOrgRoute,
+} as any)
+const AppOrgAdminRoute = AppOrgAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AppOrgMaintenanceRoute = AppOrgMaintenanceRouteImport.update({
@@ -233,6 +239,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
   '/$org/account': typeof AppOrgAccountRoute
+  '/$org/admin': typeof AppOrgAdminRoute
   '/$org/maintenance': typeof AppOrgMaintenanceRoute
   '/$org/': typeof AppOrgIndexRoute
   '/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -267,6 +274,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
   '/$org/account': typeof AppOrgAccountRoute
+  '/$org/admin': typeof AppOrgAdminRoute
   '/$org/maintenance': typeof AppOrgMaintenanceRoute
   '/$org': typeof AppOrgIndexRoute
   '/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -305,6 +313,7 @@ export interface FileRoutesById {
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
   '/_app/$org/account': typeof AppOrgAccountRoute
+  '/_app/$org/admin': typeof AppOrgAdminRoute
   '/_app/$org/maintenance': typeof AppOrgMaintenanceRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -342,6 +351,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/status/$slug'
     | '/$org/account'
+    | '/$org/admin'
     | '/$org/maintenance'
     | '/$org/'
     | '/$org/checks/new'
@@ -376,6 +386,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/status/$slug'
     | '/$org/account'
+    | '/$org/admin'
     | '/$org/maintenance'
     | '/$org'
     | '/$org/checks/new'
@@ -413,6 +424,7 @@ export interface FileRouteTypes {
     | '/_auth/verify-email'
     | '/status/$slug'
     | '/_app/$org/account'
+    | '/_app/$org/admin'
     | '/_app/$org/maintenance'
     | '/_app/$org/'
     | '/_app/$org/checks/new'
@@ -542,6 +554,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/$org/account'
       preLoaderRoute: typeof AppOrgAccountRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
+    '/_app/$org/admin': {
+      id: '/_app/$org/admin'
+      path: '/admin'
+      fullPath: '/$org/admin'
+      preLoaderRoute: typeof AppOrgAdminRouteImport
       parentRoute: typeof AppOrgRoute
     }
     '/_app/$org/maintenance': {
@@ -696,6 +715,7 @@ declare module '@tanstack/react-router' {
 
 interface AppOrgRouteChildren {
   AppOrgAccountRoute: typeof AppOrgAccountRoute
+  AppOrgAdminRoute: typeof AppOrgAdminRoute
   AppOrgMaintenanceRoute: typeof AppOrgMaintenanceRoute
   AppOrgIndexRoute: typeof AppOrgIndexRoute
   AppOrgChecksNewRoute: typeof AppOrgChecksNewRoute
@@ -722,6 +742,7 @@ interface AppOrgRouteChildren {
 
 const AppOrgRouteChildren: AppOrgRouteChildren = {
   AppOrgAccountRoute: AppOrgAccountRoute,
+  AppOrgAdminRoute: AppOrgAdminRoute,
   AppOrgMaintenanceRoute: AppOrgMaintenanceRoute,
   AppOrgIndexRoute: AppOrgIndexRoute,
   AppOrgChecksNewRoute: AppOrgChecksNewRoute,

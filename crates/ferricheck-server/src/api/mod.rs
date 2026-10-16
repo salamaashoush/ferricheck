@@ -1,8 +1,10 @@
 //! HTTP surface: the JSON API under `/api/v1`, the runner protocol under
 //! `/runner/v1`, heartbeat pings, health and metrics.
 
+pub mod admin;
 pub mod audit;
 pub mod auth;
+pub mod billing;
 pub mod channels;
 pub mod checks;
 pub mod deploy;
@@ -97,6 +99,8 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(status_pages::router())
     .merge(drafts::router())
     .merge(audit::router())
+    .merge(billing::router())
+    .merge(admin::router())
 }
 
 /// The `OpenAPI` document, for `ferricheck openapi` and the web client's types.

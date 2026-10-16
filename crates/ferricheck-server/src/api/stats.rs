@@ -395,13 +395,19 @@ pub struct Usage {
   pub browser_checks: i64,
   pub members: i64,
   pub days: Vec<UsageDay>,
+  /// The server takes payments.
+  pub billing_configured: bool,
+  /// The organization has a Stripe customer to manage.
+  pub has_billing_account: bool,
+  /// Stripe's subscription status, as last reported.
+  pub billing_status: Option<String>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/usage", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Usage)))]
 async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Usage>> {
   let row = sqlx::query!(
-    r#"SELECT o.plan,
+    r#"SELECT o.plan, o.stripe_customer_id IS NOT NULL AS "has_customer!", o.billing_status,
               (SELECT count(*) FROM checks WHERE org_id = o.id) AS "checks!",
               (SELECT count(*) FROM checks WHERE org_id = o.id AND kind IN ('browser', 'performance')) AS "browser!",
               (SELECT count(*) FROM memberships WHERE org_id = o.id) AS "members!"
@@ -425,5 +431,8 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
     browser_checks: row.browser,
     members: row.members,
     days,
+    billing_configured: state.config.stripe_secret_key.is_some() && state.config.stripe_team_price.is_some(),
+    has_billing_account: row.has_customer,
+    billing_status: row.billing_status,
   }))
 }

@@ -509,3 +509,35 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   .await;
   assert!(denied.to_string().contains("viewers cannot make changes"), "{denied}");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn staff_set_plans(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (staff, _) = app.signup("staff@example.com", "Acme").await;
+  let (other, globex) = app.signup("bob@example.com", "Globex").await;
+  assert_eq!(
+    app.get("/api/v1/admin/organizations", &other).await.status,
+    StatusCode::FORBIDDEN
+  );
+  let orgs = app.get("/api/v1/admin/organizations", &staff).await;
+  assert_eq!(orgs.body.as_array().unwrap().len(), 2);
+  let globex_id = orgs
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|o| o["slug"] == globex.as_str())
+    .unwrap()["id"]
+    .clone();
+  let set = app
+    .request(
+      Method::PUT,
+      &format!("/api/v1/admin/organizations/{}/plan", globex_id.as_str().unwrap()),
+      Some(&staff),
+      Some(json!({ "plan": "enterprise" })),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+  let usage = app.get(&format!("/api/v1/orgs/{globex}/usage"), &other).await;
+  assert_eq!(usage.body["plan"], "enterprise");
+}

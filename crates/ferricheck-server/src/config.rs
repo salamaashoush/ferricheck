@@ -59,6 +59,17 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_OAUTH_TEST_BASE", hide = true)]
   pub oauth_test_base: Option<url::Url>,
 
+  /// Stripe billing; without it every organization stays on its current plan.
+  #[arg(long, env = "STRIPE_SECRET_KEY", hide_env_values = true)]
+  pub stripe_secret_key: Option<String>,
+  #[arg(long, env = "STRIPE_WEBHOOK_SECRET", hide_env_values = true)]
+  pub stripe_webhook_secret: Option<String>,
+  /// The price of the Team plan.
+  #[arg(long, env = "STRIPE_TEAM_PRICE")]
+  pub stripe_team_price: Option<String>,
+  #[arg(long, env = "STRIPE_API_BASE", default_value = "https://api.stripe.com", hide = true)]
+  pub stripe_api_base: url::Url,
+
   /// Days of raw runs to keep; whole monthly partitions older than this go.
   #[arg(long, env = "FERRICHECK_RETENTION_DAYS", default_value_t = 90)]
   pub retention_days: u32,

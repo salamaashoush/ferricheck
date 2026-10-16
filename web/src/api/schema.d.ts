@@ -4,6 +4,38 @@
  */
 
 export interface paths {
+    "/api/v1/admin/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_organizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/organizations/{id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["organizations_set_plan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/forgot-password": {
         parameters: {
             query?: never;
@@ -147,6 +179,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["auth_verify_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stripe's events. Unauthenticated; the signature is the authentication. */
+        post: operations["organizations_webhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -358,6 +407,40 @@ export interface paths {
         get: operations["audit_list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a Stripe Checkout for the Team plan. */
+        post: operations["organizations_checkout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/billing/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Opens the Stripe Customer Portal to change or cancel the subscription. */
+        post: operations["organizations_portal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1759,6 +1842,22 @@ export interface components {
             impact: string;
             body?: string;
         };
+        OrgRow: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            name: string;
+            plan: string;
+            billingStatus?: string | null;
+            /** Format: int64 */
+            members: number;
+            /** Format: int64 */
+            checks: number;
+            /** Format: int64 */
+            runs30d: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
         OrgSummary: {
             /** Format: uuid */
             id: string;
@@ -1919,6 +2018,10 @@ export interface components {
             /** @description Defaults to Google's "good" thresholds: LCP 2.5 s, CLS 0.1. */
             budgets?: components["schemas"]["Budget"][];
         };
+        PlanInput: {
+            /** @description `free`, `team` or `enterprise`. */
+            plan: string;
+        };
         Point: components["schemas"]["Aggregate"] & {
             /** Format: date-time */
             at: string;
@@ -1962,6 +2065,10 @@ export interface components {
         };
         Queued: {
             jobs: string[];
+        };
+        Redirect: {
+            /** @description Where to send the browser. */
+            url: string;
         };
         ResetPassword: {
             token: string;
@@ -2221,6 +2328,12 @@ export interface components {
             /** Format: int64 */
             members: number;
             days: components["schemas"]["UsageDay"][];
+            /** @description The server takes payments. */
+            billingConfigured: boolean;
+            /** @description The organization has a Stripe customer to manage. */
+            hasBillingAccount: boolean;
+            /** @description Stripe's subscription status, as last reported. */
+            billingStatus?: string | null;
         };
         UsageDay: {
             /** Format: date */
@@ -2312,6 +2425,48 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    organizations_organizations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgRow"][];
+                };
+            };
+        };
+    };
+    organizations_set_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     auth_forgot_password: {
         parameters: {
             query?: never;
@@ -2507,6 +2662,28 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TokenRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    organizations_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A Stripe event */
+        requestBody: {
+            content: {
+                "application/json": string;
             };
         };
         responses: {
@@ -2918,6 +3095,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_AuditEntry"];
+                };
+            };
+        };
+    };
+    organizations_checkout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Redirect"];
+                };
+            };
+        };
+    };
+    organizations_portal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Redirect"];
                 };
             };
         };

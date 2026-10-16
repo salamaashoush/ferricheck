@@ -17,6 +17,10 @@ CREATE TABLE organizations (
   slug       text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'),
   name       text NOT NULL,
   plan       text NOT NULL DEFAULT 'free',
+  -- Stripe's ids; the plan follows the subscription's status by webhook.
+  stripe_customer_id     text UNIQUE,
+  stripe_subscription_id text UNIQUE,
+  billing_status         text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

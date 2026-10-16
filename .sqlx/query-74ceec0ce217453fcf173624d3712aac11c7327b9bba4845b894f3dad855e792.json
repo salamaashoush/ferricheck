@@ -1,0 +1,68 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.plan, o.stripe_customer_id IS NOT NULL AS \"has_customer!\", o.billing_status,\n              (SELECT count(*) FROM checks WHERE org_id = o.id) AS \"checks!\",\n              (SELECT count(*) FROM checks WHERE org_id = o.id AND kind IN ('browser', 'performance')) AS \"browser!\",\n              (SELECT count(*) FROM memberships WHERE org_id = o.id) AS \"members!\"\n       FROM organizations o WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "has_customer!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "billing_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "billing_status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "browser!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "members!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "74ceec0ce217453fcf173624d3712aac11c7327b9bba4845b894f3dad855e792"
+}

@@ -10,6 +10,60 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/admin/organizations": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "operationId": "organizations_organizations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgRow"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organizations/{id}/plan": {
+      "put": {
+        "tags": [
+          "organizations"
+        ],
+        "operationId": "organizations_set_plan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/auth/forgot-password": {
       "post": {
         "tags": [
@@ -241,6 +295,29 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/billing/webhook": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Stripe's events. Unauthenticated; the signature is the authentication.",
+        "operationId": "organizations_webhook",
+        "requestBody": {
+          "description": "A Stripe event",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "string"
               }
             }
           },
@@ -778,6 +855,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_AuditEntry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/billing/checkout": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Starts a Stripe Checkout for the Team plan.",
+        "operationId": "organizations_checkout",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/billing/portal": {
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Opens the Stripe Customer Portal to change or cancel the subscription.",
+        "operationId": "organizations_portal",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
                 }
               }
             }
@@ -5530,6 +5667,56 @@
           }
         }
       },
+      "OrgRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "plan",
+          "members",
+          "checks",
+          "runs30d",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "billingStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "checks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runs30d": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "OrgSummary": {
         "type": "object",
         "required": [
@@ -6090,6 +6277,18 @@
           }
         }
       },
+      "PlanInput": {
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "plan": {
+            "type": "string",
+            "description": "`free`, `team` or `enterprise`."
+          }
+        }
+      },
       "Point": {
         "allOf": [
           {
@@ -6253,6 +6452,18 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "Redirect": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Where to send the browser."
           }
         }
       },
@@ -7149,7 +7360,9 @@
           "checks",
           "browserChecks",
           "members",
-          "days"
+          "days",
+          "billingConfigured",
+          "hasBillingAccount"
         ],
         "properties": {
           "plan": {
@@ -7175,6 +7388,21 @@
             "items": {
               "$ref": "#/components/schemas/UsageDay"
             }
+          },
+          "billingConfigured": {
+            "type": "boolean",
+            "description": "The server takes payments."
+          },
+          "hasBillingAccount": {
+            "type": "boolean",
+            "description": "The organization has a Stripe customer to manage."
+          },
+          "billingStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stripe's subscription status, as last reported."
           }
         }
       },

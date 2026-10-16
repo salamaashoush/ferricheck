@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations SET\n         plan = CASE WHEN plan = 'enterprise' THEN plan ELSE $2 END,\n         stripe_customer_id = coalesce($3, stripe_customer_id),\n         stripe_subscription_id = CASE WHEN $2 = 'free' THEN NULL ELSE coalesce($4, stripe_subscription_id) END,\n         billing_status = $5\n       WHERE id = $1 RETURNING plan",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dc9921b2d7328fe49dbaf69fa6abf35d1f5ed0b2b75413649a024668ad985d88"
+}
