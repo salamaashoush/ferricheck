@@ -46,6 +46,9 @@ use crate::state::AppState;
 #[openapi(
   info(title = "ferricheck", description = "Synthetic monitoring: checks, runs, incidents and alerts."),
   modifiers(&Security),
+  // Referenced only from query parameters, which utoipa-axum does not
+  // collect schemas from.
+  components(schemas(ferricheck_core::CheckKind)),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "maintenance"), (name = "secrets"), (name = "locations"),
@@ -95,11 +98,46 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
 /// The `OpenAPI` document, for `ferricheck openapi` and the web client's types.
 #[must_use]
 pub fn openapi() -> utoipa::openapi::OpenApi {
-  openapi_router().into_openapi()
+  let mut doc = openapi_router().into_openapi();
+  name_operations(&mut doc);
+  doc
+}
+
+/// Handlers share short names across modules (`list`, `create`), and utoipa
+/// uses the function name as the operation id. Prefixing the tag makes each
+/// unique (`incidents_list`), which client generators depend on.
+fn name_operations(doc: &mut utoipa::openapi::OpenApi) {
+  for item in doc.paths.paths.values_mut() {
+    let operations = [
+      &mut item.get,
+      &mut item.post,
+      &mut item.put,
+      &mut item.patch,
+      &mut item.delete,
+      &mut item.head,
+      &mut item.options,
+      &mut item.trace,
+    ];
+    for operation in operations.into_iter().flatten() {
+      let tag = operation
+        .tags
+        .as_ref()
+        .and_then(|tags| tags.first())
+        .cloned()
+        .unwrap_or_default()
+        .replace('-', "_");
+      if let Some(id) = &operation.operation_id
+        && !tag.is_empty()
+      {
+        operation.operation_id = Some(format!("{tag}_{id}"));
+      }
+    }
+  }
 }
 
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
-  let (api, doc) = openapi_router().split_for_parts();
+  let (api, mut doc) = openapi_router().split_for_parts();
+  name_operations(&mut doc);
   let api = api
     .merge(Scalar::with_url("/api/docs", doc.clone()))
     .route(
@@ -150,4 +188,37 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
         .layer(PropagateRequestIdLayer::new(REQUEST_ID))
         .layer(CatchPanicLayer::new()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+  /// Every `$ref` resolves: a schema used only in a query parameter is not
+  /// collected automatically, and the web client's type generator rejects
+  /// a dangling reference.
+  #[test]
+  fn operation_ids_are_unique() {
+    let doc = serde_json::to_value(super::openapi()).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for item in doc["paths"].as_object().unwrap().values() {
+      for operation in item.as_object().unwrap().values() {
+        if let Some(id) = operation["operationId"].as_str() {
+          assert!(seen.insert(id.to_owned()), "operation id {id} is used twice");
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn openapi_has_no_dangling_refs() {
+    let doc = serde_json::to_value(super::openapi()).unwrap();
+    let text = doc.to_string();
+    let schemas = doc["components"]["schemas"].as_object().unwrap();
+    for (at, _) in text.match_indices("#/components/schemas/") {
+      let name: String = text[at + 21..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+      assert!(schemas.contains_key(&name), "dangling $ref to {name}");
+    }
+  }
 }

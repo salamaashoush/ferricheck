@@ -68,26 +68,13 @@ pub async fn run(config: &HttpConfig, secrets: &Secrets, timeout: Duration, ctx:
   let assertions: Vec<_> = config.assertions.iter().map(|a| a.evaluate(&observed)).collect();
   let failed = assertions.iter().find(|a| !a.passed);
   let error = failed.map(|a| {
-    let target = if a.assertion.target.is_empty() {
-      String::new()
-    } else {
-      format!(" {}", a.assertion.target)
-    };
-    let property = a
-      .assertion
-      .property
+    let got = a
+      .actual
       .as_deref()
-      .map(|p| format!(" {p}"))
-      .unwrap_or_default();
-    secrets.redact(&format!(
-      "Assertion failed: {:?}{property} {:?}{target} (got {})",
-      a.assertion.source,
-      a.assertion.comparison,
-      a.actual
-        .as_deref()
-        .map_or_else(|| "nothing".to_owned(), |v| truncate(v, 200).to_owned()),
-    ))
+      .map_or_else(|| "nothing".to_owned(), |v| truncate(v, 200).to_owned());
+    secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
+
   let preview = secrets.redact(truncate(&body_text, PREVIEW));
   let detail = RunDetail {
     assertions,

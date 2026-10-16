@@ -2,9 +2,9 @@
 //! invalidates every stored histogram, so add a migration with any change.
 
 /// Upper bounds in milliseconds; the last bucket is everything above.
-pub const BUCKET_BOUNDS_MS: [u32; 21] = [
-  25, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1_000, 1_500, 2_000, 3_000, 5_000, 7_500, 10_000, 15_000, 20_000,
-  30_000, 60_000,
+pub const BUCKET_BOUNDS_MS: [u32; 24] = [
+  2, 5, 10, 25, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1_000, 1_500, 2_000, 3_000, 5_000, 7_500, 10_000, 15_000,
+  20_000, 30_000, 60_000,
 ];
 
 pub const BUCKETS: usize = BUCKET_BOUNDS_MS.len() + 1;
@@ -60,8 +60,10 @@ mod tests {
   #[test]
   fn buckets_are_upper_inclusive() {
     assert_eq!(bucket_of(0), 0);
-    assert_eq!(bucket_of(25), 0);
-    assert_eq!(bucket_of(26), 1);
+    assert_eq!(bucket_of(2), 0);
+    assert_eq!(bucket_of(3), 1);
+    assert_eq!(bucket_of(25), 3);
+    assert_eq!(bucket_of(26), 4);
     assert_eq!(bucket_of(60_000), BUCKETS - 2);
     assert_eq!(bucket_of(90_000), BUCKETS - 1);
   }

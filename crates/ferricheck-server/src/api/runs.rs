@@ -10,6 +10,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use ferricheck_core::protocol::{Artifact, RunDetail};
+
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::types::{Cursor, Page};
 use crate::auth::OrgAccess;
@@ -127,9 +129,9 @@ async fn check_runs(
 pub struct Run {
   #[serde(flatten)]
   pub summary: RunSummary,
-  pub detail: serde_json::Value,
-  pub artifacts: serde_json::Value,
-  pub diagnosis: Option<serde_json::Value>,
+  pub detail: RunDetail,
+  pub artifacts: Vec<Artifact>,
+  pub diagnosis: Option<Diagnosis>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}", tag = "runs",
@@ -169,9 +171,10 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
       error: row.error,
       in_maintenance: row.in_maintenance,
     },
-    detail: row.detail,
-    artifacts: row.artifacts,
-    diagnosis: row.diagnosis,
+    detail: serde_json::from_value(row.detail).map_err(anyhow::Error::from)?,
+    artifacts: serde_json::from_value(row.artifacts).map_err(anyhow::Error::from)?,
+    // A diagnosis written by an older shape is dropped rather than failing the run.
+    diagnosis: row.diagnosis.and_then(|value| serde_json::from_value(value).ok()),
   })
 }
 
@@ -225,9 +228,7 @@ async fn diagnose(
   let (_, id) = path;
   access.write()?;
   let run = load_run(&state, access.org_id, id).await?;
-  if let Some(existing) = &run.diagnosis
-    && let Ok(diagnosis) = serde_json::from_value::<Diagnosis>(existing.clone())
-  {
+  if let Some(diagnosis) = run.diagnosis {
     return Ok(Json(diagnosis));
   }
   let diagnosis = diagnose_run(&state, access.org_id, id).await?;

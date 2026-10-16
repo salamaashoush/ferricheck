@@ -185,10 +185,18 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
         // A job that cannot be described cannot run; record why instead of
         // handing a runner something broken.
         tracing::error!(job = %row.id, %error, "unrunnable job");
+        let report = RunReport {
+          status: ferricheck_core::RunStatus::Error,
+          started_at: chrono::Utc::now(),
+          duration_ms: 0,
+          error: Some(format!("the job could not be prepared: {error:#}")),
+          detail: ferricheck_core::protocol::RunDetail::default(),
+          artifacts: Vec::new(),
+        };
         sqlx::query!(
           "UPDATE jobs SET status = 'cancelled', result = $2 WHERE id = $1",
           row.id,
-          json!({ "error": error.to_string() })
+          serde_json::to_value(&report).map_err(anyhow::Error::from)?
         )
         .execute(&state.db)
         .await?;

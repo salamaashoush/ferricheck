@@ -72,6 +72,50 @@ pub enum AssertionError {
   Regex { pattern: String, reason: String },
 }
 
+impl std::fmt::Display for Source {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::StatusCode => "status code",
+      Self::ResponseTime => "response time",
+      Self::Header => "header",
+      Self::Body => "body",
+      Self::JsonBody => "JSON body",
+      Self::CertExpiryDays => "days until the certificate expires",
+    })
+  }
+}
+
+impl std::fmt::Display for Comparison {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::Equals => "equals",
+      Self::NotEquals => "does not equal",
+      Self::Contains => "contains",
+      Self::NotContains => "does not contain",
+      Self::LessThan => "is less than",
+      Self::GreaterThan => "is greater than",
+      Self::Matches => "matches",
+      Self::IsEmpty => "is empty",
+      Self::NotEmpty => "is not empty",
+    })
+  }
+}
+
+/// "status code is less than 400", "header content-type contains json".
+impl std::fmt::Display for Assertion {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "{}", self.source)?;
+    if let Some(property) = &self.property {
+      write!(f, " {property}")?;
+    }
+    write!(f, " {}", self.comparison)?;
+    if !matches!(self.comparison, Comparison::IsEmpty | Comparison::NotEmpty) {
+      write!(f, " {}", self.target)?;
+    }
+    Ok(())
+  }
+}
+
 impl Assertion {
   /// Rejects what can be rejected before anything runs.
   pub fn validate(&self) -> Result<(), AssertionError> {
@@ -213,6 +257,14 @@ mod tests {
       assertion.validate().unwrap();
       assert_eq!(assertion.evaluate(&observed).passed, expected, "{assertion:?}");
     }
+  }
+
+  #[test]
+  fn describes_itself_in_words() {
+    let a = assertion(Source::Header, Some("content-type"), Comparison::Contains, "json");
+    assert_eq!(a.to_string(), "header content-type contains json");
+    let b = assertion(Source::Body, None, Comparison::NotEmpty, "");
+    assert_eq!(b.to_string(), "body is not empty");
   }
 
   #[test]

@@ -834,12 +834,13 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
 pub struct JobView {
   pub id: Uuid,
   pub kind: String,
+  /// `queued`, `leased`, `done`, `cancelled`.
   pub status: String,
   pub location_id: Uuid,
   pub scheduled_at: DateTime<Utc>,
   pub leased_at: Option<DateTime<Utc>>,
   /// Trial and explore jobs: the runner's report.
-  pub result: Option<serde_json::Value>,
+  pub result: Option<ferricheck_core::protocol::RunReport>,
   /// Run jobs: the run they produced.
   pub run_id: Option<Uuid>,
 }
@@ -852,8 +853,7 @@ async fn get_job(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<JobView>> {
   let (_, id) = path;
-  let job = sqlx::query_as!(
-    JobView,
+  let row = sqlx::query!(
     r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result,
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
@@ -864,5 +864,15 @@ async fn get_job(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("job"))?;
-  Ok(Json(job))
+  Ok(Json(JobView {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    location_id: row.location_id,
+    scheduled_at: row.scheduled_at,
+    leased_at: row.leased_at,
+    // Unrunnable jobs record `{ error }` instead of a report.
+    result: row.result.and_then(|value| serde_json::from_value(value).ok()),
+    run_id: row.run_id,
+  }))
 }
