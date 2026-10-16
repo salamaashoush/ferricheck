@@ -1,0 +1,5995 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ferricheck",
+    "description": "Synthetic monitoring: checks, runs, incidents and alerts.",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "UNLICENSED"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/auth/forgot-password": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Always answers 204, so it cannot be used to learn which emails have accounts.",
+        "operationId": "auth_forgot_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "auth_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong email or password"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "auth_logout",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Sets the password, verifies the email (the link reached it) and signs out\nevery session.",
+        "operationId": "auth_reset_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/auth/signup": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "auth_signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Email taken"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "auth_verify_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/invitations/accept": {
+      "post": {
+        "tags": ["organizations"],
+        "summary": "For a signed-in user joining another organization.",
+        "operationId": "organizations_accept_invitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": ["auth"],
+        "operationId": "auth_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["auth"],
+        "operationId": "auth_update_me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/password": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Signs out every other session.",
+        "operationId": "auth_change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/me/resend-verification": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "auth_resend_verification",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/me/sessions": {
+      "get": {
+        "tags": ["auth"],
+        "operationId": "auth_list_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": ["auth"],
+        "operationId": "auth_revoke_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs": {
+      "get": {
+        "tags": ["organizations"],
+        "operationId": "organizations_list_orgs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["organizations"],
+        "operationId": "organizations_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrg"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}": {
+      "get": {
+        "tags": ["organizations"],
+        "operationId": "organizations_get_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organization"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["organizations"],
+        "summary": "Deletes the organization and everything in it, artifacts included.",
+        "operationId": "organizations_delete_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": ["organizations"],
+        "operationId": "organizations_update_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrg"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Organization"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/alert-routes": {
+      "get": {
+        "tags": ["alerting"],
+        "operationId": "alerting_list_routes",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Route"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["alerting"],
+        "operationId": "alerting_create_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/alert-routes/{id}": {
+      "delete": {
+        "tags": ["alerting"],
+        "operationId": "alerting_delete_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/api-keys": {
+      "get": {
+        "tags": ["api-keys"],
+        "operationId": "api_keys_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKey"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["api-keys"],
+        "operationId": "api_keys_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/api-keys/{id}": {
+      "delete": {
+        "tags": ["api-keys"],
+        "operationId": "api_keys_revoke",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/audit": {
+      "get": {
+        "tags": ["audit"],
+        "operationId": "audit_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AuditEntry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/channels": {
+      "get": {
+        "tags": ["alerting"],
+        "operationId": "alerting_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Channel"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["alerting"],
+        "operationId": "alerting_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/channels/{id}": {
+      "delete": {
+        "tags": ["alerting"],
+        "operationId": "alerting_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": ["alerting"],
+        "operationId": "alerting_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/channels/{id}/test": {
+      "post": {
+        "tags": ["alerting"],
+        "summary": "Sends a sample alert now and reports what the channel answered.",
+        "operationId": "alerting_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "503": {
+            "description": "Delivery failed"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks": {
+      "get": {
+        "tags": ["checks"],
+        "operationId": "checks_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CheckKind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`passing`, `degraded`, `failing`, `pending`, `paused`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches the name, case-insensitively.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Check"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["checks"],
+        "operationId": "checks_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Check"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/test": {
+      "post": {
+        "tags": ["checks"],
+        "summary": "Runs a definition once without saving it; poll the job for its result.",
+        "operationId": "checks_test_config",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}": {
+      "get": {
+        "tags": ["checks"],
+        "operationId": "checks_get_check",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Check"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["checks"],
+        "operationId": "checks_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Check"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["checks"],
+        "operationId": "checks_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}/mute": {
+      "post": {
+        "tags": ["checks"],
+        "summary": "Silences notifications; the check keeps running and recording.",
+        "operationId": "checks_mute",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Mute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}/run": {
+      "post": {
+        "tags": ["checks"],
+        "operationId": "checks_run_now",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunNow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queued"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}/runs": {
+      "get": {
+        "tags": ["runs"],
+        "operationId": "runs_check_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`passed`, `degraded`, `failed`, `error`, or `failures` for the last two.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RunSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}/stats": {
+      "get": {
+        "tags": ["checks"],
+        "operationId": "checks_check_stats",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d`, `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckStats"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/drafts": {
+      "get": {
+        "tags": ["drafts"],
+        "operationId": "drafts_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Draft"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["drafts"],
+        "operationId": "drafts_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/drafts/{id}": {
+      "get": {
+        "tags": ["drafts"],
+        "operationId": "drafts_get_draft",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/incidents": {
+      "get": {
+        "tags": ["incidents"],
+        "operationId": "incidents_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`open` (open or acknowledged), `resolved`, or omitted for all.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Incident"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/incidents/{id}": {
+      "get": {
+        "tags": ["incidents"],
+        "operationId": "incidents_get_incident",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
+      "post": {
+        "tags": ["incidents"],
+        "summary": "Tells everyone (and `PagerDuty`) that someone is on it.",
+        "operationId": "incidents_acknowledge",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/incidents/{id}/comments": {
+      "post": {
+        "tags": ["incidents"],
+        "operationId": "incidents_comment",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentEvent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/incidents/{id}/resolve": {
+      "post": {
+        "tags": ["incidents"],
+        "summary": "Closes the incident by hand. If the check is still failing, its next\nfailure opens a new one.",
+        "operationId": "incidents_resolve",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/invitations": {
+      "get": {
+        "tags": ["organizations"],
+        "operationId": "organizations_list_invitations",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Invitation"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["organizations"],
+        "operationId": "organizations_invite",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Invite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/invitations/{id}": {
+      "delete": {
+        "tags": ["organizations"],
+        "operationId": "organizations_revoke_invitation",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/jobs/{id}": {
+      "get": {
+        "tags": ["checks"],
+        "operationId": "checks_get_job",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/locations": {
+      "get": {
+        "tags": ["locations"],
+        "operationId": "locations_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Location"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["locations"],
+        "operationId": "locations_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Location"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/locations/{id}": {
+      "delete": {
+        "tags": ["locations"],
+        "summary": "Removes the location from every check that used it.",
+        "operationId": "locations_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/locations/{id}/runners": {
+      "get": {
+        "tags": ["locations"],
+        "operationId": "locations_list_runners",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Runner"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["locations"],
+        "operationId": "locations_create_runner",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/maintenance": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Window"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WindowInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Window"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/maintenance/{id}": {
+      "put": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WindowInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Window"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/members": {
+      "get": {
+        "tags": ["organizations"],
+        "operationId": "organizations_list_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/members/{user}": {
+      "delete": {
+        "tags": ["organizations"],
+        "summary": "Anyone may leave; removing someone else needs admin.",
+        "operationId": "organizations_remove_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": ["organizations"],
+        "summary": "Owners manage owners; admins manage everyone else. An organization\nalways keeps at least one owner.",
+        "operationId": "organizations_update_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/notices/{id}": {
+      "put": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_update_notice",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoticeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notice"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_delete_notice",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/notifications": {
+      "get": {
+        "tags": ["alerting"],
+        "summary": "The delivery log: what was sent where, and what failed.",
+        "operationId": "alerting_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Delivery"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/overview": {
+      "get": {
+        "tags": ["checks"],
+        "operationId": "checks_overview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects": {
+      "get": {
+        "tags": ["projects"],
+        "operationId": "projects_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["projects"],
+        "operationId": "projects_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{id}": {
+      "delete": {
+        "tags": ["projects"],
+        "summary": "Deletes the project's checks with it.",
+        "operationId": "projects_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      },
+      "patch": {
+        "tags": ["projects"],
+        "operationId": "projects_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runners/{id}": {
+      "delete": {
+        "tags": ["locations"],
+        "operationId": "locations_revoke_runner",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs": {
+      "get": {
+        "tags": ["runs"],
+        "summary": "Recent runs across the organization, newest first.",
+        "operationId": "runs_list_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`passed`, `degraded`, `failed`, `error`, or `failures` for the last two.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RunSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs/{id}": {
+      "get": {
+        "tags": ["runs"],
+        "operationId": "runs_get_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}": {
+      "get": {
+        "tags": ["runs"],
+        "summary": "Streams an artifact (trace, screenshot, log) recorded with a run.",
+        "operationId": "runs_artifact",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs/{id}/diagnose": {
+      "post": {
+        "tags": ["runs"],
+        "summary": "Asks the model what went wrong with a failed run. Cached on the run.",
+        "operationId": "runs_diagnose",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnosis"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/secrets": {
+      "get": {
+        "tags": ["secrets"],
+        "operationId": "secrets_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Secret"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["secrets"],
+        "operationId": "secrets_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Secret"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/secrets/{id}": {
+      "put": {
+        "tags": ["secrets"],
+        "operationId": "secrets_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretValue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      },
+      "delete": {
+        "tags": ["secrets"],
+        "operationId": "secrets_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages": {
+      "get": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusPage"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}": {
+      "get": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_get_page",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPageDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPage"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/components": {
+      "put": {
+        "tags": ["status-pages"],
+        "summary": "Replaces the page's components, in the order given.",
+        "operationId": "status_pages_set_components",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Component"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/status-pages/{id}/notices": {
+      "get": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_list_notices",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notice"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["status-pages"],
+        "operationId": "status_pages_create_notice",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoticeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notice"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/usage": {
+      "get": {
+        "tags": ["organizations"],
+        "operationId": "organizations_usage",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/status/{slug}": {
+      "get": {
+        "tags": ["status-pages"],
+        "summary": "The data behind a published status page. Cached for 30 seconds, here and\nby any CDN in front, because a status page sees its traffic during outages.",
+        "operationId": "status_pages_public_page",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Aggregate": {
+        "type": "object",
+        "required": ["runs", "failures", "degraded"],
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "degraded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uptime": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Percent of runs that did not fail; `null` with no runs."
+          },
+          "avgMs": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "p50Ms": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "p95Ms": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "p99Ms": {
+            "type": ["number", "null"],
+            "format": "double"
+          }
+        }
+      },
+      "ApiKey": {
+        "type": "object",
+        "required": ["id", "name", "prefix", "role", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "The first characters, to tell keys apart."
+          },
+          "role": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastUsedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "Artifact": {
+        "type": "object",
+        "required": ["name", "key", "contentType", "size"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "Assertion": {
+        "type": "object",
+        "required": ["source", "comparison"],
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "property": {
+            "type": ["string", "null"],
+            "description": "Header name for `header`, `JSONPath` for `json_body`; unused otherwise."
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "AssertionResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Assertion"
+          },
+          {
+            "type": "object",
+            "required": ["passed"],
+            "properties": {
+              "actual": {
+                "type": ["string", "null"]
+              },
+              "passed": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      },
+      "AuditEntry": {
+        "type": "object",
+        "required": ["id", "action", "target", "data", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "data": {},
+          "actorName": {
+            "type": ["string", "null"]
+          },
+          "actorEmail": {
+            "type": ["string", "null"]
+          },
+          "actorKey": {
+            "type": ["string", "null"]
+          },
+          "ip": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BrowserConfig": {
+        "type": "object",
+        "required": ["script"],
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "A ferridriver test file: `import { test, expect } from '@ferridriver/test'`."
+          },
+          "browser": {
+            "$ref": "#/components/schemas/BrowserName"
+          }
+        }
+      },
+      "BrowserName": {
+        "type": "string",
+        "enum": ["chromium", "firefox", "webkit"]
+      },
+      "ChangePassword": {
+        "type": "object",
+        "required": ["currentPassword", "newPassword"],
+        "properties": {
+          "currentPassword": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string"
+          }
+        }
+      },
+      "Channel": {
+        "type": "object",
+        "required": ["id", "kind", "name", "summary", "enabled", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The non-secret description, e.g. the webhook's host."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ChannelConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["to", "kind"],
+            "properties": {
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["email"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["webhookUrl", "kind"],
+            "properties": {
+              "webhookUrl": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["slack"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["webhookUrl", "kind"],
+            "properties": {
+              "webhookUrl": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["discord"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["webhookUrl", "kind"],
+            "properties": {
+              "webhookUrl": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["teams"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Signed with `X-Ferricheck-Signature: t=<unix>,v1=<hex hmac-sha256 of \"t.body\">`.",
+            "required": ["url", "kind"],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "secret": {
+                "type": ["string", "null"]
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["webhook"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["routingKey", "kind"],
+            "properties": {
+              "routingKey": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["pagerduty"]
+              }
+            }
+          }
+        ],
+        "description": "The secret half of a channel, stored encrypted."
+      },
+      "ChannelInput": {
+        "type": "object",
+        "required": ["name", "config"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ChannelConfig"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "routeAll": {
+            "type": "boolean",
+            "description": "Route every check in the organization here on creation."
+          }
+        }
+      },
+      "ChannelUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": ["string", "null"]
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChannelConfig",
+                "description": "Replaces the stored configuration; omit to keep it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": ["boolean", "null"]
+          }
+        }
+      },
+      "Check": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckConfig"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "projectId",
+              "name",
+              "enabled",
+              "intervalSeconds",
+              "timeoutMs",
+              "retries",
+              "failureThreshold",
+              "recoveryThreshold",
+              "tags",
+              "locations",
+              "status",
+              "states",
+              "version",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "projectId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalSeconds": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "retries": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "degradedMs": {
+                "type": ["integer", "null"],
+                "format": "int32"
+              },
+              "failureThreshold": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "recoveryThreshold": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "mutedUntil": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "pingUrl": {
+                "type": ["string", "null"],
+                "description": "Heartbeat checks: where the monitored job reports in."
+              },
+              "status": {
+                "type": "string",
+                "description": "Worst status across locations: `passing`, `degraded`, `failing`,\n`pending` (never ran) or `paused`."
+              },
+              "states": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CheckState"
+                }
+              },
+              "openIncident": {
+                "type": ["string", "null"],
+                "format": "uuid"
+              },
+              "uptime24h": {
+                "type": ["number", "null"],
+                "format": "double"
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "CheckConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["config", "kind"],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/HttpConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["http"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["config", "kind"],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/TcpConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["tcp"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["config", "kind"],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/BrowserConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["browser"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["config", "kind"],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/HeartbeatConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["heartbeat"]
+              }
+            }
+          }
+        ]
+      },
+      "CheckInput": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckConfig"
+          },
+          {
+            "type": "object",
+            "required": ["projectId", "name", "intervalSeconds"],
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalSeconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "timeoutMs": {
+                "type": ["integer", "null"],
+                "format": "int32",
+                "minimum": 0
+              },
+              "retries": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "degradedMs": {
+                "type": ["integer", "null"],
+                "format": "int32",
+                "minimum": 0
+              },
+              "failureThreshold": {
+                "type": ["integer", "null"],
+                "format": "int32",
+                "minimum": 0
+              },
+              "recoveryThreshold": {
+                "type": ["integer", "null"],
+                "format": "int32",
+                "minimum": 0
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Where it runs; ignored for heartbeats."
+              }
+            }
+          }
+        ]
+      },
+      "CheckKind": {
+        "type": "string",
+        "enum": ["http", "tcp", "browser", "heartbeat"]
+      },
+      "CheckState": {
+        "type": "object",
+        "required": ["locationId", "status", "lastRunId", "lastRunAt", "lastDurationMs"],
+        "properties": {
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "lastRunId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastRunAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastDurationMs": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "CheckStats": {
+        "type": "object",
+        "required": ["total", "locations", "series"],
+        "properties": {
+          "total": {
+            "$ref": "#/components/schemas/Aggregate"
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationStats"
+            }
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            }
+          }
+        }
+      },
+      "CommentRequest": {
+        "type": "object",
+        "required": ["body"],
+        "properties": {
+          "body": {
+            "type": "string"
+          }
+        }
+      },
+      "Comparison": {
+        "type": "string",
+        "enum": [
+          "equals",
+          "not_equals",
+          "contains",
+          "not_contains",
+          "less_than",
+          "greater_than",
+          "matches",
+          "is_empty",
+          "not_empty"
+        ]
+      },
+      "Component": {
+        "type": "object",
+        "required": ["checkId", "name"],
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateOrg": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "Created": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "DayUptime": {
+        "type": "object",
+        "required": ["day"],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "uptime": {
+            "type": ["number", "null"],
+            "format": "double"
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "required": ["id", "channelId", "channelName", "event", "status", "attempts", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channelName": {
+            "type": "string"
+          },
+          "incidentId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "event": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastError": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sentAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "Diagnosis": {
+        "type": "object",
+        "required": ["category", "summary", "confidence"],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/FailureCategory"
+          },
+          "summary": {
+            "type": "string",
+            "description": "One or two sentences a person on call can act on."
+          },
+          "confidence": {
+            "type": "number",
+            "format": "float",
+            "description": "0 to 1."
+          },
+          "repairedScript": {
+            "type": ["string", "null"],
+            "description": "For check drift: the script with the fix applied."
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "Draft": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "goal",
+          "url",
+          "status",
+          "attempts",
+          "transcript",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`exploring`, `writing`, `trying`, `ready`, `failed`."
+          },
+          "script": {
+            "type": ["string", "null"]
+          },
+          "error": {
+            "type": ["string", "null"]
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "transcript": {
+            "description": "What happened at each step, for the user to follow along."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DraftInput": {
+        "type": "object",
+        "required": ["projectId", "goal", "url", "locationId"],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goal": {
+            "type": "string",
+            "description": "What a user should be able to do, in plain words."
+          },
+          "url": {
+            "type": "string"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Where to explore and try the script."
+          },
+          "browser": {
+            "$ref": "#/components/schemas/BrowserName"
+          }
+        }
+      },
+      "FailureCategory": {
+        "type": "string",
+        "enum": ["app_regression", "check_drift", "network", "flaky", "unknown"]
+      },
+      "ForgotPassword": {
+        "type": "object",
+        "required": ["email"],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "Header": {
+        "type": "object",
+        "required": ["name", "value"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "HeartbeatConfig": {
+        "type": "object",
+        "required": ["periodSeconds"],
+        "properties": {
+          "periodSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "graceSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "HttpConfig": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "May reference secrets as `{{NAME}}`, as may headers and body."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            }
+          },
+          "body": {
+            "type": ["string", "null"]
+          },
+          "followRedirects": {
+            "type": "boolean"
+          },
+          "verifyTls": {
+            "type": "boolean"
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Assertion"
+            }
+          }
+        }
+      },
+      "Incident": {
+        "type": "object",
+        "required": [
+          "id",
+          "checkId",
+          "checkName",
+          "checkKind",
+          "projectId",
+          "status",
+          "title",
+          "openedAt",
+          "firstRunId",
+          "lastRunId",
+          "failingLocations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkName": {
+            "type": "string"
+          },
+          "checkKind": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "cause": {
+            "type": ["string", "null"]
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "acknowledgedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "acknowledgedBy": {
+            "type": ["string", "null"]
+          },
+          "resolvedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "firstRunId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastRunId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "failingLocations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "IncidentBrief": {
+        "type": "object",
+        "required": ["id", "checkId", "title", "status", "openedAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "IncidentDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Incident"
+          },
+          {
+            "type": "object",
+            "required": ["events"],
+            "properties": {
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/IncidentEvent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "IncidentEvent": {
+        "type": "object",
+        "required": ["id", "kind", "body", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`opened`, `location_failing`, `acknowledged`, `comment`, `resolved`."
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": ["string", "null"]
+          },
+          "runId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Invitation": {
+        "type": "object",
+        "required": ["id", "email", "role", "expiresAt", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Invite": {
+        "type": "object",
+        "required": ["email", "role"],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        }
+      },
+      "JobView": {
+        "type": "object",
+        "required": ["id", "kind", "status", "locationId", "scheduledAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `leased`, `done`, `cancelled`."
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scheduledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "leasedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunReport",
+                "description": "Trial and explore jobs: the runner's report."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runId": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "Run jobs: the run they produced."
+          }
+        }
+      },
+      "KeyCreated": {
+        "type": "object",
+        "required": ["key", "token"],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once."
+          }
+        }
+      },
+      "KeyInput": {
+        "type": "object",
+        "required": ["name", "role"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "expiresAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "Limits": {
+        "type": "object",
+        "required": [
+          "maxChecks",
+          "maxBrowserChecks",
+          "minIntervalSeconds",
+          "minBrowserIntervalSeconds",
+          "maxLocationsPerCheck",
+          "maxMembers",
+          "retentionDays",
+          "ai"
+        ],
+        "properties": {
+          "maxChecks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxBrowserChecks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minIntervalSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "minBrowserIntervalSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "maxLocationsPerCheck": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxMembers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retentionDays": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "ai": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Location": {
+        "type": "object",
+        "required": ["id", "slug", "name", "region", "private", "runnersOnline", "queued"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "runnersOnline": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runners seen in the last two minutes."
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jobs waiting for a runner right now."
+          }
+        }
+      },
+      "LocationInput": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": ["string", "null"]
+          },
+          "region": {
+            "type": "string"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Staff only: a location every organization can use."
+          }
+        }
+      },
+      "LocationStats": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Aggregate"
+          },
+          {
+            "type": "object",
+            "required": ["locationId"],
+            "properties": {
+              "locationId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ]
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "Me": {
+        "type": "object",
+        "required": ["user", "organizations"],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgSummary"
+            }
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "required": ["userId", "name", "email", "role", "joinedAt"],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Mute": {
+        "type": "object",
+        "properties": {
+          "until": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "`null` unmutes."
+          }
+        }
+      },
+      "Notice": {
+        "type": "object",
+        "required": ["id", "title", "status", "impact", "body", "createdAt", "updatedAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`investigating`, `identified`, `monitoring`, `resolved`, `scheduled`."
+          },
+          "impact": {
+            "type": "string",
+            "description": "`none`, `minor`, `major`, `critical`."
+          },
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "NoticeInput": {
+        "type": "object",
+        "required": ["title", "status", "impact"],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        }
+      },
+      "OrgSummary": {
+        "type": "object",
+        "required": ["id", "slug", "name", "plan", "role"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
+      "Organization": {
+        "type": "object",
+        "required": ["id", "slug", "name", "plan", "role", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Overview": {
+        "type": "object",
+        "required": ["checks", "openIncidents", "last24h", "last7d", "recentIncidents", "series"],
+        "properties": {
+          "checks": {
+            "$ref": "#/components/schemas/StatusCounts"
+          },
+          "openIncidents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last24h": {
+            "$ref": "#/components/schemas/Aggregate"
+          },
+          "last7d": {
+            "$ref": "#/components/schemas/Aggregate"
+          },
+          "recentIncidents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentBrief"
+            }
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "description": "Runs per hour over the last day, organization-wide."
+          }
+        }
+      },
+      "PageInput": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "slug": {
+            "type": ["string", "null"]
+          },
+          "description": {
+            "type": "string"
+          },
+          "customDomain": {
+            "type": ["string", "null"]
+          },
+          "published": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Page_AuditEntry": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "action", "target", "data", "createdAt"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "data": {},
+                "actorName": {
+                  "type": ["string", "null"]
+                },
+                "actorEmail": {
+                  "type": ["string", "null"]
+                },
+                "actorKey": {
+                  "type": ["string", "null"]
+                },
+                "ip": {
+                  "type": ["string", "null"]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Delivery": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "channelId",
+                "channelName",
+                "event",
+                "status",
+                "attempts",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "channelId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "channelName": {
+                  "type": "string"
+                },
+                "incidentId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "event": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "lastError": {
+                  "type": ["string", "null"]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "sentAt": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Draft": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "goal",
+                "url",
+                "status",
+                "attempts",
+                "transcript",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "goal": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`exploring`, `writing`, `trying`, `ready`, `failed`."
+                },
+                "script": {
+                  "type": ["string", "null"]
+                },
+                "error": {
+                  "type": ["string", "null"]
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "transcript": {
+                  "description": "What happened at each step, for the user to follow along."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Incident": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "checkId",
+                "checkName",
+                "checkKind",
+                "projectId",
+                "status",
+                "title",
+                "openedAt",
+                "firstRunId",
+                "lastRunId",
+                "failingLocations"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "checkId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "checkName": {
+                  "type": "string"
+                },
+                "checkKind": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "cause": {
+                  "type": ["string", "null"]
+                },
+                "openedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "acknowledgedAt": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                },
+                "acknowledgedBy": {
+                  "type": ["string", "null"]
+                },
+                "resolvedAt": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                },
+                "firstRunId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "lastRunId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "failingLocations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_RunSummary": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "checkId",
+                "checkName",
+                "trigger",
+                "status",
+                "attempt",
+                "startedAt",
+                "durationMs",
+                "inMaintenance"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "checkId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "checkName": {
+                  "type": "string"
+                },
+                "locationId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "trigger": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "attempt": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "error": {
+                  "type": ["string", "null"]
+                },
+                "inMaintenance": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "Point": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Aggregate"
+          },
+          {
+            "type": "object",
+            "required": ["at"],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "required": ["id", "slug", "name", "checks", "failing", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ProjectInput": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "PublicComponent": {
+        "type": "object",
+        "required": ["name", "groupName", "status", "days"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`operational`, `degraded`, `outage`, `unknown`."
+          },
+          "uptime90d": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayUptime"
+            }
+          }
+        }
+      },
+      "PublicStatus": {
+        "type": "object",
+        "required": ["title", "description", "status", "components", "notices", "generatedAt"],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The worst component status."
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicComponent"
+            }
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            }
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Queued": {
+        "type": "object",
+        "required": ["jobs"],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "ResetPassword": {
+        "type": "object",
+        "required": ["token", "password"],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
+      "ResolveRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ResponseSummary": {
+        "type": "object",
+        "required": ["status", "headers", "bodyPreview", "bodyBytes"],
+        "properties": {
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "bodyPreview": {
+            "type": "string",
+            "description": "The first bytes of the body, for the run page."
+          },
+          "bodyBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "certExpiresAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "Role": {
+        "type": "string",
+        "description": "Ordered from most to least privileged.",
+        "enum": ["owner", "admin", "member", "viewer"]
+      },
+      "Route": {
+        "type": "object",
+        "required": ["id", "channelId", "events"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "Neither set: every check in the organization."
+          },
+          "checkId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Any of `opened`, `acknowledged`, `resolved`."
+          }
+        }
+      },
+      "RouteInput": {
+        "type": "object",
+        "required": ["channelId"],
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "checkId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "events": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Run": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunSummary"
+          },
+          {
+            "type": "object",
+            "required": ["detail", "artifacts"],
+            "properties": {
+              "detail": {
+                "$ref": "#/components/schemas/RunDetail"
+              },
+              "artifacts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Artifact"
+                }
+              },
+              "diagnosis": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Diagnosis"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "RunDetail": {
+        "type": "object",
+        "properties": {
+          "assertions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssertionResult"
+            }
+          },
+          "timings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "response": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResponseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TestOutcome"
+            }
+          },
+          "console": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "webVitals": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebVitals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot": {
+            "type": ["string", "null"],
+            "description": "Explore jobs: the page's accessibility snapshot."
+          },
+          "log": {
+            "type": ["string", "null"],
+            "description": "Executor output, trimmed."
+          }
+        }
+      },
+      "RunNow": {
+        "type": "object",
+        "properties": {
+          "locations": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Defaults to every location of the check."
+          }
+        }
+      },
+      "RunReport": {
+        "type": "object",
+        "required": ["status", "startedAt", "durationMs"],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "type": ["string", "null"]
+          },
+          "detail": {
+            "$ref": "#/components/schemas/RunDetail"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Artifact"
+            }
+          }
+        }
+      },
+      "RunStatus": {
+        "type": "string",
+        "enum": ["passed", "degraded", "failed", "error"]
+      },
+      "RunSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "checkId",
+          "checkName",
+          "trigger",
+          "status",
+          "attempt",
+          "startedAt",
+          "durationMs",
+          "inMaintenance"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkName": {
+            "type": "string"
+          },
+          "locationId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": ["string", "null"]
+          },
+          "inMaintenance": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Runner": {
+        "type": "object",
+        "required": ["id", "name", "capacity", "online", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": ["string", "null"]
+          },
+          "capacity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "lastSeenAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RunnerCreated": {
+        "type": "object",
+        "required": ["runner", "token"],
+        "properties": {
+          "runner": {
+            "$ref": "#/components/schemas/Runner"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once. Start the runner with `FERRICHECK_RUNNER_TOKEN=<token>`."
+          }
+        }
+      },
+      "RunnerInput": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Secret": {
+        "type": "object",
+        "required": ["id", "name", "createdAt", "updatedAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "`null`: shared by every project."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SecretInput": {
+        "type": "object",
+        "required": ["name", "value"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "`UPPER_SNAKE_CASE`."
+          },
+          "value": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        }
+      },
+      "SecretValue": {
+        "type": "object",
+        "required": ["value"],
+        "properties": {
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionInfo": {
+        "type": "object",
+        "required": ["id", "createdAt", "lastSeenAt", "current"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userAgent": {
+            "type": ["string", "null"]
+          },
+          "ip": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SignupRequest": {
+        "type": "object",
+        "required": ["name", "email", "password"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "organization": {
+            "type": ["string", "null"],
+            "description": "Creates this organization with the new user as its owner."
+          },
+          "invitation": {
+            "type": ["string", "null"],
+            "description": "Joins through an invitation instead."
+          }
+        }
+      },
+      "Source": {
+        "type": "string",
+        "enum": ["status_code", "response_time", "header", "body", "json_body", "cert_expiry_days"]
+      },
+      "StatusCounts": {
+        "type": "object",
+        "required": ["total", "passing", "degraded", "failing", "paused", "pending"],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "degraded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StatusPage": {
+        "type": "object",
+        "required": ["id", "slug", "title", "description", "published", "createdAt"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "customDomain": {
+            "type": ["string", "null"]
+          },
+          "published": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "StatusPageDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/StatusPage"
+          },
+          {
+            "type": "object",
+            "required": ["components", "url"],
+            "properties": {
+              "components": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Component"
+                }
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "TcpConfig": {
+        "type": "object",
+        "required": ["host", "port"],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "TestOutcome": {
+        "type": "object",
+        "required": ["title", "status", "durationMs"],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "TestRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckConfig"
+          },
+          {
+            "type": "object",
+            "required": ["locationId"],
+            "properties": {
+              "locationId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "timeoutMs": {
+                "type": ["integer", "null"],
+                "format": "int32",
+                "minimum": 0
+              },
+              "projectId": {
+                "type": ["string", "null"],
+                "format": "uuid",
+                "description": "Resolves secrets as this project's checks would."
+              }
+            }
+          }
+        ]
+      },
+      "Timings": {
+        "type": "object",
+        "description": "Milliseconds per phase of an HTTP request.",
+        "required": ["totalMs"],
+        "properties": {
+          "dnsMs": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "connectMs": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "tlsMs": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "firstByteMs": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0
+          },
+          "totalMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "required": ["token"],
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateMe": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "UpdateMember": {
+        "type": "object",
+        "required": ["role"],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        }
+      },
+      "UpdateOrg": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": ["string", "null"]
+          },
+          "slug": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "required": ["plan", "limits", "checks", "browserChecks", "members", "days"],
+        "properties": {
+          "plan": {
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "checks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "browserChecks": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageDay"
+            }
+          }
+        }
+      },
+      "UsageDay": {
+        "type": "object",
+        "required": ["day", "apiRuns", "browserRuns", "browserSeconds"],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "apiRuns": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "browserRuns": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "browserSeconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": ["id", "name", "email", "emailVerified", "isStaff"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "isStaff": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WebVitals": {
+        "type": "object",
+        "properties": {
+          "lcpMs": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "cls": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "fcpMs": {
+            "type": ["number", "null"],
+            "format": "double"
+          },
+          "ttfbMs": {
+            "type": ["number", "null"],
+            "format": "double"
+          }
+        }
+      },
+      "Window": {
+        "type": "object",
+        "required": ["id", "name", "startsAt", "endsAt", "checkIds", "active"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Empty: every check."
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WindowInput": {
+        "type": "object",
+        "required": ["name", "startsAt", "endsAt"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "api_key": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "fc_session"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "auth"
+    },
+    {
+      "name": "organizations"
+    },
+    {
+      "name": "projects"
+    },
+    {
+      "name": "checks"
+    },
+    {
+      "name": "runs"
+    },
+    {
+      "name": "incidents"
+    },
+    {
+      "name": "alerting"
+    },
+    {
+      "name": "maintenance"
+    },
+    {
+      "name": "secrets"
+    },
+    {
+      "name": "locations"
+    },
+    {
+      "name": "api-keys"
+    },
+    {
+      "name": "status-pages"
+    },
+    {
+      "name": "drafts"
+    },
+    {
+      "name": "audit"
+    }
+  ]
+}

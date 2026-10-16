@@ -1,0 +1,268 @@
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { api, unwrap } from "./client";
+import type { Schemas } from "./client";
+
+type Window = "24h" | "7d" | "30d" | "90d";
+
+/** Every organization-scoped key starts with `['org', slug]`, so a live
+ * event or a switch of organization can invalidate the lot at once. */
+export const keys = {
+  me: ["me"] as const,
+  org: (org: string) => ["org", org] as const,
+  checks: (org: string) => ["org", org, "checks"] as const,
+  check: (org: string, id: string) => ["org", org, "checks", id] as const,
+  runs: (org: string) => ["org", org, "runs"] as const,
+  incidents: (org: string) => ["org", org, "incidents"] as const,
+  drafts: (org: string) => ["org", org, "drafts"] as const,
+};
+
+export const meQuery = queryOptions({
+  queryKey: keys.me,
+  queryFn: () => unwrap(api.GET("/api/v1/me")),
+  staleTime: 60_000,
+});
+
+export const orgQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "detail"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}", { params: { path: { org } } })),
+    staleTime: 60_000,
+  });
+
+export const overviewQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "overview"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/overview", { params: { path: { org } } })),
+  });
+
+export const projectsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/projects", { params: { path: { org } } })),
+    staleTime: 30_000,
+  });
+
+export const locationsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/locations", { params: { path: { org } } })),
+    staleTime: 15_000,
+  });
+
+export const runnersQuery = (org: string, location: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "runners"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/locations/{id}/runners", {
+          params: { path: { org, id: location } },
+        }),
+      ),
+  });
+
+export const checksQuery = (org: string) =>
+  queryOptions({
+    queryKey: keys.checks(org),
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/checks", { params: { path: { org } } })),
+  });
+
+export const checkQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: keys.check(org, id),
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/checks/{id}", { params: { path: { org, id } } })),
+  });
+
+export const checkStatsQuery = (org: string, id: string, window: Window) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "stats", window],
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/checks/{id}/stats", {
+          params: { path: { org, id }, query: { window } },
+        }),
+      ),
+  });
+
+export const checkRunsQuery = (org: string, id: string, status?: string) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.check(org, id), "runs", status ?? "all"],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/checks/{id}/runs", {
+          params: { path: { org, id }, query: { before: pageParam, limit: 50, status } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const orgRunsQuery = (org: string, status?: string) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.runs(org), status ?? "all"],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/runs", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, status } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const runQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.runs(org), "detail", id],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/runs/{id}", { params: { path: { org, id } } })),
+    staleTime: Infinity,
+  });
+
+export const jobQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "jobs", id],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/jobs/{id}", { params: { path: { org, id } } })),
+  });
+
+export const incidentsQuery = (org: string, status?: "open" | "resolved", check?: string) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.incidents(org), status ?? "all", check ?? "any"],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/incidents", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, status, check } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const incidentQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.incidents(org), "detail", id],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/incidents/{id}", { params: { path: { org, id } } })),
+  });
+
+export const channelsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "channels"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/channels", { params: { path: { org } } })),
+  });
+
+export const routesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "alert-routes"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/alert-routes", { params: { path: { org } } })),
+  });
+
+export const deliveriesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "notifications"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/notifications", {
+          params: { path: { org }, query: { limit: 50 } },
+        }),
+      ),
+  });
+
+export const maintenanceQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "maintenance"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/maintenance", { params: { path: { org } } })),
+  });
+
+export const secretsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "secrets"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/secrets", { params: { path: { org } } })),
+  });
+
+export const apiKeysQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "api-keys"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/api-keys", { params: { path: { org } } })),
+  });
+
+export const membersQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "members"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/members", { params: { path: { org } } })),
+  });
+
+export const invitationsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "invitations"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/invitations", { params: { path: { org } } })),
+  });
+
+export const auditQuery = (org: string) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "audit"],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/audit", {
+          params: { path: { org }, query: { before: pageParam, limit: 50 } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const usageQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "usage"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/usage", { params: { path: { org } } })),
+  });
+
+export const statusPagesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "status-pages"],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/status-pages", { params: { path: { org } } })),
+  });
+
+export const statusPageQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "status-pages", id],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/status-pages/{id}", { params: { path: { org, id } } })),
+  });
+
+export const noticesQuery = (org: string, page: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "status-pages", page, "notices"],
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/orgs/{org}/status-pages/{id}/notices", {
+          params: { path: { org, id: page } },
+        }),
+      ),
+  });
+
+export const draftsQuery = (org: string) =>
+  queryOptions({
+    queryKey: keys.drafts(org),
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/drafts", { params: { path: { org }, query: { limit: 50 } } })),
+  });
+
+export const draftQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.drafts(org), id],
+    queryFn: () => unwrap(api.GET("/api/v1/orgs/{org}/drafts/{id}", { params: { path: { org, id } } })),
+  });
+
+export const sessionsQuery = queryOptions({
+  queryKey: ["me", "sessions"],
+  queryFn: () => unwrap(api.GET("/api/v1/me/sessions")),
+});
+
+export const publicStatusQuery = (slug: string) =>
+  queryOptions({
+    queryKey: ["public-status", slug],
+    queryFn: () => unwrap(api.GET("/api/v1/public/status/{slug}", { params: { path: { slug } } })),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+
+export type Check = Schemas["Check"];
+export type Run = Schemas["Run"];
+export type RunSummary = Schemas["RunSummary"];
+export type Incident = Schemas["Incident"];
+export type Location = Schemas["Location"];

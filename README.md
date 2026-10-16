@@ -1,0 +1,33 @@
+# ferricheck
+
+Synthetic monitoring built on [ferridriver](https://github.com/salamaashoush/ferridriver).
+HTTP, TCP, browser and heartbeat checks run on a schedule from public or
+private locations; failures open incidents, alert Slack, PagerDuty, email or
+webhooks, and show on public status pages. An LLM writes browser checks from a
+plain-language goal and explains failures, but never runs in the scheduled
+path.
+
+- `crates/`: the Rust control plane (axum, Postgres) and runner.
+- `web/`: the web app (TanStack Start, shadcn/ui).
+- `docs/ARCHITECTURE.md`: how the pieces fit and what keeps them fast.
+
+## Run it locally
+
+```bash
+cp .env.example .env            # then set FERRICHECK_SECRET_KEY
+just up                         # Postgres and Mailpit
+just serve                      # control plane plus a runner, :8080
+cd web && bun install && bun run dev   # web app, :3000
+```
+
+Browser checks need the `ferridriver` binary (`cargo install ferridriver-cli`)
+and its browsers (`ferridriver install chromium`). Set `ANTHROPIC_API_KEY` to
+enable AI drafts and diagnosis.
+
+## Test
+
+```bash
+just check
+just test
+cd web && bun run typecheck && bun run lint
+```

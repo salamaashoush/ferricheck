@@ -1,0 +1,66 @@
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const dateTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+const time = new Intl.DateTimeFormat("en", { timeStyle: "short" });
+const number = new Intl.NumberFormat("en");
+
+const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["second", 60],
+  ["minute", 60],
+  ["hour", 24],
+  ["day", 30],
+  ["month", 12],
+  ["year", Infinity],
+];
+
+/** "3 minutes ago", "in 2 hours". */
+export function ago(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "never";
+  let value = (new Date(iso).getTime() - now) / 1000;
+  for (const [unit, size] of STEPS) {
+    if (Math.abs(value) < size) return relative.format(Math.round(value), unit);
+    value /= size;
+  }
+  return dateTime.format(new Date(iso));
+}
+
+export function when(iso: string | null | undefined): string {
+  return iso ? dateTime.format(new Date(iso)) : "—";
+}
+
+export function clock(iso: string): string {
+  return time.format(new Date(iso));
+}
+
+/** 850 ms, 1.2 s, 2 min 5 s. */
+export function ms(value: number | null | undefined): string {
+  if (value == null) return "—";
+  if (value < 1000) return `${Math.round(value)} ms`;
+  if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
+  const minutes = Math.floor(value / 60_000);
+  const seconds = Math.round((value % 60_000) / 1000);
+  return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`;
+}
+
+/** 99.95%, keeping enough digits that 99.99 and 100 read differently. */
+export function percent(value: number | null | undefined): string {
+  if (value == null) return "—";
+  if (value >= 100) return "100%";
+  return `${value >= 99 ? value.toFixed(2) : value.toFixed(1)}%`;
+}
+
+export function count(value: number): string {
+  return number.format(value);
+}
+
+/** "every 5 minutes". */
+export function interval(seconds: number): string {
+  if (seconds % 86_400 === 0) return seconds === 86_400 ? "daily" : `every ${seconds / 86_400} days`;
+  if (seconds % 3600 === 0) return seconds === 3600 ? "hourly" : `every ${seconds / 3600} hours`;
+  if (seconds % 60 === 0) return seconds === 60 ? "every minute" : `every ${seconds / 60} minutes`;
+  return `every ${seconds} seconds`;
+}
+
+export function duration(from: string, to: string | null | undefined, now = Date.now()): string {
+  const end = to ? new Date(to).getTime() : now;
+  return ms(end - new Date(from).getTime());
+}

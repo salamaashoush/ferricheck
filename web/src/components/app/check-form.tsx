@@ -1,0 +1,806 @@
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { FlaskConical, Plus, Trash2 } from "lucide-react";
+import { api, errorMessage, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
+import { jobQuery, locationsQuery, projectsQuery } from "#/api/queries";
+import { useAppForm, withForm } from "#/components/app/form";
+import { RunResult } from "#/components/app/run-result";
+import { KindIcon, kindLabel } from "#/components/app/status";
+import type { CheckKind } from "#/components/app/status";
+import { Alert, AlertDescription } from "#/components/ui/alert";
+import { Button } from "#/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
+import { Checkbox } from "#/components/ui/checkbox";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Spinner } from "#/components/ui/spinner";
+import { Switch } from "#/components/ui/switch";
+import { Textarea } from "#/components/ui/textarea";
+
+type Assertion = Schemas["Assertion"];
+type Header = Schemas["Header"];
+
+export type CheckValues = {
+  kind: CheckKind;
+  name: string;
+  projectId: string;
+  enabled: boolean;
+  intervalSeconds: number;
+  timeoutMs: number;
+  retries: number;
+  degradedMs: number | undefined;
+  failureThreshold: number;
+  recoveryThreshold: number;
+  tags: string;
+  locations: string[];
+  http: {
+    method: string;
+    url: string;
+    headers: Header[];
+    body: string;
+    followRedirects: boolean;
+    verifyTls: boolean;
+    assertions: Assertion[];
+  };
+  tcp: { host: string; port: number };
+  browser: { script: string; browser: "chromium" | "firefox" | "webkit" };
+  heartbeat: { periodSeconds: number; graceSeconds: number };
+};
+
+const SCRIPT = `import { test, expect } from '@ferridriver/test';
+
+test('home page loads', async ({ page }) => {
+  await page.goto('https://example.com/');
+  await expect(page).toHaveTitle(/Example/);
+});
+`;
+
+export function defaults(projectId: string, locations: string[]): CheckValues {
+  return {
+    kind: "http",
+    name: "",
+    projectId,
+    enabled: true,
+    intervalSeconds: 300,
+    timeoutMs: 10_000,
+    retries: 0,
+    degradedMs: undefined,
+    failureThreshold: 1,
+    recoveryThreshold: 1,
+    tags: "",
+    locations,
+    http: {
+      method: "GET",
+      url: "https://",
+      headers: [],
+      body: "",
+      followRedirects: true,
+      verifyTls: true,
+      assertions: [{ source: "status_code", comparison: "less_than", target: "400" }],
+    },
+    tcp: { host: "", port: 443 },
+    browser: { script: SCRIPT, browser: "chromium" },
+    heartbeat: { periodSeconds: 3600, graceSeconds: 300 },
+  };
+}
+
+/** Seeds the form from a saved check. */
+export function fromCheck(check: Schemas["Check"]): CheckValues {
+  const base = defaults(check.projectId, check.locations);
+  const values: CheckValues = {
+    ...base,
+    kind: check.kind,
+    name: check.name,
+    enabled: check.enabled,
+    intervalSeconds: check.intervalSeconds,
+    timeoutMs: check.timeoutMs,
+    retries: check.retries,
+    degradedMs: check.degradedMs ?? undefined,
+    failureThreshold: check.failureThreshold,
+    recoveryThreshold: check.recoveryThreshold,
+    tags: check.tags.join(", "),
+  };
+  if (check.kind === "http")
+    values.http = {
+      method: check.config.method ?? "GET",
+      url: check.config.url,
+      headers: check.config.headers ?? [],
+      body: check.config.body ?? "",
+      followRedirects: check.config.followRedirects ?? true,
+      verifyTls: check.config.verifyTls ?? true,
+      assertions: check.config.assertions ?? [],
+    };
+  if (check.kind === "tcp") values.tcp = check.config;
+  if (check.kind === "browser")
+    values.browser = { script: check.config.script, browser: check.config.browser ?? "chromium" };
+  if (check.kind === "heartbeat")
+    values.heartbeat = {
+      periodSeconds: check.config.periodSeconds,
+      graceSeconds: check.config.graceSeconds ?? 0,
+    };
+  return values;
+}
+
+/** The `{ kind, config }` half of the API's check input. */
+export function configOf(values: CheckValues): Schemas["CheckConfig"] {
+  switch (values.kind) {
+    case "http":
+      return {
+        kind: "http",
+        config: {
+          ...values.http,
+          headers: values.http.headers.filter((h) => h.name.trim()),
+          body: values.http.body || null,
+        },
+      };
+    case "tcp":
+      return { kind: "tcp", config: values.tcp };
+    case "browser":
+      return { kind: "browser", config: values.browser };
+    case "heartbeat":
+      return { kind: "heartbeat", config: values.heartbeat };
+  }
+}
+
+export function inputFrom(values: CheckValues): Schemas["CheckInput"] {
+  return {
+    ...configOf(values),
+    projectId: values.projectId,
+    name: values.name.trim(),
+    enabled: values.enabled,
+    intervalSeconds: values.intervalSeconds,
+    timeoutMs: values.timeoutMs,
+    retries: values.retries,
+    degradedMs: values.degradedMs ?? null,
+    failureThreshold: values.failureThreshold,
+    recoveryThreshold: values.recoveryThreshold,
+    tags: values.tags
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+    locations: values.locations,
+  };
+}
+
+const INTERVALS = [
+  [30, "30 seconds"],
+  [60, "1 minute"],
+  [120, "2 minutes"],
+  [300, "5 minutes"],
+  [600, "10 minutes"],
+  [900, "15 minutes"],
+  [1800, "30 minutes"],
+  [3600, "1 hour"],
+  [21_600, "6 hours"],
+  [86_400, "1 day"],
+] as const;
+
+const SOURCES: { value: Assertion["source"]; label: string; property?: string }[] = [
+  { value: "status_code", label: "Status code" },
+  { value: "response_time", label: "Response time (ms)" },
+  { value: "header", label: "Header", property: "Header name" },
+  { value: "json_body", label: "JSON body", property: "$.path" },
+  { value: "body", label: "Body text" },
+  { value: "cert_expiry_days", label: "Certificate expires in (days)" },
+];
+
+const COMPARISONS: { value: Assertion["comparison"]; label: string }[] = [
+  { value: "equals", label: "equals" },
+  { value: "not_equals", label: "does not equal" },
+  { value: "less_than", label: "is less than" },
+  { value: "greater_than", label: "is greater than" },
+  { value: "contains", label: "contains" },
+  { value: "not_contains", label: "does not contain" },
+  { value: "matches", label: "matches regex" },
+  { value: "is_empty", label: "is empty" },
+  { value: "not_empty", label: "is not empty" },
+];
+
+function TestRun({ org, values }: { org: string; values: CheckValues }) {
+  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const [location, setLocation] = useState(values.locations[0] ?? locations[0]?.id ?? "");
+  const [job, setJob] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [starting, setStarting] = useState(false);
+  const result = useQuery({
+    ...jobQuery(org, job ?? ""),
+    enabled: Boolean(job),
+    refetchInterval: (query) => (query.state.data?.status === "done" ? false : 1000),
+  });
+  const start = async () => {
+    setError(undefined);
+    setStarting(true);
+    try {
+      const created = await unwrap(
+        api.POST("/api/v1/orgs/{org}/checks/test", {
+          params: { path: { org } },
+          body: {
+            ...configOf(values),
+            locationId: location,
+            timeoutMs: values.timeoutMs,
+            projectId: values.projectId,
+          },
+        }),
+      );
+      setJob(created.id);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setStarting(false);
+    }
+  };
+  const running = Boolean(job) && result.data?.status !== "done";
+  const report = result.data?.result as Schemas["RunReport"] | undefined;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <FlaskConical className="size-4" /> Try it
+        </CardTitle>
+        <CardDescription>Run this definition once, without saving it.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <div className="flex gap-2">
+          <Select value={location} onValueChange={setLocation}>
+            <SelectTrigger className="flex-1">
+              <SelectValue placeholder="Location" />
+            </SelectTrigger>
+            <SelectContent>
+              {locations.map((l) => (
+                <SelectItem key={l.id} value={l.id}>
+                  {l.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void start()}
+            disabled={starting || running || !location}
+          >
+            {(starting || running) && <Spinner />}
+            {running ? "Running" : "Run test"}
+          </Button>
+        </div>
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {running && result.data?.status === "queued" && (
+          <p className="text-sm text-muted-foreground">Waiting for a runner in this location…</p>
+        )}
+        {report && <RunResult report={report} />}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function CheckForm({
+  org,
+  initial,
+  submitLabel,
+  onSubmit,
+  lockKind = false,
+}: {
+  org: string;
+  initial: CheckValues;
+  submitLabel: string;
+  onSubmit: (input: Schemas["CheckInput"]) => Promise<void>;
+  lockKind?: boolean;
+}) {
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const [error, setError] = useState<string>();
+  const form = useAppForm({
+    defaultValues: initial,
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      if (!value.name.trim()) return setError("Give the check a name.");
+      if (value.kind !== "heartbeat" && value.locations.length === 0) return setError("Pick at least one location.");
+      try {
+        await onSubmit(inputFrom(value));
+      } catch (cause) {
+        setError(errorMessage(cause));
+      }
+    },
+  });
+
+  return (
+    <form method="post"
+      className="grid gap-6 lg:grid-cols-[1fr_380px]"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.handleSubmit();
+      }}
+    >
+      <div className="flex flex-col gap-6">
+        <Card>
+          <CardContent>
+            <FieldGroup>
+              <form.Field name="kind">
+                {(field) => (
+                  <FieldSet>
+                    <FieldLegend variant="label">Kind</FieldLegend>
+                    <RadioGroup
+                      className="grid grid-cols-2 gap-2 md:grid-cols-4"
+                      value={field.state.value}
+                      onValueChange={(value) => field.handleChange(value as CheckKind)}
+                      disabled={lockKind}
+                    >
+                      {(["http", "tcp", "browser", "heartbeat"] as const).map((kind) => (
+                        <FieldLabel key={kind} htmlFor={`kind-${kind}`} className="cursor-pointer">
+                          <Field orientation="horizontal">
+                            <RadioGroupItem value={kind} id={`kind-${kind}`} />
+                            <KindIcon kind={kind} />
+                            <span>{kindLabel(kind)}</span>
+                          </Field>
+                        </FieldLabel>
+                      ))}
+                    </RadioGroup>
+                  </FieldSet>
+                )}
+              </form.Field>
+              <div className="grid gap-4 md:grid-cols-2">
+                <form.AppField name="name">
+                  {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
+                </form.AppField>
+                <form.Field name="projectId">
+                  {(field) => (
+                    <Field>
+                      <FieldLabel>Project</FieldLabel>
+                      <Select value={field.state.value} onValueChange={field.handleChange}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {projects.map((project) => (
+                            <SelectItem key={project.id} value={project.id}>
+                              {project.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  )}
+                </form.Field>
+              </div>
+            </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <form.Subscribe selector={(state) => state.values.kind}>
+          {(kind) => (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{kindLabel(kind)} check</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {kind === "http" && <HttpFields form={form} />}
+                {kind === "tcp" && (
+                  <div className="grid gap-4 md:grid-cols-[1fr_140px]">
+                    <form.AppField name="tcp.host">
+                      {(field) => <field.TextField label="Host" placeholder="db.example.com" />}
+                    </form.AppField>
+                    <form.AppField name="tcp.port">
+                      {(field) => <field.NumberField label="Port" min={1} max={65535} />}
+                    </form.AppField>
+                  </div>
+                )}
+                {kind === "browser" && (
+                  <FieldGroup>
+                    <form.Field name="browser.browser">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>Browser</FieldLabel>
+                          <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
+                            <SelectTrigger className="w-48">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="chromium">Chromium</SelectItem>
+                              <SelectItem value="firefox">Firefox</SelectItem>
+                              <SelectItem value="webkit">WebKit</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                      )}
+                    </form.Field>
+                    <form.Field name="browser.script">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel htmlFor="script">Script</FieldLabel>
+                          <Textarea
+                            id="script"
+                            value={field.state.value}
+                            onChange={(event) => field.handleChange(event.target.value)}
+                            spellCheck={false}
+                            className="min-h-80 font-mono text-xs leading-relaxed"
+                          />
+                          <FieldDescription>
+                            Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>.
+                          </FieldDescription>
+                        </Field>
+                      )}
+                    </form.Field>
+                  </FieldGroup>
+                )}
+                {kind === "heartbeat" && (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <form.AppField name="heartbeat.periodSeconds">
+                      {(field) => (
+                        <field.NumberField
+                          label="Expected every (seconds)"
+                          min={30}
+                          description="How often your job pings."
+                        />
+                      )}
+                    </form.AppField>
+                    <form.AppField name="heartbeat.graceSeconds">
+                      {(field) => (
+                        <field.NumberField
+                          label="Grace (seconds)"
+                          min={0}
+                          description="Lateness to tolerate before failing."
+                        />
+                      )}
+                    </form.AppField>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </form.Subscribe>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Schedule and alerting</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              <form.Subscribe selector={(state) => state.values.kind}>
+                {(kind) =>
+                  kind !== "heartbeat" && (
+                    <>
+                      <form.Field name="locations">
+                        {(field) => (
+                          <FieldSet>
+                            <FieldLegend variant="label">Locations</FieldLegend>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {locations.map((location) => (
+                                <FieldLabel key={location.id} htmlFor={`loc-${location.id}`} className="cursor-pointer">
+                                  <Field orientation="horizontal">
+                                    <Checkbox
+                                      id={`loc-${location.id}`}
+                                      checked={field.state.value.includes(location.id)}
+                                      onCheckedChange={(checked) =>
+                                        field.handleChange(
+                                          checked
+                                            ? [...field.state.value, location.id]
+                                            : field.state.value.filter((id) => id !== location.id),
+                                        )
+                                      }
+                                    />
+                                    <span className="flex-1">{location.name}</span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {location.private ? "private" : location.region}
+                                      {location.runnersOnline === 0 && " · offline"}
+                                    </span>
+                                  </Field>
+                                </FieldLabel>
+                              ))}
+                            </div>
+                          </FieldSet>
+                        )}
+                      </form.Field>
+                      <div className="grid gap-4 md:grid-cols-3">
+                        <form.Field name="intervalSeconds">
+                          {(field) => (
+                            <Field>
+                              <FieldLabel>Run every</FieldLabel>
+                              <Select
+                                value={String(field.state.value)}
+                                onValueChange={(v) => field.handleChange(Number(v))}
+                              >
+                                <SelectTrigger>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {INTERVALS.map(([seconds, label]) => (
+                                    <SelectItem key={seconds} value={String(seconds)}>
+                                      {label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </Field>
+                          )}
+                        </form.Field>
+                        <form.AppField name="timeoutMs">
+                          {(field) => <field.NumberField label="Timeout (ms)" min={1000} max={300000} step={1000} />}
+                        </form.AppField>
+                        <form.AppField name="degradedMs">
+                          {(field) => <field.NumberField label="Degraded above (ms)" min={1} placeholder="Off" />}
+                        </form.AppField>
+                      </div>
+                    </>
+                  )
+                }
+              </form.Subscribe>
+              <div className="grid gap-4 md:grid-cols-3">
+                <form.AppField name="retries">
+                  {(field) => (
+                    <field.NumberField label="Retries" min={0} max={3} description="Before a failure counts." />
+                  )}
+                </form.AppField>
+                <form.AppField name="failureThreshold">
+                  {(field) => (
+                    <field.NumberField
+                      label="Open incident after"
+                      min={1}
+                      max={10}
+                      description="Consecutive failures."
+                    />
+                  )}
+                </form.AppField>
+                <form.AppField name="recoveryThreshold">
+                  {(field) => (
+                    <field.NumberField label="Resolve after" min={1} max={10} description="Consecutive passes." />
+                  )}
+                </form.AppField>
+              </div>
+              <form.AppField name="tags">
+                {(field) => (
+                  <field.TextField label="Tags" placeholder="prod, checkout" description="Comma separated." />
+                )}
+              </form.AppField>
+              <form.AppField name="enabled">
+                {(field) => (
+                  <field.SwitchField label="Enabled" description="A paused check keeps its history but does not run." />
+                )}
+              </form.AppField>
+            </FieldGroup>
+          </CardContent>
+        </Card>
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        <div className="flex justify-end">
+          <form.AppForm>
+            <form.SubmitButton>{submitLabel}</form.SubmitButton>
+          </form.AppForm>
+        </div>
+      </div>
+      <div className="lg:sticky lg:top-20 lg:self-start">
+        <form.Subscribe selector={(state) => state.values}>
+          {(values) => (values.kind === "heartbeat" ? null : <TestRun org={org} values={values} />)}
+        </form.Subscribe>
+      </div>
+    </form>
+  );
+}
+
+const HttpFields = withForm({
+  defaultValues: defaults("", []),
+  render: function HttpFields({ form }) {
+    return (
+      <FieldGroup>
+        <div className="grid gap-2 md:grid-cols-[120px_1fr]">
+          <form.Field name="http.method">
+            {(field) => (
+              <Field>
+                <FieldLabel>Method</FieldLabel>
+                <Select value={field.state.value} onValueChange={field.handleChange}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((method) => (
+                      <SelectItem key={method} value={method}>
+                        {method}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </form.Field>
+          <form.AppField name="http.url">
+            {(field) => (
+              <field.TextField
+                label="URL"
+                placeholder="https://api.example.com/health"
+                description="Use {{SECRET_NAME}} to insert a secret."
+              />
+            )}
+          </form.AppField>
+        </div>
+
+        <form.Field name="http.headers" mode="array">
+          {(headers) => (
+            <FieldSet>
+              <FieldLegend variant="label">Headers</FieldLegend>
+              {headers.state.value.map((_, index) => (
+                <div key={index} className="flex gap-2">
+                  <form.Field name={`http.headers[${index}].name`}>
+                    {(field) => (
+                      <Input
+                        placeholder="Authorization"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                      />
+                    )}
+                  </form.Field>
+                  <form.Field name={`http.headers[${index}].value`}>
+                    {(field) => (
+                      <Input
+                        placeholder="Bearer {{API_TOKEN}}"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                      />
+                    )}
+                  </form.Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => headers.removeValue(index)}
+                    aria-label="Remove header"
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => headers.pushValue({ name: "", value: "" })}
+              >
+                <Plus /> Header
+              </Button>
+            </FieldSet>
+          )}
+        </form.Field>
+
+        <form.Subscribe selector={(state) => state.values.http.method}>
+          {(method) =>
+            !["GET", "HEAD"].includes(method) && (
+              <form.AppField name="http.body">
+                {(field) => <field.TextareaField label="Body" className="font-mono text-xs" rows={5} />}
+              </form.AppField>
+            )
+          }
+        </form.Subscribe>
+
+        <form.Field name="http.assertions" mode="array">
+          {(assertions) => (
+            <FieldSet>
+              <FieldLegend variant="label">Assertions</FieldLegend>
+              <FieldDescription>The check fails when any of these does not hold.</FieldDescription>
+              {assertions.state.value.map((assertion, index) => {
+                const source = SOURCES.find((s) => s.value === assertion.source);
+                const needsTarget = !["is_empty", "not_empty"].includes(assertion.comparison);
+                return (
+                  <div key={index} className="flex flex-wrap gap-2">
+                    <form.Field name={`http.assertions[${index}].source`}>
+                      {(field) => (
+                        <Select
+                          value={field.state.value}
+                          onValueChange={(v) => field.handleChange(v as Assertion["source"])}
+                        >
+                          <SelectTrigger className="w-52">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {SOURCES.map((s) => (
+                              <SelectItem key={s.value} value={s.value}>
+                                {s.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </form.Field>
+                    {source?.property && (
+                      <form.Field name={`http.assertions[${index}].property`}>
+                        {(field) => (
+                          <Input
+                            className="w-40"
+                            placeholder={source.property}
+                            value={field.state.value ?? ""}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                          />
+                        )}
+                      </form.Field>
+                    )}
+                    <form.Field name={`http.assertions[${index}].comparison`}>
+                      {(field) => (
+                        <Select
+                          value={field.state.value}
+                          onValueChange={(v) => field.handleChange(v as Assertion["comparison"])}
+                        >
+                          <SelectTrigger className="w-44">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {COMPARISONS.map((c) => (
+                              <SelectItem key={c.value} value={c.value}>
+                                {c.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </form.Field>
+                    {needsTarget && (
+                      <form.Field name={`http.assertions[${index}].target`}>
+                        {(field) => (
+                          <Input
+                            className="w-36 flex-1"
+                            value={field.state.value ?? ""}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                          />
+                        )}
+                      </form.Field>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => assertions.removeValue(index)}
+                      aria-label="Remove assertion"
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                );
+              })}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() =>
+                  assertions.pushValue({
+                    source: "status_code",
+                    comparison: "equals",
+                    target: "200",
+                  })
+                }
+              >
+                <Plus /> Assertion
+              </Button>
+            </FieldSet>
+          )}
+        </form.Field>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <form.Field name="http.followRedirects">
+            {(field) => (
+              <Field orientation="horizontal">
+                <Switch id="follow" checked={field.state.value} onCheckedChange={field.handleChange} />
+                <FieldLabel htmlFor="follow">Follow redirects</FieldLabel>
+              </Field>
+            )}
+          </form.Field>
+          <form.Field name="http.verifyTls">
+            {(field) => (
+              <Field orientation="horizontal">
+                <Switch id="verify" checked={field.state.value} onCheckedChange={field.handleChange} />
+                <FieldLabel htmlFor="verify">Verify TLS certificates</FieldLabel>
+              </Field>
+            )}
+          </form.Field>
+        </div>
+      </FieldGroup>
+    );
+  },
+});

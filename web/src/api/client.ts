@@ -1,0 +1,57 @@
+import createClient from "openapi-fetch";
+import { createIsomorphicFn } from "@tanstack/react-start";
+import { getRequestHeader } from "@tanstack/react-start/server";
+import type { components, paths } from "./schema";
+
+export type Schemas = components["schemas"];
+
+/** Thrown for any non-2xx answer; `code` is the API's stable error code. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+// In the browser every call is same-origin and proxied. During server
+// rendering there is no origin, so calls go straight to the control plane
+// and carry the visitor's session cookie with them.
+const baseUrl = createIsomorphicFn()
+  .server(() => process.env.FERRICHECK_API_URL ?? "http://localhost:8080")
+  .client(() => "");
+
+const forwardedCookie = createIsomorphicFn()
+  .server(() => getRequestHeader("cookie"))
+  .client(() => undefined);
+
+export const api = createClient<paths>({ baseUrl: baseUrl() });
+
+api.use({
+  onRequest({ request }) {
+    const cookie = forwardedCookie();
+    if (cookie) request.headers.set("cookie", cookie);
+    return request;
+  },
+});
+
+type Result<T> = { data?: T; error?: unknown; response: Response };
+
+/** Awaits an openapi-fetch call, returning its data or throwing `ApiError`. */
+export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
+  const { data, error, response } = await call;
+  if (!response.ok) {
+    const body = error as { error?: { code?: string; message?: string } } | undefined;
+    throw new ApiError(response.status, body?.error?.code ?? "error", body?.error?.message ?? response.statusText);
+  }
+  return data as T;
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "Something went wrong";
+}
