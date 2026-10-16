@@ -1,8 +1,9 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { CircleAlert, Plus, Sparkles } from "lucide-react";
-import { checksQuery, overviewQuery } from "#/api/queries";
+import { checksQuery, locationsQuery, overviewQuery, projectsQuery } from "#/api/queries";
 import { RunsChart } from "#/components/app/charts";
+import { QuickStart } from "#/components/app/quick-start";
 import { Page, PageHeader } from "#/components/app/page";
 import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -15,6 +16,8 @@ export const Route = createFileRoute("/_app/$org/")({
     Promise.all([
       context.queryClient.ensureQueryData(overviewQuery(params.org)),
       context.queryClient.ensureQueryData(checksQuery(params.org)),
+      context.queryClient.ensureQueryData(projectsQuery(params.org)),
+      context.queryClient.ensureQueryData(locationsQuery(params.org)),
     ]),
   head: () => ({ meta: [{ title: "Overview · ferricheck" }] }),
   component: Overview,
@@ -52,12 +55,15 @@ function Overview() {
             </EmptyMedia>
             <EmptyTitle>Monitor your first site</EmptyTitle>
             <EmptyDescription>
-              Start with an HTTP check on a health endpoint, or describe a user journey and let AI write a browser check
-              for it.
+              Paste an address to watch it every five minutes. For more, build a check by hand or describe a user
+              journey and let AI write a browser check for it.
             </EmptyDescription>
           </EmptyHeader>
+          <EmptyContent>
+            <QuickStart org={org} />
+          </EmptyContent>
           <EmptyContent className="flex-row justify-center gap-2">
-            <Button asChild>
+            <Button variant="outline" asChild>
               <Link to="/$org/checks/new" params={{ org }}>
                 <Plus /> New check
               </Link>
