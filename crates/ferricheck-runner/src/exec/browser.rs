@@ -90,7 +90,7 @@ fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
     "TMPDIR",
     "LANG",
     "XDG_CACHE_HOME",
-    "FERRIDRIVER_CACHE_DIR",
+    "PLAYWRIGHT_BROWSERS_PATH",
     "DISPLAY",
   ] {
     if let Some(value) = std::env::var_os(key) {
