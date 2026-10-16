@@ -63,13 +63,25 @@ impl Role {
   }
 }
 
-text_enum!(CheckKind { Http = "http", Tcp = "tcp", Browser = "browser", Heartbeat = "heartbeat" });
+text_enum!(CheckKind {
+  Http = "http",
+  Tcp = "tcp",
+  Browser = "browser",
+  Performance = "performance",
+  Heartbeat = "heartbeat",
+});
 
 impl CheckKind {
   /// Heartbeats are judged by the control plane; everything else needs a runner.
   #[must_use]
   pub const fn needs_runner(self) -> bool {
     !matches!(self, Self::Heartbeat)
+  }
+
+  /// Holds a browser while it runs, so it counts against browser limits.
+  #[must_use]
+  pub const fn uses_browser(self) -> bool {
+    matches!(self, Self::Browser | Self::Performance)
   }
 }
 

@@ -4,7 +4,7 @@ import { Download, FileArchive, Image, Sparkles, Wrench } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys, locationsQuery, runQuery } from "#/api/queries";
 import { Page, PageHeader } from "#/components/app/page";
-import { Assertions, Tests, Timings } from "#/components/app/run-result";
+import { Assertions, Insights, Tests, Timings, VitalsCards } from "#/components/app/run-result";
 import { StatusBadge } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
 import { Badge } from "#/components/ui/badge";
@@ -121,6 +121,28 @@ function RunDetail() {
               </CardContent>
             </Card>
           )}
+          {detail.webVitals && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Web Vitals</CardTitle>
+                <CardDescription>Measured from a Chromium performance trace of the page load.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <VitalsCards vitals={detail.webVitals} />
+              </CardContent>
+            </Card>
+          )}
+          {detail.insights && detail.insights.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Insights</CardTitle>
+                <CardDescription>What DevTools would flag about this load.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Insights insights={detail.insights} />
+              </CardContent>
+            </Card>
+          )}
           {screenshots.length > 0 && (
             <Card>
               <CardHeader>
@@ -208,7 +230,10 @@ function RunDetail() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Artifacts</CardTitle>
-                <CardDescription>Open a trace with `ferridriver trace show`.</CardDescription>
+                <CardDescription>
+                  Open <code>trace-*.zip</code> with <code>ferridriver trace show</code>, and <code>trace.json.gz</code>{" "}
+                  in the Chrome DevTools Performance panel.
+                </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-2">
                 {others.map((file) => (

@@ -479,6 +479,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/checks/{id}/vitals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Web Vitals from each performance run in the window, oldest first. */
+        get: operations["checks_vitals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/deploy": {
         parameters: {
             query?: never;
@@ -1173,6 +1190,14 @@ export interface components {
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
+        Budget: {
+            metric: components["schemas"]["Metric"];
+            /**
+             * Format: double
+             * @description The largest acceptable value, in the metric's unit.
+             */
+            max: number;
+        };
         ChangePassword: {
             currentPassword: string;
             newPassword: string;
@@ -1282,6 +1307,10 @@ export interface components {
             /** @enum {string} */
             kind: "browser";
         } | {
+            config: components["schemas"]["PerformanceConfig"];
+            /** @enum {string} */
+            kind: "performance";
+        } | {
             config: components["schemas"]["HeartbeatConfig"];
             /** @enum {string} */
             kind: "heartbeat";
@@ -1308,7 +1337,7 @@ export interface components {
             locations?: string[];
         };
         /** @enum {string} */
-        CheckKind: "http" | "tcp" | "browser" | "heartbeat";
+        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat";
         CheckState: {
             /** Format: uuid */
             locationId: string;
@@ -1405,6 +1434,11 @@ export interface components {
             deleted: string[];
             dryRun: boolean;
         };
+        /**
+         * @description What a page-load audit emulates.
+         * @enum {string}
+         */
+        Device: "desktop" | "mobile";
         Diagnosis: {
             category: components["schemas"]["FailureCategory"];
             /** @description One or two sentences a person on call can act on. */
@@ -1528,6 +1562,14 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description One `DevTools` insight about the page load. */
+        InsightSummary: {
+            key: string;
+            title: string;
+            /** @description `pass`, `informative` or `fail`. */
+            severity: string;
+            description: string;
+        };
         Invitation: {
             /** Format: uuid */
             id: string;
@@ -1634,6 +1676,11 @@ export interface components {
             /** Format: date-time */
             joinedAt: string;
         };
+        /**
+         * @description A page-load measurement a budget can cap.
+         * @enum {string}
+         */
+        Metric: "lcp" | "fcp" | "cls" | "ttfb" | "load" | "requests" | "transfer_bytes";
         Mute: {
             /**
              * Format: date-time
@@ -1813,6 +1860,16 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        /**
+         * @description Loads a page in Chromium under a performance trace and judges Core Web
+         *     Vitals against budgets.
+         */
+        PerformanceConfig: {
+            url: string;
+            device?: components["schemas"]["Device"];
+            /** @description Defaults to Google's "good" thresholds: LCP 2.5 s, CLS 0.1. */
+            budgets?: components["schemas"]["Budget"][];
+        };
         Point: components["schemas"]["Aggregate"] & {
             /** Format: date-time */
             at: string;
@@ -1917,6 +1974,7 @@ export interface components {
             tests?: components["schemas"]["TestOutcome"][];
             console?: string[];
             webVitals?: components["schemas"]["WebVitals"] | null;
+            insights?: components["schemas"]["InsightSummary"][];
             /** @description Explore jobs: the page's accessibility snapshot. */
             snapshot?: string | null;
             /** @description Executor output, trimmed. */
@@ -2131,15 +2189,34 @@ export interface components {
             emailVerified: boolean;
             isStaff: boolean;
         };
+        VitalsPoint: {
+            /** Format: uuid */
+            runId: string;
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            locationId?: string | null;
+            status: string;
+            vitals: components["schemas"]["WebVitals"];
+        };
         WebVitals: {
             /** Format: double */
             lcpMs?: number | null;
             /** Format: double */
-            cls?: number | null;
-            /** Format: double */
             fcpMs?: number | null;
             /** Format: double */
+            cls?: number | null;
+            /** Format: double */
             ttfbMs?: number | null;
+            /** Format: double */
+            loadMs?: number | null;
+            /** Format: int32 */
+            requests: number;
+            /**
+             * Format: int32
+             * @description Saturates at 4 GiB, far past any page.
+             */
+            transferBytes: number;
         };
         WhoAmI: {
             /** @description `user` or `api_key`. */
@@ -3086,6 +3163,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckStats"];
+                };
+            };
+        };
+    };
+    checks_vitals: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VitalsPoint"][];
                 };
             };
         };

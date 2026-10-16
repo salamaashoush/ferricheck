@@ -72,7 +72,7 @@ env = [{names}]
   )
 }
 
-fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
+pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
   let mut command = Command::new(&ctx.ferridriver);
   command
     .current_dir(dir)
@@ -103,13 +103,13 @@ fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
   command
 }
 
-struct Finished {
-  success: bool,
-  stdout: String,
-  stderr: String,
+pub(crate) struct Finished {
+  pub(crate) success: bool,
+  pub(crate) stdout: String,
+  pub(crate) stderr: String,
 }
 
-async fn run_child(mut command: Command, limit: Duration) -> Result<Finished, String> {
+pub(crate) async fn run_child(mut command: Command, limit: Duration, max_stdout: usize) -> Result<Finished, String> {
   let mut child = command
     .spawn()
     .map_err(|e| format!("could not start ferridriver: {e}"))?;
@@ -128,7 +128,7 @@ async fn run_child(mut command: Command, limit: Duration) -> Result<Finished, St
   match waited {
     Ok((Ok((out, err)), Ok(status))) => Ok(Finished {
       success: status.success(),
-      stdout: tail(&String::from_utf8_lossy(&out), MAX_LOG),
+      stdout: tail(&String::from_utf8_lossy(&out), max_stdout),
       stderr: tail(&String::from_utf8_lossy(&err), MAX_LOG),
     }),
     Ok((Err(error), _) | (_, Err(error))) => Err(format!("ferridriver I/O failed: {error}")),
@@ -155,7 +155,7 @@ pub async fn run(config: &BrowserConfig, secrets: &Secrets, timeout: Duration, c
     "json",
     "--headless",
   ]);
-  let finished = match run_child(command, timeout + STARTUP_GRACE).await {
+  let finished = match run_child(command, timeout + STARTUP_GRACE, MAX_LOG).await {
     Ok(finished) => finished,
     Err(error) => return Outcome::error(elapsed_ms(started), error),
   };
@@ -371,7 +371,7 @@ pub async fn explore(url: &str, browser: BrowserName, ctx: &Context, job: Uuid) 
   }
   let mut command = command(ctx, &dir, &Secrets::default());
   command.args(["run", "--no-inherit", "--json", "explore.js", "--", url]);
-  let finished = match run_child(command, Duration::from_secs(60)).await {
+  let finished = match run_child(command, Duration::from_secs(60), MAX_LOG).await {
     Ok(finished) => finished,
     Err(error) => return Outcome::error(elapsed_ms(started), error),
   };
@@ -404,7 +404,7 @@ pub async fn explore(url: &str, browser: BrowserName, ctx: &Context, job: Uuid) 
   }
 }
 
-async fn allowed_target(url: &str, ctx: &Context) -> Result<(), String> {
+pub(crate) async fn allowed_target(url: &str, ctx: &Context) -> Result<(), String> {
   let parsed = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
   let host = parsed
     .host_str()
@@ -434,7 +434,7 @@ fn tail(text: &str, max: usize) -> String {
   format!("…{}", &text[start..])
 }
 
-fn first_lines(text: &str, lines: usize) -> String {
+pub(crate) fn first_lines(text: &str, lines: usize) -> String {
   text
     .lines()
     .filter(|line| !line.trim().is_empty())

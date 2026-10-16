@@ -3,10 +3,10 @@ import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-qu
 import { BellOff, CircleAlert, Copy, Pencil, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { checkQuery, checkRunsQuery, checkStatsQuery, locationsQuery } from "#/api/queries";
+import { checkQuery, checkRunsQuery, checkStatsQuery, locationsQuery, vitalsQuery } from "#/api/queries";
 import type { Check } from "#/api/queries";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
-import { LatencyChart, RunsChart } from "#/components/app/charts";
+import { LatencyChart, RunsChart, VitalsChart } from "#/components/app/charts";
 import { Page, PageHeader } from "#/components/app/page";
 import { KindIcon, StatusDot, kindLabel } from "#/components/app/status";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
@@ -68,6 +68,24 @@ function Summary({ check }: { check: Check }) {
           {check.config.script}
         </pre>
       );
+    case "performance":
+      return (
+        <div className="flex flex-col gap-2 text-sm">
+          <div className="flex items-center gap-2 font-mono text-xs">
+            <Badge variant="secondary" className="capitalize">
+              {check.config.device ?? "desktop"}
+            </Badge>
+            <span className="truncate">{check.config.url}</span>
+          </div>
+          <ul className="list-inside list-disc text-muted-foreground">
+            {(check.config.budgets ?? []).map((budget, i) => (
+              <li key={i}>
+                {budget.metric.replace("_", " ").toUpperCase()} at most {budget.max}
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
     case "heartbeat":
       return <HeartbeatInfo check={check} />;
   }
@@ -104,6 +122,7 @@ function CheckDetail() {
   const { data: check } = useSuspenseQuery(checkQuery(org, checkId));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const stats = useQuery(checkStatsQuery(org, checkId, window));
+  const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });
   const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter === "failures" ? "failures" : undefined));
   const { runNow } = useCheckActions(org, check);
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
@@ -233,6 +252,20 @@ function CheckDetail() {
             </CardContent>
           </Card>
         </div>
+
+        {check.kind === "performance" && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Paint timings</CardTitle>
+              <CardDescription>
+                Largest and first contentful paint per run; the dashed line is the 2.5 s LCP target.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {vitals.data ? <VitalsChart points={vitals.data} /> : <Skeleton className="h-48" />}
+            </CardContent>
+          </Card>
+        )}
 
         <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
           <Card>

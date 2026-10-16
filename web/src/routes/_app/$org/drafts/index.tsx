@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
@@ -194,7 +194,16 @@ function Drafts() {
                         })
                       }
                     >
-                      <TableCell className="max-w-md truncate">{draft.goal}</TableCell>
+                      <TableCell className="max-w-md truncate">
+                        <Link
+                          to="/$org/drafts/$draftId"
+                          params={{ org, draftId: draft.id }}
+                          className="hover:underline"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {draft.goal}
+                        </Link>
+                      </TableCell>
                       <TableCell>
                         <StatusBadge status={draft.status} />
                       </TableCell>

@@ -519,3 +519,103 @@ async fn drafts_explore_write_and_try_a_check(pool: PgPool) {
   shutdown.cancel();
   runner.await.unwrap().unwrap();
 }
+
+const SLOW_PAGE: &str = r#"<!doctype html><title>Landing</title>
+<style>body { font: 16px sans-serif } .hero { height: 300px; background: linear-gradient(#336, #99c) }</style>
+<h1>Acme landing</h1><div class="hero"></div><p>Welcome to the Acme store.</p>"#;
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn performance_checks_measure_web_vitals(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_all(&app.state);
+  let plane = serve(app.router.clone()).await;
+  let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SLOW_PAGE) }))).await;
+
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, token) = app.location(&cookie, &org).await;
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 2,
+      browsers: 1,
+      ferridriver: ferridriver(),
+      work_dir: None,
+      allow_private_targets: true,
+    },
+    shutdown.clone(),
+  ));
+
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  let create = |name: &str, budgets: Value| {
+    app.post(
+      &checks,
+      &cookie,
+      json!({ "projectId": project, "name": name, "kind": "performance",
+              "config": { "url": format!("http://{site}/"), "budgets": budgets },
+              "intervalSeconds": 3600, "locations": [location] }),
+    )
+  };
+  let fast = create(
+    "Landing",
+    json!([{ "metric": "lcp", "max": 30000 }, { "metric": "cls", "max": 0.25 }]),
+  )
+  .await;
+  assert_eq!(fast.status, StatusCode::CREATED, "{}", fast.body);
+  let strict = create("Landing (strict)", json!([{ "metric": "fcp", "max": 0 }])).await;
+  assert_eq!(strict.status, StatusCode::CREATED, "{}", strict.body);
+
+  let latest = |id: String| {
+    let url = format!("/api/v1/orgs/{org}/checks/{id}/runs");
+    let (app, cookie) = (&app, &cookie);
+    async move {
+      eventually("a performance run", || async {
+        app.get(&url, cookie).await.body["items"]
+          .as_array()
+          .and_then(|items| items.first().cloned())
+      })
+      .await
+    }
+  };
+  let passed = latest(fast.body["id"].as_str().unwrap().to_owned()).await;
+  assert_eq!(passed["status"], "passed", "{passed}");
+  let run = app
+    .get(
+      &format!("/api/v1/orgs/{org}/runs/{}", passed["id"].as_str().unwrap()),
+      &cookie,
+    )
+    .await;
+  let vitals = &run.body["detail"]["webVitals"];
+  assert!(vitals["fcpMs"].as_f64().unwrap() > 0.0, "{vitals}");
+  assert!(
+    vitals["lcpMs"].as_f64().unwrap() >= vitals["fcpMs"].as_f64().unwrap(),
+    "{vitals}"
+  );
+  assert!(vitals["requests"].as_u64().unwrap() >= 1, "{vitals}");
+  assert!(
+    vitals["ttfbMs"].as_f64().is_some(),
+    "the document's first byte: {vitals}"
+  );
+  assert_eq!(run.body["artifacts"][0]["name"], "trace.json.gz");
+
+  let failed = latest(strict.body["id"].as_str().unwrap().to_owned()).await;
+  assert_eq!(failed["status"], "failed", "{failed}");
+  assert!(failed["error"].as_str().unwrap().starts_with("FCP "), "{failed}");
+
+  let history = app
+    .get(
+      &format!(
+        "/api/v1/orgs/{org}/checks/{}/vitals?window=24h",
+        fast.body["id"].as_str().unwrap()
+      ),
+      &cookie,
+    )
+    .await;
+  assert_eq!(history.body.as_array().unwrap().len(), 1, "{}", history.body);
+
+  shutdown.cancel();
+  runner.await.unwrap().unwrap();
+}

@@ -303,7 +303,7 @@ pub(crate) async fn validate(
   if input.interval_seconds > 24 * 3600 {
     return Err(ApiError::Unprocessable("the interval is at most a day".to_owned()));
   }
-  let default_timeout = if kind == CheckKind::Browser { 60_000 } else { 10_000 };
+  let default_timeout = if kind.uses_browser() { 60_000 } else { 10_000 };
   let timeout = input.timeout_ms.unwrap_or(default_timeout);
   if !(1_000..=300_000).contains(&timeout) {
     return Err(ApiError::Unprocessable(
@@ -315,7 +315,7 @@ pub(crate) async fn validate(
   }
 
   let counts = sqlx::query!(
-    r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind = 'browser') AS "browser!"
+    r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind IN ('browser', 'performance')) AS "browser!"
        FROM checks WHERE org_id = $1 AND ($2::uuid IS NULL OR id <> $2)"#,
     org,
     existing,
@@ -328,7 +328,7 @@ pub(crate) async fn validate(
       limits.max_checks
     )));
   }
-  if kind == CheckKind::Browser && counts.browser >= limits.max_browser_checks {
+  if kind.uses_browser() && counts.browser >= limits.max_browser_checks {
     return Err(ApiError::Unprocessable(format!(
       "your plan allows {} browser checks",
       limits.max_browser_checks
@@ -875,11 +875,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   if !usable {
     return Err(ApiError::Unprocessable("unknown location".to_owned()));
   }
-  let default_timeout = if config.kind() == CheckKind::Browser {
-    60_000
-  } else {
-    10_000
-  };
+  let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
   let payload = json!({
     "config": config,
     "timeoutMs": timeout_ms.unwrap_or(default_timeout).clamp(1_000, 300_000),

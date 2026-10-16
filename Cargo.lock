@@ -1078,6 +1078,8 @@ dependencies = [
  "chrono",
  "clap",
  "ferricheck-core",
+ "ferridriver-perf",
+ "flate2",
  "futures",
  "http",
  "http-body-util",
@@ -1149,6 +1151,18 @@ dependencies = [
  "utoipa-axum",
  "utoipa-scalar",
  "uuid",
+]
+
+[[package]]
+name = "ferridriver-perf"
+version = "0.5.0"
+source = "git+https://github.com/salamaashoush/ferridriver?rev=862f96db38a724e8d015c6b160ab4fc24863aa31#862f96db38a724e8d015c6b160ab4fc24863aa31"
+dependencies = [
+ "regex",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

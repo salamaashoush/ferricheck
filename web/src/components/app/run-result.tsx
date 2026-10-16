@@ -113,6 +113,7 @@ export function RunResult({
         </pre>
       )}
       {detail?.timings && <Timings timings={detail.timings} />}
+      {detail?.webVitals && <VitalsCards vitals={detail.webVitals} />}
       {detail?.assertions && detail.assertions.length > 0 && <Assertions assertions={detail.assertions} />}
       {detail?.tests && detail.tests.length > 0 && <Tests tests={detail.tests} />}
       {detail?.response && (
@@ -121,6 +122,94 @@ export function RunResult({
           <pre className="mt-2 max-h-64 overflow-auto rounded bg-muted p-2 whitespace-pre-wrap">
             {detail.response.bodyPreview}
           </pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+type Vitals = Schemas["WebVitals"];
+
+/** Google's "good" and "poor" thresholds for each Core Web Vital. */
+const RATING: Record<string, [number, number]> = {
+  lcpMs: [2500, 4000],
+  fcpMs: [1800, 3000],
+  cls: [0.1, 0.25],
+  ttfbMs: [800, 1800],
+};
+
+function rating(key: string, value: number | null | undefined): string {
+  const bounds = RATING[key];
+  if (value == null || !bounds) return "";
+  if (value <= bounds[0]) return "text-success";
+  if (value <= bounds[1]) return "text-warning";
+  return "text-destructive";
+}
+
+export function VitalsCards({ vitals }: { vitals: Vitals }) {
+  const cards: [string, string, string][] = [
+    ["lcpMs", "LCP", ms(vitals.lcpMs)],
+    ["fcpMs", "FCP", ms(vitals.fcpMs)],
+    ["cls", "CLS", vitals.cls == null ? "—" : vitals.cls.toFixed(3)],
+    ["ttfbMs", "TTFB", ms(vitals.ttfbMs)],
+    ["loadMs", "Load", ms(vitals.loadMs)],
+    ["requests", "Requests", `${vitals.requests} · ${Math.round(vitals.transferBytes / 1024)} KB`],
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+      {cards.map(([key, label, value]) => (
+        <div key={key} className="rounded-lg border p-3">
+          <div className="text-xs text-muted-foreground">{label}</div>
+          <div
+            className={`text-lg font-semibold tabular-nums ${rating(key, vitals[key as keyof Vitals] as number | null)}`}
+          >
+            {value}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InsightItem({ insight }: { insight: Schemas["InsightSummary"] }) {
+  return (
+    <li className="flex gap-2 text-sm">
+      {insight.severity === "fail" ? (
+        <X className="mt-0.5 size-4 shrink-0 text-destructive" />
+      ) : (
+        <span className="mt-1.5 size-2 shrink-0 rounded-full bg-muted-foreground/40" />
+      )}
+      <div>
+        <div className="font-medium">{insight.title}</div>
+        <p className="text-muted-foreground">{insight.description}</p>
+      </div>
+    </li>
+  );
+}
+
+/** Failing insights in full; the informative rest folded away. */
+export function Insights({ insights }: { insights: Schemas["InsightSummary"][] }) {
+  const failing = insights.filter((insight) => insight.severity === "fail");
+  const notes = insights.filter((insight) => insight.severity !== "fail");
+  return (
+    <div className="flex flex-col gap-3">
+      {failing.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nothing DevTools would flag as a problem.</p>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {failing.map((insight) => (
+            <InsightItem key={insight.key} insight={insight} />
+          ))}
+        </ul>
+      )}
+      {notes.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground">{notes.length} more to look at</summary>
+          <ul className="mt-3 flex flex-col gap-3">
+            {notes.map((insight) => (
+              <InsightItem key={insight.key} insight={insight} />
+            ))}
+          </ul>
         </details>
       )}
     </div>

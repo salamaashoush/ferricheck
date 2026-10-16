@@ -1338,6 +1338,57 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/checks/{id}/vitals": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "Web Vitals from each performance run in the window, oldest first.",
+        "operationId": "checks_vitals",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d`, `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VitalsPoint"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/deploy": {
       "post": {
         "tags": [
@@ -3601,6 +3652,23 @@
           "webkit"
         ]
       },
+      "Budget": {
+        "type": "object",
+        "required": [
+          "metric",
+          "max"
+        ],
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "max": {
+            "type": "number",
+            "format": "double",
+            "description": "The largest acceptable value, in the metric's unit."
+          }
+        }
+      },
       "ChangePassword": {
         "type": "object",
         "required": [
@@ -4021,6 +4089,24 @@
             ],
             "properties": {
               "config": {
+                "$ref": "#/components/schemas/PerformanceConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "performance"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
                 "$ref": "#/components/schemas/HeartbeatConfig"
               },
               "kind": {
@@ -4122,6 +4208,7 @@
           "http",
           "tcp",
           "browser",
+          "performance",
           "heartbeat"
         ]
       },
@@ -4479,6 +4566,14 @@
             "type": "boolean"
           }
         }
+      },
+      "Device": {
+        "type": "string",
+        "description": "What a page-load audit emulates.",
+        "enum": [
+          "desktop",
+          "mobile"
+        ]
       },
       "Diagnosis": {
         "type": "object",
@@ -4880,6 +4975,31 @@
           }
         }
       },
+      "InsightSummary": {
+        "type": "object",
+        "description": "One `DevTools` insight about the page load.",
+        "required": [
+          "key",
+          "title",
+          "severity",
+          "description"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "description": "`pass`, `informative` or `fail`."
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
       "Invitation": {
         "type": "object",
         "required": [
@@ -5213,6 +5333,19 @@
             "format": "date-time"
           }
         }
+      },
+      "Metric": {
+        "type": "string",
+        "description": "A page-load measurement a budget can cap.",
+        "enum": [
+          "lcp",
+          "fcp",
+          "cls",
+          "ttfb",
+          "load",
+          "requests",
+          "transfer_bytes"
+        ]
       },
       "Mute": {
         "type": "object",
@@ -5834,6 +5967,28 @@
           }
         }
       },
+      "PerformanceConfig": {
+        "type": "object",
+        "description": "Loads a page in Chromium under a performance trace and judges Core Web\nVitals against budgets.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "budgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Budget"
+            },
+            "description": "Defaults to Google's \"good\" thresholds: LCP 2.5 s, CLS 0.1."
+          }
+        }
+      },
       "Point": {
         "allOf": [
           {
@@ -6236,6 +6391,12 @@
                 "type": "null"
               }
             ]
+          },
+          "insights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InsightSummary"
+            }
           },
           "snapshot": {
             "type": [
@@ -6964,17 +7125,46 @@
           }
         }
       },
-      "WebVitals": {
+      "VitalsPoint": {
         "type": "object",
+        "required": [
+          "runId",
+          "at",
+          "status",
+          "vitals"
+        ],
         "properties": {
-          "lcpMs": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "locationId": {
             "type": [
-              "number",
+              "string",
               "null"
             ],
-            "format": "double"
+            "format": "uuid"
           },
-          "cls": {
+          "status": {
+            "type": "string"
+          },
+          "vitals": {
+            "$ref": "#/components/schemas/WebVitals"
+          }
+        }
+      },
+      "WebVitals": {
+        "type": "object",
+        "required": [
+          "requests",
+          "transferBytes"
+        ],
+        "properties": {
+          "lcpMs": {
             "type": [
               "number",
               "null"
@@ -6988,12 +7178,37 @@
             ],
             "format": "double"
           },
+          "cls": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "ttfbMs": {
             "type": [
               "number",
               "null"
             ],
             "format": "double"
+          },
+          "loadMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "transferBytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Saturates at 4 GiB, far past any page.",
+            "minimum": 0
           }
         }
       },

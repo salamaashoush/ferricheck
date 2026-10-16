@@ -18,6 +18,7 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(check_stats))
+    .routes(routes!(vitals))
     .routes(routes!(overview))
     .routes(routes!(usage))
 }
@@ -211,6 +212,53 @@ async fn check_stats(
   }))
 }
 
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VitalsPoint {
+  pub run_id: Uuid,
+  pub at: DateTime<Utc>,
+  pub location_id: Option<Uuid>,
+  pub status: String,
+  pub vitals: ferricheck_core::protocol::WebVitals,
+}
+
+/// Web Vitals from each performance run in the window, oldest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/vitals", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<VitalsPoint>)))]
+async fn vitals(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Query(query): Query<WindowQuery>,
+) -> ApiResult<Json<Vec<VitalsPoint>>> {
+  let (_, id) = path;
+  let since = Utc::now() - query.window.span();
+  let rows = sqlx::query!(
+    r#"SELECT r.id, r.started_at, r.location_id, r.status, r.detail->'webVitals' AS "vitals!"
+       FROM runs r JOIN checks c ON c.id = r.check_id
+       WHERE r.check_id = $1 AND c.org_id = $2 AND r.id >= uuid_floor($3) AND r.detail ? 'webVitals'
+       ORDER BY r.id LIMIT 2000"#,
+    id,
+    access.org_id,
+    since,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let points = rows
+    .into_iter()
+    .filter_map(|row| {
+      Some(VitalsPoint {
+        run_id: row.id,
+        at: row.started_at,
+        location_id: row.location_id,
+        status: row.status,
+        vitals: serde_json::from_value(row.vitals).ok()?,
+      })
+    })
+    .collect();
+  Ok(Json(points))
+}
+
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusCounts {
@@ -355,7 +403,7 @@ async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Js
   let row = sqlx::query!(
     r#"SELECT o.plan,
               (SELECT count(*) FROM checks WHERE org_id = o.id) AS "checks!",
-              (SELECT count(*) FROM checks WHERE org_id = o.id AND kind = 'browser') AS "browser!",
+              (SELECT count(*) FROM checks WHERE org_id = o.id AND kind IN ('browser', 'performance')) AS "browser!",
               (SELECT count(*) FROM memberships WHERE org_id = o.id) AS "members!"
        FROM organizations o WHERE o.id = $1"#,
     access.org_id

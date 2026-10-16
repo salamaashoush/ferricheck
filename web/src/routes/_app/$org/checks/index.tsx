@@ -21,7 +21,7 @@ import { ago, interval, ms, percent } from "#/lib/format";
 const search = z.object({
   q: z.string().optional(),
   status: z.enum(["all", "failing", "degraded", "passing", "paused", "pending"]).default("all"),
-  kind: z.enum(["all", "http", "tcp", "browser", "heartbeat"]).default("all"),
+  kind: z.enum(["all", "http", "tcp", "browser", "performance", "heartbeat"]).default("all"),
   project: z.string().optional(),
   tag: z.string().optional(),
 });
@@ -134,7 +134,7 @@ function Checks() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All kinds</SelectItem>
-              {(["http", "tcp", "browser", "heartbeat"] as const).map((kind) => (
+              {(["http", "tcp", "browser", "performance", "heartbeat"] as const).map((kind) => (
                 <SelectItem key={kind} value={kind}>
                   {kindLabel(kind)}
                 </SelectItem>
@@ -222,7 +222,14 @@ function Checks() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <span className="font-medium">{check.name}</span>
+                        <Link
+                          to="/$org/checks/$checkId"
+                          params={{ org, checkId: check.id }}
+                          className="font-medium hover:underline"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {check.name}
+                        </Link>
                         {muted && <BellOff className="size-3.5 text-muted-foreground" aria-label="Muted" />}
                       </div>
                       {check.tags.length > 0 && (

@@ -2,6 +2,7 @@
 
 pub mod browser;
 pub mod http;
+pub mod perf;
 pub mod tcp;
 
 use std::net::IpAddr;
@@ -99,6 +100,7 @@ pub async fn execute(task: &Task, secrets: &Secrets, ctx: &Context, job: uuid::U
         CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx).await,
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
         CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job).await,
+        CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job).await,
         CheckConfig::Heartbeat(_) => Outcome::error(0, "heartbeat checks are judged by the control plane".to_owned()),
       }
     },

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { jobQuery, locationsQuery, projectsQuery } from "#/api/queries";
+import { jobQuery, locationsQuery, projectsQuery, usageQuery } from "#/api/queries";
 import { useAppForm, withForm } from "#/components/app/form";
 import { RunResult } from "#/components/app/run-result";
 import { KindIcon, kindLabel } from "#/components/app/status";
@@ -22,6 +22,7 @@ import { Textarea } from "#/components/ui/textarea";
 
 type Assertion = Schemas["Assertion"];
 type Header = Schemas["Header"];
+type Budget = Schemas["Budget"];
 
 export type CheckValues = {
   kind: CheckKind;
@@ -47,6 +48,7 @@ export type CheckValues = {
   };
   tcp: { host: string; port: number };
   browser: { script: string; browser: "chromium" | "firefox" | "webkit" };
+  performance: { url: string; device: Schemas["Device"]; budgets: Budget[] };
   heartbeat: { periodSeconds: number; graceSeconds: number };
 };
 
@@ -83,6 +85,14 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     },
     tcp: { host: "", port: 443 },
     browser: { script: SCRIPT, browser: "chromium" },
+    performance: {
+      url: "https://",
+      device: "desktop",
+      budgets: [
+        { metric: "lcp", max: 2500 },
+        { metric: "cls", max: 0.1 },
+      ],
+    },
     heartbeat: { periodSeconds: 3600, graceSeconds: 300 },
   };
 }
@@ -116,6 +126,12 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
   if (check.kind === "tcp") values.tcp = check.config;
   if (check.kind === "browser")
     values.browser = { script: check.config.script, browser: check.config.browser ?? "chromium" };
+  if (check.kind === "performance")
+    values.performance = {
+      url: check.config.url,
+      device: check.config.device ?? "desktop",
+      budgets: check.config.budgets ?? [],
+    };
   if (check.kind === "heartbeat")
     values.heartbeat = {
       periodSeconds: check.config.periodSeconds,
@@ -140,6 +156,8 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
       return { kind: "tcp", config: values.tcp };
     case "browser":
       return { kind: "browser", config: values.browser };
+    case "performance":
+      return { kind: "performance", config: values.performance };
     case "heartbeat":
       return { kind: "heartbeat", config: values.heartbeat };
   }
@@ -295,6 +313,11 @@ export function CheckForm({
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const limits = useQuery(usageQuery(org)).data?.limits;
+  const minInterval = (kind: CheckKind) =>
+    kind === "browser" || kind === "performance"
+      ? (limits?.minBrowserIntervalSeconds ?? 0)
+      : (limits?.minIntervalSeconds ?? 0);
   const [error, setError] = useState<string>();
   const form = useAppForm({
     defaultValues: initial,
@@ -323,17 +346,26 @@ export function CheckForm({
         <Card>
           <CardContent>
             <FieldGroup>
-              <form.Field name="kind">
+              <form.Field
+                name="kind"
+                listeners={{
+                  // A kind with a longer minimum interval moves the schedule up to it.
+                  onChange: ({ value }) => {
+                    const floor = minInterval(value);
+                    if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
+                  },
+                }}
+              >
                 {(field) => (
                   <FieldSet>
                     <FieldLegend variant="label">Kind</FieldLegend>
                     <RadioGroup
-                      className="grid grid-cols-2 gap-2 md:grid-cols-4"
+                      className="grid grid-cols-2 gap-2 md:grid-cols-5"
                       value={field.state.value}
                       onValueChange={(value) => field.handleChange(value as CheckKind)}
                       disabled={lockKind}
                     >
-                      {(["http", "tcp", "browser", "heartbeat"] as const).map((kind) => (
+                      {(["http", "tcp", "browser", "performance", "heartbeat"] as const).map((kind) => (
                         <FieldLabel key={kind} htmlFor={`kind-${kind}`} className="cursor-pointer">
                           <Field orientation="horizontal">
                             <RadioGroupItem value={kind} id={`kind-${kind}`} />
@@ -430,6 +462,7 @@ export function CheckForm({
                     </form.Field>
                   </FieldGroup>
                 )}
+                {kind === "performance" && <PerformanceFields form={form} />}
                 {kind === "heartbeat" && (
                   <div className="grid gap-4 md:grid-cols-2">
                     <form.AppField name="heartbeat.periodSeconds">
@@ -511,11 +544,13 @@ export function CheckForm({
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  {INTERVALS.map(([seconds, label]) => (
-                                    <SelectItem key={seconds} value={String(seconds)}>
-                                      {label}
-                                    </SelectItem>
-                                  ))}
+                                  {INTERVALS.filter(([seconds]) => seconds >= minInterval(kind)).map(
+                                    ([seconds, label]) => (
+                                      <SelectItem key={seconds} value={String(seconds)}>
+                                        {label}
+                                      </SelectItem>
+                                    ),
+                                  )}
                                 </SelectContent>
                               </Select>
                             </Field>
@@ -801,6 +836,113 @@ const HttpFields = withForm({
             )}
           </form.Field>
         </div>
+      </FieldGroup>
+    );
+  },
+});
+
+const METRICS: { value: Budget["metric"]; label: string; unit: string }[] = [
+  { value: "lcp", label: "Largest Contentful Paint", unit: "ms" },
+  { value: "fcp", label: "First Contentful Paint", unit: "ms" },
+  { value: "cls", label: "Cumulative Layout Shift", unit: "" },
+  { value: "ttfb", label: "Time to first byte", unit: "ms" },
+  { value: "load", label: "Load event", unit: "ms" },
+  { value: "requests", label: "Requests", unit: "" },
+  { value: "transfer_bytes", label: "Transfer size", unit: "bytes" },
+];
+
+const PerformanceFields = withForm({
+  defaultValues: defaults("", []),
+  render: function PerformanceFields({ form }) {
+    return (
+      <FieldGroup>
+        <div className="grid gap-2 md:grid-cols-[1fr_160px]">
+          <form.AppField name="performance.url">
+            {(field) => <field.TextField label="Page" placeholder="https://www.example.com/" />}
+          </form.AppField>
+          <form.Field name="performance.device">
+            {(field) => (
+              <Field>
+                <FieldLabel>Device</FieldLabel>
+                <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Device"])}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="desktop">Desktop</SelectItem>
+                    <SelectItem value="mobile">Mobile</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </form.Field>
+        </div>
+        <form.Field name="performance.budgets" mode="array">
+          {(budgets) => (
+            <FieldSet>
+              <FieldLegend variant="label">Budgets</FieldLegend>
+              <FieldDescription>
+                The check fails when a metric goes over its budget. Google rates LCP up to 2500 ms and CLS up to 0.1 as
+                good.
+              </FieldDescription>
+              {budgets.state.value.map((budget, index) => (
+                <div key={index} className="flex gap-2">
+                  <form.Field name={`performance.budgets[${index}].metric`}>
+                    {(field) => (
+                      <Select
+                        value={field.state.value}
+                        onValueChange={(v) => field.handleChange(v as Budget["metric"])}
+                      >
+                        <SelectTrigger className="w-64">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {METRICS.map((metric) => (
+                            <SelectItem key={metric.value} value={metric.value}>
+                              {metric.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </form.Field>
+                  <form.Field name={`performance.budgets[${index}].max`}>
+                    {(field) => (
+                      <Input
+                        type="number"
+                        step="any"
+                        className="w-36"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(Number(e.target.value))}
+                      />
+                    )}
+                  </form.Field>
+                  <span className="self-center text-sm text-muted-foreground">
+                    {METRICS.find((m) => m.value === budget.metric)?.unit}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => budgets.removeValue(index)}
+                    aria-label="Remove budget"
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => budgets.pushValue({ metric: "fcp", max: 1800 })}
+              >
+                <Plus /> Budget
+              </Button>
+            </FieldSet>
+          )}
+        </form.Field>
       </FieldGroup>
     );
   },

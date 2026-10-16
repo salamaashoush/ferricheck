@@ -126,6 +126,8 @@ pub struct RunDetail {
   pub console: Vec<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub web_vitals: Option<WebVitals>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub insights: Vec<InsightSummary>,
   /// Explore jobs: the page's accessibility snapshot.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub snapshot: Option<String>,
@@ -179,9 +181,42 @@ pub struct TestOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct WebVitals {
   pub lcp_ms: Option<f64>,
-  pub cls: Option<f64>,
   pub fcp_ms: Option<f64>,
+  pub cls: Option<f64>,
   pub ttfb_ms: Option<f64>,
+  pub load_ms: Option<f64>,
+  pub requests: u32,
+  /// Saturates at 4 GiB, far past any page.
+  pub transfer_bytes: u32,
+}
+
+impl WebVitals {
+  /// The value a budget on `metric` is judged against.
+  #[must_use]
+  pub fn get(&self, metric: crate::Metric) -> Option<f64> {
+    use crate::Metric;
+    match metric {
+      Metric::Lcp => self.lcp_ms,
+      Metric::Fcp => self.fcp_ms,
+      Metric::Cls => self.cls,
+      Metric::Ttfb => self.ttfb_ms,
+      Metric::Load => self.load_ms,
+      Metric::Requests => Some(f64::from(self.requests)),
+      Metric::TransferBytes => Some(f64::from(self.transfer_bytes)),
+    }
+  }
+}
+
+/// One `DevTools` insight about the page load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InsightSummary {
+  pub key: String,
+  pub title: String,
+  /// `pass`, `informative` or `fail`.
+  pub severity: String,
+  pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

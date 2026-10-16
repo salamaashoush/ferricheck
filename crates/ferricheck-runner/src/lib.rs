@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use ferricheck_core::CheckConfig;
 use ferricheck_core::protocol::{ClaimRequest, Job, RunReport, Task};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -175,7 +174,7 @@ async fn spawn_job(runner: &Arc<Runner>, job: Job) {
   let runner = runner.clone();
   tokio::spawn(async move {
     let id = job.id;
-    let is_browser = matches!(&job.task, Task::Check { spec } if matches!(spec.config, CheckConfig::Browser(_)))
+    let is_browser = matches!(&job.task, Task::Check { spec } if spec.config.kind().uses_browser())
       || matches!(job.task, Task::Explore { .. });
     let browser_slot = if is_browser {
       runner.browsers.clone().acquire_owned().await.ok()

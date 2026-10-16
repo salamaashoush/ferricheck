@@ -9,5 +9,8 @@ pub mod protocol;
 pub mod stats;
 
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
-pub use check::{BrowserConfig, BrowserName, CheckConfig, ConfigError, HeartbeatConfig, HttpConfig, TcpConfig};
+pub use check::{
+  BrowserConfig, BrowserName, Budget, CheckConfig, ConfigError, Device, HeartbeatConfig, HttpConfig, Metric,
+  PerformanceConfig, TcpConfig,
+};
 pub use model::{ChannelKind, CheckKind, IncidentStatus, JobKind, Role, RunStatus, Trigger};

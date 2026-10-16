@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { incidentsQuery } from "#/api/queries";
@@ -82,7 +82,14 @@ function Incidents() {
                   <TableCell>
                     <div className="flex items-center gap-2 font-medium">
                       <KindIcon kind={incident.checkKind as CheckKind} />
-                      {incident.checkName}
+                      <Link
+                        to="/$org/incidents/$incidentId"
+                        params={{ org, incidentId: incident.id }}
+                        className="hover:underline"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {incident.checkName}
+                      </Link>
                     </div>
                     <div className="max-w-xl truncate text-xs text-muted-foreground">
                       {incident.cause ?? incident.title}

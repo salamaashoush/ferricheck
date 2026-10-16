@@ -271,7 +271,7 @@ async fn usage(
   check: &CheckFacts,
   duration: i32,
 ) -> sqlx::Result<()> {
-  let browser = check.kind == CheckKind::Browser.as_str();
+  let browser = check.kind.parse::<CheckKind>().is_ok_and(CheckKind::uses_browser);
   sqlx::query!(
     r#"INSERT INTO usage_daily (org_id, day, api_runs, browser_runs, browser_seconds)
        VALUES ($1, (now() AT TIME ZONE 'utc')::date, $2, $3, $4)

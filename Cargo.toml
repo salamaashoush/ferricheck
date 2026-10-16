@@ -45,6 +45,10 @@ base64 = "0.22"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
+# Pinned to the commit the runner image builds ferridriver from, so the
+# trace format and its analysis come from the same source.
+ferridriver-perf = { git = "https://github.com/salamaashoush/ferridriver", rev = "862f96db38a724e8d015c6b160ab4fc24863aa31" }
+flate2 = "1"
 futures = "0.3"
 hex = "0.4"
 http = "1"

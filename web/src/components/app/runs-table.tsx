@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { RunSummary } from "#/api/queries";
 import { StatusBadge } from "#/components/app/status";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -41,7 +41,14 @@ export function RunsTable({
             onClick={() => void navigate({ to: "/$org/runs/$runId", params: { org, runId: run.id } })}
           >
             <TableCell>
-              <StatusBadge status={run.status} />
+              <Link
+                to="/$org/runs/$runId"
+                params={{ org, runId: run.id }}
+                onClick={(event) => event.stopPropagation()}
+                aria-label={`Run ${run.status} ${ago(run.startedAt)}`}
+              >
+                <StatusBadge status={run.status} />
+              </Link>
             </TableCell>
             {showCheck && <TableCell className="font-medium">{run.checkName}</TableCell>}
             <TableCell>

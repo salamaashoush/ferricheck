@@ -12,6 +12,7 @@ pub enum CheckConfig {
   Http(HttpConfig),
   Tcp(TcpConfig),
   Browser(BrowserConfig),
+  Performance(PerformanceConfig),
   Heartbeat(HeartbeatConfig),
 }
 
@@ -82,6 +83,95 @@ pub struct BrowserConfig {
   pub browser: BrowserName,
 }
 
+/// What a page-load audit emulates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Device {
+  #[default]
+  Desktop,
+  Mobile,
+}
+
+impl Device {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Desktop => "desktop",
+      Self::Mobile => "mobile",
+    }
+  }
+}
+
+/// A page-load measurement a budget can cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Metric {
+  /// Largest Contentful Paint, milliseconds.
+  Lcp,
+  /// First Contentful Paint, milliseconds.
+  Fcp,
+  /// Cumulative Layout Shift, unitless.
+  Cls,
+  /// Time to the document's first byte, milliseconds.
+  Ttfb,
+  /// The load event, milliseconds.
+  Load,
+  Requests,
+  TransferBytes,
+}
+
+impl std::fmt::Display for Metric {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::Lcp => "LCP",
+      Self::Fcp => "FCP",
+      Self::Cls => "CLS",
+      Self::Ttfb => "TTFB",
+      Self::Load => "load",
+      Self::Requests => "requests",
+      Self::TransferBytes => "transfer size",
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Budget {
+  pub metric: Metric,
+  /// The largest acceptable value, in the metric's unit.
+  pub max: f64,
+}
+
+/// Loads a page in Chromium under a performance trace and judges Core Web
+/// Vitals against budgets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceConfig {
+  pub url: String,
+  #[serde(default)]
+  pub device: Device,
+  /// Defaults to Google's "good" thresholds: LCP 2.5 s, CLS 0.1.
+  #[serde(default = "default_budgets")]
+  pub budgets: Vec<Budget>,
+}
+
+fn default_budgets() -> Vec<Budget> {
+  vec![
+    Budget {
+      metric: Metric::Lcp,
+      max: 2500.0,
+    },
+    Budget {
+      metric: Metric::Cls,
+      max: 0.1,
+    },
+  ]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +195,8 @@ pub enum ConfigError {
   ScriptTooLarge,
   #[error("a heartbeat period must be between 30 seconds and 31 days")]
   Period,
+  #[error("a budget's maximum must be a finite number of zero or more")]
+  Budget,
   #[error("assertion {index}: {source}")]
   Assertion { index: usize, source: AssertionError },
   #[error("config does not match kind `{kind}`: {reason}")]
@@ -120,6 +212,7 @@ impl CheckConfig {
       Self::Http(_) => CheckKind::Http,
       Self::Tcp(_) => CheckKind::Tcp,
       Self::Browser(_) => CheckKind::Browser,
+      Self::Performance(_) => CheckKind::Performance,
       Self::Heartbeat(_) => CheckKind::Heartbeat,
     }
   }
@@ -134,6 +227,7 @@ impl CheckConfig {
       CheckKind::Http => Self::Http(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Tcp => Self::Tcp(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Browser => Self::Browser(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Performance => Self::Performance(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Heartbeat => Self::Heartbeat(serde_json::from_value(config).map_err(shape)?),
     })
   }
@@ -145,6 +239,7 @@ impl CheckConfig {
       Self::Http(config) => serde_json::to_value(config),
       Self::Tcp(config) => serde_json::to_value(config),
       Self::Browser(config) => serde_json::to_value(config),
+      Self::Performance(config) => serde_json::to_value(config),
       Self::Heartbeat(config) => serde_json::to_value(config),
     };
     value.unwrap_or(serde_json::Value::Null)
@@ -183,6 +278,22 @@ impl CheckConfig {
         }
         if config.script.len() > MAX_SCRIPT_BYTES {
           return Err(ConfigError::ScriptTooLarge);
+        }
+      },
+      Self::Performance(config) => {
+        let url = url::Url::parse(&config.url).map_err(|e| ConfigError::Url(e.to_string()))?;
+        if !matches!(url.scheme(), "http" | "https") {
+          return Err(ConfigError::Url(format!(
+            "scheme `{}` is not http or https",
+            url.scheme()
+          )));
+        }
+        if config
+          .budgets
+          .iter()
+          .any(|budget| !budget.max.is_finite() || budget.max < 0.0)
+        {
+          return Err(ConfigError::Budget);
         }
       },
       Self::Heartbeat(config) => {
@@ -241,6 +352,7 @@ mod tests {
       serde_json::json!({ "kind": "tcp", "config": { "host": " ", "port": 443 } }),
       serde_json::json!({ "kind": "browser", "config": { "script": "" } }),
       serde_json::json!({ "kind": "heartbeat", "config": { "periodSeconds": 5 } }),
+      serde_json::json!({ "kind": "performance", "config": { "url": "file:///etc/passwd" } }),
     ];
     for case in cases {
       let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();

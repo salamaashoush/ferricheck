@@ -181,7 +181,7 @@ async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployC
 /// Every check counted together, once the whole declaration is applied.
 async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) -> ApiResult<()> {
   let plan = sqlx::query!(
-    r#"SELECT o.plan, count(c.id) AS "all!", count(c.id) FILTER (WHERE c.kind = 'browser') AS "browser!"
+    r#"SELECT o.plan, count(c.id) AS "all!", count(c.id) FILTER (WHERE c.kind IN ('browser', 'performance')) AS "browser!"
        FROM organizations o LEFT JOIN checks c ON c.org_id = o.id WHERE o.id = $1 GROUP BY o.plan"#,
     org
   )

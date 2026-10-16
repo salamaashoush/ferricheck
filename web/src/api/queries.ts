@@ -83,6 +83,13 @@ export const checkStatsQuery = (org: string, id: string, window: Window) =>
       ),
   });
 
+export const vitalsQuery = (org: string, id: string, window: Window) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "vitals", window],
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/orgs/{org}/checks/{id}/vitals", { params: { path: { org, id }, query: { window } } })),
+  });
+
 export const checkRunsQuery = (org: string, id: string, status?: string) =>
   infiniteQueryOptions({
     queryKey: [...keys.check(org, id), "runs", status ?? "all"],

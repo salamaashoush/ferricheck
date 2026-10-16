@@ -1,4 +1,6 @@
-import { Globe, Heart, MonitorPlay, Network } from "lucide-react";
+import { Gauge, Globe, Heart, MonitorPlay, Network } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { Schemas } from "#/api/client";
 import { cn } from "cn";
 import { Badge } from "#/components/ui/badge";
 
@@ -74,14 +76,16 @@ export function StatusBadge({ status, className }: { status: string; className?:
   );
 }
 
-const KIND = {
+export type CheckKind = Schemas["CheckKind"];
+
+// Keyed by the API's own enum, so a new kind fails the typecheck here.
+const KIND: Record<CheckKind, { icon: LucideIcon; label: string }> = {
   http: { icon: Globe, label: "HTTP" },
   tcp: { icon: Network, label: "TCP" },
   browser: { icon: MonitorPlay, label: "Browser" },
+  performance: { icon: Gauge, label: "Performance" },
   heartbeat: { icon: Heart, label: "Heartbeat" },
-} as const;
-
-export type CheckKind = keyof typeof KIND;
+};
 
 export function KindIcon({ kind, className }: { kind: CheckKind; className?: string }) {
   const Icon = KIND[kind].icon;

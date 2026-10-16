@@ -127,7 +127,7 @@ CREATE TABLE checks (
   org_id             uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   project_id         uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   name               text NOT NULL,
-  kind               text NOT NULL CHECK (kind IN ('http', 'tcp', 'browser', 'heartbeat')),
+  kind               text NOT NULL CHECK (kind IN ('http', 'tcp', 'browser', 'performance', 'heartbeat')),
   config             jsonb NOT NULL,
   enabled            boolean NOT NULL DEFAULT true,
   interval_seconds   integer NOT NULL CHECK (interval_seconds >= 10),

@@ -1,4 +1,4 @@
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import type { Schemas } from "#/api/client";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
 import type { ChartConfig } from "#/components/ui/chart";
@@ -92,6 +92,38 @@ export function LatencyChart({
         />
         <Area dataKey="p50Ms" type="monotone" stroke="var(--color-p50Ms)" fill="var(--color-p50Ms)" fillOpacity={0.2} />
       </AreaChart>
+    </ChartContainer>
+  );
+}
+
+const vitalsConfig = {
+  lcpMs: { label: "LCP", color: "var(--chart-1)" },
+  fcpMs: { label: "FCP", color: "var(--chart-2)" },
+} satisfies ChartConfig;
+
+/** Paint timings per run, with the "good" LCP threshold drawn in. */
+export function VitalsChart({ points, className }: { points: Schemas["VitalsPoint"][]; className?: string }) {
+  const data = points.map((point) => ({ at: point.at, lcpMs: point.vitals.lcpMs, fcpMs: point.vitals.fcpMs }));
+  return (
+    <ChartContainer config={vitalsConfig} className={className ?? "h-48 w-full"}>
+      <LineChart data={data} margin={{ left: 0, right: 0 }}>
+        <CartesianGrid vertical={false} />
+        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(false)} minTickGap={32} />
+        <YAxis tickLine={false} axisLine={false} width={56} tickFormatter={(value: number) => ms(value)} />
+        <ReferenceLine y={2500} stroke="var(--warning)" strokeDasharray="4 4" />
+        <ChartTooltip
+          content={
+            <ChartTooltipContent
+              labelFormatter={(value) => new Date(String(value)).toLocaleString()}
+              formatter={(value, name) =>
+                `${vitalsConfig[name as keyof typeof vitalsConfig]?.label ?? name} ${ms(Number(value))}`
+              }
+            />
+          }
+        />
+        <Line dataKey="lcpMs" type="monotone" stroke="var(--color-lcpMs)" dot={false} strokeWidth={2} />
+        <Line dataKey="fcpMs" type="monotone" stroke="var(--color-fcpMs)" dot={false} strokeWidth={2} />
+      </LineChart>
     </ChartContainer>
   );
 }
