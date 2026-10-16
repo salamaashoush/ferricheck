@@ -109,7 +109,11 @@ function RunDetail() {
                 <Progress value={diagnosis.confidence * 100} className="h-1" />
                 {diagnosis.repairedScript && (
                   <Button variant="outline" asChild className="w-fit">
-                    <Link to="/$org/checks/$checkId/edit" params={{ org, checkId: run.checkId }}>
+                    <Link
+                      to="/$org/checks/$checkId/edit"
+                      params={{ org, checkId: run.checkId }}
+                      search={{ repair: runId }}
+                    >
                       <Wrench /> Review the repaired script
                     </Link>
                   </Button>
