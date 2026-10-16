@@ -1156,7 +1156,7 @@ dependencies = [
 [[package]]
 name = "ferridriver-perf"
 version = "0.5.0"
-source = "git+https://github.com/salamaashoush/ferridriver?rev=862f96db38a724e8d015c6b160ab4fc24863aa31#862f96db38a724e8d015c6b160ab4fc24863aa31"
+source = "git+https://github.com/salamaashoush/ferridriver?rev=9dc4024abf87ded48b375cd19e768d9d843b66d6#9dc4024abf87ded48b375cd19e768d9d843b66d6"
 dependencies = [
  "regex",
  "rustc-hash",
