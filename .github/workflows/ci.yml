@@ -19,10 +19,10 @@ jobs:
           POSTGRES_USER: ferricheck
           POSTGRES_PASSWORD: ferricheck
           POSTGRES_DB: ferricheck
-        ports: ["5432:5432"]
+        ports: ["5433:5432"]
         options: --health-cmd "pg_isready -U ferricheck" --health-interval 2s --health-retries 30
     env:
-      DATABASE_URL: postgres://ferricheck:ferricheck@localhost:5432/ferricheck
+      DATABASE_URL: postgres://ferricheck:ferricheck@localhost:5433/ferricheck
       SQLX_OFFLINE: "true"
       FERRICHECK_FERRIDRIVER: ferridriver
     steps:
@@ -38,6 +38,11 @@ jobs:
           cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev 862f96db38a724e8d015c6b160ab4fc24863aa31 ferridriver-cli
           ferridriver install --with-deps chromium
       - run: cargo test --workspace
+      - uses: oven-sh/setup-bun@v2
+      - name: Web end-to-end
+        run: |
+          (cd web && bun install --frozen-lockfile && bun run typecheck:e2e)
+          cd web/e2e && ferridriver test --no-inherit -c ferridriver.toml
 
   web:
     runs-on: ubuntu-latest

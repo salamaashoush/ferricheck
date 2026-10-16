@@ -11,9 +11,10 @@
     "preview": "vite preview",
     "start": "node .output/server/index.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --deny-warnings src",
-    "format": "oxfmt src",
-    "format:check": "oxfmt --check src",
+    "typecheck:e2e": "ferridriver ext types -o e2e/.types && tsc --noEmit -p e2e",
+    "lint": "oxlint --deny-warnings src e2e",
+    "format": "oxfmt src e2e",
+    "format:check": "oxfmt --check src e2e",
     "api": "openapi-typescript src/api/openapi.json -o src/api/schema.d.ts",
     "generate-routes": "tsr generate"
   },

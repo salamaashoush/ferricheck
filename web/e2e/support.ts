@@ -1,0 +1,27 @@
+import { expect } from "@ferridriver/test";
+import type { Page } from "@ferridriver/test";
+
+/** Waits until React has taken over the page, so a submit is not a native post. */
+export async function ready(page: Page) {
+  await page.waitForSelector("html[data-hydrated]", { state: "attached", timeout: 60000 });
+}
+
+export async function open(page: Page, path: string) {
+  await page.goto(path);
+  await ready(page);
+}
+
+/** A fresh account and organization per test, so specs never share state. */
+export async function signUp(page: Page, org: string) {
+  const id = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  await open(page, "/signup");
+  await page.getByLabel("Name").fill("Salama");
+  await page.getByLabel("Work email").fill(`e2e-${id}@example.com`);
+  await page.getByLabel("Password").fill("correct horse battery");
+  await page.getByLabel("Organization").fill(`${org} ${id}`);
+  await page.getByRole("button", { name: "Create account" }).click();
+  // The signup page's own subtitle mentions monitoring a first site, so wait
+  // for something only the new organization's overview has.
+  await expect(page.getByLabel("Address to monitor")).toBeVisible();
+  return new URL(page.url()).pathname.split("/")[1];
+}

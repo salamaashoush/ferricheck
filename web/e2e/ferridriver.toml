@@ -1,0 +1,37 @@
+# The web app's end-to-end specs, run by ferridriver against a live stack:
+#   ferridriver test -c web/e2e/ferridriver.toml
+# Servers already running are reused; otherwise both are started here.
+[test]
+testMatch = ["*.test.ts"]
+baseUrl = "http://localhost:3000"
+timeout = 90000
+workers = 2
+trace = "retain-on-failure"
+
+[test.browser]
+headless = true
+
+[[test.webServer]]
+name = "control plane"
+command = "cargo run -q -p ferricheck -- serve --embedded-runner"
+cwd = "../.."
+url = "http://127.0.0.1:8080/readyz"
+reuseExistingServer = true
+timeout = 600000
+
+[test.webServer.env]
+DATABASE_URL = "postgres://ferricheck:ferricheck@localhost:5433/ferricheck"
+# A fixed key for this throwaway stack only.
+FERRICHECK_SECRET_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+FERRICHECK_PUBLIC_URL = "http://localhost:3000"
+FERRICHECK_ALLOW_PRIVATE_EGRESS = "true"
+# Every spec signs up from the same address.
+FERRICHECK_AUTH_ATTEMPTS = "100000"
+
+[[test.webServer]]
+name = "web"
+command = "bun run dev"
+cwd = ".."
+url = "http://localhost:3000/login"
+reuseExistingServer = true
+timeout = 120000

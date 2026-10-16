@@ -37,4 +37,8 @@ check:
 test:
   cargo test --workspace
 
+# The web app's end-to-end specs against a live stack; needs `just up`.
+e2e:
+  cd web/e2e && ferridriver test --no-inherit -c ferridriver.toml
+
 ready: check test
