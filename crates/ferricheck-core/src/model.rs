@@ -1,0 +1,119 @@
+use serde::{Deserialize, Serialize};
+
+macro_rules! text_enum {
+  ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+    $(#[$meta])*
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+    #[serde(rename_all = "snake_case")]
+    pub enum $name { $($variant),+ }
+
+    impl $name {
+      pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+      #[must_use]
+      pub const fn as_str(self) -> &'static str {
+        match self { $(Self::$variant => $text),+ }
+      }
+    }
+
+    impl std::str::FromStr for $name {
+      type Err = UnknownVariant;
+      fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+          $($text => Ok(Self::$variant),)+
+          _ => Err(UnknownVariant { kind: stringify!($name), value: s.to_owned() }),
+        }
+      }
+    }
+
+    impl std::fmt::Display for $name {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+      }
+    }
+  };
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("unknown {kind} `{value}`")]
+pub struct UnknownVariant {
+  pub kind: &'static str,
+  pub value: String,
+}
+
+text_enum!(
+  /// Ordered from most to least privileged.
+  Role { Owner = "owner", Admin = "admin", Member = "member", Viewer = "viewer" }
+);
+
+impl Role {
+  const fn rank(self) -> u8 {
+    match self {
+      Self::Owner => 3,
+      Self::Admin => 2,
+      Self::Member => 1,
+      Self::Viewer => 0,
+    }
+  }
+
+  #[must_use]
+  pub const fn at_least(self, other: Self) -> bool {
+    self.rank() >= other.rank()
+  }
+}
+
+text_enum!(CheckKind { Http = "http", Tcp = "tcp", Browser = "browser", Heartbeat = "heartbeat" });
+
+impl CheckKind {
+  /// Heartbeats are judged by the control plane; everything else needs a runner.
+  #[must_use]
+  pub const fn needs_runner(self) -> bool {
+    !matches!(self, Self::Heartbeat)
+  }
+}
+
+text_enum!(RunStatus { Passed = "passed", Degraded = "degraded", Failed = "failed", Error = "error" });
+
+impl RunStatus {
+  /// Degraded is slow but working, so it neither opens nor holds an incident.
+  #[must_use]
+  pub const fn is_failure(self) -> bool {
+    matches!(self, Self::Failed | Self::Error)
+  }
+}
+
+text_enum!(Trigger { Schedule = "schedule", Manual = "manual", Api = "api", Retry = "retry", Draft = "draft" });
+
+text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolved = "resolved" });
+
+text_enum!(JobKind { Run = "run", Trial = "trial", Explore = "explore" });
+
+text_enum!(ChannelKind {
+  Email = "email",
+  Slack = "slack",
+  Webhook = "webhook",
+  Pagerduty = "pagerduty",
+  Discord = "discord",
+  Teams = "teams",
+});
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn roles_order_by_privilege() {
+    assert!(Role::Owner.at_least(Role::Admin));
+    assert!(Role::Member.at_least(Role::Member));
+    assert!(!Role::Viewer.at_least(Role::Member));
+  }
+
+  #[test]
+  fn text_round_trips() {
+    for kind in CheckKind::ALL {
+      assert_eq!(kind.as_str().parse::<CheckKind>().unwrap(), *kind);
+    }
+    assert!("nope".parse::<RunStatus>().is_err());
+  }
+}

@@ -1,0 +1,87 @@
+# Architecture
+
+ferricheck runs synthetic checks against websites and APIs on a schedule,
+opens incidents when they fail, and tells people. Browser checks are
+ferridriver test files; an LLM writes them from a goal and diagnoses them when
+they fail, but never sits in the run path: a scheduled run is a plain script.
+
+## Processes
+
+```
+            +-------------------- control plane (ferricheck serve) ---------------------+
+ browser -> | axum API  /api/v1 (cookie or API key)   SSE /events   /ping/{token}        |
+            | scheduler: due schedules -> jobs          heartbeat deadlines -> runs      |
+            | engine: result -> run, stats, incident    notifier: outbox -> channels     |
+            | maintenance: partitions, retention        AI: draft and diagnose           |
+            +---------------------------------+----------------------------------------+
+                                              | Postgres (state, queue, LISTEN/NOTIFY)
+                                              | object store (artifacts: fs or S3)
+            +---------------------------------+----------------------------------------+
+            | runner (ferricheck runner), one per location, any number per location     |
+            | long-poll claim -> execute (http, tcp, browser via ferridriver) -> report |
+            +--------------------------------------------------------------------------+
+```
+
+Every control-plane loop is safe to run in every replica: work is claimed with
+`FOR UPDATE SKIP LOCKED`, so replicas share it rather than duplicate it, and a
+replica that dies mid-claim leaves a lease that expires and is retaken.
+
+Runners only make outbound HTTPS requests to the control plane, so a private
+location is a runner inside a customer's network with nothing exposed.
+
+## Hot paths and what keeps them fast
+
+- **Claiming a job.** One `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP
+  LOCKED)` against a partial index over queued rows. A runner with nothing to
+  do long-polls; the API parks it on a per-location `Notify` that the
+  scheduler's `NOTIFY` wakes, so idle runners cost no queries.
+- **Recording a result.** One transaction: insert the run, upsert the hourly
+  rollup, update the check's state, open or resolve an incident, enqueue
+  notifications. No read-modify-write outside it.
+- **Dashboards.** Read `check_state` (one row per check and location) and
+  `check_stats_hourly` (fixed-bucket latency histograms, so percentiles over
+  any window come from summing buckets), never the raw runs.
+- **Runs table.** Range-partitioned by month on its UUIDv7 id, whose leading
+  48 bits are the creation time. A lookup by id prunes to one partition with
+  no extra column, and retention drops whole partitions instead of deleting
+  rows.
+- **Live updates.** One `LISTEN` connection per replica fans out through a
+  broadcast channel to SSE clients, filtered by organization.
+
+## Tenancy and auth
+
+Users belong to organizations through memberships with a role (`owner`,
+`admin`, `member`, `viewer`). A request is authenticated by a session cookie
+(browser) or a bearer API key (CI, CLI, agents); both resolve to a principal
+with a role in one organization. Tokens are stored as SHA-256 hashes,
+passwords as Argon2id. Cookie-authenticated writes must carry a matching
+`Origin`.
+
+Secrets (check environment variables, alert channel credentials) are
+encrypted with AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only
+into the job a runner has claimed.
+
+## Checks
+
+- `http`: request plus assertions on status, latency, headers, body and JSON
+  paths; TLS certificate expiry.
+- `tcp`: connect latency.
+- `browser`: a ferridriver test file, run by the runner on Chromium, Firefox
+  or WebKit; trace, screenshot and console as artifacts; Web Vitals.
+- `heartbeat`: the monitored job pings `/ping/{token}`; a missed deadline is a
+  failed run produced by the control plane, no runner involved.
+
+A check runs from each of its locations. `failureThreshold` consecutive
+failures at any location open an incident; `recoveryThreshold` consecutive
+passes at every failing location resolve it. Maintenance windows and mutes
+suppress notifications, not runs.
+
+## Crates
+
+- `ferricheck-core`: domain types shared by server and runner, the runner wire
+  protocol, assertion evaluation.
+- `ferricheck-server`: database, API, scheduler, engine, notifier, storage, AI.
+- `ferricheck-runner`: the runner agent and its executors.
+- `ferricheck`: the binary (`serve`, `runner`, `migrate`).
+
+The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.

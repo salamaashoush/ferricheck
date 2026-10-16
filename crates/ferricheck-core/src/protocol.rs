@@ -1,0 +1,233 @@
+//! The runner protocol. A runner authenticates with its bearer token and
+//! only ever calls out:
+//!
+//! - `POST /runner/v1/claim` with [`ClaimRequest`], long-polling for
+//!   [`ClaimResponse`]. The same call renews the leases of the jobs it lists
+//!   as in flight, so it doubles as the runner's heartbeat.
+//! - `PUT /runner/v1/jobs/{job}/artifacts/{name}` with the artifact bytes,
+//!   answered with [`Artifact`].
+//! - `POST /runner/v1/jobs/{job}/report` with [`RunReport`].
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::assertion::AssertionResult;
+use crate::check::{BrowserName, CheckConfig};
+use crate::model::{JobKind, RunStatus};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimRequest {
+  /// How many more jobs the runner will take now.
+  pub capacity: u32,
+  /// How long the control plane may hold the request open when nothing is due.
+  pub wait_ms: u32,
+  pub version: String,
+  #[serde(default)]
+  pub in_flight: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimResponse {
+  pub jobs: Vec<Job>,
+  /// Jobs listed as in flight whose lease is gone (cancelled, check deleted):
+  /// the runner should stop them.
+  #[serde(default)]
+  pub cancelled: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+  pub id: Uuid,
+  pub kind: JobKind,
+  pub attempt: u16,
+  pub task: Task,
+  /// Secrets the check may reference, decrypted for this job only.
+  #[serde(default)]
+  pub env: Vec<EnvVar>,
+  pub lease_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Task {
+  Check {
+    #[serde(flatten)]
+    spec: CheckSpec,
+  },
+  /// Open a page and report what is on it, for the AI author.
+  Explore { url: String, browser: BrowserName },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckSpec {
+  pub check_id: Option<Uuid>,
+  #[serde(flatten)]
+  pub config: CheckConfig,
+  pub timeout_ms: u32,
+  pub degraded_ms: Option<u32>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnvVar {
+  pub name: String,
+  pub value: String,
+}
+
+impl std::fmt::Debug for EnvVar {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("EnvVar")
+      .field("name", &self.name)
+      .field("value", &"<redacted>")
+      .finish()
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunReport {
+  pub status: RunStatus,
+  pub started_at: DateTime<Utc>,
+  pub duration_ms: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  #[serde(default)]
+  pub detail: RunDetail,
+  #[serde(default)]
+  pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetail {
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<AssertionResult>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timings: Option<Timings>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub response: Option<ResponseSummary>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub tests: Vec<TestOutcome>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub console: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub web_vitals: Option<WebVitals>,
+  /// Explore jobs: the page's accessibility snapshot.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub snapshot: Option<String>,
+  /// Executor output, trimmed.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub log: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+/// Milliseconds per phase of an HTTP request.
+pub struct Timings {
+  #[serde(rename = "dnsMs")]
+  pub dns: Option<u32>,
+  #[serde(rename = "connectMs")]
+  pub connect: Option<u32>,
+  #[serde(rename = "tlsMs")]
+  pub tls: Option<u32>,
+  #[serde(rename = "firstByteMs")]
+  pub first_byte: Option<u32>,
+  #[serde(rename = "totalMs")]
+  pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseSummary {
+  pub status: u16,
+  pub headers: Vec<(String, String)>,
+  /// The first bytes of the body, for the run page.
+  pub body_preview: String,
+  pub body_bytes: u64,
+  pub cert_expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TestOutcome {
+  pub title: String,
+  pub status: String,
+  pub duration_ms: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WebVitals {
+  pub lcp_ms: Option<f64>,
+  pub cls: Option<f64>,
+  pub fcp_ms: Option<f64>,
+  pub ttfb_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Artifact {
+  pub name: String,
+  pub key: String,
+  pub content_type: String,
+  pub size: u64,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::check::TcpConfig;
+
+  #[test]
+  fn job_wire_shape_is_flat() {
+    let job = Job {
+      id: Uuid::nil(),
+      kind: JobKind::Run,
+      attempt: 0,
+      task: Task::Check {
+        spec: CheckSpec {
+          check_id: None,
+          config: CheckConfig::Tcp(TcpConfig {
+            host: "example.com".into(),
+            port: 443,
+          }),
+          timeout_ms: 5000,
+          degraded_ms: None,
+        },
+      },
+      env: vec![EnvVar {
+        name: "TOKEN".into(),
+        value: "secret".into(),
+      }],
+      lease_ms: 60_000,
+    };
+    let value = serde_json::to_value(&job).unwrap();
+    assert_eq!(value["task"]["type"], "check");
+    assert_eq!(value["task"]["kind"], "tcp");
+    assert_eq!(value["task"]["config"]["port"], 443);
+    let back: Job = serde_json::from_value(value).unwrap();
+    assert!(matches!(back.task, Task::Check { .. }));
+    assert!(!format!("{job:?}").contains("secret"));
+  }
+}

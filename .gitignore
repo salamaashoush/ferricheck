@@ -1,0 +1,9 @@
+/target
+node_modules/
+.env
+/data/
+.DS_Store
+web/.output/
+web/.tanstack/
+web/dist/
+web/.nitro/

@@ -1,0 +1,236 @@
+use serde::{Deserialize, Serialize};
+use serde_json_path::JsonPath;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+  StatusCode,
+  ResponseTime,
+  Header,
+  Body,
+  JsonBody,
+  CertExpiryDays,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Comparison {
+  Equals,
+  NotEquals,
+  Contains,
+  NotContains,
+  LessThan,
+  GreaterThan,
+  Matches,
+  IsEmpty,
+  NotEmpty,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Assertion {
+  pub source: Source,
+  /// Header name for `header`, `JSONPath` for `json_body`; unused otherwise.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub property: Option<String>,
+  pub comparison: Comparison,
+  #[serde(default)]
+  pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AssertionResult {
+  #[serde(flatten)]
+  pub assertion: Assertion,
+  pub actual: Option<String>,
+  pub passed: bool,
+}
+
+/// What an HTTP response offers to assertions.
+#[derive(Debug, Default)]
+pub struct Observed<'a> {
+  pub status: u16,
+  pub elapsed_ms: u64,
+  /// Lowercased names.
+  pub headers: &'a [(String, String)],
+  pub body: &'a str,
+  pub cert_expiry_days: Option<i64>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AssertionError {
+  #[error("`{0}` needs a property")]
+  MissingProperty(&'static str),
+  #[error("invalid JSONPath `{path}`: {reason}")]
+  JsonPath { path: String, reason: String },
+  #[error("invalid regular expression `{pattern}`: {reason}")]
+  Regex { pattern: String, reason: String },
+}
+
+impl Assertion {
+  /// Rejects what can be rejected before anything runs.
+  pub fn validate(&self) -> Result<(), AssertionError> {
+    match self.source {
+      Source::Header if self.property.as_deref().is_none_or(str::is_empty) => {
+        return Err(AssertionError::MissingProperty("header"));
+      },
+      Source::JsonBody => {
+        let path = self.property.as_deref().unwrap_or("$");
+        JsonPath::parse(path).map_err(|e| AssertionError::JsonPath {
+          path: path.to_owned(),
+          reason: e.to_string(),
+        })?;
+      },
+      _ => {},
+    }
+    if self.comparison == Comparison::Matches {
+      regex::Regex::new(&self.target).map_err(|e| AssertionError::Regex {
+        pattern: self.target.clone(),
+        reason: e.to_string(),
+      })?;
+    }
+    Ok(())
+  }
+
+  #[must_use]
+  pub fn evaluate(&self, observed: &Observed<'_>) -> AssertionResult {
+    let actual = self.actual(observed);
+    let passed = compare(self.comparison, actual.as_deref(), &self.target);
+    AssertionResult {
+      assertion: self.clone(),
+      actual,
+      passed,
+    }
+  }
+
+  fn actual(&self, observed: &Observed<'_>) -> Option<String> {
+    match self.source {
+      Source::StatusCode => Some(observed.status.to_string()),
+      Source::ResponseTime => Some(observed.elapsed_ms.to_string()),
+      Source::CertExpiryDays => observed.cert_expiry_days.map(|days| days.to_string()),
+      Source::Body => Some(observed.body.to_owned()),
+      Source::Header => {
+        let name = self.property.as_deref()?.to_ascii_lowercase();
+        observed
+          .headers
+          .iter()
+          .find(|(key, _)| *key == name)
+          .map(|(_, value)| value.clone())
+      },
+      Source::JsonBody => {
+        let path = JsonPath::parse(self.property.as_deref().unwrap_or("$")).ok()?;
+        let document: serde_json::Value = serde_json::from_str(observed.body).ok()?;
+        let found = path.query(&document).first()?;
+        Some(match found {
+          serde_json::Value::String(text) => text.clone(),
+          other => other.to_string(),
+        })
+      },
+    }
+  }
+}
+
+fn compare(comparison: Comparison, actual: Option<&str>, target: &str) -> bool {
+  let numeric = || Some((actual?.trim().parse::<f64>().ok()?, target.trim().parse::<f64>().ok()?));
+  match comparison {
+    Comparison::IsEmpty => actual.is_none_or(str::is_empty),
+    Comparison::NotEmpty => actual.is_some_and(|value| !value.is_empty()),
+    Comparison::Equals => match numeric() {
+      Some((a, b)) => (a - b).abs() < f64::EPSILON,
+      None => actual == Some(target),
+    },
+    Comparison::NotEquals => !compare(Comparison::Equals, actual, target),
+    Comparison::Contains => actual.is_some_and(|value| value.contains(target)),
+    Comparison::NotContains => !actual.is_some_and(|value| value.contains(target)),
+    Comparison::LessThan => numeric().is_some_and(|(a, b)| a < b),
+    Comparison::GreaterThan => numeric().is_some_and(|(a, b)| a > b),
+    Comparison::Matches => {
+      actual.is_some_and(|value| regex::Regex::new(target).is_ok_and(|pattern| pattern.is_match(value)))
+    },
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn assertion(source: Source, property: Option<&str>, comparison: Comparison, target: &str) -> Assertion {
+    Assertion {
+      source,
+      property: property.map(str::to_owned),
+      comparison,
+      target: target.to_owned(),
+    }
+  }
+
+  #[test]
+  fn judges_each_source() {
+    let headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+    let observed = Observed {
+      status: 200,
+      elapsed_ms: 120,
+      headers: &headers,
+      body: r#"{"user":{"name":"acme","roles":["admin"]},"count":3}"#,
+      cert_expiry_days: Some(40),
+    };
+    let cases = [
+      (assertion(Source::StatusCode, None, Comparison::Equals, "200"), true),
+      (
+        assertion(Source::ResponseTime, None, Comparison::LessThan, "100"),
+        false,
+      ),
+      (
+        assertion(Source::Header, Some("Content-Type"), Comparison::Contains, "json"),
+        true,
+      ),
+      (
+        assertion(Source::JsonBody, Some("$.user.name"), Comparison::Equals, "acme"),
+        true,
+      ),
+      (
+        assertion(Source::JsonBody, Some("$.count"), Comparison::GreaterThan, "2"),
+        true,
+      ),
+      (
+        assertion(Source::JsonBody, Some("$.missing"), Comparison::IsEmpty, ""),
+        true,
+      ),
+      (
+        assertion(Source::Body, None, Comparison::Matches, r#""roles":\["\w+"\]"#),
+        true,
+      ),
+      (
+        assertion(Source::CertExpiryDays, None, Comparison::GreaterThan, "14"),
+        true,
+      ),
+    ];
+    for (assertion, expected) in cases {
+      assertion.validate().unwrap();
+      assert_eq!(assertion.evaluate(&observed).passed, expected, "{assertion:?}");
+    }
+  }
+
+  #[test]
+  fn rejects_bad_definitions() {
+    assert!(
+      assertion(Source::Header, None, Comparison::Equals, "x")
+        .validate()
+        .is_err()
+    );
+    assert!(
+      assertion(Source::JsonBody, Some("$[?"), Comparison::Equals, "x")
+        .validate()
+        .is_err()
+    );
+    assert!(
+      assertion(Source::Body, None, Comparison::Matches, "(")
+        .validate()
+        .is_err()
+    );
+  }
+}
