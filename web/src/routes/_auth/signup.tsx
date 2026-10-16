@@ -57,7 +57,9 @@ function Signup() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">{invitation ? "Join your team" : "Create your account"}</CardTitle>
+        <CardTitle className="text-xl">
+          <h1>{invitation ? "Join your team" : "Create your account"}</h1>
+        </CardTitle>
         <CardDescription>
           {invitation
             ? "Set up your account to accept the invitation."

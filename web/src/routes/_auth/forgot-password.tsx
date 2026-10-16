@@ -30,7 +30,9 @@ function ForgotPassword() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Reset your password</CardTitle>
+        <CardTitle className="text-xl">
+          <h1>Reset your password</h1>
+        </CardTitle>
         <CardDescription>We will email you a link to choose a new one.</CardDescription>
       </CardHeader>
       <CardContent>

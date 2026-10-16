@@ -23,7 +23,9 @@ function VerifyEmail() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Confirm your email</CardTitle>
+        <CardTitle className="text-xl">
+          <h1>Confirm your email</h1>
+        </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-center gap-3 py-6 text-center">
         {verify.isPending && <Spinner className="size-6" />}

@@ -43,7 +43,9 @@ function Login() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Sign in</CardTitle>
+        <CardTitle className="text-xl">
+          <h1>Sign in</h1>
+        </CardTitle>
         <CardDescription>Welcome back.</CardDescription>
       </CardHeader>
       <CardContent>

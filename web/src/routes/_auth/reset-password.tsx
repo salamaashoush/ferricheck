@@ -36,7 +36,9 @@ function ResetPassword() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Choose a new password</CardTitle>
+        <CardTitle className="text-xl">
+          <h1>Choose a new password</h1>
+        </CardTitle>
       </CardHeader>
       <CardContent>
         <form

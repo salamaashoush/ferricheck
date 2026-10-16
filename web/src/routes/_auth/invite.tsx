@@ -29,7 +29,9 @@ function Invite() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">You are invited</CardTitle>
+        <CardTitle className="text-xl">
+          <h1>You are invited</h1>
+        </CardTitle>
         <CardDescription>Join your team on ferricheck.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
