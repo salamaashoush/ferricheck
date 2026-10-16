@@ -1,0 +1,107 @@
+//! Executors: one per kind of check, plus exploration for the AI author.
+
+pub mod browser;
+pub mod http;
+pub mod tcp;
+
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ferricheck_core::protocol::{RunDetail, Task};
+use ferricheck_core::{CheckConfig, RunStatus};
+
+use crate::secrets::Secrets;
+
+/// What a job produced, before artifacts are uploaded.
+#[derive(Debug)]
+pub struct Outcome {
+  pub status: RunStatus,
+  pub duration_ms: u32,
+  pub error: Option<String>,
+  pub detail: RunDetail,
+  pub files: Vec<LocalFile>,
+}
+
+#[derive(Debug)]
+pub struct LocalFile {
+  pub name: String,
+  pub path: PathBuf,
+  pub content_type: &'static str,
+}
+
+impl Outcome {
+  #[must_use]
+  pub const fn passed(duration_ms: u32, detail: RunDetail) -> Self {
+    Self {
+      status: RunStatus::Passed,
+      duration_ms,
+      error: None,
+      detail,
+      files: Vec::new(),
+    }
+  }
+
+  #[must_use]
+  pub const fn failed(duration_ms: u32, error: String, detail: RunDetail) -> Self {
+    Self {
+      status: RunStatus::Failed,
+      duration_ms,
+      error: Some(error),
+      detail,
+      files: Vec::new(),
+    }
+  }
+
+  /// The check could not be judged at all (bad script, runner problem).
+  #[must_use]
+  pub fn error(duration_ms: u32, error: String) -> Self {
+    Self {
+      status: RunStatus::Error,
+      duration_ms,
+      error: Some(error),
+      detail: RunDetail::default(),
+      files: Vec::new(),
+    }
+  }
+}
+
+/// Which addresses checks may reach. A runner in a public location must not
+/// be a way into its own network; one in a private location exists to reach
+/// exactly that.
+#[derive(Debug, Clone, Copy)]
+pub struct Policy {
+  pub allow_private: bool,
+}
+
+impl Policy {
+  #[must_use]
+  pub fn allows(self, ip: IpAddr) -> bool {
+    self.allow_private || ferricheck_core::net::is_public(ip)
+  }
+}
+
+#[derive(Clone)]
+pub struct Context {
+  pub policy: Policy,
+  pub tls: http::TlsConfigs,
+  /// The `ferridriver` binary that runs browser checks.
+  pub ferridriver: PathBuf,
+  /// Scratch space; each job gets a directory removed when it ends.
+  pub work_dir: PathBuf,
+}
+
+pub async fn execute(task: &Task, secrets: &Secrets, ctx: &Context, job: uuid::Uuid) -> Outcome {
+  match task {
+    Task::Check { spec } => {
+      let timeout = Duration::from_millis(u64::from(spec.timeout_ms));
+      match &spec.config {
+        CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job).await,
+        CheckConfig::Heartbeat(_) => Outcome::error(0, "heartbeat checks are judged by the control plane".to_owned()),
+      }
+    },
+    Task::Explore { url, browser } => browser::explore(url, *browser, ctx, job).await,
+  }
+}
