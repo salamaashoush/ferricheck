@@ -6308,6 +6308,18 @@
           }
         ]
       },
+      "Preferences": {
+        "type": "object",
+        "required": [
+          "weeklyDigest"
+        ],
+        "properties": {
+          "weeklyDigest": {
+            "type": "boolean",
+            "description": "Receives the weekly digest email."
+          }
+        }
+      },
       "Project": {
         "type": "object",
         "required": [
@@ -7321,6 +7333,12 @@
               "string",
               "null"
             ]
+          },
+          "weeklyDigest": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -7442,7 +7460,8 @@
           "emailVerified",
           "isStaff",
           "hasPassword",
-          "providers"
+          "providers",
+          "preferences"
         ],
         "properties": {
           "id": {
@@ -7471,6 +7490,9 @@
               "type": "string"
             },
             "description": "Identity providers linked to the account."
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
           }
         }
       },

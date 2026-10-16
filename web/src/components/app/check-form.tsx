@@ -81,7 +81,10 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       body: "",
       followRedirects: true,
       verifyTls: true,
-      assertions: [{ source: "status_code", comparison: "less_than", target: "400" }],
+      assertions: [
+        { source: "status_code", comparison: "less_than", target: "400" },
+        { source: "cert_expiry_days", comparison: "greater_than", target: "14" },
+      ],
     },
     tcp: { host: "", port: 443 },
     browser: { script: SCRIPT, browser: "chromium" },

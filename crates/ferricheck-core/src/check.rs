@@ -315,14 +315,22 @@ const fn yes() -> bool {
 }
 
 fn default_assertions() -> Vec<Assertion> {
-  vec![Assertion {
-    source: Source::StatusCode,
-    property: None,
-    comparison: Comparison::LessThan,
-    target: "400".into(),
-  }]
+  vec![
+    Assertion {
+      source: Source::StatusCode,
+      property: None,
+      comparison: Comparison::LessThan,
+      target: "400".into(),
+    },
+    // Two weeks' warning before a certificate lapses; plain HTTP passes.
+    Assertion {
+      source: Source::CertExpiryDays,
+      property: None,
+      comparison: Comparison::GreaterThan,
+      target: "14".into(),
+    },
+  ]
 }
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -339,7 +347,7 @@ mod tests {
     };
     assert_eq!(http.method, "GET");
     assert!(http.follow_redirects);
-    assert_eq!(http.assertions.len(), 1);
+    assert_eq!(http.assertions.len(), 2);
     let round = CheckConfig::from_parts(CheckKind::Http, config.body()).unwrap();
     assert_eq!(round, config);
   }

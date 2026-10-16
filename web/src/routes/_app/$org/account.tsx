@@ -10,7 +10,8 @@ import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
-import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Switch } from "#/components/ui/switch";
 import { Input } from "#/components/ui/input";
 import { ago } from "#/lib/format";
 
@@ -40,6 +41,9 @@ function Account() {
       },
     },
   );
+  const digest = useAction((weeklyDigest: boolean) => unwrap(api.PATCH("/api/v1/me", { body: { weeklyDigest } })), {
+    invalidates: [meQuery.queryKey],
+  });
   const resend = useAction(() => unwrap(api.POST("/api/v1/me/resend-verification")), {
     success: "Check your inbox",
   });
@@ -122,6 +126,24 @@ function Account() {
               Change password
             </Button>
           </CardFooter>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Email</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Field orientation="horizontal" className="justify-between">
+              <div className="flex flex-col gap-1">
+                <FieldLabel htmlFor="digest">Weekly digest</FieldLabel>
+                <FieldDescription>Uptime, incidents and the least reliable checks, every week.</FieldDescription>
+              </div>
+              <Switch
+                id="digest"
+                checked={me.user.preferences.weeklyDigest}
+                onCheckedChange={(on) => digest.mutate(on)}
+              />
+            </Field>
+          </CardContent>
         </Card>
         <Card>
           <CardHeader>

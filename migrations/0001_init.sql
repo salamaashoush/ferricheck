@@ -9,6 +9,7 @@ CREATE TABLE users (
   password_hash     text,
   email_verified_at timestamptz,
   is_staff          boolean NOT NULL DEFAULT false,
+  weekly_digest     boolean NOT NULL DEFAULT true,
   created_at        timestamptz NOT NULL DEFAULT now()
 );
 
@@ -21,6 +22,7 @@ CREATE TABLE organizations (
   stripe_customer_id     text UNIQUE,
   stripe_subscription_id text UNIQUE,
   billing_status         text,
+  digest_sent_at         timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

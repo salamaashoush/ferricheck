@@ -2026,6 +2026,10 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
+        Preferences: {
+            /** @description Receives the weekly digest email. */
+            weeklyDigest: boolean;
+        };
         Project: {
             /** Format: uuid */
             id: string;
@@ -2310,6 +2314,7 @@ export interface components {
         };
         UpdateMe: {
             name?: string | null;
+            weeklyDigest?: boolean | null;
         };
         UpdateMember: {
             role: components["schemas"]["Role"];
@@ -2359,6 +2364,7 @@ export interface components {
             hasPassword: boolean;
             /** @description Identity providers linked to the account. */
             providers: string[];
+            preferences: components["schemas"]["Preferences"];
         };
         VitalsPoint: {
             /** Format: uuid */

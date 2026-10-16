@@ -541,3 +541,56 @@ async fn staff_set_plans(pool: PgPool) {
   let usage = app.get(&format!("/api/v1/orgs/{globex}/usage"), &other).await;
   assert_eq!(usage.body["plan"], "enterprise");
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn weekly_digests_go_out_once(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  app.signup("bob@example.com", "Globex").await;
+  let project = app.project(&cookie, &org).await;
+  app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Backups", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
+    )
+    .await;
+  sqlx::query("UPDATE users SET email_verified_at = now()")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query("UPDATE organizations SET created_at = now() - interval '8 days'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+  // One verified member with checks gets one; Globex has no checks.
+  assert_eq!(
+    ferricheck_server::engine::digest::send_due(&app.state).await.unwrap(),
+    1
+  );
+  assert_eq!(
+    ferricheck_server::engine::digest::send_due(&app.state).await.unwrap(),
+    0,
+    "a week until the next"
+  );
+
+  let off = app
+    .request(
+      Method::PATCH,
+      "/api/v1/me",
+      Some(&cookie),
+      Some(json!({ "weeklyDigest": false })),
+    )
+    .await;
+  assert_eq!(off.body["user"]["preferences"]["weeklyDigest"], false);
+  sqlx::query("UPDATE organizations SET digest_sent_at = now() - interval '8 days'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    ferricheck_server::engine::digest::send_due(&app.state).await.unwrap(),
+    0,
+    "opted out"
+  );
+}

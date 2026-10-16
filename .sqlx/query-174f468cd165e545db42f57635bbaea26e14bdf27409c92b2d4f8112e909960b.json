@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.email::text AS \"email!\" FROM memberships m JOIN users u ON u.id = m.user_id\n         WHERE m.org_id = $1 AND u.weekly_digest AND u.email_verified_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "174f468cd165e545db42f57635bbaea26e14bdf27409c92b2d4f8112e909960b"
+}

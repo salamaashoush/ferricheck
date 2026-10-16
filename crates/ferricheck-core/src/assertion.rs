@@ -144,6 +144,14 @@ impl Assertion {
   #[must_use]
   pub fn evaluate(&self, observed: &Observed<'_>) -> AssertionResult {
     let actual = self.actual(observed);
+    // Plain HTTP has no certificate to expire, so there is nothing to fail.
+    if self.source == Source::CertExpiryDays && actual.is_none() {
+      return AssertionResult {
+        assertion: self.clone(),
+        actual,
+        passed: true,
+      };
+    }
     let passed = compare(self.comparison, actual.as_deref(), &self.target);
     AssertionResult {
       assertion: self.clone(),
@@ -265,6 +273,12 @@ mod tests {
     assert_eq!(a.to_string(), "header content-type contains json");
     let b = assertion(Source::Body, None, Comparison::NotEmpty, "");
     assert_eq!(b.to_string(), "body is not empty");
+  }
+
+  #[test]
+  fn certificate_checks_skip_plain_http() {
+    let a = assertion(Source::CertExpiryDays, None, Comparison::GreaterThan, "14");
+    assert!(a.evaluate(&Observed::default()).passed);
   }
 
   #[test]

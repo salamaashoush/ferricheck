@@ -85,6 +85,14 @@ pub struct User {
   pub has_password: bool,
   /// Identity providers linked to the account.
   pub providers: Vec<String>,
+  pub preferences: Preferences,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+  /// Receives the weekly digest email.
+  pub weekly_digest: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -315,7 +323,7 @@ async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<(Sta
 pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   let user = sqlx::query!(
     r#"SELECT id, name, email::text AS "email!", email_verified_at IS NOT NULL AS "verified!", is_staff,
-              password_hash IS NOT NULL AS "has_password!",
+              password_hash IS NOT NULL AS "has_password!", weekly_digest,
               coalesce((SELECT array_agg(provider ORDER BY provider) FROM identities WHERE user_id = users.id), '{}') AS "providers!"
        FROM users WHERE id = $1"#,
     user_id
@@ -340,6 +348,9 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
       is_staff: user.is_staff,
       has_password: user.has_password,
       providers: user.providers,
+      preferences: Preferences {
+        weekly_digest: user.weekly_digest,
+      },
     },
     organizations,
   })
@@ -351,8 +362,10 @@ async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Me>> {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateMe {
   pub name: Option<String>,
+  pub weekly_digest: Option<bool>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/me", tag = "auth", request_body = UpdateMe, responses((status = 200, body = Me)))]
@@ -361,6 +374,11 @@ async fn update_me(State(state): State<AppState>, auth: Auth, Json(body): Json<U
   if let Some(name) = body.name {
     let name = non_empty("name", &name, 100)?;
     sqlx::query!("UPDATE users SET name = $2 WHERE id = $1", user_id, name)
+      .execute(&state.db)
+      .await?;
+  }
+  if let Some(digest) = body.weekly_digest {
+    sqlx::query!("UPDATE users SET weekly_digest = $2 WHERE id = $1", user_id, digest)
       .execute(&state.db)
       .await?;
   }
