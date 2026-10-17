@@ -15,10 +15,10 @@ export async function open(page: Page, path: string) {
 export async function signUp(page: Page, org: string) {
   const id = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
   await open(page, "/signup");
-  await page.getByLabel("Name").fill("Salama");
-  await page.getByLabel("Work email").fill(`e2e-${id}@example.com`);
-  await page.getByLabel("Password").fill("correct horse battery");
-  await page.getByLabel("Organization").fill(`${org} ${id}`);
+  await page.getByLabel("Name", { exact: true }).fill("Salama");
+  await page.getByLabel("Email").fill(`e2e-${id}@example.com`);
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
+  await page.getByLabel("Team name").fill(`${org} ${id}`);
   await page.getByRole("button", { name: "Create account" }).click();
   // The signup page's own subtitle mentions monitoring a first site, so wait
   // for something only the new organization's overview has.

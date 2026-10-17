@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { CircleCheck, CircleX } from "lucide-react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
-import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
+
+import { AuthHeader } from "#/components/app/auth-header";
 
 export const Route = createFileRoute("/_auth/verify-email")({
   validateSearch: z.object({ token: z.string().default("") }),
@@ -21,13 +22,9 @@ function VerifyEmail() {
     staleTime: Infinity,
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-xl">
-          <h1>Confirm your email</h1>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col items-center gap-3 py-6 text-center">
+    <div className="flex flex-col gap-6">
+      <AuthHeader title="Confirm your email" />
+      <div className="flex flex-col items-start gap-3">
         {verify.isPending && <Spinner className="size-6" />}
         {verify.isSuccess && (
           <>
@@ -47,7 +44,7 @@ function VerifyEmail() {
             </Link>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

@@ -5,8 +5,9 @@ import { api, errorMessage, unwrap } from "#/api/client";
 import { meQuery } from "#/api/queries";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
+
+import { AuthHeader } from "#/components/app/auth-header";
 
 export const Route = createFileRoute("/_auth/invite")({
   validateSearch: z.object({ token: z.string().default("") }),
@@ -27,14 +28,9 @@ function Invite() {
     },
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-xl">
-          <h1>You are invited</h1>
-        </CardTitle>
-        <CardDescription>Join your team on ferricheck.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+    <div className="flex flex-col gap-6">
+      <AuthHeader title="You are invited" description="Join your team on ferricheck." />
+      <div className="flex flex-col gap-3">
         {me.isPending ? (
           <Spinner className="mx-auto" />
         ) : me.isSuccess ? (
@@ -64,7 +60,7 @@ function Invite() {
             </Button>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

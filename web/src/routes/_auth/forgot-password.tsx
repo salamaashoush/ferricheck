@@ -2,9 +2,9 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
+import { AuthHeader } from "#/components/app/auth-header";
 import { useAppForm } from "#/components/app/form";
 import { Alert, AlertDescription } from "#/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { FieldGroup } from "#/components/ui/field";
 
 export const Route = createFileRoute("/_auth/forgot-password")({
@@ -28,49 +28,42 @@ function ForgotPassword() {
     },
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-xl">
-          <h1>Reset your password</h1>
-        </CardTitle>
-        <CardDescription>We will email you a link to choose a new one.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {sent ? (
-          <Alert>
-            <AlertDescription>
-              If that address has an account, a reset link is on its way. It expires in an hour.
-            </AlertDescription>
-          </Alert>
-        ) : (
-          <form
-            method="post"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void form.handleSubmit();
-            }}
-          >
-            <FieldGroup>
-              {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              <form.AppField name="email">
-                {(field) => <field.TextField label="Email" type="email" autoComplete="email" autoFocus />}
-              </form.AppField>
-              <form.AppForm>
-                <form.SubmitButton className="w-full">Send reset link</form.SubmitButton>
-              </form.AppForm>
-            </FieldGroup>
-          </form>
-        )}
-        <p className="mt-4 text-center text-sm">
-          <Link to="/login" className="text-muted-foreground underline-offset-4 hover:underline">
-            Back to sign in
-          </Link>
-        </p>
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-6">
+      <AuthHeader title="Reset your password" description="We will email you a link to choose a new one." />
+      {sent ? (
+        <Alert>
+          <AlertDescription>
+            If that address has an account, a reset link is on its way. It expires in an hour.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <form
+          method="post"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void form.handleSubmit();
+          }}
+        >
+          <FieldGroup className="gap-5">
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <form.AppField name="email">
+              {(field) => <field.TextField label="Email" type="email" autoComplete="email" autoFocus />}
+            </form.AppField>
+            <form.AppForm>
+              <form.SubmitButton className="w-full">Send reset link</form.SubmitButton>
+            </form.AppForm>
+          </FieldGroup>
+        </form>
+      )}
+      <p className="mt-4 text-center text-sm">
+        <Link to="/login" className="text-muted-foreground underline-offset-4 hover:underline">
+          Back to sign in
+        </Link>
+      </p>
+    </div>
   );
 }

@@ -3,9 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
+import { AuthHeader } from "#/components/app/auth-header";
 import { useAppForm } from "#/components/app/form";
 import { Alert, AlertDescription } from "#/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { FieldGroup } from "#/components/ui/field";
 import { ProviderButtons } from "#/components/app/providers";
 import { landing, remember } from "#/lib/session";
@@ -31,9 +31,7 @@ function Signup() {
   const form = useAppForm({
     defaultValues: { name: "", email: "", password: "", organization: "" },
     validators: {
-      onSubmit: invitation
-        ? schema
-        : schema.extend({ organization: z.string().trim().min(2, "Name your organization") }),
+      onSubmit: invitation ? schema : schema.extend({ organization: z.string().trim().min(2, "Name your team") }),
     },
     onSubmit: async ({ value }) => {
       setError(undefined);
@@ -55,67 +53,69 @@ function Signup() {
     },
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-xl">
-          <h1>{invitation ? "Join your team" : "Create your account"}</h1>
-        </CardTitle>
-        <CardDescription>
-          {invitation
-            ? "Set up your account to accept the invitation."
-            : "Monitor your first site in a couple of minutes."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          method="post"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void form.handleSubmit();
-          }}
-        >
-          <FieldGroup>
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
+    <div className="flex flex-col gap-6">
+      <AuthHeader
+        title={invitation ? "Join your team" : "Start monitoring in minutes"}
+        description={
+          invitation
+            ? "Create your account to accept the invitation."
+            : "Free for up to 20 checks. No credit card needed."
+        }
+      />
+      <form
+        method="post"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void form.handleSubmit();
+        }}
+      >
+        <FieldGroup className="gap-5">
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <ProviderButtons redirect={redirect} />
+          <form.AppField name="name">
+            {(field) => <field.TextField label="Name" autoComplete="name" placeholder="Ada Lovelace" autoFocus />}
+          </form.AppField>
+          <form.AppField name="email">
+            {(field) => (
+              <field.TextField label="Email" type="email" autoComplete="email" placeholder="you@company.com" />
             )}
-            <ProviderButtons redirect={redirect} />
-            <form.AppField name="name">
-              {(field) => <field.TextField label="Name" autoComplete="name" autoFocus />}
-            </form.AppField>
-            <form.AppField name="email">
-              {(field) => <field.TextField label="Work email" type="email" autoComplete="email" />}
-            </form.AppField>
-            <form.AppField name="password">
+          </form.AppField>
+          <form.AppField name="password">
+            {(field) => (
+              <field.PasswordField label="Password" autoComplete="new-password" description="At least 10 characters." />
+            )}
+          </form.AppField>
+          {!invitation && (
+            <form.AppField name="organization">
               {(field) => (
                 <field.TextField
-                  label="Password"
-                  type="password"
-                  autoComplete="new-password"
-                  description="At least 10 characters."
+                  label="Team name"
+                  placeholder="Acme"
+                  autoComplete="organization"
+                  description="You can rename it later."
                 />
               )}
             </form.AppField>
-            {!invitation && (
-              <form.AppField name="organization">
-                {(field) => (
-                  <field.TextField label="Organization" placeholder="Acme Inc." autoComplete="organization" />
-                )}
-              </form.AppField>
-            )}
-            <form.AppForm>
-              <form.SubmitButton className="w-full">Create account</form.SubmitButton>
-            </form.AppForm>
-            <p className="text-center text-sm text-muted-foreground">
-              Already have an account?{" "}
-              <Link to="/login" search={{ redirect }} className="text-foreground underline-offset-4 hover:underline">
-                Sign in
-              </Link>
-            </p>
-          </FieldGroup>
-        </form>
-      </CardContent>
-    </Card>
+          )}
+          <form.AppForm>
+            <form.SubmitButton className="w-full">Create account</form.SubmitButton>
+          </form.AppForm>
+        </FieldGroup>
+      </form>
+      <p className="text-center text-sm text-muted-foreground">
+        Already have an account?{" "}
+        <Link
+          to="/login"
+          search={{ redirect }}
+          className="font-medium text-foreground underline-offset-4 hover:underline"
+        >
+          Sign in
+        </Link>
+      </p>
+    </div>
   );
 }

@@ -1,8 +1,10 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
-import type { ComponentProps, ReactNode } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
@@ -36,7 +38,45 @@ function TextField({ label, description, ...input }: TextFieldProps) {
         aria-invalid={invalid}
         {...input}
       />
-      {description && <FieldDescription>{description}</FieldDescription>}
+      {description && !invalid && <FieldDescription>{description}</FieldDescription>}
+      {invalid && <FieldError errors={issues(field.state.meta.errors as Errors)} />}
+    </Field>
+  );
+}
+
+function PasswordField({ label, description, aside, ...input }: TextFieldProps & { aside?: ReactNode }) {
+  const field = useFieldContext<string>();
+  const [visible, setVisible] = useState(false);
+  const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+  return (
+    <Field data-invalid={invalid || undefined}>
+      <div className="flex items-center justify-between gap-2">
+        <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+        {aside}
+      </div>
+      <InputGroup>
+        <InputGroupInput
+          id={field.name}
+          name={field.name}
+          type={visible ? "text" : "password"}
+          value={field.state.value ?? ""}
+          onBlur={field.handleBlur}
+          onChange={(event) => field.handleChange(event.target.value)}
+          aria-invalid={invalid}
+          {...input}
+        />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-xs"
+            aria-label={visible ? "Hide password" : "Show password"}
+            aria-pressed={visible}
+            onClick={() => setVisible((shown) => !shown)}
+          >
+            {visible ? <EyeOff /> : <Eye />}
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+      {description && !invalid && <FieldDescription>{description}</FieldDescription>}
       {invalid && <FieldError errors={issues(field.state.meta.errors as Errors)} />}
     </Field>
   );
@@ -59,7 +99,7 @@ function NumberField({ label, description, ...input }: TextFieldProps) {
         aria-invalid={invalid}
         {...input}
       />
-      {description && <FieldDescription>{description}</FieldDescription>}
+      {description && !invalid && <FieldDescription>{description}</FieldDescription>}
       {invalid && <FieldError errors={issues(field.state.meta.errors as Errors)} />}
     </Field>
   );
@@ -84,7 +124,7 @@ function TextareaField({
         aria-invalid={invalid}
         {...input}
       />
-      {description && <FieldDescription>{description}</FieldDescription>}
+      {description && !invalid && <FieldDescription>{description}</FieldDescription>}
       {invalid && <FieldError errors={issues(field.state.meta.errors as Errors)} />}
     </Field>
   );
@@ -120,6 +160,6 @@ function SubmitButton({ children, ...props }: ComponentProps<typeof Button>) {
 export const { useAppForm, withForm } = createFormHook({
   fieldContext,
   formContext,
-  fieldComponents: { TextField, NumberField, TextareaField, SwitchField },
+  fieldComponents: { TextField, PasswordField, NumberField, TextareaField, SwitchField },
   formComponents: { SubmitButton },
 });
