@@ -35,7 +35,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: ferridriver and Chromium for the browser tests
         run: |
-          cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev 9dc4024abf87ded48b375cd19e768d9d843b66d6 ferridriver-cli
+          cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev 255d924e0ebb1dc88aa6866b72380eb0f3347e40 ferridriver-cli
           ferridriver install --with-deps chromium
       - run: cargo test --workspace
       - uses: oven-sh/setup-bun@v2
@@ -43,6 +43,12 @@ jobs:
         run: |
           (cd web && bun install --frozen-lockfile && bun run typecheck:e2e)
           cd web/e2e && ferridriver test --no-inherit -c ferridriver.toml
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-e2e-results
+          path: web/e2e/test-results/
+          retention-days: 7
 
   web:
     runs-on: ubuntu-latest

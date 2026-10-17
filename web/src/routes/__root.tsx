@@ -26,22 +26,27 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   shellComponent: RootDocument,
 });
 
-// Loaded only in development, so production bundles carry none of it.
-const Devtools = lazy(async () => {
-  const [{ TanStackDevtools }, { TanStackRouterDevtoolsPanel }, query] = await Promise.all([
-    import("@tanstack/react-devtools"),
-    import("@tanstack/react-router-devtools"),
-    import("../integrations/tanstack-query/devtools"),
-  ]);
-  return {
-    default: () => (
-      <TanStackDevtools
-        config={{ position: "bottom-right" }}
-        plugins={[{ name: "Router", render: <TanStackRouterDevtoolsPanel /> }, query.default]}
-      />
-    ),
-  };
-});
+// Loaded only in development, so production bundles carry none of it: the
+// branch is dead code once `import.meta.env.DEV` is false, which keeps the
+// devtools modules (and their client-only top-level code) out of the
+// server bundle entirely.
+const Devtools = import.meta.env.DEV
+  ? lazy(async () => {
+      const [{ TanStackDevtools }, { TanStackRouterDevtoolsPanel }, query] = await Promise.all([
+        import("@tanstack/react-devtools"),
+        import("@tanstack/react-router-devtools"),
+        import("../integrations/tanstack-query/devtools"),
+      ]);
+      return {
+        default: () => (
+          <TanStackDevtools
+            config={{ position: "bottom-right" }}
+            plugins={[{ name: "Router", render: <TanStackRouterDevtoolsPanel /> }, query.default]}
+          />
+        ),
+      };
+    })
+  : () => null;
 
 /** Marks the page interactive, so automated tests act after hydration. */
 function Hydrated() {
@@ -65,11 +70,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
             <Toaster richColors closeButton />
           </TooltipProvider>
         </ThemeProvider>
-        {import.meta.env.DEV && (
-          <Suspense>
-            <Devtools />
-          </Suspense>
-        )}
+        <Suspense>
+          <Devtools />
+        </Suspense>
         <Scripts />
       </body>
     </html>

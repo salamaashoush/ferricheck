@@ -28,10 +28,15 @@ FERRICHECK_ALLOW_PRIVATE_EGRESS = "true"
 # Every spec signs up from the same address.
 FERRICHECK_AUTH_ATTEMPTS = "100000"
 
+# The production build, not `vite dev`: what ships, and no route compiling
+# on first request while a spec is already waiting on it.
 [[test.webServer]]
 name = "web"
-command = "bun run dev"
+command = "bun run build && bun run start"
 cwd = ".."
 url = "http://localhost:3000/login"
 reuseExistingServer = true
-timeout = 120000
+timeout = 300000
+
+[test.webServer.env]
+PORT = "3000"
