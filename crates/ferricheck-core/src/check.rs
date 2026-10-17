@@ -81,6 +81,8 @@ pub struct BrowserConfig {
   pub script: String,
   #[serde(default)]
   pub browser: BrowserName,
+  #[serde(default)]
+  pub capture: crate::capture::CapturePolicy,
 }
 
 /// What a page-load audit emulates.
@@ -157,6 +159,9 @@ pub struct PerformanceConfig {
   /// Defaults to Google's "good" thresholds: LCP 2.5 s, CLS 0.1.
   #[serde(default = "default_budgets")]
   pub budgets: Vec<Budget>,
+  /// Only `trace` applies: whether the `DevTools` performance trace is kept.
+  #[serde(default)]
+  pub capture: crate::capture::CapturePolicy,
 }
 
 fn default_budgets() -> Vec<Budget> {
@@ -214,6 +219,20 @@ impl CheckConfig {
       Self::Browser(_) => CheckKind::Browser,
       Self::Performance(_) => CheckKind::Performance,
       Self::Heartbeat(_) => CheckKind::Heartbeat,
+    }
+  }
+
+  /// What the check keeps beyond its summary; `None` for kinds with no
+  /// artifacts.
+  #[must_use]
+  pub const fn capture(&self) -> Option<crate::capture::CapturePolicy> {
+    match self {
+      Self::Browser(config) => Some(config.capture),
+      Self::Performance(config) => Some(crate::capture::CapturePolicy {
+        trace: config.capture.trace,
+        video: crate::capture::CaptureMode::Never,
+      }),
+      Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) => None,
     }
   }
 

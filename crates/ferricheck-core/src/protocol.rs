@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::assertion::AssertionResult;
+use crate::capture::CaptureDirective;
 use crate::check::{BrowserName, CheckConfig};
+use crate::detail::{ConsoleEntry, Counts, HeartbeatMiss, HttpExchange, PageError, Ping, Step, Verdict};
 use crate::model::{JobKind, RunStatus};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -54,6 +56,8 @@ pub struct Job {
   #[serde(default)]
   pub env: Vec<EnvVar>,
   pub lease_ms: u32,
+  #[serde(default)]
+  pub capture: CaptureDirective,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,8 +126,9 @@ pub struct RunDetail {
   pub response: Option<ResponseSummary>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub tests: Vec<TestOutcome>,
+  /// The first lines; the rest are in the run's network log.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub console: Vec<String>,
+  pub console: Vec<ConsoleEntry>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub web_vitals: Option<WebVitals>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -134,6 +139,25 @@ pub struct RunDetail {
   /// Executor output, trimmed.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub log: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub verdict: Option<Verdict>,
+  /// A browser run's steps, each holding its actions.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub steps: Vec<Step>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exchange: Option<HttpExchange>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub page_errors: Vec<PageError>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub counts: Option<Counts>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub heartbeat: Option<HeartbeatMiss>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ping: Option<Ping>,
+  /// Why evidence a person might expect is missing (not kept by the
+  /// capture policy, or skipped during an outage).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub capture_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -149,6 +173,8 @@ pub struct Timings {
   pub tls: Option<u32>,
   #[serde(rename = "firstByteMs")]
   pub first_byte: Option<u32>,
+  #[serde(rename = "downloadMs", default, skip_serializing_if = "Option::is_none")]
+  pub download: Option<u32>,
   #[serde(rename = "totalMs")]
   pub total: u32,
 }
@@ -227,6 +253,44 @@ pub struct Artifact {
   pub key: String,
   pub content_type: String,
   pub size: u64,
+  /// Absent on runs recorded before artifacts had kinds; inferred from the
+  /// content type then.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub kind: Option<ArtifactKind>,
+  /// When the object is deleted; the run keeps its summary after that.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+  Trace,
+  Video,
+  Screenshot,
+  PerfTrace,
+  /// The run's network log, console and film strip (`detail.json.gz`).
+  Detail,
+  ErrorContext,
+  Log,
+}
+
+impl Artifact {
+  /// The kind, inferred from the content type for runs recorded before
+  /// artifacts carried one.
+  #[must_use]
+  pub fn kind(&self) -> ArtifactKind {
+    self.kind.unwrap_or_else(|| match self.content_type.as_str() {
+      "application/zip" => ArtifactKind::Trace,
+      t if t.starts_with("video/") => ArtifactKind::Video,
+      t if t.starts_with("image/") => ArtifactKind::Screenshot,
+      "application/gzip" if self.name == crate::detail::NETWORK_LOG => ArtifactKind::Detail,
+      "application/gzip" => ArtifactKind::PerfTrace,
+      "text/markdown" => ArtifactKind::ErrorContext,
+      _ => ArtifactKind::Log,
+    })
+  }
 }
 
 #[cfg(test)]
@@ -256,6 +320,7 @@ mod tests {
         value: "secret".into(),
       }],
       lease_ms: 60_000,
+      capture: CaptureDirective::default(),
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");

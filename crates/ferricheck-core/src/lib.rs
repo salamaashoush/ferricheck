@@ -2,7 +2,10 @@
 //! result is judged, and the wire protocol between them.
 
 pub mod assertion;
+pub mod capture;
 pub mod check;
+pub mod compare;
+pub mod detail;
 pub mod model;
 pub mod net;
 pub mod protocol;
