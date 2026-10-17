@@ -1064,8 +1064,44 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Streams an artifact (trace, screenshot, log) recorded with a run. */
+        /**
+         * Streams an artifact (trace, video, screenshot, network log) recorded with
+         *     a run. Answers byte ranges, so a video seeks.
+         */
         get: operations["runs_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}/entries/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One file inside a run's trace: a film-strip frame or a response body. */
+        get: operations["runs_artifact_entry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs/{id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_run_context"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1085,6 +1121,23 @@ export interface paths {
         put?: never;
         /** Asks the model what went wrong with a failed run. Cached on the run. */
         post: operations["runs_diagnose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runs/{id}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run's requests, console and film strip, kept beside the run. */
+        get: operations["runs_network"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1289,7 +1342,15 @@ export interface components {
             contentType: string;
             /** Format: int64 */
             size: number;
+            kind?: components["schemas"]["ArtifactKind"] | null;
+            /**
+             * Format: date-time
+             * @description When the object is deleted; the run keeps its summary after that.
+             */
+            expiresAt?: string | null;
         };
+        /** @enum {string} */
+        ArtifactKind: "trace" | "video" | "screenshot" | "perf_trace" | "detail" | "error_context" | "log";
         Assertion: {
             source: components["schemas"]["Source"];
             /** @description Header name for `header`, `JSONPath` for `json_body`; unused otherwise. */
@@ -1318,6 +1379,7 @@ export interface components {
             /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
             script: string;
             browser?: components["schemas"]["BrowserName"];
+            capture?: components["schemas"]["CapturePolicy"];
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -1329,10 +1391,29 @@ export interface components {
              */
             max: number;
         };
+        /**
+         * @description When to keep an artifact, as a check's owner chooses it.
+         * @enum {string}
+         */
+        CaptureMode: "always" | "on_failure" | "on_retry" | "never";
+        CapturePolicy: {
+            trace?: components["schemas"]["CaptureMode"];
+            video?: components["schemas"]["CaptureMode"];
+        };
         ChangePassword: {
             /** @description Not needed when the account has no password yet. */
             currentPassword?: string;
             newPassword: string;
+        };
+        ChangedRequest: {
+            request: string;
+            /**
+             * Format: int32
+             * @description 0 when no response arrived.
+             */
+            status: number;
+            /** Format: int32 */
+            statusBefore: number;
         };
         Channel: {
             /** Format: uuid */
@@ -1497,6 +1578,30 @@ export interface components {
             name: string;
             groupName?: string;
         };
+        ConsoleEntry: {
+            /** Format: int32 */
+            atMs?: number | null;
+            source?: components["schemas"]["ConsoleSource"];
+            /** @description `log`, `info`, `warning`, `error`, `debug`. */
+            level: string;
+            text: string;
+            location?: string | null;
+        };
+        /**
+         * @description Where a console line came from: the page, or the check's own script.
+         * @enum {string}
+         */
+        ConsoleSource: "page" | "script";
+        Counts: {
+            /** Format: int32 */
+            requests: number;
+            /** Format: int32 */
+            failedRequests: number;
+            /** Format: int32 */
+            consoleErrors: number;
+            /** Format: int32 */
+            pageErrors: number;
+        };
         CreateOrg: {
             name: string;
             slug?: string | null;
@@ -1619,8 +1724,26 @@ export interface components {
         };
         /** @enum {string} */
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
+        /** @enum {string} */
+        FailureKind: "dns" | "connect" | "tls" | "timeout" | "http_status" | "assertion" | "element_not_found" | "navigation" | "script_error" | "page_crash" | "budget" | "heartbeat_missed" | "runner";
         ForgotPassword: {
             email: string;
+        };
+        /**
+         * @description One frame of the run's film strip: a JPEG inside one of its trace
+         *     artifacts.
+         */
+        Frame: {
+            /** @description The artifact's name, `trace.zip`. */
+            trace: string;
+            /** @description The entry inside it, `resources/<page>-<ms>.jpeg`. */
+            entry: string;
+            /** Format: int32 */
+            atMs: number;
+            /** Format: int32 */
+            width: number;
+            /** Format: int32 */
+            height: number;
         };
         Header: {
             name: string;
@@ -1632,6 +1755,17 @@ export interface components {
             /** Format: int32 */
             graceSeconds?: number;
         };
+        /** @description What a missed heartbeat expected. */
+        HeartbeatMiss: {
+            /** Format: date-time */
+            lastPingAt?: string | null;
+            /** Format: int32 */
+            periodSeconds: number;
+            /** Format: int32 */
+            graceSeconds: number;
+            /** Format: date-time */
+            overdueSince: string;
+        };
         HttpConfig: {
             method?: string;
             /** @description May reference secrets as `{{NAME}}`, as may headers and body. */
@@ -1641,6 +1775,61 @@ export interface components {
             followRedirects?: boolean;
             verifyTls?: boolean;
             assertions?: components["schemas"]["Assertion"][];
+        };
+        HttpDiff: {
+            /** Format: int32 */
+            status?: number | null;
+            /** Format: int32 */
+            statusBefore?: number | null;
+            headersAdded: string[];
+            headersRemoved: string[];
+            headersChanged: string[];
+            /**
+             * @description Headers that differ on every response (dates, request ids, rate
+             *     limit counters), left out of the three lists above.
+             */
+            headersVolatile: string[];
+            bodyChanged: boolean;
+            /** Format: int64 */
+            bodyBytes: number;
+            /** Format: int64 */
+            bodyBytesBefore: number;
+            timings?: components["schemas"]["Timings"] | null;
+            timingsBefore?: components["schemas"]["Timings"] | null;
+        };
+        /** @description An HTTP check's request and every response it led to. */
+        HttpExchange: {
+            request: components["schemas"]["HttpRequest"];
+            /** @description One per request sent: the first, then each redirect followed. */
+            hops: components["schemas"]["HttpHop"][];
+            tls?: components["schemas"]["TlsDetails"] | null;
+        };
+        HttpHop: {
+            url: string;
+            /**
+             * Format: int32
+             * @description `None` when the hop failed before a response.
+             */
+            status?: number | null;
+            httpVersion?: string | null;
+            remoteAddress?: string | null;
+            location?: string | null;
+            timings: components["schemas"]["Timings"];
+            headers?: [
+                string,
+                string
+            ][];
+            /** @description The phase that failed and why. */
+            error?: string | null;
+        };
+        HttpRequest: {
+            method: string;
+            url: string;
+            headers: [
+                string,
+                string
+            ][];
+            body?: string | null;
         };
         Incident: {
             /** Format: uuid */
@@ -1760,6 +1949,16 @@ export interface components {
             maxMembers: number;
             /** Format: int32 */
             retentionDays: number;
+            /**
+             * Format: int32
+             * @description Days a run's trace, video and screenshots are kept; its summary stays
+             *     as long as the run.
+             */
+            artifactDays: number;
+            /** @description Whether a check may keep its trace on every run, not only on failure. */
+            traceAlways: boolean;
+            video: boolean;
+            videoAlways: boolean;
             ai: boolean;
         };
         Location: {
@@ -1819,6 +2018,47 @@ export interface components {
              * @description `null` unmutes.
              */
             until?: string | null;
+        };
+        /** @description One request a browser made. */
+        NetworkEntry: {
+            id: string;
+            method: string;
+            url: string;
+            /**
+             * Format: int32
+             * @description 0 when no response arrived.
+             */
+            status: number;
+            failure?: string | null;
+            mimeType?: string;
+            /** Format: int64 */
+            sizeBytes?: number | null;
+            /** Format: int32 */
+            startMs: number;
+            /** Format: double */
+            durationMs: number;
+            phases?: components["schemas"]["RequestPhases"];
+            protocol?: string | null;
+            serverIp?: string | null;
+            stepId?: string | null;
+            requestHeaders?: [
+                string,
+                string
+            ][];
+            responseHeaders?: [
+                string,
+                string
+            ][];
+        };
+        /**
+         * @description The run's network and console in full, stored beside the run as
+         *     `detail.json.gz` and read only by the run page.
+         */
+        NetworkLog: {
+            entries?: components["schemas"]["NetworkEntry"][];
+            console?: components["schemas"]["ConsoleEntry"][];
+            /** @description The film strip, for a run whose trace was kept. */
+            frames?: components["schemas"]["Frame"][];
         };
         Notice: {
             /** Format: uuid */
@@ -1885,6 +2125,12 @@ export interface components {
             recentIncidents: components["schemas"]["IncidentBrief"][];
             /** @description Runs per hour over the last day, organization-wide. */
             series: components["schemas"]["Point"][];
+        };
+        PageError: {
+            /** Format: int32 */
+            atMs?: number | null;
+            message: string;
+            stack?: string | null;
         };
         PageInput: {
             title: string;
@@ -2017,6 +2263,14 @@ export interface components {
             device?: components["schemas"]["Device"];
             /** @description Defaults to Google's "good" thresholds: LCP 2.5 s, CLS 0.1. */
             budgets?: components["schemas"]["Budget"][];
+            /** @description Only `trace` applies: whether the DevTools performance trace is kept. */
+            capture?: components["schemas"]["CapturePolicy"];
+        };
+        /** @description Who sent a heartbeat ping. */
+        Ping: {
+            method: string;
+            address?: string | null;
+            userAgent?: string | null;
         };
         PlanInput: {
             /** @description `free`, `team` or `enterprise`. */
@@ -2074,6 +2328,33 @@ export interface components {
             /** @description Where to send the browser. */
             url: string;
         };
+        RequestDiff: {
+            /**
+             * @description `METHOD url-without-query` of requests this run made that the last
+             *     pass did not.
+             */
+            added: string[];
+            removed: string[];
+            changed: components["schemas"]["ChangedRequest"][];
+            /**
+             * Format: int32
+             * @description Requests made by both runs with the same status.
+             */
+            same: number;
+        };
+        /** @description Request phases in milliseconds; `None` where the browser reported none. */
+        RequestPhases: {
+            /** Format: double */
+            dnsMs?: number | null;
+            /** Format: double */
+            connectMs?: number | null;
+            /** Format: double */
+            tlsMs?: number | null;
+            /** Format: double */
+            waitMs?: number | null;
+            /** Format: double */
+            receiveMs?: number | null;
+        };
         ResetPassword: {
             token: string;
             password: string;
@@ -2125,26 +2406,105 @@ export interface components {
             events?: string[] | null;
         };
         Run: components["schemas"]["RunSummary"] & {
+            checkKind: string;
+            /**
+             * Format: int32
+             * @description The check's version when this run happened; absent on older runs.
+             */
+            checkVersion?: number | null;
+            /** Format: uuid */
+            retryOf?: string | null;
             detail: components["schemas"]["RunDetail"];
             artifacts: components["schemas"]["Artifact"][];
             diagnosis?: components["schemas"]["Diagnosis"] | null;
+        };
+        /**
+         * @description Where this run sits: what came before it at its location, what else ran
+         *     at the same time, and what changed since the last pass.
+         */
+        RunContext: {
+            /**
+             * Format: int32
+             * @description Failures in a row at this location, ending with this run.
+             */
+            consecutiveFailures: number;
+            /**
+             * Format: date-time
+             * @description When the current run of failures began.
+             */
+            failingSince?: string | null;
+            /** Format: uuid */
+            incidentId?: string | null;
+            lastPass?: components["schemas"]["RunRef"] | null;
+            /** Format: int32 */
+            lastPassVersion?: number | null;
+            /**
+             * Format: int32
+             * @description The check's version now, to say whether it was edited since.
+             */
+            checkVersion: number;
+            diff?: components["schemas"]["RunDiff"] | null;
+            /** @description The same check at other locations around the same time. */
+            siblings: components["schemas"]["RunRef"][];
+            /** @description The retry chain this run belongs to, first attempt first. */
+            attempts: components["schemas"]["RunRef"][];
+            /** Format: uuid */
+            previous?: string | null;
+            /** Format: uuid */
+            next?: string | null;
+            /** @description The last runs at this location, oldest first, ending with this one. */
+            recent: components["schemas"]["RunRef"][];
         };
         RunDetail: {
             assertions?: components["schemas"]["AssertionResult"][];
             timings?: components["schemas"]["Timings"] | null;
             response?: components["schemas"]["ResponseSummary"] | null;
             tests?: components["schemas"]["TestOutcome"][];
-            console?: string[];
+            /** @description The first lines; the rest are in the run's network log. */
+            console?: components["schemas"]["ConsoleEntry"][];
             webVitals?: components["schemas"]["WebVitals"] | null;
             insights?: components["schemas"]["InsightSummary"][];
             /** @description Explore jobs: the page's accessibility snapshot. */
             snapshot?: string | null;
             /** @description Executor output, trimmed. */
             log?: string | null;
+            verdict?: components["schemas"]["Verdict"] | null;
+            /** @description A browser run's steps, each holding its actions. */
+            steps?: components["schemas"]["Step"][];
+            exchange?: components["schemas"]["HttpExchange"] | null;
+            pageErrors?: components["schemas"]["PageError"][];
+            counts?: components["schemas"]["Counts"] | null;
+            heartbeat?: components["schemas"]["HeartbeatMiss"] | null;
+            ping?: components["schemas"]["Ping"] | null;
+            /**
+             * @description Why evidence a person might expect is missing (not kept by the
+             *     capture policy, or skipped during an outage).
+             */
+            captureNote?: string | null;
+        };
+        RunDiff: {
+            /** @description Top-level steps matched by position and title. */
+            steps?: components["schemas"]["StepDiff"][];
+            requests?: components["schemas"]["RequestDiff"] | null;
+            http?: components["schemas"]["HttpDiff"] | null;
         };
         RunNow: {
             /** @description Defaults to every location of the check. */
             locations?: string[] | null;
+        };
+        RunRef: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            locationId?: string | null;
+            status: string;
+            /** Format: int32 */
+            attempt: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
         };
         RunReport: {
             status: components["schemas"]["RunStatus"];
@@ -2273,6 +2633,47 @@ export interface components {
             components: components["schemas"]["Component"][];
             url: string;
         };
+        /** @description A step of a browser run, or an action inside one. */
+        Step: {
+            id: string;
+            title: string;
+            category: components["schemas"]["StepCategory"];
+            status: components["schemas"]["StepStatus"];
+            /**
+             * Format: int32
+             * @description From the run's start.
+             */
+            startMs: number;
+            /** Format: int32 */
+            durationMs: number;
+            /** Format: int32 */
+            line?: number | null;
+            error?: components["schemas"]["StepError"] | null;
+            frameBefore?: components["schemas"]["Frame"] | null;
+            frameAfter?: components["schemas"]["Frame"] | null;
+            children?: components["schemas"]["Step"][];
+        };
+        /** @enum {string} */
+        StepCategory: "step" | "hook" | "action" | "expect";
+        StepDiff: {
+            /** Format: int32 */
+            index: number;
+            title: string;
+            status: components["schemas"]["StepStatus"];
+            statusBefore?: components["schemas"]["StepStatus"] | null;
+            /** Format: int32 */
+            durationMs: number;
+            /** Format: int32 */
+            durationBeforeMs?: number | null;
+        };
+        StepError: {
+            message: string;
+            callLog?: string[];
+            /** @description The page's accessibility tree when an `expect` failed in this step. */
+            pageSnapshot?: string | null;
+        };
+        /** @enum {string} */
+        StepStatus: "passed" | "failed" | "interrupted";
         TcpConfig: {
             host: string;
             /** Format: int32 */
@@ -2307,7 +2708,20 @@ export interface components {
             /** Format: int32 */
             firstByteMs?: number | null;
             /** Format: int32 */
+            downloadMs?: number | null;
+            /** Format: int32 */
             totalMs: number;
+        };
+        TlsDetails: {
+            protocol: string;
+            cipher: string;
+            subject: string;
+            issuer: string;
+            names: string[];
+            /** Format: date-time */
+            validFrom: string;
+            /** Format: date-time */
+            validTo: string;
         };
         TokenRequest: {
             token: string;
@@ -2365,6 +2779,26 @@ export interface components {
             /** @description Identity providers linked to the account. */
             providers: string[];
             preferences: components["schemas"]["Preferences"];
+        };
+        /**
+         * @description A deterministic reading of the evidence: the sentence a person reads
+         *     first, and where in the run it points.
+         */
+        Verdict: {
+            kind: components["schemas"]["FailureKind"];
+            summary: string;
+            stepId?: string | null;
+            actionId?: string | null;
+            requestId?: string | null;
+            expected?: string | null;
+            received?: string | null;
+            /**
+             * Format: int32
+             * @description Line in the check's script.
+             */
+            line?: number | null;
+            /** @description What the page showed instead: its first heading when the step failed. */
+            observed?: string | null;
         };
         VitalsPoint: {
             /** Format: uuid */
@@ -4390,6 +4824,60 @@ export interface operations {
                     "application/octet-stream": unknown;
                 };
             };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    runs_artifact_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                name: string;
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    runs_run_context: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunContext"];
+                };
+            };
         };
     };
     runs_diagnose: {
@@ -4410,6 +4898,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Diagnosis"];
+                };
+            };
+        };
+    };
+    runs_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkLog"];
                 };
             };
         };

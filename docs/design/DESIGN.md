@@ -264,6 +264,18 @@ charts two-up, 90-day uptime, locations and definition, and recent runs.
 Incident, run and draft detail put the story in the main column and the
 metadata in a 280 to 300px rail at `lg`.
 
+Run detail answers four questions above the fold, in order: what failed
+(the Verdict's sentence), where and since when (its second line and the
+locations at the same tick), what changed since the last pass ("Compared
+with the last pass"), and the evidence for it, already open. For a browser
+run that evidence is the FramePlayer over the StepList with the failing
+step expanded; for an HTTP run, the assertion table, then the HopChain and
+the request beside the response. Network, console, the embedded trace
+viewer and the runner's output follow; the rail holds the same check
+elsewhere, recent runs at the location, the certificate, artifacts with
+their expiry, and the run's details. Step, attempt and time live in the URL
+(`?step=`, `?t=`), so a link lands on the failing moment.
+
 **Form / Editor** (check new and edit, status page editor, maintenance window,
 AI draft): PageHeader, then FormSections. Each section is a heading, a
 one-line description and fields in a 720px column. Secondary panels (Try it,
@@ -391,6 +403,33 @@ a primitive with layout or colour classes that a component prop could carry.
   `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
   horizontal scroll, or `wrap` for long single values (keys, tokens).
+- **Verdict** (run detail): the InlineAlert's rule and icon over several
+  lines: the failure as one sentence in `type-prose` 500, then plain
+  `muted-foreground` sentences (what the page showed, the streak, the last
+  pass), then the locations at the same tick as dot, name and status. A
+  passing run gets one quiet `ok` line.
+- **FramePlayer**: the run's film strip at 16:9 on `sunken`, a step ruler
+  (each step a segment sized by its duration, `border-strong`, `bad` when it
+  failed, frame times as 1px `faint` ticks, a 2px `foreground` playhead)
+  that is a keyboard slider, and play, previous and next step controls.
+- **StepList**: one 44px row per step (status mark, frame thumbnail, title
+  with action and request counts, a duration bar on the run's scale, the
+  duration in tabular figures). The open step lists its actions with line
+  numbers; the failed one shows the error's expected and received, the
+  script around the failing line (`SourceFrame`), the call log, and the
+  frames before and after.
+- **NetworkWaterfall**: a compact DataTable whose last column is the
+  request on the run's time axis, split into DNS, connect, TLS, first byte
+  and download in the chart palette (`PhaseLegend` under it); failed and
+  4xx/5xx statuses in `bad`. **HopChain** draws an HTTP check's requests,
+  redirects included, the same way, with the last pass as a dashed
+  reference line.
+- **Differences**: one bordered list of sentences, each with a mark: a
+  `bad` alert for what broke, `warn` plus or minus for what appeared or
+  went away, a `neutral` check for "the same as before".
+- **Redacted**: every `<secret>NAME</secret>` the runner wrote renders as a
+  `muted` pill with a lock and the secret's name, so a reader sees that a
+  value was removed and which one.
 - **Timeline**: vertical rail, 16px icon per event in the tone colour, actor
   and verb in `foreground`, absolute time in `faint` with relative time in a
   tooltip, comment bodies as prose. Used by incident detail, the status page

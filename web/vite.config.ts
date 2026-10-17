@@ -18,6 +18,7 @@ export default defineConfig({
       "/api": { target: api, changeOrigin: false },
       "/ping": { target: api },
       "/mcp": { target: api },
+      "/trace": { target: api },
     },
   },
   plugins: [
@@ -32,6 +33,7 @@ export default defineConfig({
         "/api/**": { proxy: { to: `${api}/api/**`, filterHeaders: ["accept-encoding"] } },
         "/ping/**": { proxy: { to: `${api}/ping/**`, filterHeaders: ["accept-encoding"] } },
         "/mcp": { proxy: { to: `${api}/mcp`, filterHeaders: ["accept-encoding"] } },
+        "/trace/**": { proxy: { to: `${api}/trace/**`, filterHeaders: ["accept-encoding"] } },
       },
     }),
     tailwindcss(),

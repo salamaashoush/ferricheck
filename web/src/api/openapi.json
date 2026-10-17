@@ -3032,7 +3032,7 @@
         "tags": [
           "runs"
         ],
-        "summary": "Streams an artifact (trace, screenshot, log) recorded with a run.",
+        "summary": "Streams an artifact (trace, video, screenshot, network log) recorded with\na run. Answers byte ranges, so a video seeks.",
         "operationId": "runs_artifact",
         "parameters": [
           {
@@ -3065,6 +3065,100 @@
           "200": {
             "content": {
               "application/octet-stream": {}
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}/entries/{entry}": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "One file inside a run's trace: a film-strip frame or a response body.",
+        "operationId": "runs_artifact_entry",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs/{id}/context": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "operationId": "runs_run_context",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunContext"
+                }
+              }
             }
           }
         }
@@ -3102,6 +3196,45 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Diagnosis"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs/{id}/network": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "The run's requests, console and film strip, kept beside the run.",
+        "operationId": "runs_network",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkLog"
                 }
               }
             }
@@ -3764,8 +3897,39 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactKind",
+                "description": "Absent on runs recorded before artifacts had kinds; inferred from the\ncontent type then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the object is deleted; the run keeps its summary after that."
           }
         }
+      },
+      "ArtifactKind": {
+        "type": "string",
+        "enum": [
+          "trace",
+          "video",
+          "screenshot",
+          "perf_trace",
+          "detail",
+          "error_context",
+          "log"
+        ]
       },
       "Assertion": {
         "type": "object",
@@ -3879,6 +4043,9 @@
           },
           "browser": {
             "$ref": "#/components/schemas/BrowserName"
+          },
+          "capture": {
+            "$ref": "#/components/schemas/CapturePolicy"
           }
         }
       },
@@ -3907,6 +4074,27 @@
           }
         }
       },
+      "CaptureMode": {
+        "type": "string",
+        "description": "When to keep an artifact, as a check's owner chooses it.",
+        "enum": [
+          "always",
+          "on_failure",
+          "on_retry",
+          "never"
+        ]
+      },
+      "CapturePolicy": {
+        "type": "object",
+        "properties": {
+          "trace": {
+            "$ref": "#/components/schemas/CaptureMode"
+          },
+          "video": {
+            "$ref": "#/components/schemas/CaptureMode"
+          }
+        }
+      },
       "ChangePassword": {
         "type": "object",
         "required": [
@@ -3919,6 +4107,30 @@
           },
           "newPassword": {
             "type": "string"
+          }
+        }
+      },
+      "ChangedRequest": {
+        "type": "object",
+        "required": [
+          "request",
+          "status",
+          "statusBefore"
+        ],
+        "properties": {
+          "request": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 when no response arrived.",
+            "minimum": 0
+          },
+          "statusBefore": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -4550,6 +4762,78 @@
           }
         }
       },
+      "ConsoleEntry": {
+        "type": "object",
+        "required": [
+          "level",
+          "text"
+        ],
+        "properties": {
+          "atMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConsoleSource"
+          },
+          "level": {
+            "type": "string",
+            "description": "`log`, `info`, `warning`, `error`, `debug`."
+          },
+          "text": {
+            "type": "string"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ConsoleSource": {
+        "type": "string",
+        "description": "Where a console line came from: the page, or the check's own script.",
+        "enum": [
+          "page",
+          "script"
+        ]
+      },
+      "Counts": {
+        "type": "object",
+        "required": [
+          "requests",
+          "failedRequests",
+          "consoleErrors",
+          "pageErrors"
+        ],
+        "properties": {
+          "requests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "failedRequests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "consoleErrors": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pageErrors": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "CreateOrg": {
         "type": "object",
         "required": [
@@ -4946,6 +5230,24 @@
           "unknown"
         ]
       },
+      "FailureKind": {
+        "type": "string",
+        "enum": [
+          "dns",
+          "connect",
+          "tls",
+          "timeout",
+          "http_status",
+          "assertion",
+          "element_not_found",
+          "navigation",
+          "script_error",
+          "page_crash",
+          "budget",
+          "heartbeat_missed",
+          "runner"
+        ]
+      },
       "ForgotPassword": {
         "type": "object",
         "required": [
@@ -4954,6 +5256,42 @@
         "properties": {
           "email": {
             "type": "string"
+          }
+        }
+      },
+      "Frame": {
+        "type": "object",
+        "description": "One frame of the run's film strip: a JPEG inside one of its trace\nartifacts.",
+        "required": [
+          "trace",
+          "entry",
+          "atMs",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "trace": {
+            "type": "string",
+            "description": "The artifact's name, `trace.zip`."
+          },
+          "entry": {
+            "type": "string",
+            "description": "The entry inside it, `resources/<page>-<ms>.jpeg`."
+          },
+          "atMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -4987,6 +5325,38 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "HeartbeatMiss": {
+        "type": "object",
+        "description": "What a missed heartbeat expected.",
+        "required": [
+          "periodSeconds",
+          "graceSeconds",
+          "overdueSince"
+        ],
+        "properties": {
+          "lastPingAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "periodSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "graceSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "overdueSince": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -5026,6 +5396,225 @@
             "items": {
               "$ref": "#/components/schemas/Assertion"
             }
+          }
+        }
+      },
+      "HttpDiff": {
+        "type": "object",
+        "required": [
+          "headersAdded",
+          "headersRemoved",
+          "headersChanged",
+          "headersVolatile",
+          "bodyChanged",
+          "bodyBytes",
+          "bodyBytesBefore"
+        ],
+        "properties": {
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "statusBefore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "headersAdded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "headersRemoved": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "headersChanged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "headersVolatile": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Headers that differ on every response (dates, request ids, rate\nlimit counters), left out of the three lists above."
+          },
+          "bodyChanged": {
+            "type": "boolean"
+          },
+          "bodyBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "bodyBytesBefore": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "timings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timingsBefore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HttpExchange": {
+        "type": "object",
+        "description": "An HTTP check's request and every response it led to.",
+        "required": [
+          "request",
+          "hops"
+        ],
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/HttpRequest"
+          },
+          "hops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HttpHop"
+            },
+            "description": "One per request sent: the first, then each redirect followed."
+          },
+          "tls": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TlsDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HttpHop": {
+        "type": "object",
+        "required": [
+          "url",
+          "timings"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`None` when the hop failed before a response.",
+            "minimum": 0
+          },
+          "httpVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remoteAddress": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timings": {
+            "$ref": "#/components/schemas/Timings"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The phase that failed and why."
+          }
+        }
+      },
+      "HttpRequest": {
+        "type": "object",
+        "required": [
+          "method",
+          "url",
+          "headers"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -5388,6 +5977,10 @@
           "maxLocationsPerCheck",
           "maxMembers",
           "retentionDays",
+          "artifactDays",
+          "traceAlways",
+          "video",
+          "videoAlways",
           "ai"
         ],
         "properties": {
@@ -5421,6 +6014,22 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "artifactDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days a run's trace, video and screenshots are kept; its summary stays\nas long as the run.",
+            "minimum": 0
+          },
+          "traceAlways": {
+            "type": "boolean",
+            "description": "Whether a check may keep its trace on every run, not only on failure."
+          },
+          "video": {
+            "type": "boolean"
+          },
+          "videoAlways": {
+            "type": "boolean"
           },
           "ai": {
             "type": "boolean"
@@ -5595,6 +6204,137 @@
             ],
             "format": "date-time",
             "description": "`null` unmutes."
+          }
+        }
+      },
+      "NetworkEntry": {
+        "type": "object",
+        "description": "One request a browser made.",
+        "required": [
+          "id",
+          "method",
+          "url",
+          "status",
+          "startMs",
+          "durationMs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 when no response arrived.",
+            "minimum": 0
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "startMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "number",
+            "format": "double"
+          },
+          "phases": {
+            "$ref": "#/components/schemas/RequestPhases"
+          },
+          "protocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serverIp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stepId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestHeaders": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "responseHeaders": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "NetworkLog": {
+        "type": "object",
+        "description": "The run's network and console in full, stored beside the run as\n`detail.json.gz` and read only by the run page.",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkEntry"
+            }
+          },
+          "console": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleEntry"
+            }
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Frame"
+            },
+            "description": "The film strip, for a run whose trace was kept."
           }
         }
       },
@@ -5814,6 +6554,31 @@
               "$ref": "#/components/schemas/Point"
             },
             "description": "Runs per hour over the last day, organization-wide."
+          }
+        }
+      },
+      "PageError": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "atMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "stack": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -6274,6 +7039,34 @@
               "$ref": "#/components/schemas/Budget"
             },
             "description": "Defaults to Google's \"good\" thresholds: LCP 2.5 s, CLS 0.1."
+          },
+          "capture": {
+            "$ref": "#/components/schemas/CapturePolicy",
+            "description": "Only `trace` applies: whether the DevTools performance trace is kept."
+          }
+        }
+      },
+      "Ping": {
+        "type": "object",
+        "description": "Who sent a heartbeat ping.",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userAgent": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -6479,6 +7272,83 @@
           }
         }
       },
+      "RequestDiff": {
+        "type": "object",
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "same"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`METHOD url-without-query` of requests this run made that the last\npass did not."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedRequest"
+            }
+          },
+          "same": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Requests made by both runs with the same status.",
+            "minimum": 0
+          }
+        }
+      },
+      "RequestPhases": {
+        "type": "object",
+        "description": "Request phases in milliseconds; `None` where the browser reported none.",
+        "properties": {
+          "dnsMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "connectMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "tlsMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "waitMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "receiveMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "ResetPassword": {
         "type": "object",
         "required": [
@@ -6645,10 +7515,29 @@
           {
             "type": "object",
             "required": [
+              "checkKind",
               "detail",
               "artifacts"
             ],
             "properties": {
+              "checkKind": {
+                "type": "string"
+              },
+              "checkVersion": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The check's version when this run happened; absent on older runs."
+              },
+              "retryOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
               "detail": {
                 "$ref": "#/components/schemas/RunDetail"
               },
@@ -6671,6 +7560,107 @@
             }
           }
         ]
+      },
+      "RunContext": {
+        "type": "object",
+        "description": "Where this run sits: what came before it at its location, what else ran\nat the same time, and what changed since the last pass.",
+        "required": [
+          "consecutiveFailures",
+          "checkVersion",
+          "siblings",
+          "attempts",
+          "recent"
+        ],
+        "properties": {
+          "consecutiveFailures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failures in a row at this location, ending with this run.",
+            "minimum": 0
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the current run of failures began."
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "lastPass": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastPassVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "checkVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The check's version now, to say whether it was edited since."
+          },
+          "diff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "siblings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunRef"
+            },
+            "description": "The same check at other locations around the same time."
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunRef"
+            },
+            "description": "The retry chain this run belongs to, first attempt first."
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunRef"
+            },
+            "description": "The last runs at this location, oldest first, ending with this one."
+          }
+        }
       },
       "RunDetail": {
         "type": "object",
@@ -6710,8 +7700,9 @@
           "console": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "$ref": "#/components/schemas/ConsoleEntry"
+            },
+            "description": "The first lines; the rest are in the run's network log."
           },
           "webVitals": {
             "oneOf": [
@@ -6742,6 +7733,109 @@
               "null"
             ],
             "description": "Executor output, trimmed."
+          },
+          "verdict": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "description": "A browser run's steps, each holding its actions."
+          },
+          "exchange": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HttpExchange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pageErrors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageError"
+            }
+          },
+          "counts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Counts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heartbeat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatMiss"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "captureNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why evidence a person might expect is missing (not kept by the\ncapture policy, or skipped during an outage)."
+          }
+        }
+      },
+      "RunDiff": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepDiff"
+            },
+            "description": "Top-level steps matched by position and title."
+          },
+          "requests": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestDiff",
+                "description": "Absent when either run has no network log."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "http": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HttpDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -6758,6 +7852,50 @@
               "format": "uuid"
             },
             "description": "Defaults to every location of the check."
+          }
+        }
+      },
+      "RunRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "attempt",
+          "startedAt",
+          "durationMs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -7189,6 +8327,175 @@
           }
         ]
       },
+      "Step": {
+        "type": "object",
+        "description": "A step of a browser run, or an action inside one.",
+        "required": [
+          "id",
+          "title",
+          "category",
+          "status",
+          "startMs",
+          "durationMs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/StepCategory"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "startMs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From the run's start.",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StepError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frameBefore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Frame",
+                "description": "Film-strip frames nearest the start and the end; present when the\nrun's trace was kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frameAfter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Frame"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            }
+          }
+        }
+      },
+      "StepCategory": {
+        "type": "string",
+        "enum": [
+          "step",
+          "hook",
+          "action",
+          "expect"
+        ]
+      },
+      "StepDiff": {
+        "type": "object",
+        "required": [
+          "index",
+          "title",
+          "status",
+          "durationMs"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "statusBefore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StepStatus",
+                "description": "`None` when the last pass had no step at this position."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "durationBeforeMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "StepError": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "callLog": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pageSnapshot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page's accessibility tree when an `expect` failed in this step."
+          }
+        }
+      },
+      "StepStatus": {
+        "type": "string",
+        "enum": [
+          "passed",
+          "failed",
+          "interrupted"
+        ]
+      },
       "TcpConfig": {
         "type": "object",
         "required": [
@@ -7307,10 +8614,58 @@
             "format": "int32",
             "minimum": 0
           },
+          "downloadMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
           "totalMs": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "TlsDetails": {
+        "type": "object",
+        "required": [
+          "protocol",
+          "cipher",
+          "subject",
+          "issuer",
+          "names",
+          "validFrom",
+          "validTo"
+        ],
+        "properties": {
+          "protocol": {
+            "type": "string"
+          },
+          "cipher": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "validTo": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -7493,6 +8848,68 @@
           },
           "preferences": {
             "$ref": "#/components/schemas/Preferences"
+          }
+        }
+      },
+      "Verdict": {
+        "type": "object",
+        "description": "A deterministic reading of the evidence: the sentence a person reads\nfirst, and where in the run it points.",
+        "required": [
+          "kind",
+          "summary"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FailureKind"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "stepId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Line in the check's script.",
+            "minimum": 0
+          },
+          "observed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the page showed instead: its first heading when the step failed."
           }
         }
       },

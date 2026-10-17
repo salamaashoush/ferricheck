@@ -1,29 +1,56 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { ArrowUpRight, Download, FileArchive, Image, Sparkles, Wrench } from "lucide-react";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Sparkles, Wrench } from "lucide-react";
+import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { keys, locationsQuery, runQuery } from "#/api/queries";
+import type { Schemas } from "#/api/client";
+import { checkQuery, keys, locationsQuery, runContextQuery, runNetworkQuery, runQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
-import { Assertions, FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { ConsoleList, FramePlayer, NetworkWaterfall, StepList, stepAt } from "#/components/app/run/browser";
+import type { NetworkFilter } from "#/components/app/run/browser";
+import {
+  Artifacts,
+  Differences,
+  LocationResult,
+  PhaseLegend,
+  RecentRuns,
+  Redacted,
+  Verdict,
+} from "#/components/app/run/common";
+import { AssertionTable, Exchange, HopChain, TlsDetails } from "#/components/app/run/http";
+import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
+import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { StatusBadge, StatusDot, TEXT } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
+import { SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Progress } from "#/components/ui/progress";
 import { Spinner } from "#/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
-import { ms, when } from "#/lib/format";
+import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { clock, ms, when } from "#/lib/format";
+
+/** Where heartbeat results are recorded: the control plane, not a runner. */
+const CONTROL_PLANE = "00000000-0000-0000-0000-000000000001";
 
 export const Route = createFileRoute("/_app/$org/runs/$runId")({
+  validateSearch: z.object({
+    step: z.string().optional(),
+    t: z.number().optional(),
+  }),
   loader: async ({ context, params }) => {
     const [run] = await Promise.all([
       context.queryClient.ensureQueryData(runQuery(params.org, params.runId)),
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(runContextQuery(params.org, params.runId)),
     ]);
     return { crumb: run.checkName };
   },
@@ -40,16 +67,50 @@ const CATEGORY: Record<string, { label: string; tone: Tone }> = {
   unknown: { label: "Unclear", tone: "neutral" },
 };
 
+function artifactKind(artifact: Schemas["Artifact"]): string {
+  if (artifact.kind) return artifact.kind;
+  if (artifact.contentType === "application/zip") return "trace";
+  if (artifact.contentType.startsWith("video/")) return "video";
+  if (artifact.contentType.startsWith("image/")) return "screenshot";
+  return "log";
+}
+
 function RunDetail() {
   const { org, runId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
   const { data: run } = useSuspenseQuery(runQuery(org, runId));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const location = run.locationId
-    ? (locations.find((l) => l.id === run.locationId)?.name ?? "Unknown")
-    : "Control plane";
+  const { data: context } = useSuspenseQuery(runContextQuery(org, runId));
+  const hasLog = run.artifacts.some((a) => a.name === "detail.json.gz");
+  const { data: network } = useQuery({ ...runNetworkQuery(org, runId), enabled: hasLog });
+  const browser = run.checkKind === "browser";
+  const { data: check } = useQuery({ ...checkQuery(org, run.checkId), enabled: browser });
+
+  const locationName = useCallback(
+    (id: string | null | undefined) =>
+      !id || id === CONTROL_PLANE ? "Control plane" : (locations.find((l) => l.id === id)?.name ?? "Unknown"),
+    [locations],
+  );
+  const location = locationName(run.locationId);
   const detail = run.detail;
   const failed = run.status === "failed" || run.status === "error";
+  const now = Date.now();
+  const artifactUrl = (name: string) => `/api/v1/orgs/${org}/runs/${runId}/artifacts/${name}`;
+  const frameUrl = (frame: Frame) => `${artifactUrl(frame.trace)}/entries/${encodeURIComponent(frame.entry)}`;
+  const files = run.artifacts
+    .filter((a) => artifactKind(a) !== "detail")
+    .map((a) => ({ ...a, kind: artifactKind(a), href: artifactUrl(a.name) }));
+  const live = run.artifacts.filter((a) => !a.expiresAt || new Date(a.expiresAt).getTime() > now);
+  const trace = live.find((a) => artifactKind(a) === "trace");
+  const screenshot = live.find((a) => artifactKind(a) === "screenshot");
+  const video = live.find((a) => artifactKind(a) === "video");
+  const script =
+    check && check.config && "script" in check.config && check.version === run.checkVersion
+      ? (check.config as { script: string }).script
+      : undefined;
+
   const diagnose = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/runs/{id}/diagnose", { params: { path: { org, id: runId } } })),
     {
@@ -57,25 +118,17 @@ function RunDetail() {
       invalidates: [keys.incidents(org)],
     },
   );
-  const artifact = (name: string) => `/api/v1/orgs/${org}/runs/${runId}/artifacts/${name}`;
-  const screenshots = run.artifacts.filter((a) => a.contentType.startsWith("image/"));
-  const others = run.artifacts.filter((a) => !a.contentType.startsWith("image/"));
-  const diagnosis = run.diagnosis;
-  const tabs = [
-    detail.tests && detail.tests.length > 0 && "tests",
-    detail.assertions && detail.assertions.length > 0 && "assertions",
-    detail.response && "response",
-    detail.console && detail.console.length > 0 && "console",
-    "log",
-  ].filter(Boolean) as string[];
-  const [tab, setTab] = useState(tabs[0]!);
   const trigger = [
     run.trigger.charAt(0).toUpperCase() + run.trigger.slice(1),
-    run.attempt > 0 && `retry ${run.attempt}`,
+    run.attempt > 0 && `attempt ${run.attempt + 1}`,
     run.inMaintenance && "during maintenance",
   ]
     .filter(Boolean)
     .join(", ");
+
+  const diffItems = context.diff
+    ? differences(context.diff, { now: run.checkVersion, before: context.lastPassVersion })
+    : [];
 
   return (
     <Page>
@@ -91,12 +144,20 @@ function RunDetail() {
         ]}
         actions={
           <>
+            <div className="flex">
+              <NavButton org={org} id={context.previous} label={`Previous run at ${location}`}>
+                <ChevronLeft />
+              </NavButton>
+              <NavButton org={org} id={context.next} label={`Next run at ${location}`}>
+                <ChevronRight />
+              </NavButton>
+            </div>
             <Button variant="outline" asChild>
               <Link to="/$org/checks/$checkId" params={{ org, checkId: run.checkId }}>
                 View check <ArrowUpRight />
               </Link>
             </Button>
-            {failed && !diagnosis && (
+            {failed && !run.diagnosis && (
               <Button onClick={() => diagnose.mutate(undefined)} disabled={diagnose.isPending}>
                 {diagnose.isPending ? <Spinner /> : <Sparkles />}
                 Explain this failure
@@ -108,124 +169,115 @@ function RunDetail() {
 
       <DetailLayout>
         <DetailMain>
-          {run.error && (
-            <Section id="error" title="What failed">
-              <FailureText>{run.error}</FailureText>
-            </Section>
-          )}
+          <div className="flex flex-col gap-6">
+            <RunVerdict run={run} context={context} location={location} locationName={locationName} />
+            {context.attempts.length > 1 && <Attempts org={org} run={run} attempts={context.attempts} />}
+          </div>
 
-          {diagnosis && (
-            <Section
-              id="diagnosis"
-              title={
-                <span className="inline-flex items-center gap-2">
-                  <Sparkles className="size-4 text-muted-foreground" /> Diagnosis
-                </span>
+          {run.diagnosis && <Diagnosis org={org} run={run} />}
+
+          {run.checkKind === "browser" && (
+            <BrowserEvidence
+              run={run}
+              network={network}
+              script={script}
+              frameUrl={frameUrl}
+              screenshot={screenshot && artifactUrl(screenshot.name)}
+              video={video && artifactUrl(video.name)}
+              selected={search.step}
+              atMs={search.t}
+              onNavigate={(step, t) =>
+                void navigate({ search: (prev) => ({ ...prev, step, t }), replace: true, resetScroll: false })
               }
-            >
-              <Panel className="flex flex-col gap-3 p-4">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className={`font-medium ${TEXT[CATEGORY[diagnosis.category]?.tone ?? "neutral"]}`}>
-                    {CATEGORY[diagnosis.category]?.label ?? diagnosis.category}
-                  </span>
-                  <span className="text-muted-foreground tabular-nums">
-                    {Math.round(diagnosis.confidence * 100)}% confident
-                  </span>
-                  <Progress value={diagnosis.confidence * 100} className="h-1 w-24" aria-label="Confidence" />
-                </div>
-                <p className="type-prose">{diagnosis.summary}</p>
-                {diagnosis.repairedScript && (
-                  <Button variant="outline" size="sm" asChild className="w-fit">
-                    <Link
-                      to="/$org/checks/$checkId/edit"
-                      params={{ org, checkId: run.checkId }}
-                      search={{ repair: runId }}
-                    >
-                      <Wrench /> Review the repaired script
-                    </Link>
-                  </Button>
-                )}
-              </Panel>
+            />
+          )}
+
+          {run.checkKind === "http" && detail.assertions && detail.assertions.length > 0 && (
+            <Section id="assertions" title="Assertions">
+              <AssertionTable assertions={detail.assertions} />
             </Section>
           )}
 
-          {detail.webVitals && (
+          {failed && diffItems.length > 0 && context.lastPass && (
             <Section
-              id="vitals"
-              title="Web Vitals"
-              description="Measured from a Chromium performance trace of the page load."
+              id="compare"
+              title="Compared with the last pass"
+              description={`${when(context.lastPass.startedAt)} at ${location}.`}
             >
-              <VitalsStrip vitals={detail.webVitals} />
+              <Differences items={diffItems} />
             </Section>
           )}
 
-          {detail.insights && detail.insights.length > 0 && (
-            <Section id="insights" title="Insights" description="What DevTools would flag about this load.">
+          {run.checkKind === "http" && <HttpEvidence run={run} context={context} />}
+          {run.checkKind === "tcp" && detail.timings && (
+            <Section id="timing" title="Timing">
               <Panel className="p-4">
-                <Insights insights={detail.insights} />
+                <Timings timings={detail.timings} />
               </Panel>
             </Section>
           )}
+          {run.checkKind === "heartbeat" && <HeartbeatEvidence org={org} run={run} context={context} />}
+          {run.checkKind === "performance" && <PerformanceEvidence run={run} />}
 
-          {screenshots.length > 0 && (
-            <Section id="screenshots" title="Screenshots">
-              <div className="grid gap-3 md:grid-cols-2">
-                {screenshots.map((shot) => (
-                  <a key={shot.name} href={artifact(shot.name)} target="_blank" rel="noreferrer" className="block">
-                    <img src={artifact(shot.name)} alt={shot.name} loading="lazy" className="rounded-lg border" />
-                  </a>
-                ))}
-              </div>
+          {network?.entries && network.entries.length > 0 && (
+            <NetworkSection entries={network.entries} stepId={search.step} browser={browser} />
+          )}
+          {browser && (
+            <Section id="console" title="Console and errors">
+              <ConsoleList console={network?.console ?? detail.console ?? []} pageErrors={detail.pageErrors ?? []} />
             </Section>
           )}
+          {trace && <TraceSection url={artifactUrl(trace.name)} size={trace.size} />}
 
-          <Section id="result" title="Result">
-            <Tabs value={tab} onValueChange={setTab}>
-              <TabsList variant="line" className="mb-1 border-b pb-0">
-                {tabs.map((value) => (
-                  <TabsTrigger key={value} value={value} className="capitalize">
-                    {value}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              <TabsContent value="tests" className="pt-3">
-                {detail.tests && <Tests tests={detail.tests} />}
-              </TabsContent>
-              <TabsContent value="assertions" className="pt-3">
-                {detail.assertions && <Assertions assertions={detail.assertions} />}
-              </TabsContent>
-              <TabsContent value="response" className="flex flex-col gap-4 pt-3">
-                {detail.response && (
-                  <>
-                    <KeyValue
-                      columns={2}
-                      items={[
-                        { label: "Status", value: `HTTP ${detail.response.status}` },
-                        { label: "Body", value: `${detail.response.bodyBytes} bytes` },
-                        ...(detail.response.certExpiresAt
-                          ? [{ label: "Certificate expires", value: when(detail.response.certExpiresAt) }]
-                          : []),
-                      ]}
-                    />
-                    <CodeBlock
-                      code={detail.response.headers.map(([name, value]) => `${name}: ${value}`).join("\n")}
-                      label="Copy headers"
-                    />
-                    <CodeBlock code={detail.response.bodyPreview} wrap label="Copy body" />
-                  </>
-                )}
-              </TabsContent>
-              <TabsContent value="console" className="pt-3">
-                <CodeBlock code={detail.console?.join("\n") ?? ""} label="Copy console" />
-              </TabsContent>
-              <TabsContent value="log" className="pt-3">
-                <CodeBlock code={detail.log || "No output."} wrap label="Copy log" />
-              </TabsContent>
-            </Tabs>
-          </Section>
+          {detail.log && (
+            <Section id="log" title="Runner output">
+              <details>
+                <summary className="cursor-pointer text-muted-foreground">Show what the runner printed</summary>
+                <CodeBlock className="mt-2" code={detail.log} wrap label="Copy log" />
+              </details>
+            </Section>
+          )}
         </DetailMain>
 
         <DetailRail>
+          {context.siblings.length > 0 && (
+            <Section id="elsewhere" title="Same time elsewhere">
+              <Panel className="flex flex-col gap-2 p-4">
+                <LocationResult name={location} status={run.status} durationMs={run.durationMs} />
+                {context.siblings.map((sibling) => (
+                  <Link
+                    key={sibling.id}
+                    to="/$org/runs/$runId"
+                    params={{ org, runId: sibling.id }}
+                    className="rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    <LocationResult
+                      name={locationName(sibling.locationId)}
+                      status={sibling.status}
+                      durationMs={sibling.durationMs}
+                    />
+                  </Link>
+                ))}
+              </Panel>
+            </Section>
+          )}
+          {context.recent.length > 1 && (
+            <Section id="recent" title={`Recent runs at ${location}`}>
+              <Panel className="p-4">
+                <RecentRuns org={org} runs={context.recent} current={runId} />
+              </Panel>
+            </Section>
+          )}
+          {detail.exchange?.tls && (
+            <Section id="tls" title="Certificate">
+              <TlsDetails tls={detail.exchange.tls} now={now} />
+            </Section>
+          )}
+          {files.length > 0 && (
+            <Section id="artifacts" title="Artifacts" description={detail.captureNote ?? undefined}>
+              <Artifacts now={now} items={files} />
+            </Section>
+          )}
           <Section id="details" title="Details">
             <Panel className="p-4">
               <KeyValue
@@ -234,54 +286,432 @@ function RunDetail() {
                   { label: "Location", value: location },
                   { label: "Duration", value: <span className="tabular-nums">{ms(run.durationMs)}</span> },
                   { label: "Trigger", value: trigger },
+                  ...(run.checkVersion != null
+                    ? [
+                        {
+                          label: "Check version",
+                          value:
+                            run.checkVersion === context.checkVersion
+                              ? String(run.checkVersion)
+                              : `${run.checkVersion}, now ${context.checkVersion}`,
+                        },
+                      ]
+                    : []),
                   { label: "Run ID", value: <span className="font-mono type-meta break-all">{run.id}</span> },
                 ]}
               />
             </Panel>
           </Section>
-          {detail.timings && (
-            <Section id="timing" title="Timing">
-              <Panel className="p-4">
-                <Timings timings={detail.timings} />
-              </Panel>
-            </Section>
-          )}
-          {others.length > 0 && (
-            <Section
-              id="artifacts"
-              title="Artifacts"
-              description={
-                <>
-                  Open <code className="font-mono type-meta">trace-*.zip</code> with{" "}
-                  <code className="font-mono type-meta">ferridriver trace show</code>, and{" "}
-                  <code className="font-mono type-meta">trace.json.gz</code> in the Chrome DevTools Performance panel.
-                </>
-              }
-            >
-              <Panel className="divide-y overflow-hidden">
-                {others.map((file) => (
-                  <div key={file.name}>
-                    <a
-                      href={artifact(file.name)}
-                      download
-                      className="flex items-center gap-2 px-3 py-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-                    >
-                      {file.contentType.includes("zip") ? (
-                        <FileArchive className="size-4 text-muted-foreground" />
-                      ) : (
-                        <Image className="size-4 text-muted-foreground" />
-                      )}
-                      <span className="flex-1 truncate">{file.name}</span>
-                      <span className="type-meta text-faint tabular-nums">{Math.round(file.size / 1024)} KB</span>
-                      <Download className="size-4 text-muted-foreground" />
-                    </a>
-                  </div>
-                ))}
-              </Panel>
-            </Section>
-          )}
         </DetailRail>
       </DetailLayout>
     </Page>
+  );
+}
+
+function NavButton({
+  org,
+  id,
+  label,
+  children,
+}: {
+  org: string;
+  id: string | null | undefined;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {id ? (
+          <Button variant="ghost" size="icon" aria-label={label} asChild>
+            <Link to="/$org/runs/$runId" params={{ org, runId: id }}>
+              {children}
+            </Link>
+          </Button>
+        ) : (
+          <Button variant="ghost" size="icon" aria-label={label} disabled>
+            {children}
+          </Button>
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{id ? label : `No ${label.toLowerCase()}`}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function RunVerdict({
+  run,
+  context,
+  location,
+  locationName,
+}: {
+  run: Run;
+  context: RunContext;
+  location: string;
+  locationName: (id: string | null | undefined) => string;
+}) {
+  const verdict = run.detail.verdict;
+  const tone = toneOf(run.status);
+  const footer =
+    context.siblings.length > 0 ? (
+      <>
+        <LocationResult name={location} status={run.status} />
+        {context.siblings.map((sibling) => (
+          <LocationResult key={sibling.id} name={locationName(sibling.locationId)} status={sibling.status} />
+        ))}
+      </>
+    ) : undefined;
+  if (tone === "ok") {
+    return <Verdict tone="ok" title={`Passed in ${ms(run.durationMs)}.`} footer={footer} />;
+  }
+  const lines: ReactNode[] = [];
+  if (verdict?.observed) lines.push(<>The page showed the heading “{verdict.observed}” instead.</>);
+  if (run.detail.heartbeat) {
+    const beat = run.detail.heartbeat;
+    lines.push(
+      <>
+        Expected a ping every {ms(beat.periodSeconds * 1000)}
+        {beat.graceSeconds > 0 && ` with ${ms(beat.graceSeconds * 1000)} of grace`}, so it was overdue at{" "}
+        {clock(beat.overdueSince)}.
+      </>,
+    );
+  }
+  lines.push(streakLine(context, location));
+  return (
+    <Verdict
+      tone={tone}
+      title={
+        <ErrorTitle
+          text={verdict?.summary ?? run.error ?? (tone === "warn" ? "Slower than the degraded limit." : "Failed.")}
+        />
+      }
+      lines={lines}
+      footer={footer}
+    />
+  );
+}
+
+function ErrorTitle({ text }: { text: string }) {
+  return (
+    <span className="break-words">
+      <Redacted text={text.split("\n")[0] ?? text} />
+    </span>
+  );
+}
+
+function Attempts({ org, run, attempts }: { org: string; run: Run; attempts: RunContext["attempts"] }) {
+  const line = attemptsLine(attempts);
+  return (
+    <div className="flex flex-col gap-1">
+      <Tabs value={run.id}>
+        <TabsList variant="line" className="border-b pb-0">
+          {attempts.map((attempt, i) => (
+            <TabsTrigger key={attempt.id} value={attempt.id} asChild>
+              <Link to="/$org/runs/$runId" params={{ org, runId: attempt.id }}>
+                Attempt {i + 1}{" "}
+                <span className={TEXT[toneOf(attempt.status)]}>
+                  {attempt.status.charAt(0).toUpperCase() + attempt.status.slice(1)}
+                </span>
+                <span className="text-faint tabular-nums">{ms(attempt.durationMs)}</span>
+              </Link>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      {line && <p className="text-muted-foreground">{line}</p>}
+    </div>
+  );
+}
+
+function Diagnosis({ org, run }: { org: string; run: Run }) {
+  const diagnosis = run.diagnosis!;
+  return (
+    <Section
+      id="diagnosis"
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Sparkles className="size-4 text-muted-foreground" /> Diagnosis
+        </span>
+      }
+    >
+      <Panel className="flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={`font-medium ${TEXT[CATEGORY[diagnosis.category]?.tone ?? "neutral"]}`}>
+            {CATEGORY[diagnosis.category]?.label ?? diagnosis.category}
+          </span>
+          <span className="text-muted-foreground tabular-nums">
+            {Math.round(diagnosis.confidence * 100)}% confident
+          </span>
+          <Progress value={diagnosis.confidence * 100} className="h-1 w-24" aria-label="Confidence" />
+        </div>
+        <p className="type-prose">{diagnosis.summary}</p>
+        {diagnosis.repairedScript && (
+          <Button variant="outline" size="sm" asChild className="w-fit">
+            <Link to="/$org/checks/$checkId/edit" params={{ org, checkId: run.checkId }} search={{ repair: run.id }}>
+              <Wrench /> Review the repaired script
+            </Link>
+          </Button>
+        )}
+      </Panel>
+    </Section>
+  );
+}
+
+function BrowserEvidence({
+  run,
+  network,
+  script,
+  frameUrl,
+  screenshot,
+  video,
+  selected,
+  atMs,
+  onNavigate,
+}: {
+  run: Run;
+  network: NetworkLog | null | undefined;
+  script: string | undefined;
+  frameUrl: (frame: Frame) => string;
+  screenshot: string | undefined;
+  video: string | undefined;
+  selected: string | undefined;
+  atMs: number | undefined;
+  onNavigate: (step: string | undefined, t: number | undefined) => void;
+}) {
+  const steps = run.detail.steps ?? [];
+  const frames = network?.frames ?? [];
+  const failing = steps.find((s) => s.status !== "passed");
+  const open = selected ?? (selected === undefined ? failing?.id : undefined);
+  const at = atMs ?? (failing ? failing.startMs + failing.durationMs : 0);
+  const onSelect = useCallback(
+    (step: Step) => onNavigate(step.id === open ? "" : step.id, step.startMs + step.durationMs),
+    [onNavigate, open],
+  );
+  const onSeek = useCallback((value: number) => onNavigate(stepAt(steps, value)?.id, value), [onNavigate, steps]);
+  if (steps.length === 0) {
+    return (
+      <>
+        {screenshot && (
+          <Section id="screenshot" title="Screenshot">
+            <img src={screenshot} alt="The page when the run ended" className="rounded-lg border" />
+          </Section>
+        )}
+        {run.detail.tests && run.detail.tests.length > 0 && (
+          <Section id="tests" title="Tests">
+            <Tests tests={run.detail.tests} />
+          </Section>
+        )}
+      </>
+    );
+  }
+  return (
+    <Section
+      id="steps"
+      title="Steps"
+      description={frames.length > 0 ? "Select a step, or drag along the ruler, to see the page." : undefined}
+    >
+      <div className="flex flex-col gap-3">
+        {frames.length > 0 ? (
+          <FramePlayer steps={steps} frames={frames} frameUrl={frameUrl} atMs={at} onSeek={onSeek} />
+        ) : (
+          screenshot && <img src={screenshot} alt="The page when the run ended" className="rounded-lg border" />
+        )}
+        <StepList
+          steps={steps}
+          network={network?.entries}
+          script={script}
+          selected={open || undefined}
+          onSelect={onSelect}
+          frameUrl={frameUrl}
+        />
+        {video && (
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">Watch the recording</summary>
+            <video src={video} controls preload="metadata" className="mt-2 w-full rounded-lg border bg-sunken" />
+          </details>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+function NetworkSection({
+  entries,
+  stepId,
+  browser,
+}: {
+  entries: NetworkEntry[];
+  stepId: string | undefined;
+  browser: boolean;
+}) {
+  const [filter, setFilter] = useState<NetworkFilter>("all");
+  const failures = useMemo(() => entries.filter((e) => e.status === 0 || e.status >= 400).length, [entries]);
+  return (
+    <Section
+      id="network"
+      title="Network"
+      description={`${entries.length} requests, ${failures} failed`}
+      actions={
+        <SegmentedControl
+          label="Requests to show"
+          size="sm"
+          value={filter}
+          onChange={setFilter}
+          items={[
+            { value: "all", label: "All", count: entries.length },
+            { value: "failed", label: "Failed", count: failures },
+            ...(browser ? [{ value: "step" as const, label: "Selected step" }] : []),
+          ]}
+        />
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <NetworkWaterfall entries={entries} filter={filter} stepId={stepId} />
+        <PhaseLegend />
+      </div>
+    </Section>
+  );
+}
+
+function HttpEvidence({ run, context }: { run: Run; context: RunContext }) {
+  const detail = run.detail;
+  const exchange = detail.exchange;
+  const reference = context.lastPass ? [{ label: "Last pass", ms: context.lastPass.durationMs }] : [];
+  if (!exchange) {
+    return detail.response ? (
+      <Section id="response" title="Response">
+        <div className="flex flex-col gap-3">
+          {detail.timings && (
+            <Panel className="p-4">
+              <Timings timings={detail.timings} />
+            </Panel>
+          )}
+          <CodeBlock code={detail.response.headers.map(([name, value]) => `${name}: ${value}`).join("\n")} />
+          <CodeBlock code={detail.response.bodyPreview} wrap label="Copy body" />
+        </div>
+      </Section>
+    ) : null;
+  }
+  return (
+    <>
+      <Section
+        id="timing"
+        title="Requests and timing"
+        description={[
+          exchange.hops.length === 1 ? "One request" : `${exchange.hops.length} requests`,
+          exchange.hops.length > 1 && `${exchange.hops.length - 1} redirect${exchange.hops.length > 2 ? "s" : ""}`,
+          context.lastPass && `Dashed line: the last pass (${ms(context.lastPass.durationMs)})`,
+        ]
+          .filter(Boolean)
+          .join(". ")}
+      >
+        <div className="flex flex-col gap-2">
+          <HopChain hops={exchange.hops} reference={reference} />
+          <PhaseLegend />
+        </div>
+      </Section>
+      <Section id="exchange" title="Request and response">
+        <Exchange exchange={exchange} response={detail.response} assertions={detail.assertions ?? []} />
+      </Section>
+    </>
+  );
+}
+
+function HeartbeatEvidence({ org, run, context }: { org: string; run: Run; context: RunContext }) {
+  const ping = run.detail.ping;
+  return (
+    <>
+      {ping && (
+        <Section id="ping" title="Ping">
+          <Panel className="p-4">
+            <KeyValue
+              columns={2}
+              items={[
+                { label: "Method", value: <span className="font-mono type-meta">{ping.method}</span> },
+                { label: "From", value: <span className="font-mono type-meta">{ping.address ?? "Unknown"}</span> },
+                { label: "Client", value: <span className="break-all">{ping.userAgent ?? "Not sent"}</span> },
+              ]}
+            />
+          </Panel>
+          {run.detail.log && <CodeBlock className="mt-3" code={run.detail.log} wrap label="Copy body" />}
+        </Section>
+      )}
+      <Section id="pings" title="Recent pings and misses" description="The last 10, newest first.">
+        <Panel className="divide-y">
+          {context.recent
+            .slice(-10)
+            .reverse()
+            .map((entry) => (
+              <Link
+                key={entry.id}
+                to="/$org/runs/$runId"
+                params={{ org, runId: entry.id }}
+                className="flex items-center gap-3 px-4 py-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                aria-current={entry.id === run.id ? "page" : undefined}
+              >
+                <StatusBadge status={entry.status} label={entry.status === "passed" ? "Ping" : "Missed"} />
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{entry.error ?? ""}</span>
+                <span className="type-meta text-faint tabular-nums">{when(entry.startedAt)}</span>
+              </Link>
+            ))}
+        </Panel>
+      </Section>
+    </>
+  );
+}
+
+function PerformanceEvidence({ run }: { run: Run }) {
+  const detail = run.detail;
+  return (
+    <>
+      {detail.webVitals && (
+        <Section
+          id="vitals"
+          title="Web Vitals"
+          description="Measured from a Chromium performance trace of the page load."
+        >
+          <VitalsStrip vitals={detail.webVitals} />
+        </Section>
+      )}
+      {detail.insights && detail.insights.length > 0 && (
+        <Section id="insights" title="Insights" description="What DevTools would flag about this load.">
+          <Panel className="p-4">
+            <Insights insights={detail.insights} />
+          </Panel>
+        </Section>
+      )}
+    </>
+  );
+}
+
+function TraceSection({ url, size }: { url: string; size: number }) {
+  const [open, setOpen] = useState(false);
+  const src = `/trace/index.html?trace=${encodeURIComponent(url)}`;
+  return (
+    <Section
+      id="trace"
+      title="Trace"
+      description="Every action with its DOM snapshots, in the Playwright trace viewer."
+      actions={
+        <Button variant="outline" size="sm" asChild>
+          <a href={src} target="_blank" rel="noreferrer">
+            Open in new tab <ArrowUpRight />
+          </a>
+        </Button>
+      }
+    >
+      {open ? (
+        <iframe title="Trace viewer" src={src} className="h-[640px] w-full rounded-lg border bg-card" />
+      ) : (
+        <Panel className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <span className="text-muted-foreground">
+            The trace is {Math.round(size / 1024)} KB and loads in the viewer when you open it.
+          </span>
+          <Button variant="outline" size="sm" className="ml-auto" onClick={() => setOpen(true)}>
+            Open trace viewer
+          </Button>
+        </Panel>
+      )}
+    </Section>
   );
 }

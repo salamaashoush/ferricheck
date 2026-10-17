@@ -116,10 +116,41 @@ export const orgRunsQuery = (org: string, status?: string) =>
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
+const fetchRun = (org: string, id: string) =>
+  load(api.GET("/api/v1/orgs/{org}/runs/{id}", { params: { path: { org, id } } }));
+
 export const runQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: [...keys.runs(org), "detail", id],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/runs/{id}", { params: { path: { org, id } } })),
+    queryFn: () => fetchRun(org, id),
+    staleTime: Infinity,
+  });
+
+/** Where a run sits: its streak, the last pass and what changed, the same
+ * check elsewhere, its retries and neighbours. */
+const fetchRunContext = (org: string, id: string) =>
+  load(api.GET("/api/v1/orgs/{org}/runs/{id}/context", { params: { path: { org, id } } }));
+
+export const runContextQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.runs(org), "context", id],
+    queryFn: () => fetchRunContext(org, id),
+  });
+
+/** A run's requests, console and film strip; absent on older runs. */
+const fetchRunNetwork = async (org: string, id: string) => {
+  const { data, response } = await api.GET("/api/v1/orgs/{org}/runs/{id}/network", {
+    params: { path: { org, id } },
+  });
+  if (response.status === 404 || response.status === 410) return null;
+  if (!data) throw new Error(`Couldn't load the run's network log (${response.status})`);
+  return data;
+};
+
+export const runNetworkQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.runs(org), "network", id],
+    queryFn: () => fetchRunNetwork(org, id),
     staleTime: Infinity,
   });
 
@@ -269,7 +300,9 @@ export const publicStatusQuery = (slug: string) =>
   });
 
 export type Check = Schemas["Check"];
-export type Run = Schemas["Run"];
+export type Run = Awaited<ReturnType<typeof fetchRun>>;
+export type RunContext = Awaited<ReturnType<typeof fetchRunContext>>;
+export type NetworkLog = NonNullable<Awaited<ReturnType<typeof fetchRunNetwork>>>;
 export type RunSummary = Schemas["RunSummary"];
 export type Incident = Schemas["Incident"];
 export type Location = Schemas["Location"];

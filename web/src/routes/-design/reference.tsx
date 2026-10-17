@@ -20,6 +20,9 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { ActionBar, FormSection } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { NetworkWaterfall, StepList } from "#/components/app/run/browser";
+import { Differences, LocationResult, PhaseLegend, Verdict } from "#/components/app/run/common";
+import { HopChain } from "#/components/app/run/http";
 import { KeyValue } from "#/components/app/key-value";
 import { Narrow, Page, PageHeader, PageTabs, Panel, Section } from "#/components/app/page";
 import { PageSkeleton, TableSkeleton } from "#/components/app/skeletons";
@@ -30,6 +33,7 @@ import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
 import { SearchField, SegmentedControl, Toolbar } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
+import { HOPS, NETWORK, SCRIPT, STEPS } from "./run-fixtures";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -545,6 +549,47 @@ export function DesignReference() {
                 ]}
               />
             </Panel>
+          </div>
+        </Block>
+
+        <Block
+          title="Run detail"
+          note="The verdict, the comparison, steps, the waterfall and an HTTP check's requests; secrets show as named pills."
+        >
+          <div className="flex flex-col gap-4">
+            <Verdict
+              tone="bad"
+              title="Step 2, check out: getByText('Order confirmed') was not visible after 5.00 s."
+              lines={[
+                "The page showed the heading “Thank you for your order!” instead.",
+                "Failing at Frankfurt since 03:12, 3 runs in a row. Last passed at 03:08, in 1.84 s.",
+              ]}
+              footer={
+                <>
+                  <LocationResult name="Frankfurt" status="failed" />
+                  <LocationResult name="Virginia" status="passed" />
+                </>
+              }
+            />
+            <Verdict tone="ok" title="Passed in 1.84 s." />
+            <Differences
+              items={[
+                { kind: "changed", text: "Step 2, check out, failed after 5.23 s. It passed in 190 ms last time." },
+                { kind: "added", tone: "warn", text: "New request GET https://shop.example.com/api/cart" },
+                { kind: "same", text: "Step 1 (242 ms, was 249 ms) passed as before." },
+              ]}
+            />
+            <StepList
+              steps={STEPS}
+              network={NETWORK}
+              script={SCRIPT}
+              selected="test.step@1"
+              onSelect={() => {}}
+              frameUrl={() => ""}
+            />
+            <NetworkWaterfall entries={NETWORK} filter="all" />
+            <PhaseLegend />
+            <HopChain hops={HOPS} reference={[{ label: "Last pass", ms: 115 }]} />
           </div>
         </Block>
 
