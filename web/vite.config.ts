@@ -23,10 +23,15 @@ export default defineConfig({
   plugins: [
     devtools(),
     nitro({
+      // The proxy hands the browser's Accept-Encoding to the control plane
+      // but drops the Content-Encoding it gets back, trusting fetch to have
+      // decoded the body. Node before 24 cannot decode zstd, which Chrome
+      // asks for, so the browser received raw zstd. Without the header,
+      // Node asks only for what it can decode.
       routeRules: {
-        "/api/**": { proxy: `${api}/api/**` },
-        "/ping/**": { proxy: `${api}/ping/**` },
-        "/mcp": { proxy: `${api}/mcp` },
+        "/api/**": { proxy: { to: `${api}/api/**`, filterHeaders: ["accept-encoding"] } },
+        "/ping/**": { proxy: { to: `${api}/ping/**`, filterHeaders: ["accept-encoding"] } },
+        "/mcp": { proxy: { to: `${api}/mcp`, filterHeaders: ["accept-encoding"] } },
       },
     }),
     tailwindcss(),
