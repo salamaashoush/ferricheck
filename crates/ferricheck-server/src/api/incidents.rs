@@ -109,9 +109,12 @@ pub struct IncidentDetail {
 async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<IncidentDetail> {
   let incident = sqlx::query_as!(
     Incident,
-    r#"SELECT i.id, i.check_id, c.name AS check_name, c.kind AS check_kind, c.project_id, i.status, i.title, i.cause,
-              i.opened_at, i.acknowledged_at, u.name AS "acknowledged_by?", i.resolved_at, i.first_run_id, i.last_run_id,
-              i.failing_locations
+    // Pinned non-null: with enough users the planner turns the outer join
+    // round, and sqlx then reads the incident's own columns as nullable.
+    r#"SELECT i.id AS "id!", i.check_id AS "check_id!", c.name AS "check_name!", c.kind AS "check_kind!",
+              c.project_id AS "project_id!", i.status AS "status!", i.title AS "title!", i.cause,
+              i.opened_at AS "opened_at!", i.acknowledged_at, u.name AS "acknowledged_by?", i.resolved_at,
+              i.first_run_id AS "first_run_id!", i.last_run_id AS "last_run_id!", i.failing_locations AS "failing_locations!"
        FROM incidents i JOIN checks c ON c.id = i.check_id
        LEFT JOIN users u ON u.id = i.acknowledged_by
        WHERE i.id = $1 AND i.org_id = $2"#,

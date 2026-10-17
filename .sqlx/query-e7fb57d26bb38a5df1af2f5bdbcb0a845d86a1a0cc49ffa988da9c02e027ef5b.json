@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.check_id, c.name AS check_name, c.kind AS check_kind, c.project_id, i.status, i.title, i.cause,\n              i.opened_at, i.acknowledged_at, u.name AS \"acknowledged_by?\", i.resolved_at, i.first_run_id, i.last_run_id,\n              i.failing_locations\n       FROM incidents i JOIN checks c ON c.id = i.check_id\n       LEFT JOIN users u ON u.id = i.acknowledged_by\n       WHERE i.id = $1 AND i.org_id = $2",
+  "query": "SELECT i.id AS \"id!\", i.check_id AS \"check_id!\", c.name AS \"check_name!\", c.kind AS \"check_kind!\",\n              c.project_id AS \"project_id!\", i.status AS \"status!\", i.title AS \"title!\", i.cause,\n              i.opened_at AS \"opened_at!\", i.acknowledged_at, u.name AS \"acknowledged_by?\", i.resolved_at,\n              i.first_run_id AS \"first_run_id!\", i.last_run_id AS \"last_run_id!\", i.failing_locations AS \"failing_locations!\"\n       FROM incidents i JOIN checks c ON c.id = i.check_id\n       LEFT JOIN users u ON u.id = i.acknowledged_by\n       WHERE i.id = $1 AND i.org_id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "check_id",
+        "name": "check_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "check_name",
+        "name": "check_name!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "check_kind",
+        "name": "check_kind!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "project_id",
+        "name": "project_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "status",
+        "name": "status!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +71,7 @@
       },
       {
         "ordinal": 6,
-        "name": "title",
+        "name": "title!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +93,7 @@
       },
       {
         "ordinal": 8,
-        "name": "opened_at",
+        "name": "opened_at!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -137,7 +137,7 @@
       },
       {
         "ordinal": 12,
-        "name": "first_run_id",
+        "name": "first_run_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -148,7 +148,7 @@
       },
       {
         "ordinal": 13,
-        "name": "last_run_id",
+        "name": "last_run_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -159,7 +159,7 @@
       },
       {
         "ordinal": 14,
-        "name": "failing_locations",
+        "name": "failing_locations!",
         "type_info": "UuidArray",
         "origin": {
           "Table": {
@@ -176,22 +176,22 @@
       ]
     },
     "nullable": [
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
       true,
       false,
       true,
-      false,
       true,
-      false,
-      false,
-      false
+      true,
+      true
     ]
   },
-  "hash": "5ff93fe68519082de3d50b3938ffbe2df24ed29164d0df36b29bbaa94891a411"
+  "hash": "e7fb57d26bb38a5df1af2f5bdbcb0a845d86a1a0cc49ffa988da9c02e027ef5b"
 }
