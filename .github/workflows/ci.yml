@@ -35,8 +35,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: ferridriver and Chromium for the browser tests
         run: |
-          cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev 255d924e0ebb1dc88aa6866b72380eb0f3347e40 ferridriver-cli
+          cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev 488fa743b1e386d1a7d51107779fe73ef3e4274f ferridriver-cli
           ferridriver install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: cargo test --workspace
       - uses: oven-sh/setup-bun@v2
       - name: Web end-to-end

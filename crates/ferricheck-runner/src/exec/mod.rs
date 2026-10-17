@@ -1,6 +1,7 @@
 //! Executors: one per kind of check, plus exploration for the AI author.
 
 pub mod browser;
+pub mod evidence;
 pub mod http;
 pub mod perf;
 pub mod tcp;
@@ -29,6 +30,7 @@ pub struct LocalFile {
   pub name: String,
   pub path: PathBuf,
   pub content_type: &'static str,
+  pub kind: ferricheck_core::protocol::ArtifactKind,
 }
 
 impl Outcome {
@@ -92,15 +94,21 @@ pub struct Context {
   pub work_dir: PathBuf,
 }
 
-pub async fn execute(task: &Task, secrets: &Secrets, ctx: &Context, job: uuid::Uuid) -> Outcome {
+pub async fn execute(
+  task: &Task,
+  secrets: &Secrets,
+  ctx: &Context,
+  job: uuid::Uuid,
+  capture: ferricheck_core::capture::CaptureDirective,
+) -> Outcome {
   match task {
     Task::Check { spec } => {
       let timeout = Duration::from_millis(u64::from(spec.timeout_ms));
       match &spec.config {
         CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx).await,
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
-        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job).await,
-        CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job).await,
+        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Heartbeat(_) => Outcome::error(0, "heartbeat checks are judged by the control plane".to_owned()),
       }
     },

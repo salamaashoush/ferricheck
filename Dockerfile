@@ -7,7 +7,7 @@ FROM rust:1-bookworm AS build
 # The runner drives `ferridriver test` and `ferridriver run` with options
 # (`--no-inherit`, `[scripting].allowEnv`) newer than the last crates.io
 # release, so it is built from a pinned commit.
-ARG FERRIDRIVER_REV=255d924e0ebb1dc88aa6866b72380eb0f3347e40
+ARG FERRIDRIVER_REV=488fa743b1e386d1a7d51107779fe73ef3e4274f
 WORKDIR /src
 ENV SQLX_OFFLINE=true
 # ferridriver's `release` profile (fat LTO, one codegen unit) needs more
@@ -23,7 +23,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
 # libraries against; the bookworm-built binaries run on its newer glibc.
 FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini && rm -rf /var/lib/apt/lists/* \
+# ffmpeg encodes the video a browser check keeps; without it ferridriver
+# records none.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini ffmpeg && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
 COPY --from=build /ferricheck /usr/local/bin/ferricheck
 COPY --from=build /tools/bin/ferridriver /usr/local/bin/ferridriver

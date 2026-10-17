@@ -4,18 +4,28 @@
 //!
 //! The child can reach any address the runner's network allows, so a
 //! public runner must sit in a network that cannot reach anything private.
+//!
+//! The trace is always recorded, because every step's timing comes from it;
+//! what leaves the machine is decided afterwards by the job's capture
+//! directive.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use ferricheck_core::protocol::{RunDetail, TestOutcome};
+use ferricheck_core::capture::{CaptureDirective, Keep};
+use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
+use ferricheck_core::protocol::{ArtifactKind, RunDetail, TestOutcome};
 use ferricheck_core::{BrowserConfig, BrowserName, RunStatus};
+use ferridriver_trace::model::{TraceModel, TraceSource};
+use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use uuid::Uuid;
 
+use crate::exec::evidence::{self, TestTrace};
 use crate::exec::http::elapsed_ms;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
@@ -24,6 +34,8 @@ use crate::secrets::Secrets;
 /// check's own timeout.
 const STARTUP_GRACE: Duration = Duration::from_secs(30);
 const MAX_LOG: usize = 64 * 1024;
+/// Console lines kept in the run row; the rest are in its network log.
+const CONSOLE_IN_ROW: usize = 200;
 
 #[must_use]
 pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
@@ -32,21 +44,26 @@ pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
 
 /// The run's ferridriver config. The script's realm reads only its own
 /// directory, writes only its output, and sees exactly the secrets the job
-/// carries in `process.env`; ferridriver also redacts those from what it
-/// records.
-fn config_toml(browser: BrowserName, timeout: Duration, secrets: &Secrets) -> String {
+/// carries in `process.env`; ferridriver also redacts those from the trace,
+/// the report and the error context it writes.
+fn config_toml(browser: BrowserName, timeout: Duration, secrets: &Secrets, video: bool) -> String {
   let names = secrets
     .vars()
     .iter()
     .map(|var| format!("{:?}", var.name))
     .collect::<Vec<_>>()
     .join(", ");
+  let video = if video {
+    "\n[test.video]\nmode = \"on\"\nwidth = 1280\nheight = 720\n"
+  } else {
+    ""
+  };
   format!(
     r#"[test]
 testMatch = ["check.test.ts"]
 outputDir = "out"
-trace = "retain-on-failure"
-screenshot = "only-on-failure"
+trace = "on"
+screenshot = "off"
 timeout = {timeout}
 workers = 1
 retries = 0
@@ -54,7 +71,7 @@ retries = 0
 [test.browser]
 headless = true
 browser = "{browser}"
-
+{video}
 [scripting]
 allowEnv = [{names}]
 
@@ -139,10 +156,18 @@ pub(crate) async fn run_child(mut command: Command, limit: Duration, max_stdout:
   }
 }
 
-pub async fn run(config: &BrowserConfig, secrets: &Secrets, timeout: Duration, ctx: &Context, job: Uuid) -> Outcome {
+pub async fn run(
+  config: &BrowserConfig,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+  job: Uuid,
+  capture: CaptureDirective,
+) -> Outcome {
   let started = Instant::now();
   let dir = job_dir(ctx, job);
-  if let Err(error) = prepare(&dir, &config.script, &config_toml(config.browser, timeout, secrets)).await {
+  let toml = config_toml(config.browser, timeout, secrets, capture.video != Keep::Never);
+  if let Err(error) = prepare(&dir, &config.script, &toml).await {
     return Outcome::error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let mut command = command(ctx, &dir, secrets);
@@ -162,7 +187,8 @@ pub async fn run(config: &BrowserConfig, secrets: &Secrets, timeout: Duration, c
   let duration = elapsed_ms(started);
   let log = secrets.redact(&format!("{}{}", finished.stdout, finished.stderr));
 
-  let report = match tokio::fs::read(dir.join("out").join("results.json")).await {
+  let out = dir.join("out");
+  let report = match tokio::fs::read(out.join("results.json")).await {
     Ok(bytes) => serde_json::from_slice::<Report>(&bytes).map_err(|e| e.to_string()),
     Err(error) => Err(error.to_string()),
   };
@@ -177,13 +203,31 @@ pub async fn run(config: &BrowserConfig, secrets: &Secrets, timeout: Duration, c
     return outcome;
   };
 
-  let mut tests = Vec::new();
-  let mut console = Vec::new();
+  let mut collected = Vec::new();
   for suite in &report.suites {
-    collect(suite, "", secrets, &mut tests, &mut console);
+    collect(suite, "", secrets, &mut collected);
   }
+  let tests: Vec<TestOutcome> = collected.iter().map(|test| test.outcome.clone()).collect();
+  let (status, error) = judge(&tests, &report, secrets);
+  let mut outcome = Outcome {
+    status,
+    duration_ms: duration,
+    error,
+    detail: RunDetail {
+      tests,
+      log: Some(log),
+      ..RunDetail::default()
+    },
+    files: Vec::new(),
+  };
+  assemble(&mut outcome, &collected, capture, secrets, &out).await;
+  outcome
+}
+
+/// The run's status and error, from the report alone.
+fn judge(tests: &[TestOutcome], report: &Report, secrets: &Secrets) -> (RunStatus, Option<String>) {
   let failure = tests.iter().find(|t| t.status != "passed" && t.status != "skipped");
-  let (status, error) = match (tests.is_empty(), failure, report.errors.first()) {
+  match (tests.is_empty(), failure, report.errors.first()) {
     (_, _, Some(top)) => (RunStatus::Error, Some(secrets.redact(&top.message))),
     (true, _, None) => (RunStatus::Error, Some("the script defines no tests".to_owned())),
     (false, Some(test), None) => (
@@ -191,26 +235,252 @@ pub async fn run(config: &BrowserConfig, secrets: &Secrets, timeout: Duration, c
       Some(format!("{}: {}", test.title, test.error.as_deref().unwrap_or("failed"))),
     ),
     (false, None, None) => (RunStatus::Passed, None),
-  };
-  let files = artifacts(&dir.join("out")).await;
-  Outcome {
-    status,
-    duration_ms: duration,
-    error,
-    detail: RunDetail {
-      tests,
-      console,
-      log: Some(log),
-      ..RunDetail::default()
-    },
-    files,
   }
+}
+
+/// One test's trace as the run uses it.
+struct View<'a> {
+  test: &'a Collected,
+  model: &'a TraceModel,
+  /// The kept trace's artifact name, for frames to point into.
+  artifact: Option<String>,
+  offset_ms: f64,
+  snapshot: Option<String>,
+}
+
+/// Reads every test's trace into the run's evidence, keeps what the
+/// directive says to keep, and writes the network log beside the run.
+async fn assemble(
+  outcome: &mut Outcome,
+  collected: &[Collected],
+  capture: CaptureDirective,
+  secrets: &Secrets,
+  out: &Path,
+) {
+  let failed = outcome.status != RunStatus::Passed;
+  let traces = load_traces(collected).await;
+  let views = keep_traces(
+    collected,
+    &traces,
+    capture.trace.keeps(failed),
+    secrets,
+    out,
+    &mut outcome.files,
+  );
+  let test_traces: Vec<TestTrace<'_>> = views
+    .iter()
+    .map(|view| TestTrace {
+      title: &view.test.outcome.title,
+      model: view.model,
+      artifact: view.artifact.as_deref(),
+      offset_ms: view.offset_ms,
+      error: view.test.error.as_deref(),
+      page_snapshot: view.snapshot.as_deref(),
+    })
+    .collect();
+  let evidence = evidence::read(&test_traces, secrets);
+
+  if let Some(failing) = views.iter().find(|view| view.test.outcome.status != "passed") {
+    let message = failing.test.error.clone().unwrap_or_default();
+    let snapshot = views.iter().find_map(|view| view.snapshot.as_deref());
+    let verdict = evidence::verdict(&evidence.steps, &message, snapshot);
+    if !evidence.steps.is_empty() {
+      outcome.error = Some(verdict.summary.clone());
+    }
+    outcome.detail.verdict = Some(verdict);
+  }
+
+  if capture.video.keeps(failed)
+    && let Some(video) = collected.iter().find_map(|test| test.attachment("video"))
+  {
+    let ext = video.extension().and_then(|e| e.to_str()).unwrap_or("webm").to_owned();
+    outcome.files.push(LocalFile {
+      name: format!("video.{ext}"),
+      path: video.to_path_buf(),
+      content_type: if ext == "mp4" { "video/mp4" } else { "video/webm" },
+      kind: ArtifactKind::Video,
+    });
+  }
+  if failed && evidence.frames.is_empty() {
+    if let Some(shot) = last_frame(collected, &traces, out).await {
+      outcome.files.push(shot);
+    }
+    outcome.detail.capture_note =
+      Some("The trace of this run was not kept, so only its last screenshot is.".to_owned());
+  }
+
+  let mut console = script_console(collected);
+  console.extend(evidence.console.iter().cloned());
+  let network_log = NetworkLog {
+    entries: evidence.network,
+    console: console.clone(),
+    frames: evidence.frames,
+  };
+  if let Some(file) = write_network_log(out, &network_log) {
+    outcome.files.push(file);
+  }
+  console.truncate(CONSOLE_IN_ROW);
+  outcome.detail.console = console;
+  outcome.detail.steps = evidence.steps;
+  outcome.detail.page_errors = evidence.page_errors;
+  outcome.detail.counts = Some(evidence.counts);
+}
+
+/// Every test with a readable trace, its kept copy when `keep`, and where
+/// it started relative to the first test.
+fn keep_traces<'a>(
+  collected: &'a [Collected],
+  traces: &'a [(PathBuf, Option<TraceModel>)],
+  keep: bool,
+  secrets: &Secrets,
+  out: &Path,
+  files: &mut Vec<LocalFile>,
+) -> Vec<View<'a>> {
+  let first = collected.iter().filter_map(|test| test.started_at).min();
+  let several = traces.iter().filter(|(_, model)| model.is_some()).count() > 1;
+  let mut views = Vec::new();
+  for (index, (test, (_, model))) in collected.iter().zip(traces).enumerate() {
+    let Some(model) = model else { continue };
+    let name = if several {
+      format!("trace-{}.zip", index + 1)
+    } else {
+      "trace.zip".to_owned()
+    };
+    let kept = keep
+      && test
+        .attachment("trace")
+        .is_some_and(|source| keep_rewritten(source, &out.join(&name), secrets, files, &name));
+    let offset = match (first, test.started_at) {
+      (Some(first), Some(this)) => i32::try_from((this - first).num_milliseconds()).unwrap_or(0),
+      _ => 0,
+    };
+    views.push(View {
+      test,
+      model,
+      artifact: kept.then_some(name),
+      offset_ms: f64::from(offset),
+      snapshot: page_snapshot(test),
+    });
+  }
+  views
+}
+
+/// What the check's own script printed, as console lines.
+fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
+  collected
+    .iter()
+    .flat_map(|test| test.stdout.iter())
+    .map(|text| ConsoleEntry {
+      at_ms: None,
+      source: ConsoleSource::Script,
+      level: "log".to_owned(),
+      text: text.clone(),
+      location: None,
+    })
+    .collect()
 }
 
 async fn prepare(dir: &Path, script: &str, config: &str) -> std::io::Result<()> {
   tokio::fs::create_dir_all(dir).await?;
   tokio::fs::write(dir.join("check.test.ts"), script).await?;
   tokio::fs::write(dir.join("ferridriver.toml"), config).await
+}
+
+async fn load_traces(tests: &[Collected]) -> Vec<(PathBuf, Option<TraceModel>)> {
+  let mut traces = Vec::new();
+  for test in tests {
+    let Some(path) = test.attachment("trace").map(Path::to_path_buf) else {
+      traces.push((PathBuf::new(), None));
+      continue;
+    };
+    let read = path.clone();
+    let model = tokio::task::spawn_blocking(move || TraceModel::load(&TraceSource::open(&read)?))
+      .await
+      .ok()
+      .and_then(|model| model.map_err(|e| tracing::warn!(error = e, "unreadable trace")).ok());
+    traces.push((path, model));
+  }
+  traces
+}
+
+/// Rewrites the trace for upload: secrets redacted a second time (the
+/// runner's own pass, whatever ferridriver did), password inputs blanked,
+/// and media bodies and the duplicate failure screenshot left out.
+fn keep_rewritten(source: &Path, target: &Path, secrets: &Secrets, files: &mut Vec<LocalFile>, name: &str) -> bool {
+  let options = RewriteOptions {
+    drop_media_bodies: true,
+    drop_image_attachments: true,
+  };
+  match rewrite_zip(source, target, secrets.redactor(), options) {
+    Ok(_) => {
+      files.push(LocalFile {
+        name: name.to_owned(),
+        path: target.to_path_buf(),
+        content_type: "application/zip",
+        kind: ArtifactKind::Trace,
+      });
+      true
+    },
+    Err(error) => {
+      tracing::warn!(error, "could not rewrite the trace; not keeping it");
+      false
+    },
+  }
+}
+
+/// The page snapshot `error-context.md` holds for a failed test.
+fn page_snapshot(test: &Collected) -> Option<String> {
+  let markdown = std::fs::read_to_string(test.attachment("error-context")?).ok()?;
+  let (_, rest) = markdown.split_once("# Page snapshot")?;
+  let (_, rest) = rest.split_once("```yaml\n")?;
+  let (snapshot, _) = rest.split_once("```")?;
+  Some(snapshot.trim_end().to_owned())
+}
+
+/// The last frame the browser painted, as the failure's screenshot when the
+/// trace itself is not kept.
+async fn last_frame(tests: &[Collected], traces: &[(PathBuf, Option<TraceModel>)], out: &Path) -> Option<LocalFile> {
+  let (path, model) = traces
+    .iter()
+    .zip(tests)
+    .find(|(_, test)| test.outcome.status != "passed")
+    .map(|((path, model), _)| (path, model))?;
+  let frame = model
+    .as_ref()?
+    .contexts
+    .iter()
+    .flat_map(|c| c.screencast_frames.iter())
+    .max_by(|a, b| a.timestamp.total_cmp(&b.timestamp))?
+    .entry
+    .clone();
+  let source = path.clone();
+  let bytes = tokio::task::spawn_blocking(move || TraceSource::open(&source).and_then(|s| s.read(&frame)))
+    .await
+    .ok()?
+    .ok()??;
+  let target = out.join("screenshot.jpeg");
+  tokio::fs::write(&target, bytes).await.ok()?;
+  Some(LocalFile {
+    name: "screenshot.jpeg".to_owned(),
+    path: target,
+    content_type: "image/jpeg",
+    kind: ArtifactKind::Screenshot,
+  })
+}
+
+fn write_network_log(out: &Path, log: &NetworkLog) -> Option<LocalFile> {
+  let path = out.join(NETWORK_LOG);
+  let file = std::fs::File::create(&path).ok()?;
+  let mut encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+  serde_json::to_writer(&mut encoder, log).ok()?;
+  encoder.flush().ok()?;
+  encoder.finish().ok()?;
+  Some(LocalFile {
+    name: NETWORK_LOG.to_owned(),
+    path,
+    content_type: "application/gzip",
+    kind: ArtifactKind::Detail,
+  })
 }
 
 #[derive(Deserialize)]
@@ -244,6 +514,7 @@ struct SpecTest {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SpecResult {
   status: String,
   #[serde(default)]
@@ -251,6 +522,10 @@ struct SpecResult {
   error: Option<ReportError>,
   #[serde(default)]
   stdout: Vec<serde_json::Value>,
+  #[serde(default)]
+  start_time: Option<chrono::DateTime<chrono::Utc>>,
+  #[serde(default)]
+  attachments: Vec<ReportAttachment>,
 }
 
 #[derive(Deserialize)]
@@ -259,7 +534,35 @@ struct ReportError {
   message: String,
 }
 
-fn collect(suite: &Suite, prefix: &str, secrets: &Secrets, tests: &mut Vec<TestOutcome>, console: &mut Vec<String>) {
+#[derive(Deserialize)]
+struct ReportAttachment {
+  name: String,
+  #[serde(default)]
+  path: Option<PathBuf>,
+}
+
+/// One test's last attempt, as the run uses it.
+struct Collected {
+  outcome: TestOutcome,
+  /// The full error: the outcome's carries the same text, kept here
+  /// unflattened for the trace's failing step.
+  error: Option<String>,
+  stdout: Vec<String>,
+  started_at: Option<chrono::DateTime<chrono::Utc>>,
+  attachments: Vec<(String, PathBuf)>,
+}
+
+impl Collected {
+  fn attachment(&self, name: &str) -> Option<&Path> {
+    self
+      .attachments
+      .iter()
+      .find(|(n, _)| n == name)
+      .map(|(_, path)| path.as_path())
+  }
+}
+
+fn collect(suite: &Suite, prefix: &str, secrets: &Secrets, tests: &mut Vec<Collected>) {
   // The top suite is the file name, which says nothing to the user.
   let is_file = Path::new(&suite.title)
     .extension()
@@ -272,21 +575,32 @@ fn collect(suite: &Suite, prefix: &str, secrets: &Secrets, tests: &mut Vec<TestO
   for spec in &suite.specs {
     for test in &spec.tests {
       let Some(result) = test.results.last() else { continue };
-      for line in &result.stdout {
-        if let Some(text) = line["text"].as_str().or_else(|| line.as_str()) {
-          console.push(secrets.redact(text.trim_end()));
-        }
-      }
-      tests.push(TestOutcome {
-        title: join(&path, &spec.title),
-        status: result.status.clone(),
-        duration_ms: u32::try_from(result.duration).unwrap_or(u32::MAX),
-        error: result.error.as_ref().map(|e| secrets.redact(&e.message)),
+      let error = result.error.as_ref().map(|e| secrets.redact(&e.message));
+      tests.push(Collected {
+        outcome: TestOutcome {
+          title: join(&path, &spec.title),
+          status: result.status.clone(),
+          duration_ms: u32::try_from(result.duration).unwrap_or(u32::MAX),
+          error: error.clone(),
+        },
+        error,
+        stdout: result
+          .stdout
+          .iter()
+          .filter_map(|line| line["text"].as_str().or_else(|| line.as_str()))
+          .map(|text| secrets.redact(text.trim_end()))
+          .collect(),
+        started_at: result.start_time,
+        attachments: result
+          .attachments
+          .iter()
+          .filter_map(|a| a.path.clone().map(|path| (a.name.clone(), path)))
+          .collect(),
       });
     }
   }
   for child in &suite.suites {
-    collect(child, &path, secrets, tests, console);
+    collect(child, &path, secrets, tests);
   }
 }
 
@@ -296,41 +610,6 @@ fn join(prefix: &str, title: &str) -> String {
   } else {
     format!("{prefix} › {title}")
   }
-}
-
-/// Traces, screenshots and videos, renamed to flat names the control plane
-/// accepts.
-async fn artifacts(out: &Path) -> Vec<LocalFile> {
-  let mut files = Vec::new();
-  let mut pending = vec![out.to_path_buf()];
-  let mut counts = [0_u32; 3];
-  while let Some(dir) = pending.pop() {
-    let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
-      continue;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-      let path = entry.path();
-      if entry.file_type().await.is_ok_and(|t| t.is_dir()) {
-        pending.push(path);
-        continue;
-      }
-      let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-      let (slot, stem, ext, content_type) = match extension.as_deref() {
-        Some("zip") => (0, "trace", "zip", "application/zip"),
-        Some("png") => (1, "screenshot", "png", "image/png"),
-        Some("webm") => (2, "video", "webm", "video/webm"),
-        _ => continue,
-      };
-      counts[slot] += 1;
-      files.push(LocalFile {
-        name: format!("{stem}-{}.{ext}", counts[slot]),
-        path,
-        content_type,
-      });
-    }
-  }
-  files.sort_by(|a, b| a.name.cmp(&b.name));
-  files
 }
 
 const EXPLORE: &str = r"
@@ -453,7 +732,8 @@ mod tests {
       "suites": [{
         "title": "check.test.ts",
         "specs": [
-          { "title": "home loads", "tests": [{ "results": [{ "status": "passed", "duration": 120, "stdout": [{ "text": "hello s3cr3t-value\n" }] }] }] },
+          { "title": "home loads", "tests": [{ "results": [{ "status": "passed", "duration": 120, "stdout": [{ "text": "hello s3cr3t-value\n" }],
+            "startTime": "2026-10-17T20:11:20.367Z", "attachments": [{ "name": "trace", "contentType": "application/zip", "path": "/out/a.trace.zip" }] }] }] },
         ],
         "suites": [{
           "title": "checkout",
@@ -467,13 +747,25 @@ mod tests {
       name: "T".into(),
       value: "s3cr3t-value".into(),
     }]);
-    let (mut tests, mut console) = (Vec::new(), Vec::new());
-    collect(&report.suites[0], "", &secrets, &mut tests, &mut console);
+    let mut tests = Vec::new();
+    collect(&report.suites[0], "", &secrets, &mut tests);
     assert_eq!(tests.len(), 2);
-    assert_eq!(tests[0].title, "home loads");
-    assert_eq!(tests[1].title, "checkout › pays");
-    assert_eq!(tests[1].error.as_deref(), Some("boom"));
-    assert_eq!(console, vec!["hello [T]"]);
+    assert_eq!(tests[0].outcome.title, "home loads");
+    assert_eq!(tests[1].outcome.title, "checkout › pays");
+    assert_eq!(tests[1].outcome.error.as_deref(), Some("boom"));
+    assert_eq!(tests[0].stdout, vec!["hello <secret>T</secret>"]);
+    assert_eq!(tests[0].attachment("trace"), Some(Path::new("/out/a.trace.zip")));
+    assert!(tests[0].started_at.is_some());
+  }
+
+  #[test]
+  fn video_is_recorded_only_when_it_may_be_kept() {
+    let secrets = Secrets::default();
+    let with = config_toml(BrowserName::Chromium, Duration::from_secs(30), &secrets, true);
+    let without = config_toml(BrowserName::Chromium, Duration::from_secs(30), &secrets, false);
+    assert!(with.contains("[test.video]\nmode = \"on\""));
+    assert!(!without.contains("[test.video]"));
+    assert!(with.contains("trace = \"on\""));
   }
 
   #[test]

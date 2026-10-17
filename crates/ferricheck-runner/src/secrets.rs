@@ -3,16 +3,26 @@
 //! scrubbed from everything the runner reports back.
 
 use ferricheck_core::protocol::EnvVar;
+use ferridriver_trace::redact::Redactor;
 
 #[derive(Debug, Default, Clone)]
 pub struct Secrets {
   vars: Vec<EnvVar>,
+  redactor: Redactor,
 }
 
 impl Secrets {
   #[must_use]
   pub fn new(vars: Vec<EnvVar>) -> Self {
-    Self { vars }
+    let redactor = Redactor::new(vars.iter().map(|var| (var.name.clone(), var.value.clone())));
+    Self { vars, redactor }
+  }
+
+  /// The redactor ferridriver's own `[secrets]` uses, so a trace the runner
+  /// rewrites and one ferridriver wrote carry the same marker.
+  #[must_use]
+  pub fn redactor(&self) -> &Redactor {
+    &self.redactor
   }
 
   #[must_use]
@@ -47,17 +57,13 @@ impl Secrets {
     out
   }
 
-  /// Masks every secret value in `text`. Values shorter than four characters
-  /// are left alone: masking `1` would garble every number in a report.
+  /// Replaces every secret value in `text`, and its percent-encoded and
+  /// base64 forms, with `<secret>NAME</secret>`. Values shorter than four
+  /// characters are left alone: masking `1` would garble every number in a
+  /// report.
   #[must_use]
   pub fn redact(&self, text: &str) -> String {
-    let mut out = text.to_owned();
-    for var in &self.vars {
-      if var.value.len() >= 4 && out.contains(&var.value) {
-        out = out.replace(&var.value, &format!("[{}]", var.name));
-      }
-    }
-    out
+    self.redactor.redact(text).into_owned()
   }
 }
 
@@ -83,6 +89,13 @@ mod tests {
 
   #[test]
   fn redacts_values() {
-    assert_eq!(secrets().redact("got 401 for s3cr3t-value"), "got 401 for [TOKEN]");
+    assert_eq!(
+      secrets().redact("got 401 for s3cr3t-value"),
+      "got 401 for <secret>TOKEN</secret>"
+    );
+    assert_eq!(
+      secrets().redact("GET /?t=czNjcjN0LXZhbHVl"),
+      "GET /?t=<secret>TOKEN</secret>"
+    );
   }
 }

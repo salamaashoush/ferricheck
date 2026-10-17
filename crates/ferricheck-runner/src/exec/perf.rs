@@ -6,7 +6,9 @@
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 
-use ferricheck_core::protocol::{InsightSummary, RunDetail, WebVitals};
+use ferricheck_core::capture::CaptureDirective;
+use ferricheck_core::detail::{NETWORK_LOG, NetworkEntry, NetworkLog, RequestPhases};
+use ferricheck_core::protocol::{ArtifactKind, InsightSummary, RunDetail, WebVitals};
 use ferricheck_core::{Metric, PerformanceConfig};
 use ferridriver_perf::insights::Severity;
 use serde::Deserialize;
@@ -61,6 +63,7 @@ pub async fn run(
   timeout: Duration,
   ctx: &Context,
   job: Uuid,
+  capture: CaptureDirective,
 ) -> Outcome {
   let started = Instant::now();
   let url = secrets.render(&config.url);
@@ -120,7 +123,6 @@ pub async fn run(
   let report = ferridriver_perf::analyze_values(&loaded.events);
   let vitals = vitals(&report, &loaded.url);
   let insights = insights(&report);
-  let trace = save_trace(&dir, &loaded.events);
   let detail = RunDetail {
     web_vitals: Some(vitals.clone()),
     insights,
@@ -134,10 +136,77 @@ pub async fn run(
       None => Outcome::passed(duration, detail),
     }
   };
-  if let Some(file) = trace {
+  if capture.trace.keeps(outcome.status.is_failure())
+    && let Some(file) = save_trace(&dir, &loaded.events)
+  {
+    outcome.files.push(file);
+  }
+  if let Some(file) = save_requests(&dir, &report, secrets) {
     outcome.files.push(file);
   }
   outcome
+}
+
+/// The load's requests as a waterfall, beside the run in its network log.
+fn save_requests(dir: &std::path::Path, report: &ferridriver_perf::Report, secrets: &Secrets) -> Option<LocalFile> {
+  let mut entries: Vec<NetworkEntry> = report
+    .requests
+    .iter()
+    .enumerate()
+    .map(|(index, request)| {
+      let phase = |value: f64| (value > 0.0).then_some(value);
+      NetworkEntry {
+        id: format!("req-{index}"),
+        method: if request.method.is_empty() {
+          "GET".to_owned()
+        } else {
+          request.method.clone()
+        },
+        url: secrets.redact(&request.url),
+        status: u16::try_from(request.status).unwrap_or(0),
+        failure: None,
+        mime_type: request.mime_type.clone(),
+        size_bytes: u64::try_from(request.transfer_bytes).ok(),
+        start_ms: whole_ms(request.start_ms),
+        duration_ms: request.duration_ms,
+        phases: RequestPhases {
+          dns: phase(request.phases.dns),
+          connect: phase(request.phases.connect - request.phases.ssl),
+          tls: phase(request.phases.ssl),
+          wait: phase(request.phases.waiting),
+          receive: phase(request.phases.download),
+        },
+        protocol: (!request.protocol.is_empty()).then(|| request.protocol.clone()),
+        server_ip: None,
+        step_id: None,
+        request_headers: Vec::new(),
+        response_headers: Vec::new(),
+      }
+    })
+    .collect();
+  entries.sort_by_key(|entry| entry.start_ms);
+  let log = NetworkLog {
+    entries,
+    ..NetworkLog::default()
+  };
+  let path = dir.join(NETWORK_LOG);
+  let file = std::fs::File::create(&path).ok()?;
+  let mut encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+  serde_json::to_writer(&mut encoder, &log).ok()?;
+  encoder.flush().ok()?;
+  encoder.finish().ok()?;
+  Some(LocalFile {
+    name: NETWORK_LOG.to_owned(),
+    path,
+    content_type: "application/gzip",
+    kind: ArtifactKind::Detail,
+  })
+}
+
+// Clamped to u32's range before the cast, so nothing truncates or wraps.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole_ms(value: f64) -> u32 {
+  value.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
 fn vitals(report: &ferridriver_perf::Report, url: &str) -> WebVitals {
@@ -227,6 +296,7 @@ fn save_trace(dir: &std::path::Path, events: &[serde_json::Value]) -> Option<Loc
     name: "trace.json.gz".to_owned(),
     path,
     content_type: "application/gzip",
+    kind: ArtifactKind::PerfTrace,
   })
 }
 
@@ -240,6 +310,7 @@ mod tests {
     let config = PerformanceConfig {
       url: "https://example.com".into(),
       device: Device::Desktop,
+      capture: ferricheck_core::capture::CapturePolicy::default(),
       budgets: vec![
         Budget {
           metric: Metric::Lcp,

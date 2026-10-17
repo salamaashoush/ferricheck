@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferridriver-trace.workspace = true
 ferricheck-core.workspace = true
 anyhow.workspace = true
 bytes.workspace = true

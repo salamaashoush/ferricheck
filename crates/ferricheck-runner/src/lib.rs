@@ -196,12 +196,15 @@ async fn spawn_job(runner: &Arc<Runner>, job: Job) {
 async fn handle(runner: &Runner, job: &Job) {
   let secrets = Secrets::new(job.env.clone());
   let started_at = chrono::Utc::now();
-  let outcome = exec::execute(&job.task, &secrets, &runner.ctx, job.id).await;
+  let outcome = exec::execute(&job.task, &secrets, &runner.ctx, job.id, job.capture).await;
   let mut artifacts = Vec::new();
   for file in &outcome.files {
     match tokio::fs::read(&file.path).await {
       Ok(bytes) => match runner.plane.upload(job.id, &file.name, file.content_type, bytes).await {
-        Ok(artifact) => artifacts.push(artifact),
+        Ok(mut artifact) => {
+          artifact.kind = Some(file.kind);
+          artifacts.push(artifact);
+        },
         Err(error) => tracing::warn!(job = %job.id, file = file.name, error = %format!("{error:#}"), "upload failed"),
       },
       Err(error) => tracing::warn!(job = %job.id, file = file.name, %error, "could not read artifact"),
