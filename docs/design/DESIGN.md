@@ -101,14 +101,17 @@ in gamma space) by `bun run contrast`, which fails when any pair drops below
 its minimum and prints every ratio with `--table`. Text needs 4.5:1, marks
 and focus indicators 3:1.
 
-At the time of writing, light: foreground 17.47, muted-foreground 7.03,
-faint on background 5.10 and on muted 4.78, link 7.66, white on primary 6.05,
-status text on card 5.50 to 6.01, status text on its tinted background 5.09
-to 5.50, status solids on card ok 3.41, warn 3.02, bad 5.41, info 3.93,
-neutral 3.24, the 50% focus ring 3.04, chart series 3.87 to 6.22, white on
-destructive 5.41. Dark: foreground 16.89, muted-foreground 9.10, faint 5.81
-(5.26 on muted), link 8.61, white on primary 5.01, status text 8.83 to 10.67,
-solids 3.91 to 9.23, focus ring 3.41, chart series 6.20 to 8.07.
+At the time of writing:
+
+- Light text: foreground 17.47, muted-foreground 7.03, faint 5.10 on the
+  page and 4.78 on muted, link 7.66, white on primary 6.05, white on
+  destructive 5.41.
+- Light status: text on card 5.50 to 6.01, text on its tinted background
+  5.09 to 5.50, solids on card 3.02 (warn) to 5.41 (bad).
+- Light focus and charts: the 50% ring 3.04, chart series 3.87 to 6.22.
+- Dark: foreground 16.89, muted-foreground 9.10, faint 5.81 (5.26 on muted),
+  link 8.61, white on primary 5.01, status text 8.83 to 10.67, solids 3.91
+  to 9.23, ring 3.41, chart series 6.20 to 8.07.
 
 Known exceptions, accepted on purpose:
 
@@ -237,45 +240,60 @@ outside chart internals.
 Every route renders one of these. A route that fits none is a gap in this
 document.
 
-**Dashboard** (overview): PageHeader; status summary banner (only when
-something is wrong; when all is well a single quiet line "All 7 checks
-passing"); StatStrip of four; sections: Incidents (open and recent), Checks
-(DataTable with uptime bars), Runs chart.
+**Dashboard** (overview): PageHeader; a status summary InlineAlert (`bad` or
+`warn` naming what is wrong, or a quiet `ok` "All 7 checks passing");
+StatStrip of four; sections: Recent incidents, Checks worst first (the ten
+that most need a look), Runs chart. With no checks, the page is one
+EmptyState holding the quick start.
 
-**List** (checks, incidents, runs, AI drafts, status pages, maintenance):
-PageHeader with at most one primary action; Toolbar (search left, status
-segmented filter, selects, view options right); DataTable; pagination. Empty,
-filtered-empty, loading and error states are the DataTable's own.
+**List** (checks, incidents, runs, admin): PageHeader with at most one
+primary action; Toolbar (search left, status segmented filter, selects at the
+end); DataTable; cursor pagination. Empty, filtered-empty, loading and error
+states are the DataTable's own.
+
+**Create and list** (AI drafts, status pages, maintenance, and most settings
+pages): the create form is a FormSection in the 720px column with its submit
+in the section footer, and the existing items are a DataTable in a Section
+below it. Creating never happens inline at the end of a row of inputs.
 
 **Detail** (check, incident, run, draft): breadcrumb; PageHeader with status
 lead and meta row; InlineAlert for the one thing that needs attention (open
-incident, muted, failed run); Tabs flush under the header when the object has
-more than one view (check: Overview, Runs, Definition, Alerts), with the time
-range control on the tab row's right; StatStrip; sections. Incident and run
-detail use a two-column body (content and a 300px metadata rail) at `lg`.
+incident, muted alerts, failed draft); then sections. Check detail opens with
+a Performance section (StatStrip, time range control in its actions), the
+charts two-up, 90-day uptime, locations and definition, and recent runs.
+Incident, run and draft detail put the story in the main column and the
+metadata in a 280 to 300px rail at `lg`.
 
 **Form / Editor** (check new and edit, status page editor, maintenance window,
 AI draft): PageHeader, then FormSections. Each section is a heading, a
 one-line description and fields in a 720px column. Secondary panels (Try it,
 preview) sit in a right column at `xl`, sticky under the header. A sticky
 ActionBar at the bottom of the viewport holds Cancel and the primary action.
-Edit forms show it once the form is dirty; create forms show it always.
+It is always shown on the check form. A form keeps the values it mounted
+with, so a parent render or a live update never resets what the user typed.
+Editors made of independent parts (the status page editor) give each
+FormSection its own action instead of one ActionBar.
 
 **Settings** (general, members, alerts, locations, secrets, API keys, usage,
-audit, account): PageHeader "Settings"; a 200px SettingsNav on the left
+audit, account): `SettingsLayout`, a 180px settings navigation on the left
 (Organization: General, Members, Alerts, Locations, Secrets, API keys, Usage,
-Audit log; You: Account); content on the right as FormSections and
-DataTables in the 720px column (audit and alert deliveries may use the full
-width for their tables). Below `md` the nav becomes a select at the top.
+Audit log; You: Account) and the page on the right. Each page has its own
+PageHeader, so the title sits right of the navigation at the same x on every
+settings page, then FormSections and DataTables in the 720px column. Alerts
+and the audit log use the full content width for their tables. Below `md`
+the navigation becomes a select at the top.
 
 **Public status page**: no app chrome; 720px column; brand title and
 description; overall status banner; components grouped, each with UptimeBars
-(90 days) and uptime percentage; notices and past incidents as a Timeline;
-footer "Monitored by ferricheck" and last updated time.
+(90 days) and uptime percentage; active notices with a `warn` rule; past
+notices as a list; footer "Monitored by ferricheck" and last updated time.
+Its title uses `type-stat`.
 
-**Auth**: the split screen from bd36f88, form column top third rather than
-vertically centred so short forms do not float; showcase uses the app's own
-components at real sizes.
+**Auth** (sign in, sign up, password reset, email confirmation, invitation,
+and onboarding without the showcase): the split screen, with the form column
+top-aligned at 14vh so short forms do not float. Titles use `type-stat`,
+errors are InlineAlerts. The showcase is the one expressive surface: its
+headline is larger than the app scale allows anywhere else.
 
 ## Components
 
@@ -284,9 +302,10 @@ shadcn registry into `web/src/components/ui` with `bunx --bun shadcn@latest
 add <name>` (dry-run first); app components compose them. A page never styles
 a primitive with layout or colour classes that a component prop could carry.
 
+- **Page**: the one content container; takes no class name.
 - **PageHeader**: `title`, `lead` (status dot or icon), `badge`, `meta`
   (array, rendered with 12px gaps, no separator dots), `description`,
-  `actions`, `tabs`. Actions: at most one primary, then outline buttons, then
+  `actions`. Actions: at most one primary, then outline buttons, then
   an overflow menu. On mobile actions wrap under the title; the title wraps,
   never truncates.
 - **Breadcrumb**: section, then object, in the top bar. A section route
@@ -296,16 +315,21 @@ a primitive with layout or colour classes that a component prop could carry.
 - **Section**: `title`, `description`, `actions` (right of the heading),
   children. The only way to put a heading above a block.
 - **StatStrip / Stat**: label, value, optional `sub` line, optional
-  sparkline, `tone` only for `bad` or `warn` when the value itself is the
-  problem (uptime below target, p95 over budget). Two values never share one
-  stat. Rendered as one bordered strip with dividers, two-up on mobile.
+  sparkline (`aside`), `tone` only for `bad` or `warn` when the value itself
+  is the problem (uptime below target, p95 over budget); a good value is never
+  green. Two values never share one stat. One bordered strip whose dividers
+  are a 1px gap over the border colour, so 2, 3, 4 or 6 cells all line up;
+  two-up on mobile.
 - **DataTable**: typed columns over shadcn `Table`.
-  - Columns take `align: "end"` for numbers, `hideBelow: "md"` and `mono`.
-  - `rowHref` makes the whole row a link. An `<a>` in the primary cell is
-    stretched over the row, so keyboard, middle-click and screen readers all
-    work.
-  - `density` is `default` (40px rows) or `compact` (32px).
-  - Sorting sets `aria-sort`. The header is sticky.
+  - Columns take `align: "end"` for numbers, `hideBelow` for narrow screens,
+    and `grow` for the one column that takes the spare width and truncates.
+  - The whole row is a link: the primary cell's `<Link>` takes the `rowLink`
+    class, which stretches it over the row, so keyboard, middle-click and
+    screen readers all see one real anchor. Controls in other cells take
+    `aboveRowLink`.
+  - `density` is `default` (40px rows) or `compact` (32px, run history and
+    logs). A row with a second line of text (name and email) is 44px.
+  - Sorting sets `aria-sort`.
   - `loading` renders skeleton rows of the final height. `empty` and `error`
     are slots.
   - Pagination is by cursor: "Load more" with a "Showing 25" count.
@@ -315,10 +339,10 @@ a primitive with layout or colour classes that a component prop could carry.
 - **Toolbar / FilterBar**: search (min 240px, `/` focuses it), then
   StatusFilter, then selects, then a right-aligned slot. Wraps on mobile;
   never overflows. Filters live in the URL search params.
-- **StatusFilter**: the one segmented control for status subsets, items with
-  counts ("Failing 2"), order All, Failing, Degraded, Passing, Paused (or
-  Open, Acknowledged, Resolved, All for incidents, where Open is first because
-  it is the default).
+- **StatusFilter**: a SegmentedControl of status subsets with a tone dot and
+  a count ("Failing 2"), ordered All, Failing, Degraded, Passing, Paused; for
+  incidents Open, Resolved, All, with Open first because it is the default;
+  for runs Failures, All.
 - **SegmentedControl**: for mutually exclusive views and time ranges (24h,
   7d, 30d, 90d). Same height as buttons. Built on shadcn `toggle-group`.
 - **StatusDot**: 8px circle (10px as a title lead), colour from the status
@@ -340,32 +364,41 @@ a primitive with layout or colour classes that a component prop could carry.
   axis, x labels sparse, tooltip with absolute time and tabular values,
   legend in the Section's actions slot.
 - **EmptyState**: icon tile (20px lucide icon in a 40px `muted` square),
-  title, one sentence, one primary action, optional link. Variants: `first`
-  (nothing exists yet; names the action that creates the first one),
-  `filtered` (quotes the query, offers "Clear filters"), `inline` (one line
-  inside a section, for secondary lists).
+  title, one sentence, at most one action. `block` for a page's main region,
+  `inline` (one line) for secondary lists inside a section. When nothing
+  exists yet it names the action that creates the first one; when filters
+  hide everything it quotes the query and offers "Clear filters".
+- **Timestamp / Elapsed**: every relative time and live duration. Relative
+  text with the absolute time in a tooltip (or `absolute` for metadata), and
+  only that text node may differ between the server render and hydration.
+  They re-render every 30s (every second for a running duration).
 - **Skeleton**: shaped like the content it replaces (table rows at row height,
   stat values at stat height, a chart box at chart height), shown after a
-  200ms delay. Every template has its own skeleton as the route's
-  `pendingComponent`.
+  200ms delay and for at least 300ms. `PageSkeleton` has one per template
+  (dashboard, list, detail, form, settings), used as each route's
+  `pendingComponent`; DataTable and StatStrip draw their own while a query
+  inside a loaded page is pending.
 - **InlineAlert**: one line (title plus optional description plus one action
   link) with a 3px left rule in the tone colour on `card`.
-  Tones `bad`, `warn`, `info`, `neutral`. For page-level conditions only;
+  Tones `bad`, `warn`, `ok`, `info`, `neutral`. For page-level conditions and
+  form errors that are not about one field;
   field errors belong to the field.
 - **ConfirmDialog**: shadcn `alert-dialog`. Title is the question ("Delete
   Checkout API?"), body says what is lost, the confirm button repeats the
-  verb ("Delete check"). Typing the name is required only for deleting an
-  organization.
+  verb ("Delete check"). `confirmText` makes the user type a name first; only
+  deleting an organization uses it.
 - **KeyValue**: a `dl` of label and value pairs in two columns (label
   `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
-  horizontal scroll, optional line numbers for scripts.
+  horizontal scroll, or `wrap` for long single values (keys, tokens).
 - **Timeline**: vertical rail, 16px icon per event in the tone colour, actor
   and verb in `foreground`, absolute time in `faint` with relative time in a
   tooltip, comment bodies as prose. Used by incident detail, the status page
   and draft progress.
-- **Tabs**: underline tabs with a 2px `foreground` indicator under the
-  header; tab state in the URL. Not used for filtering lists.
+- **Tabs**: underline tabs with a 2px `foreground` indicator. `PageTabs`
+  for route-level views under the header; the registry's `line` tabs for
+  views of one object's data, such as a run's result. Never for filtering a
+  list.
 - **FormSection / Field / ActionBar**: section heading and description on top,
   fields in a single 720px column, two-up only for short related
   pairs (method and URL, starts and ends). Help text 4px under the input in
@@ -408,9 +441,10 @@ Heartbeat). Icon-only buttons carry an `aria-label` and a tooltip.
 
 ## Accessibility
 
-- Focus: every interactive element shows a 2px `accent` ring with a 2px
-  offset in the surface colour (`ring-2 ring-ring ring-offset-2`), measured at
-  5.16:1 (light) and 6.40:1 (dark) against the page. No `outline: none`
+- Focus: every interactive element shows a ring. Registry primitives draw a
+  3px ring at 50% of `ring` (3.04:1 light, 3.41:1 dark, checked by the
+  contrast script); app components draw a 2px solid `ring`; charts outline
+  the plot. Measured by tabbing through every app page. No `outline: none`
   without a replacement.
 - Contrast: measured as above, rechecked by the contrast script whenever
   `styles.css` changes.
@@ -427,7 +461,8 @@ Heartbeat). Icon-only buttons carry an `aria-label` and a tooltip.
 
 Run on every change that touches a route, by screenshot and by script:
 
-1. The title's left edge is at the same x on every app page at 1440 and 390.
+1. The title's left edge is at the same x on every app page (268px at 1440,
+   16px at 390) and on every settings page (488px at 1440).
 2. One `h1` per page, rendered by PageHeader; no other element uses
    `type-title`.
 3. Every table is a DataTable: same header height, row height and header
@@ -437,4 +472,5 @@ Run on every change that touches a route, by screenshot and by script:
 5. No `max-w-*`, `p-*` on a page root, or arbitrary text sizes in route
    files; layout comes from the templates.
 6. No horizontal overflow at 390px.
-7. Every route has a `pendingComponent`, an empty state and an error state.
+7. Every route with a loader has a `pendingComponent`; every list has an
+   empty state and an error state.
