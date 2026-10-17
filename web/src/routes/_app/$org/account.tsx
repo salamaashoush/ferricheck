@@ -4,23 +4,28 @@ import { useState } from "react";
 import { LogOut, Monitor } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { meQuery, sessionsQuery } from "#/api/queries";
-import { Page, PageHeader } from "#/components/app/page";
+import { DataTable } from "#/components/app/data-table";
+import { FormSection } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { Narrow, PageHeader, Section } from "#/components/app/page";
+import { SettingsLayout } from "#/components/app/settings-nav";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
-import { Alert, AlertDescription } from "#/components/ui/alert";
-import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Switch } from "#/components/ui/switch";
 import { Input } from "#/components/ui/input";
-import { ago } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/account")({
+  staticData: { crumb: "Account" },
   head: () => ({ meta: [{ title: "Account · ferricheck" }] }),
+  pendingComponent: () => <PageSkeleton template="form" />,
   component: Account,
 });
 
 function Account() {
+  const { org } = Route.useParams();
   const { data: me } = useSuspenseQuery(meQuery);
   const sessions = useQuery(sessionsQuery);
   const [name, setName] = useState(me.user.name);
@@ -55,123 +60,135 @@ function Account() {
     },
   );
   return (
-    <Page>
-      <PageHeader title="Account" description={me.user.email} />
-      <div className="flex flex-col gap-6">
+    <SettingsLayout org={org}>
+      <Narrow>
+        <PageHeader title="Account" meta={[me.user.email]} />
         {!me.user.emailVerified && (
-          <Alert>
-            <AlertDescription className="flex items-center justify-between gap-4">
-              Confirm your email so alerts and password resets reach you.
+          <InlineAlert
+            tone="warn"
+            title="Email not confirmed"
+            className="mb-8"
+            action={
               <Button size="sm" variant="outline" onClick={() => resend.mutate(undefined)} disabled={resend.isPending}>
                 Resend link
               </Button>
-            </AlertDescription>
-          </Alert>
+            }
+          >
+            Confirm it so alerts and password resets reach you.
+          </InlineAlert>
         )}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Profile</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Field>
-              <FieldLabel htmlFor="name">Name</FieldLabel>
-              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
-            </Field>
-          </CardContent>
-          <CardFooter className="justify-end">
-            <Button onClick={() => rename.mutate(undefined)} disabled={!name.trim() || rename.isPending}>
+        <FormSection
+          title="Profile"
+          description="Your name in comments, acknowledgements and the audit log."
+          actions={
+            <Button size="sm" onClick={() => rename.mutate(undefined)} disabled={!name.trim() || rename.isPending}>
               Save
             </Button>
-          </CardFooter>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">{me.user.hasPassword ? "Password" : "Set a password"}</CardTitle>
-            {me.user.providers.length > 0 && (
-              <CardDescription>
-                You also sign in with{" "}
-                {me.user.providers.map((p) => (p === "github" ? "GitHub" : "Google")).join(" and ")}.
-              </CardDescription>
-            )}
-          </CardHeader>
-          <CardContent>
-            <FieldGroup>
-              <Field hidden={!me.user.hasPassword}>
-                <FieldLabel htmlFor="current">Current password</FieldLabel>
-                <Input
-                  id="current"
-                  type="password"
-                  autoComplete="current-password"
-                  value={current}
-                  onChange={(e) => setCurrent(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="next">New password</FieldLabel>
-                <Input
-                  id="next"
-                  type="password"
-                  autoComplete="new-password"
-                  value={next}
-                  onChange={(e) => setNext(e.target.value)}
-                />
-              </Field>
-            </FieldGroup>
-          </CardContent>
-          <CardFooter className="justify-end">
+          }
+        >
+          <Field>
+            <FieldLabel htmlFor="name">Name</FieldLabel>
+            <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+        </FormSection>
+        <FormSection
+          title={me.user.hasPassword ? "Password" : "Set a password"}
+          description={
+            me.user.providers.length > 0
+              ? `You also sign in with ${me.user.providers.map((p) => (p === "github" ? "GitHub" : "Google")).join(" and ")}.`
+              : "Changing it signs out every other session."
+          }
+          actions={
             <Button
+              size="sm"
               onClick={() => password.mutate(undefined)}
               disabled={(me.user.hasPassword && !current) || next.length < 10 || password.isPending}
             >
               Change password
             </Button>
-          </CardFooter>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Email</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Field orientation="horizontal" className="justify-between">
-              <div className="flex flex-col gap-1">
-                <FieldLabel htmlFor="digest">Weekly digest</FieldLabel>
-                <FieldDescription>Uptime, incidents and the least reliable checks, every week.</FieldDescription>
-              </div>
-              <Switch
-                id="digest"
-                checked={me.user.preferences.weeklyDigest}
-                onCheckedChange={(on) => digest.mutate(on)}
-              />
-            </Field>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Sessions</CardTitle>
-            <CardDescription>Everywhere you are signed in.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col divide-y">
-            {(sessions.data ?? []).map((session) => (
-              <div key={session.id} className="flex items-center gap-3 py-3 text-sm">
-                <Monitor className="size-4 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">{session.userAgent ?? "Unknown client"}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {session.ip ?? "unknown address"} · active {ago(session.lastSeenAt)}
+          }
+        >
+          <Field hidden={!me.user.hasPassword}>
+            <FieldLabel htmlFor="current">Current password</FieldLabel>
+            <Input
+              id="current"
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="next">New password</FieldLabel>
+            <Input
+              id="next"
+              type="password"
+              autoComplete="new-password"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+            />
+            <FieldDescription>At least 10 characters.</FieldDescription>
+          </Field>
+        </FormSection>
+        <FormSection title="Email" description="What ferricheck sends you besides alerts.">
+          <Field orientation="horizontal" className="justify-between">
+            <div className="flex flex-col gap-1">
+              <FieldLabel htmlFor="digest">Weekly digest</FieldLabel>
+              <FieldDescription>Uptime, incidents and the least reliable checks, every week.</FieldDescription>
+            </div>
+            <Switch
+              id="digest"
+              checked={me.user.preferences.weeklyDigest}
+              onCheckedChange={(on) => digest.mutate(on)}
+            />
+          </Field>
+        </FormSection>
+        <Section id="sessions" title="Sessions" description="Everywhere you are signed in.">
+          <DataTable
+            label="Sessions"
+            rows={sessions.data}
+            loading={sessions.isPending}
+            error={sessions.error}
+            rowKey={(session) => session.id}
+            columns={[
+              {
+                id: "client",
+                header: "Client",
+                className: "max-w-0 w-full",
+                cell: (session) => (
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Monitor className="size-4 shrink-0 text-faint" />
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate">{session.userAgent ?? "Unknown client"}</span>
+                      <span className="truncate font-mono type-meta text-faint">{session.ip ?? "Unknown address"}</span>
+                    </div>
                   </div>
-                </div>
-                {session.current ? (
-                  <Badge variant="secondary">This device</Badge>
-                ) : (
-                  <Button variant="ghost" size="sm" onClick={() => revoke.mutate(session.id)}>
-                    <LogOut /> Sign out
-                  </Button>
-                )}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-    </Page>
+                ),
+              },
+              {
+                id: "seen",
+                header: "Active",
+                align: "end",
+                hideBelow: "sm",
+                cell: (session) => <Timestamp iso={session.lastSeenAt} className="text-muted-foreground" />,
+              },
+              {
+                id: "action",
+                header: <span className="sr-only">Sign out</span>,
+                align: "end",
+                cell: (session) =>
+                  session.current ? (
+                    <span className="type-meta text-faint">This device</span>
+                  ) : (
+                    <Button variant="ghost" size="sm" onClick={() => revoke.mutate(session.id)}>
+                      <LogOut /> Sign out
+                    </Button>
+                  ),
+              },
+            ]}
+          />
+        </Section>
+      </Narrow>
+    </SettingsLayout>
   );
 }

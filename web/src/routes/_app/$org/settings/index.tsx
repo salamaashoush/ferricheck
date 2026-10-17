@@ -5,13 +5,14 @@ import { Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys, meQuery, orgQuery, projectsQuery } from "#/api/queries";
 import { Confirm } from "#/components/app/confirm";
-import { Page, PageHeader } from "#/components/app/page";
+import { DataTable } from "#/components/app/data-table";
+import { FormSection } from "#/components/app/form";
+import { Narrow, PageHeader } from "#/components/app/page";
+import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
 
 export const Route = createFileRoute("/_app/$org/settings/")({
   loader: ({ context, params }) =>
@@ -19,7 +20,9 @@ export const Route = createFileRoute("/_app/$org/settings/")({
       context.queryClient.ensureQueryData(orgQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
     ]),
+  staticData: { crumb: "General" },
   head: () => ({ meta: [{ title: "Settings · ferricheck" }] }),
+  pendingComponent: () => <PageSkeleton template="settings" />,
   component: General,
 });
 
@@ -70,109 +73,125 @@ function General() {
   });
 
   return (
-    <Page>
-      <PageHeader title="Settings" description="Your organization and its projects." />
-      <div className="flex flex-col gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>Organization</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="org-name">Name</FieldLabel>
-                <Input id="org-name" value={name} onChange={(e) => setName(e.target.value)} disabled={!admin} />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="org-slug">URL</FieldLabel>
-                <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} disabled={!admin} />
-                <FieldDescription>Links in alerts and bookmarks change with it.</FieldDescription>
-              </Field>
-            </FieldGroup>
-          </CardContent>
-          {admin && (
-            <CardFooter className="justify-end">
-              <Button onClick={() => save.mutate(undefined)} disabled={save.isPending}>
-                Save
-              </Button>
-            </CardFooter>
-          )}
-        </Card>
+    <Narrow>
+      <PageHeader title="General" description="Your organization and its projects." />
+      <FormSection
+        title="Organization"
+        description={
+          admin ? "Its name in alerts, and the address of every page." : "Only owners and admins can change these."
+        }
+        actions={
+          admin && (
+            <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
+              Save
+            </Button>
+          )
+        }
+      >
+        <Field>
+          <FieldLabel htmlFor="org-name">Name</FieldLabel>
+          <Input id="org-name" value={name} onChange={(e) => setName(e.target.value)} disabled={!admin} />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="org-slug">URL</FieldLabel>
+          <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} disabled={!admin} />
+          <FieldDescription>Links in alerts and bookmarks change with it.</FieldDescription>
+        </Field>
+      </FormSection>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Projects</CardTitle>
-            <CardDescription>Group checks by product or team; alerts and secrets can be scoped to one.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead className="text-right">Checks</TableHead>
-                  <TableHead className="text-right">Failing</TableHead>
-                  <TableHead className="w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {projects.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell className="font-medium">{p.name}</TableCell>
-                    <TableCell className="text-right tabular-nums">{p.checks}</TableCell>
-                    <TableCell className="text-right tabular-nums">{p.failing}</TableCell>
-                    <TableCell>
-                      {admin && projects.length > 1 && (
-                        <Confirm
-                          title={`Delete ${p.name}?`}
-                          description={`Its ${p.checks} checks and their history are deleted too.`}
-                          onConfirm={() => removeProject.mutate(p.id)}
-                        >
-                          <Button variant="ghost" size="icon-sm" aria-label="Delete project">
-                            <Trash2 />
-                          </Button>
-                        </Confirm>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            {admin && (
+      <section className="mt-8">
+        <h2 className="type-heading">Projects</h2>
+        <p className="mt-0.5 mb-3 text-muted-foreground">
+          Group checks by product or team; alerts and secrets can be scoped to one.
+        </p>
+        <DataTable
+          label="Projects"
+          rows={projects}
+          rowKey={(p) => p.id}
+          columns={[
+            {
+              id: "name",
+              header: "Name",
+              className: "max-w-0 w-full",
+              cell: (p) => <span className="truncate font-medium">{p.name}</span>,
+            },
+            { id: "checks", header: "Checks", align: "end", cell: (p) => p.checks },
+            {
+              id: "failing",
+              header: "Failing",
+              align: "end",
+              cell: (p) => <span className={p.failing > 0 ? "text-bad-foreground" : undefined}>{p.failing}</span>,
+            },
+            {
+              id: "remove",
+              header: <span className="sr-only">Delete</span>,
+              width: "w-10",
+              cell: (p) =>
+                admin &&
+                projects.length > 1 && (
+                  <Confirm
+                    title={`Delete ${p.name}?`}
+                    description={`Its ${p.checks} checks and their history are deleted too.`}
+                    action="Delete project"
+                    onConfirm={() => removeProject.mutate(p.id)}
+                  >
+                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${p.name}`}>
+                      <Trash2 />
+                    </Button>
+                  </Confirm>
+                ),
+            },
+          ]}
+          footer={
+            admin && (
               <form
                 method="post"
-                className="flex gap-2"
+                className="flex gap-2 border-t bg-sunken px-4 py-2.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (project.trim()) addProject.mutate(undefined);
                 }}
               >
-                <Input placeholder="New project name" value={project} onChange={(e) => setProject(e.target.value)} />
-                <Button type="submit" variant="secondary" disabled={!project.trim() || addProject.isPending}>
-                  <Plus /> Add
+                <Input
+                  aria-label="New project name"
+                  placeholder="New project name"
+                  value={project}
+                  onChange={(e) => setProject(e.target.value)}
+                  className="h-8 bg-card"
+                />
+                <Button type="submit" variant="outline" size="sm" disabled={!project.trim() || addProject.isPending}>
+                  <Plus /> Add project
                 </Button>
               </form>
-            )}
-          </CardContent>
-        </Card>
+            )
+          }
+        />
+      </section>
 
-        {organization.role === "owner" && (
-          <Card className="border-destructive/40">
-            <CardHeader>
-              <CardTitle>Delete organization</CardTitle>
-              <CardDescription>Every check, run, artifact and incident goes with it.</CardDescription>
-            </CardHeader>
-            <CardFooter>
-              <Confirm
-                title={`Delete ${organization.name}?`}
-                description="This removes everything in the organization for good."
-                onConfirm={() => deleteOrg.mutate(undefined)}
-              >
-                <Button variant="destructive">Delete organization</Button>
-              </Confirm>
-            </CardFooter>
-          </Card>
-        )}
-      </div>
-    </Page>
+      {organization.role === "owner" && (
+        <FormSection
+          tone="bad"
+          title="Delete organization"
+          description="Every check, run, artifact and incident goes with it."
+          actions={
+            <Confirm
+              title={`Delete ${organization.name}?`}
+              description="This removes everything in the organization for good. It cannot be undone."
+              action="Delete organization"
+              confirmText={organization.slug}
+              onConfirm={() => deleteOrg.mutate(undefined)}
+            >
+              <Button variant="destructive" size="sm">
+                Delete organization
+              </Button>
+            </Confirm>
+          }
+        >
+          <p className="text-muted-foreground">
+            Export what you need first. Members lose access at once and the address becomes free for anyone.
+          </p>
+        </FormSection>
+      )}
+    </Narrow>
   );
 }

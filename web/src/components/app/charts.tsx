@@ -229,6 +229,47 @@ export function VitalsChart({ points, className }: { points: Schemas["VitalsPoin
   );
 }
 
+const usageConfig = {
+  apiRuns: { label: "API runs", color: "var(--chart-1)" },
+  browserRuns: { label: "Browser runs", color: "var(--chart-2)" },
+} satisfies ChartConfig;
+
+export const usageLegend = [
+  { label: "API runs", color: "var(--chart-1)" },
+  { label: "Browser runs", color: "var(--chart-2)" },
+];
+
+/** Runs per day by kind, for billing; neither series is a status, so they take the categorical palette. */
+export function UsageChart({ days, className }: { days: Schemas["UsageDay"][]; className?: string }) {
+  return (
+    <ChartContainer config={usageConfig} className={cn("aspect-auto h-52 w-full", className)}>
+      <BarChart data={days} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
+        {grid}
+        <XAxis
+          dataKey="day"
+          tickLine={false}
+          axisLine={false}
+          minTickGap={48}
+          tickFormatter={(d: string) =>
+            new Date(`${d}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" })
+          }
+        />
+        <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} tickCount={4} />
+        <ChartTooltip cursor={{ fill: "var(--muted)" }} content={<ChartTooltipContent />} />
+        <Bar dataKey="apiRuns" stackId="runs" fill="var(--color-apiRuns)" maxBarSize={16} isAnimationActive={false} />
+        <Bar
+          dataKey="browserRuns"
+          stackId="runs"
+          fill="var(--color-browserRuns)"
+          radius={[2, 2, 0, 0]}
+          maxBarSize={16}
+          isAnimationActive={false}
+        />
+      </BarChart>
+    </ChartContainer>
+  );
+}
+
 /** A trend with no axes, for latency or volume beside a number. */
 export function Sparkline({
   values,

@@ -1,64 +1,84 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { ScrollText } from "lucide-react";
+import type { Schemas } from "#/api/client";
 import { auditQuery } from "#/api/queries";
-import { Page, PageHeader } from "#/components/app/page";
-import { Button } from "#/components/ui/button";
-import { Card, CardContent } from "#/components/ui/card";
-import { Skeleton } from "#/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
-import { when } from "#/lib/format";
+import { DataTable, LoadMore } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { PageHeader } from "#/components/app/page";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { Timestamp } from "#/components/app/time";
 
 export const Route = createFileRoute("/_app/$org/settings/audit")({
+  staticData: { crumb: "Audit log" },
   head: () => ({ meta: [{ title: "Audit log · ferricheck" }] }),
+  pendingComponent: () => <PageSkeleton template="settings" />,
   component: Audit,
 });
+
+type Entry = Schemas["AuditEntry"];
+
+const COLUMNS: Column<Entry>[] = [
+  {
+    id: "when",
+    header: "When",
+    cell: (e) => <Timestamp iso={e.createdAt} absolute className="text-muted-foreground" />,
+  },
+  {
+    id: "who",
+    header: "Who",
+    cell: (e) => e.actorName ?? (e.actorKey ? <span className="font-mono type-meta">key {e.actorKey}</span> : "System"),
+  },
+  { id: "action", header: "Action", cell: (e) => <span className="font-mono type-meta">{e.action}</span> },
+  {
+    id: "details",
+    header: "Details",
+    hideBelow: "md",
+    className: "max-w-0 w-full",
+    cell: (e) => <span className="block truncate font-mono type-meta text-faint">{JSON.stringify(e.data)}</span>,
+  },
+  {
+    id: "from",
+    header: "From",
+    hideBelow: "lg",
+    cell: (e) => <span className="font-mono type-meta text-faint">{e.ip ?? ""}</span>,
+  },
+];
 
 function Audit() {
   const { org } = Route.useParams();
   const audit = useInfiniteQuery(auditQuery(org));
-  const entries = audit.data?.pages.flatMap((page) => page.items) ?? [];
+  const entries = audit.data?.pages.flatMap((page) => page.items);
   return (
-    <Page>
+    <>
       <PageHeader title="Audit log" description="Who changed what, from where. Admins only." />
-      <Card>
-        <CardContent>
-          {audit.isPending ? (
-            <Skeleton className="h-64" />
-          ) : audit.isError ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">Only admins can read the audit log.</p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>When</TableHead>
-                  <TableHead>Who</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead className="hidden md:table-cell">Details</TableHead>
-                  <TableHead className="hidden lg:table-cell">From</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {entries.map((entry) => (
-                  <TableRow key={entry.id}>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">{when(entry.createdAt)}</TableCell>
-                    <TableCell>{entry.actorName ?? (entry.actorKey ? `key ${entry.actorKey}` : "system")}</TableCell>
-                    <TableCell className="font-mono text-xs">{entry.action}</TableCell>
-                    <TableCell className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground md:table-cell">
-                      {JSON.stringify(entry.data)}
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground lg:table-cell">{entry.ip ?? ""}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-          {audit.hasNextPage && (
-            <Button variant="ghost" className="mt-2 w-full" onClick={() => void audit.fetchNextPage()}>
-              Load more
-            </Button>
-          )}
-        </CardContent>
-      </Card>
-    </Page>
+      <DataTable
+        label="Audit log"
+        density="compact"
+        rows={entries}
+        loading={audit.isPending}
+        error={audit.error && { message: "Only owners and admins can read the audit log." }}
+        rowKey={(e) => e.id}
+        columns={COLUMNS}
+        footer={
+          entries && (
+            <LoadMore
+              shown={entries.length}
+              hasMore={!!audit.hasNextPage}
+              loading={audit.isFetchingNextPage}
+              onLoad={() => void audit.fetchNextPage()}
+            />
+          )
+        }
+        empty={
+          <EmptyState
+            icon={ScrollText}
+            title="Nothing recorded yet"
+            description="Changes to checks, alerts, members and keys appear here."
+          />
+        }
+      />
+    </>
   );
 }

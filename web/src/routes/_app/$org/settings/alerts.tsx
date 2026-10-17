@@ -1,17 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Plus, Send, Trash2 } from "lucide-react";
+import { BellRing, Plus, Send, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { channelsQuery, checksQuery, deliveriesQuery, keys, projectsQuery, routesQuery } from "#/api/queries";
 import { Confirm } from "#/components/app/confirm";
-import { Page, PageHeader } from "#/components/app/page";
-import { StatusBadge } from "#/components/app/status";
+import { DataTable } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { PageHeader, Section } from "#/components/app/page";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { StatusBadge, statusLabel } from "#/components/app/status";
+import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
-import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { Checkbox } from "#/components/ui/checkbox";
 import {
   Dialog,
@@ -26,8 +28,6 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
-import { ago } from "#/lib/format";
 
 type ChannelConfig = Schemas["ChannelConfig"];
 type Kind = ChannelConfig["kind"];
@@ -40,7 +40,9 @@ export const Route = createFileRoute("/_app/$org/settings/alerts")({
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(checksQuery(params.org)),
     ]),
+  staticData: { crumb: "Alerts" },
   head: () => ({ meta: [{ title: "Alerts · ferricheck" }] }),
+  pendingComponent: () => <PageSkeleton template="settings" />,
   component: Alerts,
 });
 
@@ -292,14 +294,14 @@ function NewRoute({ org, channels }: { org: string; channels: Schemas["Channel"]
             <FieldLabel>When</FieldLabel>
             <div className="flex gap-4">
               {["opened", "acknowledged", "resolved"].map((event) => (
-                <label key={event} className="flex items-center gap-2 text-sm capitalize">
+                <label key={event} className="flex items-center gap-2">
                   <Checkbox
                     checked={events.includes(event)}
                     onCheckedChange={(checked) =>
                       setEvents(checked ? [...events, event] : events.filter((e) => e !== event))
                     }
                   />
-                  {event}
+                  {statusLabel(event)}
                 </label>
               ))}
             </div>
@@ -363,145 +365,179 @@ function Alerts() {
         : "Every check";
 
   return (
-    <Page>
+    <>
       <PageHeader
         title="Alerts"
         description="Channels say where incidents are announced; routes say which checks go where."
         actions={<NewChannel org={org} />}
       />
-      <div className="flex flex-col gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Channels</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {channels.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                No channels yet. Incidents still open, but nobody hears about them.
-              </p>
-            ) : (
-              <Table>
-                <TableBody>
-                  {channels.map((channel) => (
-                    <TableRow key={channel.id}>
-                      <TableCell>
-                        <div className="font-medium">{channel.name}</div>
-                        <div className="text-xs text-muted-foreground">{channel.summary}</div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {KINDS.find((k) => k.value === channel.kind)?.label ?? channel.kind}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Switch
-                          checked={channel.enabled}
-                          onCheckedChange={() => toggle.mutate(channel)}
-                          aria-label="Enabled"
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => test.mutate(channel.id)}
-                          disabled={test.isPending}
-                        >
-                          <Send /> Test
-                        </Button>
-                        <Confirm
-                          title={`Delete ${channel.name}?`}
-                          description="Its routes go with it."
-                          onConfirm={() => remove.mutate(channel.id)}
-                        >
-                          <Button variant="ghost" size="icon-sm" aria-label="Delete">
-                            <Trash2 />
-                          </Button>
-                        </Confirm>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
+      <Section id="channels" title="Channels">
+        <DataTable
+          label="Channels"
+          rows={channels}
+          rowKey={(c) => c.id}
+          empty={
+            <EmptyState
+              icon={BellRing}
+              title="No alert channels"
+              description="Incidents still open, but nobody hears about them. Add Slack, email, PagerDuty or a webhook."
+            />
+          }
+          columns={[
+            {
+              id: "name",
+              header: "Channel",
+              className: "max-w-0 w-full",
+              cell: (channel) => (
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium">{channel.name}</span>
+                  <span className="truncate type-meta text-faint">{channel.summary}</span>
+                </div>
+              ),
+            },
+            {
+              id: "kind",
+              header: "Kind",
+              hideBelow: "sm",
+              cell: (channel) => (
+                <span className="text-muted-foreground">
+                  {KINDS.find((k) => k.value === channel.kind)?.label ?? channel.kind}
+                </span>
+              ),
+            },
+            {
+              id: "enabled",
+              header: "Enabled",
+              cell: (channel) => (
+                <Switch
+                  checked={channel.enabled}
+                  onCheckedChange={() => toggle.mutate(channel)}
+                  aria-label={`Send alerts to ${channel.name}`}
+                />
+              ),
+            },
+            {
+              id: "actions",
+              header: <span className="sr-only">Actions</span>,
+              cell: (channel) => (
+                <div className="flex justify-end gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => test.mutate(channel.id)} disabled={test.isPending}>
+                    <Send /> Test
+                  </Button>
+                  <Confirm
+                    title={`Delete ${channel.name}?`}
+                    description="Its routes go with it."
+                    action="Delete channel"
+                    onConfirm={() => remove.mutate(channel.id)}
+                  >
+                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${channel.name}`}>
+                      <Trash2 />
+                    </Button>
+                  </Confirm>
+                </div>
+              ),
+            },
+          ]}
+        />
+      </Section>
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Routes</CardTitle>
-              <CardDescription>A check's incidents go to every channel whose route covers it.</CardDescription>
-            </div>
-            <NewRoute org={org} channels={channels} />
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Channel</TableHead>
-                  <TableHead>For</TableHead>
-                  <TableHead>When</TableHead>
-                  <TableHead className="w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {routes.map((route) => (
-                  <TableRow key={route.id}>
-                    <TableCell className="font-medium">{channelName.get(route.channelId)}</TableCell>
-                    <TableCell>{scopeOf(route)}</TableCell>
-                    <TableCell className="capitalize text-muted-foreground">{route.events.join(", ")}</TableCell>
-                    <TableCell>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => removeRoute.mutate(route.id)}
-                        aria-label="Delete route"
-                      >
-                        <Trash2 />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+      <Section
+        id="routes"
+        title="Routes"
+        description="A check's incidents go to every channel whose route covers it."
+        actions={<NewRoute org={org} channels={channels} />}
+      >
+        <DataTable
+          label="Routes"
+          rows={routes}
+          rowKey={(r) => r.id}
+          empty={
+            <EmptyState
+              variant="inline"
+              title="No routes."
+              description={channels.length ? "Add one to send incidents to a channel." : "Add a channel first."}
+            />
+          }
+          columns={[
+            {
+              id: "channel",
+              header: "Channel",
+              cell: (route) => (
+                <span className="font-medium">{channelName.get(route.channelId) ?? "Deleted channel"}</span>
+              ),
+            },
+            {
+              id: "for",
+              header: "For",
+              className: "max-w-0 w-full",
+              cell: (route) => <span className="truncate">{scopeOf(route)}</span>,
+            },
+            {
+              id: "when",
+              header: "When",
+              hideBelow: "sm",
+              cell: (route) => (
+                <span className="text-muted-foreground">{route.events.map(statusLabel).join(", ")}</span>
+              ),
+            },
+            {
+              id: "remove",
+              header: <span className="sr-only">Delete</span>,
+              width: "w-10",
+              cell: (route) => (
+                <Confirm
+                  title="Delete this route?"
+                  description={`${channelName.get(route.channelId) ?? "The channel"} stops hearing about ${scopeOf(route).toLowerCase()}.`}
+                  action="Delete route"
+                  onConfirm={() => removeRoute.mutate(route.id)}
+                >
+                  <Button variant="ghost" size="icon-sm" aria-label="Delete route">
+                    <Trash2 />
+                  </Button>
+                </Confirm>
+              ),
+            },
+          ]}
+        />
+      </Section>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Deliveries</CardTitle>
-            <CardDescription>Failed deliveries retry with backoff for about two hours.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Channel</TableHead>
-                  <TableHead>Event</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">When</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(deliveries.data?.items ?? []).map((delivery) => (
-                  <TableRow key={delivery.id}>
-                    <TableCell>{delivery.channelName}</TableCell>
-                    <TableCell className="capitalize">{delivery.event}</TableCell>
-                    <TableCell>
-                      <StatusBadge status={delivery.status === "pending" ? "pending" : delivery.status} />
-                      {delivery.lastError && (
-                        <div className="mt-1 max-w-sm truncate text-xs text-destructive">{delivery.lastError}</div>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground">{ago(delivery.createdAt)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </div>
-    </Page>
+      <Section
+        id="deliveries"
+        title="Deliveries"
+        description="Failed deliveries retry with backoff for about two hours."
+      >
+        <DataTable
+          label="Deliveries"
+          density="compact"
+          rows={deliveries.data?.items}
+          loading={deliveries.isPending}
+          error={deliveries.error}
+          onRetry={() => void deliveries.refetch()}
+          rowKey={(d) => d.id}
+          empty={<EmptyState variant="inline" title="Nothing delivered yet." description="Send a test to see one." />}
+          columns={[
+            { id: "channel", header: "Channel", cell: (d) => d.channelName },
+            { id: "event", header: "Event", cell: (d) => statusLabel(d.event) },
+            {
+              id: "status",
+              header: "Status",
+              className: "max-w-0 w-full",
+              cell: (d) => (
+                <div className="flex min-w-0 items-center gap-3">
+                  <StatusBadge status={d.status} />
+                  {d.lastError && <span className="truncate type-meta text-bad-foreground">{d.lastError}</span>}
+                </div>
+              ),
+            },
+            {
+              id: "when",
+              header: "When",
+              align: "end",
+              cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
+            },
+          ]}
+        />
+      </Section>
+    </>
   );
 }
