@@ -146,7 +146,7 @@ function Members() {
               {
                 id: "email",
                 header: "Email",
-                className: "max-w-0 w-full",
+                grow: true,
                 cell: (inv) => <span className="truncate">{inv.email}</span>,
               },
               { id: "role", header: "Role", cell: (inv) => roleText(inv.role) },
@@ -188,7 +188,7 @@ function Members() {
             {
               id: "name",
               header: "Name",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (member) => (
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate font-medium">

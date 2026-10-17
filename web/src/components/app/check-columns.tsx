@@ -60,7 +60,7 @@ export function checkColumns({
       id: "name",
       header: "Name",
       sortable: true,
-      className: "max-w-0 w-full",
+      grow: true,
       cell: (check) => {
         const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
         return (

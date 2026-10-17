@@ -193,7 +193,7 @@ function Secrets() {
               id: "actions",
               header: <span className="sr-only">Actions</span>,
               align: "end",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (secret) =>
                 replacing === secret.id ? (
                   <form

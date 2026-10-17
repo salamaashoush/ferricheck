@@ -83,7 +83,7 @@ function Maintenance() {
     {
       id: "name",
       header: "Window",
-      className: "max-w-0 w-full",
+      grow: true,
       cell: (window) => (
         <div className="flex min-w-0 flex-col">
           <span className="truncate font-medium">{window.name}</span>

@@ -160,7 +160,7 @@ function ApiKeys() {
             {
               id: "name",
               header: "Name",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (key) => <span className="truncate font-medium">{key.name}</span>,
             },
             {

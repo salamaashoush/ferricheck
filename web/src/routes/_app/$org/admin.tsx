@@ -46,7 +46,7 @@ function Admin() {
           {
             id: "org",
             header: "Organization",
-            className: "max-w-0 w-full",
+            grow: true,
             cell: (org) => (
               <div className="flex min-w-0 flex-col">
                 <span className="truncate font-medium">{org.name}</span>

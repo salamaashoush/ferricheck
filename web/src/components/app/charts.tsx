@@ -17,6 +17,10 @@ const tick = (daily: boolean) => (iso: string) => {
 
 const grid = <CartesianGrid vertical={false} stroke="var(--chart-grid)" />;
 
+// Recharts makes the plot focusable for keyboard tooltips; the registry wrapper hides its outline.
+const focusable =
+  "[&_.recharts-surface:focus-visible]:rounded-sm [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:outline-solid [&_.recharts-surface:focus-visible]:outline-offset-2 [&_.recharts-surface:focus-visible]:outline-ring";
+
 /** One unit per axis: seconds once the largest value reaches one. */
 function axisFormatter(max: number) {
   return max >= 1000
@@ -73,7 +77,7 @@ export function RunsChart({
     failures: point.failures,
   }));
   return (
-    <ChartContainer config={runsConfig} className={cn("aspect-auto h-44 w-full", className)}>
+    <ChartContainer config={runsConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
       <BarChart data={data} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(daily)} minTickGap={48} />
@@ -125,7 +129,7 @@ export function LatencyChart({
 }) {
   const max = Math.max(budget ?? 0, ...series.map((point) => point.p95Ms ?? 0));
   return (
-    <ChartContainer config={latencyConfig} className={cn("aspect-auto h-52 w-full", className)}>
+    <ChartContainer config={latencyConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
       <LineChart data={series} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(daily)} minTickGap={48} />
@@ -187,7 +191,7 @@ export function VitalsChart({ points, className }: { points: Schemas["VitalsPoin
   const data = points.map((point) => ({ at: point.at, lcpMs: point.vitals.lcpMs, fcpMs: point.vitals.fcpMs }));
   const max = Math.max(2500, ...data.map((point) => point.lcpMs ?? 0));
   return (
-    <ChartContainer config={vitalsConfig} className={cn("aspect-auto h-52 w-full", className)}>
+    <ChartContainer config={vitalsConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
       <LineChart data={data} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(false)} minTickGap={48} />
@@ -242,7 +246,7 @@ export const usageLegend = [
 /** Runs per day by kind, for billing; neither series is a status, so they take the categorical palette. */
 export function UsageChart({ days, className }: { days: Schemas["UsageDay"][]; className?: string }) {
   return (
-    <ChartContainer config={usageConfig} className={cn("aspect-auto h-52 w-full", className)}>
+    <ChartContainer config={usageConfig} className={cn("aspect-auto h-52 w-full", focusable, className)}>
       <BarChart data={days} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
         {grid}
         <XAxis

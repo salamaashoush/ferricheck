@@ -29,7 +29,7 @@ function columns(org: string): Column<Schemas["StatusPage"]>[] {
     {
       id: "title",
       header: "Page",
-      className: "max-w-0 w-full",
+      grow: true,
       cell: (page) => (
         <div className="flex min-w-0 items-baseline gap-3">
           <Link to="/$org/status-pages/$pageId" params={{ org, pageId: page.id }} className={`truncate ${rowLink}`}>

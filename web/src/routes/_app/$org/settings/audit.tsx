@@ -35,7 +35,7 @@ const COLUMNS: Column<Entry>[] = [
     id: "details",
     header: "Details",
     hideBelow: "md",
-    className: "max-w-0 w-full",
+    grow: true,
     cell: (e) => <span className="block truncate font-mono type-meta text-faint">{JSON.stringify(e.data)}</span>,
   },
   {

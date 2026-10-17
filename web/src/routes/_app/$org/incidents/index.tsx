@@ -29,7 +29,7 @@ function columns(org: string): Column<Incident>[] {
     {
       id: "incident",
       header: "Incident",
-      className: "max-w-0 w-full",
+      grow: true,
       cell: (i) => (
         <div className="flex min-w-0 items-center gap-2">
           <KindIcon kind={i.checkKind as CheckKind} className="shrink-0" />

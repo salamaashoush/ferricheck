@@ -112,7 +112,7 @@ function Drafts() {
                   <Field>
                     <FieldLabel>Location</FieldLabel>
                     <Select value={field.state.value} onValueChange={field.handleChange}>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Location">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -131,7 +131,7 @@ function Drafts() {
                   <Field>
                     <FieldLabel>Browser</FieldLabel>
                     <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Browser">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -150,7 +150,7 @@ function Drafts() {
                   <Field>
                     <FieldLabel>Project</FieldLabel>
                     <Select value={field.state.value} onValueChange={field.handleChange}>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Project">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -196,7 +196,7 @@ function columns(org: string): Column<Schemas["Draft"]>[] {
     {
       id: "goal",
       header: "Goal",
-      className: "max-w-0 w-full",
+      grow: true,
       cell: (draft) => (
         <div className="flex min-w-0 items-baseline gap-3">
           <Link to="/$org/drafts/$draftId" params={{ org, draftId: draft.id }} className={`truncate ${rowLink}`}>

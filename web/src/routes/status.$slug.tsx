@@ -10,6 +10,7 @@ import { StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { cn } from "cn";
+import { Skeleton } from "#/components/ui/skeleton";
 import { percent } from "#/lib/format";
 
 export const Route = createFileRoute("/status/$slug")({
@@ -20,6 +21,17 @@ export const Route = createFileRoute("/status/$slug")({
       { name: "description", content: loaderData?.description ?? "" },
     ],
   }),
+  pendingComponent: () => (
+    <div
+      className="mx-auto flex max-w-[720px] flex-col gap-6 px-4 py-12 md:py-16"
+      aria-busy="true"
+      aria-label="Loading"
+    >
+      <Skeleton className="h-8 w-56" />
+      <Skeleton className="h-12 w-full rounded-lg" />
+      <Skeleton className="h-40 w-full rounded-lg" />
+    </div>
+  ),
   component: PublicStatus,
   notFoundComponent: () => (
     <div className="mx-auto flex min-h-svh max-w-[720px] items-center px-4">

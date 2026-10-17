@@ -50,7 +50,7 @@ export function RunsTable({
     {
       id: "started",
       header: "Started",
-      className: "max-w-0 w-full",
+      grow: true,
       cell: (run) => (
         <div className="flex min-w-0 items-baseline gap-3">
           <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`shrink-0 ${rowLink} font-normal`}>

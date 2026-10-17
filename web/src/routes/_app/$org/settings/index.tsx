@@ -112,7 +112,7 @@ function General() {
             {
               id: "name",
               header: "Name",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (p) => <span className="truncate font-medium">{p.name}</span>,
             },
             { id: "checks", header: "Checks", align: "end", cell: (p) => p.checks },

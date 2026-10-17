@@ -159,7 +159,7 @@ function NewChannel({ org }: { org: string }) {
           <Field>
             <FieldLabel>Kind</FieldLabel>
             <Select value={kind} onValueChange={(v) => setKind(v as Kind)}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Kind">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -257,7 +257,7 @@ function NewRoute({ org, channels }: { org: string; channels: Schemas["Channel"]
           <Field>
             <FieldLabel>Channel</FieldLabel>
             <Select value={channel} onValueChange={setChannel}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Channel">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -272,7 +272,7 @@ function NewRoute({ org, channels }: { org: string; channels: Schemas["Channel"]
           <Field>
             <FieldLabel>For</FieldLabel>
             <Select value={scope} onValueChange={setScope}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="For">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -387,7 +387,7 @@ function Alerts() {
             {
               id: "name",
               header: "Channel",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (channel) => (
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate font-medium">{channel.name}</span>
@@ -469,7 +469,7 @@ function Alerts() {
             {
               id: "for",
               header: "For",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (route) => <span className="truncate">{scopeOf(route)}</span>,
             },
             {
@@ -521,7 +521,7 @@ function Alerts() {
             {
               id: "status",
               header: "Status",
-              className: "max-w-0 w-full",
+              grow: true,
               cell: (d) => (
                 <div className="flex min-w-0 items-center gap-3">
                   <StatusBadge status={d.status} />

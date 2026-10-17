@@ -18,6 +18,8 @@ export type Column<T> = {
   /** Tailwind width, for columns whose content has a known size. */
   width?: string;
   sortable?: boolean;
+  /** Takes the spare width and truncates its content; one per table. */
+  grow?: boolean;
   className?: string;
 };
 
@@ -154,6 +156,7 @@ export function DataTable<T>({
                         column.align === "end" && "text-right tabular-nums",
                         column.hideBelow && HIDE[column.hideBelow],
                         column.width,
+                        column.grow && "w-full max-w-0",
                         column.className,
                       )}
                     >

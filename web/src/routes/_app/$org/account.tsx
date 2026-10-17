@@ -154,7 +154,7 @@ function Account() {
               {
                 id: "client",
                 header: "Client",
-                className: "max-w-0 w-full",
+                grow: true,
                 cell: (session) => (
                   <div className="flex min-w-0 items-center gap-2.5">
                     <Monitor className="size-4 shrink-0 text-faint" />

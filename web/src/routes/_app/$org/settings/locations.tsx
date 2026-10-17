@@ -88,7 +88,7 @@ ferricheck runner`}
           {
             id: "name",
             header: "Runner",
-            className: "max-w-0 w-full",
+            grow: true,
             cell: (runner) => (
               <span className="flex min-w-0 items-center gap-2">
                 <Server className="size-4 shrink-0 text-faint" />
@@ -167,7 +167,7 @@ const SHARED: Column<Location>[] = [
   {
     id: "name",
     header: "Location",
-    className: "max-w-0 w-full",
+    grow: true,
     cell: (l) => (
       <span className="flex min-w-0 items-center gap-2.5">
         <StatusDot status={l.runnersOnline > 0 ? "online" : "failing"} />

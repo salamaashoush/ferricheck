@@ -176,7 +176,7 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
         ))}
         <div className="flex gap-2 pt-1">
           <Select value={adding} onValueChange={setAdding}>
-            <SelectTrigger className="min-w-0 flex-1">
+            <SelectTrigger aria-label="Check to add" className="min-w-0 flex-1">
               <SelectValue placeholder="Add a check" />
             </SelectTrigger>
             <SelectContent>
