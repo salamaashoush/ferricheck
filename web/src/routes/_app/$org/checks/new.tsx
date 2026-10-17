@@ -6,6 +6,7 @@ import { api, unwrap } from "#/api/client";
 import { draftQuery, keys, locationsQuery, projectsQuery } from "#/api/queries";
 import { CheckForm, defaults } from "#/components/app/check-form";
 import { Page, PageHeader } from "#/components/app/page";
+import { PageSkeleton } from "#/components/app/skeletons";
 
 export const Route = createFileRoute("/_app/$org/checks/new")({
   validateSearch: z.object({ draft: z.string().optional() }),
@@ -16,7 +17,9 @@ export const Route = createFileRoute("/_app/$org/checks/new")({
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
       deps.draft ? context.queryClient.ensureQueryData(draftQuery(params.org, deps.draft)) : null,
     ]),
+  staticData: { crumb: "New check" },
   head: () => ({ meta: [{ title: "New check · ferricheck" }] }),
+  pendingComponent: () => <PageSkeleton template="form" />,
   component: NewCheck,
 });
 
@@ -43,6 +46,7 @@ function NewCheck() {
       <PageHeader title="New check" description="Define what to run, where, and when to raise an incident." />
       <CheckForm
         org={org}
+        onCancel={() => void navigate({ to: "/$org/checks", params: { org } })}
         initial={initial}
         submitLabel="Create check"
         onSubmit={async (input) => {

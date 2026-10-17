@@ -1,0 +1,50 @@
+import { useEffect, useState } from "react";
+import { cn } from "cn";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { ago, duration, when } from "#/lib/format";
+
+/** Re-renders every `ms`, so relative times stay true on a page left open. */
+function useNow(ms = 30_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(timer);
+  }, [ms]);
+  return now;
+}
+
+/**
+ * A relative time ("3 minutes ago") with the absolute time on hover. The
+ * server and the browser render it a moment apart, so only this text node
+ * is allowed to differ at hydration.
+ */
+export function Timestamp({ iso, className, absolute }: { iso: string; className?: string; absolute?: boolean }) {
+  const now = useNow();
+  if (absolute) {
+    return (
+      <time dateTime={iso} className={cn("tabular-nums", className)} suppressHydrationWarning>
+        {when(iso)}
+      </time>
+    );
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <time dateTime={iso} className={className} suppressHydrationWarning>
+          {ago(iso, now)}
+        </time>
+      </TooltipTrigger>
+      <TooltipContent>{when(iso)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** How long something lasted, or has lasted so far when `to` is empty. */
+export function Elapsed({ from, to, className }: { from: string; to?: string | null; className?: string }) {
+  const now = useNow(to ? 3_600_000 : 1_000);
+  return (
+    <span className={cn("tabular-nums", className)} suppressHydrationWarning>
+      {duration(from, to, now)}
+    </span>
+  );
+}

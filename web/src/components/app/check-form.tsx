@@ -4,13 +4,12 @@ import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { jobQuery, locationsQuery, projectsQuery, usageQuery } from "#/api/queries";
-import { useAppForm, withForm } from "#/components/app/form";
+import { ActionBar, FormSection, useAppForm, withForm } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { RunResult } from "#/components/app/run-result";
 import { KindIcon, kindLabel } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
-import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -220,6 +219,14 @@ const COMPARISONS: { value: Assertion["comparison"]; label: string }[] = [
   { value: "not_empty", label: "is not empty" },
 ];
 
+const TARGET: Record<CheckKind, { title: string; description: string }> = {
+  http: { title: "Request", description: "The request to send, and what the response must satisfy." },
+  tcp: { title: "Connection", description: "The host and port to open a connection to." },
+  browser: { title: "Script", description: "A browser test that passes when the journey works." },
+  performance: { title: "Page", description: "The page to load, and the Web Vitals budgets it must meet." },
+  heartbeat: { title: "Heartbeat", description: "How often your job pings, and how late it may be." },
+};
+
 function TestRun({ org, values }: { org: string; values: CheckValues }) {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const [location, setLocation] = useState(values.locations[0] ?? locations[0]?.id ?? "");
@@ -256,14 +263,12 @@ function TestRun({ org, values }: { org: string; values: CheckValues }) {
   const running = Boolean(job) && result.data?.status !== "done";
   const report = result.data?.result as Schemas["RunReport"] | undefined;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <FlaskConical className="size-4" /> Try it
-        </CardTitle>
-        <CardDescription>Run this definition once, without saving it.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <section aria-labelledby="try-it">
+      <h2 id="try-it" className="flex items-center gap-2 type-heading">
+        <FlaskConical className="size-4 text-muted-foreground" /> Try it
+      </h2>
+      <p className="mt-0.5 text-muted-foreground">Run this definition once, without saving it.</p>
+      <div className="mt-3 flex flex-col gap-4 rounded-lg border bg-card p-4">
         <div className="flex gap-2">
           <Select value={location} onValueChange={setLocation}>
             <SelectTrigger className="flex-1">
@@ -279,7 +284,7 @@ function TestRun({ org, values }: { org: string; values: CheckValues }) {
           </Select>
           <Button
             type="button"
-            variant="secondary"
+            variant="outline"
             onClick={() => void start()}
             disabled={starting || running || !location}
           >
@@ -287,17 +292,13 @@ function TestRun({ org, values }: { org: string; values: CheckValues }) {
             {running ? "Running" : "Run test"}
           </Button>
         </div>
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        {error && <p className="text-destructive-foreground">{error}</p>}
         {running && result.data?.status === "queued" && (
-          <p className="text-sm text-muted-foreground">Waiting for a runner in this location…</p>
+          <p className="text-muted-foreground">Waiting for a runner in this location…</p>
         )}
         {report && <RunResult report={report} />}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
 
@@ -307,12 +308,14 @@ export function CheckForm({
   submitLabel,
   onSubmit,
   lockKind = false,
+  onCancel,
 }: {
   org: string;
   initial: CheckValues;
   submitLabel: string;
   onSubmit: (input: Schemas["CheckInput"]) => Promise<void>;
   lockKind?: boolean;
+  onCancel?: () => void;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
@@ -339,287 +342,278 @@ export function CheckForm({
   return (
     <form
       method="post"
-      className="grid gap-6 lg:grid-cols-[1fr_380px]"
+      className="grid grid-cols-1 gap-x-8 gap-y-8 xl:grid-cols-[minmax(0,1fr)_340px]"
       onSubmit={(event) => {
         event.preventDefault();
         void form.handleSubmit();
       }}
     >
-      <div className="flex flex-col gap-6">
-        <Card>
-          <CardContent>
-            <FieldGroup>
-              <form.Field
-                name="kind"
-                listeners={{
-                  // A kind with a longer minimum interval moves the schedule up to it.
-                  onChange: ({ value }) => {
-                    const floor = minInterval(value);
-                    if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
-                  },
-                }}
-              >
+      <div className="min-w-0 max-w-[720px]">
+        <FormSection title="Check" description="What kind of check, and what to call it.">
+          <FieldGroup>
+            <form.Field
+              name="kind"
+              listeners={{
+                // A kind with a longer minimum interval moves the schedule up to it.
+                onChange: ({ value }) => {
+                  const floor = minInterval(value);
+                  if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
+                },
+              }}
+            >
+              {(field) => (
+                <FieldSet>
+                  <FieldLegend variant="label">Kind</FieldLegend>
+                  <RadioGroup
+                    className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+                    value={field.state.value}
+                    onValueChange={(value) => field.handleChange(value as CheckKind)}
+                    disabled={lockKind}
+                  >
+                    {(["http", "tcp", "browser", "performance", "heartbeat"] as const).map((kind) => (
+                      <FieldLabel key={kind} htmlFor={`kind-${kind}`} className="cursor-pointer">
+                        <Field orientation="horizontal">
+                          <RadioGroupItem value={kind} id={`kind-${kind}`} />
+                          <KindIcon kind={kind} />
+                          <span>{kindLabel(kind)}</span>
+                        </Field>
+                      </FieldLabel>
+                    ))}
+                  </RadioGroup>
+                </FieldSet>
+              )}
+            </form.Field>
+            <div className="grid gap-4 md:grid-cols-2">
+              <form.AppField name="name">
+                {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
+              </form.AppField>
+              <form.Field name="projectId">
                 {(field) => (
-                  <FieldSet>
-                    <FieldLegend variant="label">Kind</FieldLegend>
-                    <RadioGroup
-                      className="grid grid-cols-2 gap-2 md:grid-cols-5"
-                      value={field.state.value}
-                      onValueChange={(value) => field.handleChange(value as CheckKind)}
-                      disabled={lockKind}
-                    >
-                      {(["http", "tcp", "browser", "performance", "heartbeat"] as const).map((kind) => (
-                        <FieldLabel key={kind} htmlFor={`kind-${kind}`} className="cursor-pointer">
-                          <Field orientation="horizontal">
-                            <RadioGroupItem value={kind} id={`kind-${kind}`} />
-                            <KindIcon kind={kind} />
-                            <span>{kindLabel(kind)}</span>
-                          </Field>
-                        </FieldLabel>
-                      ))}
-                    </RadioGroup>
-                  </FieldSet>
+                  <Field>
+                    <FieldLabel>Project</FieldLabel>
+                    <Select value={field.state.value} onValueChange={field.handleChange}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projects.map((project) => (
+                          <SelectItem key={project.id} value={project.id}>
+                            {project.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
                 )}
               </form.Field>
-              <div className="grid gap-4 md:grid-cols-2">
-                <form.AppField name="name">
-                  {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
-                </form.AppField>
-                <form.Field name="projectId">
-                  {(field) => (
-                    <Field>
-                      <FieldLabel>Project</FieldLabel>
-                      <Select value={field.state.value} onValueChange={field.handleChange}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {projects.map((project) => (
-                            <SelectItem key={project.id} value={project.id}>
-                              {project.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  )}
-                </form.Field>
-              </div>
-            </FieldGroup>
-          </CardContent>
-        </Card>
+            </div>
+          </FieldGroup>
+        </FormSection>
 
         <form.Subscribe selector={(state) => state.values.kind}>
           {(kind) => (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">{kindLabel(kind)} check</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {kind === "http" && <HttpFields form={form} />}
-                {kind === "tcp" && (
-                  <div className="grid gap-4 md:grid-cols-[1fr_140px]">
-                    <form.AppField name="tcp.host">
-                      {(field) => <field.TextField label="Host" placeholder="db.example.com" />}
-                    </form.AppField>
-                    <form.AppField name="tcp.port">
-                      {(field) => <field.NumberField label="Port" min={1} max={65535} />}
-                    </form.AppField>
-                  </div>
-                )}
-                {kind === "browser" && (
-                  <FieldGroup>
-                    <form.Field name="browser.browser">
-                      {(field) => (
-                        <Field>
-                          <FieldLabel>Browser</FieldLabel>
-                          <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
-                            <SelectTrigger className="w-48">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="chromium">Chromium</SelectItem>
-                              <SelectItem value="firefox">Firefox</SelectItem>
-                              <SelectItem value="webkit">WebKit</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                      )}
-                    </form.Field>
-                    <form.Field name="browser.script">
-                      {(field) => (
-                        <Field>
-                          <FieldLabel htmlFor="script">Script</FieldLabel>
-                          <Textarea
-                            id="script"
-                            value={field.state.value}
-                            onChange={(event) => field.handleChange(event.target.value)}
-                            spellCheck={false}
-                            className="min-h-80 font-mono text-xs leading-relaxed"
-                          />
-                          <FieldDescription>
-                            Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>.
-                          </FieldDescription>
-                        </Field>
-                      )}
-                    </form.Field>
-                  </FieldGroup>
-                )}
-                {kind === "performance" && <PerformanceFields form={form} />}
-                {kind === "heartbeat" && (
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <form.AppField name="heartbeat.periodSeconds">
-                      {(field) => (
-                        <field.NumberField
-                          label="Expected every (seconds)"
-                          min={30}
-                          description="How often your job pings."
+            <FormSection title={TARGET[kind].title} description={TARGET[kind].description}>
+              {kind === "http" && <HttpFields form={form} />}
+              {kind === "tcp" && (
+                <div className="grid gap-4 md:grid-cols-[1fr_140px]">
+                  <form.AppField name="tcp.host">
+                    {(field) => <field.TextField label="Host" placeholder="db.example.com" />}
+                  </form.AppField>
+                  <form.AppField name="tcp.port">
+                    {(field) => <field.NumberField label="Port" min={1} max={65535} />}
+                  </form.AppField>
+                </div>
+              )}
+              {kind === "browser" && (
+                <FieldGroup>
+                  <form.Field name="browser.browser">
+                    {(field) => (
+                      <Field>
+                        <FieldLabel>Browser</FieldLabel>
+                        <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
+                          <SelectTrigger className="w-48">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="chromium">Chromium</SelectItem>
+                            <SelectItem value="firefox">Firefox</SelectItem>
+                            <SelectItem value="webkit">WebKit</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    )}
+                  </form.Field>
+                  <form.Field name="browser.script">
+                    {(field) => (
+                      <Field>
+                        <FieldLabel htmlFor="script">Script</FieldLabel>
+                        <Textarea
+                          id="script"
+                          value={field.state.value}
+                          onChange={(event) => field.handleChange(event.target.value)}
+                          spellCheck={false}
+                          className="min-h-80 font-mono text-xs leading-relaxed"
                         />
-                      )}
-                    </form.AppField>
-                    <form.AppField name="heartbeat.graceSeconds">
-                      {(field) => (
-                        <field.NumberField
-                          label="Grace (seconds)"
-                          min={0}
-                          description="Lateness to tolerate before failing."
-                        />
-                      )}
-                    </form.AppField>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                        <FieldDescription>
+                          Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>.
+                        </FieldDescription>
+                      </Field>
+                    )}
+                  </form.Field>
+                </FieldGroup>
+              )}
+              {kind === "performance" && <PerformanceFields form={form} />}
+              {kind === "heartbeat" && (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <form.AppField name="heartbeat.periodSeconds">
+                    {(field) => (
+                      <field.NumberField
+                        label="Expected every (seconds)"
+                        min={30}
+                        description="How often your job pings."
+                      />
+                    )}
+                  </form.AppField>
+                  <form.AppField name="heartbeat.graceSeconds">
+                    {(field) => (
+                      <field.NumberField
+                        label="Grace (seconds)"
+                        min={0}
+                        description="Lateness to tolerate before failing."
+                      />
+                    )}
+                  </form.AppField>
+                </div>
+              )}
+            </FormSection>
           )}
         </form.Subscribe>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Schedule and alerting</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <FieldGroup>
-              <form.Subscribe selector={(state) => state.values.kind}>
-                {(kind) =>
-                  kind !== "heartbeat" && (
-                    <>
-                      <form.Field name="locations">
+        <FormSection
+          title="Schedule and alerting"
+          description="Where it runs, how often, and when it opens an incident."
+        >
+          <FieldGroup>
+            <form.Subscribe selector={(state) => state.values.kind}>
+              {(kind) =>
+                kind !== "heartbeat" && (
+                  <>
+                    <form.Field name="locations">
+                      {(field) => (
+                        <FieldSet>
+                          <FieldLegend variant="label">Locations</FieldLegend>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {locations.map((location) => (
+                              <FieldLabel key={location.id} htmlFor={`loc-${location.id}`} className="cursor-pointer">
+                                <Field orientation="horizontal">
+                                  <Checkbox
+                                    id={`loc-${location.id}`}
+                                    checked={field.state.value.includes(location.id)}
+                                    onCheckedChange={(checked) =>
+                                      field.handleChange(
+                                        checked
+                                          ? [...field.state.value, location.id]
+                                          : field.state.value.filter((id) => id !== location.id),
+                                      )
+                                    }
+                                  />
+                                  <span className="flex-1">{location.name}</span>
+                                  <span className="type-meta text-muted-foreground">
+                                    {location.private ? "private" : location.region}
+                                    {location.runnersOnline === 0 && " · offline"}
+                                  </span>
+                                </Field>
+                              </FieldLabel>
+                            ))}
+                          </div>
+                        </FieldSet>
+                      )}
+                    </form.Field>
+                    <div className="grid gap-4 md:grid-cols-3">
+                      <form.Field name="intervalSeconds">
                         {(field) => (
-                          <FieldSet>
-                            <FieldLegend variant="label">Locations</FieldLegend>
-                            <div className="grid gap-2 sm:grid-cols-2">
-                              {locations.map((location) => (
-                                <FieldLabel key={location.id} htmlFor={`loc-${location.id}`} className="cursor-pointer">
-                                  <Field orientation="horizontal">
-                                    <Checkbox
-                                      id={`loc-${location.id}`}
-                                      checked={field.state.value.includes(location.id)}
-                                      onCheckedChange={(checked) =>
-                                        field.handleChange(
-                                          checked
-                                            ? [...field.state.value, location.id]
-                                            : field.state.value.filter((id) => id !== location.id),
-                                        )
-                                      }
-                                    />
-                                    <span className="flex-1">{location.name}</span>
-                                    <span className="text-xs text-muted-foreground">
-                                      {location.private ? "private" : location.region}
-                                      {location.runnersOnline === 0 && " · offline"}
-                                    </span>
-                                  </Field>
-                                </FieldLabel>
-                              ))}
-                            </div>
-                          </FieldSet>
+                          <Field>
+                            <FieldLabel>Run every</FieldLabel>
+                            <Select
+                              value={String(field.state.value)}
+                              onValueChange={(v) => field.handleChange(Number(v))}
+                            >
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {INTERVALS.filter(([seconds]) => seconds >= minInterval(kind)).map(
+                                  ([seconds, label]) => (
+                                    <SelectItem key={seconds} value={String(seconds)}>
+                                      {label}
+                                    </SelectItem>
+                                  ),
+                                )}
+                              </SelectContent>
+                            </Select>
+                          </Field>
                         )}
                       </form.Field>
-                      <div className="grid gap-4 md:grid-cols-3">
-                        <form.Field name="intervalSeconds">
-                          {(field) => (
-                            <Field>
-                              <FieldLabel>Run every</FieldLabel>
-                              <Select
-                                value={String(field.state.value)}
-                                onValueChange={(v) => field.handleChange(Number(v))}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {INTERVALS.filter(([seconds]) => seconds >= minInterval(kind)).map(
-                                    ([seconds, label]) => (
-                                      <SelectItem key={seconds} value={String(seconds)}>
-                                        {label}
-                                      </SelectItem>
-                                    ),
-                                  )}
-                                </SelectContent>
-                              </Select>
-                            </Field>
-                          )}
-                        </form.Field>
-                        <form.AppField name="timeoutMs">
-                          {(field) => <field.NumberField label="Timeout (ms)" min={1000} max={300000} step={1000} />}
-                        </form.AppField>
-                        <form.AppField name="degradedMs">
-                          {(field) => <field.NumberField label="Degraded above (ms)" min={1} placeholder="Off" />}
-                        </form.AppField>
-                      </div>
-                    </>
-                  )
-                }
-              </form.Subscribe>
-              <div className="grid gap-4 md:grid-cols-3">
-                <form.AppField name="retries">
-                  {(field) => (
-                    <field.NumberField label="Retries" min={0} max={3} description="Before a failure counts." />
-                  )}
-                </form.AppField>
-                <form.AppField name="failureThreshold">
-                  {(field) => (
-                    <field.NumberField
-                      label="Open incident after"
-                      min={1}
-                      max={10}
-                      description="Consecutive failures."
-                    />
-                  )}
-                </form.AppField>
-                <form.AppField name="recoveryThreshold">
-                  {(field) => (
-                    <field.NumberField label="Resolve after" min={1} max={10} description="Consecutive passes." />
-                  )}
-                </form.AppField>
-              </div>
-              <form.AppField name="tags">
+                      <form.AppField name="timeoutMs">
+                        {(field) => <field.NumberField label="Timeout (ms)" min={1000} max={300000} step={1000} />}
+                      </form.AppField>
+                      <form.AppField name="degradedMs">
+                        {(field) => <field.NumberField label="Degraded above (ms)" min={1} placeholder="Off" />}
+                      </form.AppField>
+                    </div>
+                  </>
+                )
+              }
+            </form.Subscribe>
+            <div className="grid gap-4 md:grid-cols-3">
+              <form.AppField name="retries">
                 {(field) => (
-                  <field.TextField label="Tags" placeholder="prod, checkout" description="Comma separated." />
+                  <field.NumberField label="Retries" min={0} max={3} description="Before a failure counts." />
                 )}
               </form.AppField>
-              <form.AppField name="enabled">
+              <form.AppField name="failureThreshold">
                 {(field) => (
-                  <field.SwitchField label="Enabled" description="A paused check keeps its history but does not run." />
+                  <field.NumberField label="Open incident after" min={1} max={10} description="Consecutive failures." />
                 )}
               </form.AppField>
-            </FieldGroup>
-          </CardContent>
-        </Card>
+              <form.AppField name="recoveryThreshold">
+                {(field) => (
+                  <field.NumberField label="Resolve after" min={1} max={10} description="Consecutive passes." />
+                )}
+              </form.AppField>
+            </div>
+            <form.AppField name="tags">
+              {(field) => <field.TextField label="Tags" placeholder="prod, checkout" description="Comma separated." />}
+            </form.AppField>
+            <form.AppField name="enabled">
+              {(field) => (
+                <field.SwitchField label="Enabled" description="A paused check keeps its history but does not run." />
+              )}
+            </form.AppField>
+          </FieldGroup>
+        </FormSection>
         {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
+          <InlineAlert tone="bad" title="Not saved" className="mt-6">
+            {error}
+          </InlineAlert>
         )}
-        <div className="flex justify-end">
-          <form.AppForm>
-            <form.SubmitButton>{submitLabel}</form.SubmitButton>
-          </form.AppForm>
-        </div>
       </div>
-      <div className="lg:sticky lg:top-20 lg:self-start">
+      <div className="min-w-0 xl:sticky xl:top-18 xl:self-start">
         <form.Subscribe selector={(state) => state.values}>
           {(values) => (values.kind === "heartbeat" ? null : <TestRun org={org} values={values} />)}
         </form.Subscribe>
+      </div>
+      <div className="xl:col-span-2">
+        <ActionBar>
+          {onCancel && (
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <form.AppForm>
+            <form.SubmitButton>{submitLabel}</form.SubmitButton>
+          </form.AppForm>
+        </ActionBar>
       </div>
     </form>
   );
@@ -920,7 +914,7 @@ const PerformanceFields = withForm({
                       />
                     )}
                   </form.Field>
-                  <span className="self-center text-sm text-muted-foreground">
+                  <span className="self-center text-muted-foreground">
                     {METRICS.find((m) => m.value === budget.metric)?.unit}
                   </span>
                   <Button

@@ -146,10 +146,10 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-white hover:bg-destructive/90"
+              variant="destructive"
               onClick={() => remove.mutate(undefined, { onSuccess: () => onDeleted?.() })}
             >
-              Delete
+              Delete check
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

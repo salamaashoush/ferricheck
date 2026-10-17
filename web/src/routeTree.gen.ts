@@ -25,9 +25,15 @@ import { Route as StatusSlugRouteImport } from './routes/status.$slug'
 import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
 import { Route as AppOrgAccountRouteImport } from './routes/_app/$org/account'
 import { Route as AppOrgAdminRouteImport } from './routes/_app/$org/admin'
+import { Route as AppOrgChecksRouteRouteImport } from './routes/_app/$org/checks/route'
+import { Route as AppOrgDraftsRouteRouteImport } from './routes/_app/$org/drafts/route'
+import { Route as AppOrgIncidentsRouteRouteImport } from './routes/_app/$org/incidents/route'
 import { Route as AppOrgMaintenanceRouteImport } from './routes/_app/$org/maintenance'
+import { Route as AppOrgRunsRouteRouteImport } from './routes/_app/$org/runs/route'
 import { Route as AppOrgSettingsRouteRouteImport } from './routes/_app/$org/settings/route'
+import { Route as AppOrgStatusPagesRouteRouteImport } from './routes/_app/$org/status-pages/route'
 import { Route as AppOrgChecksIndexRouteImport } from './routes/_app/$org/checks/index'
+import { Route as AppOrgChecksCheckIdRouteRouteImport } from './routes/_app/$org/checks/$checkId/route'
 import { Route as AppOrgChecksNewRouteImport } from './routes/_app/$org/checks/new'
 import { Route as AppOrgDraftsIndexRouteImport } from './routes/_app/$org/drafts/index'
 import { Route as AppOrgDraftsDraftIdRouteImport } from './routes/_app/$org/drafts/$draftId'
@@ -126,9 +132,29 @@ const AppOrgAdminRoute = AppOrgAdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => AppOrgRoute,
 } as any)
+const AppOrgChecksRouteRoute = AppOrgChecksRouteRouteImport.update({
+  id: '/checks',
+  path: '/checks',
+  getParentRoute: () => AppOrgRoute,
+} as any)
+const AppOrgDraftsRouteRoute = AppOrgDraftsRouteRouteImport.update({
+  id: '/drafts',
+  path: '/drafts',
+  getParentRoute: () => AppOrgRoute,
+} as any)
+const AppOrgIncidentsRouteRoute = AppOrgIncidentsRouteRouteImport.update({
+  id: '/incidents',
+  path: '/incidents',
+  getParentRoute: () => AppOrgRoute,
+} as any)
 const AppOrgMaintenanceRoute = AppOrgMaintenanceRouteImport.update({
   id: '/maintenance',
   path: '/maintenance',
+  getParentRoute: () => AppOrgRoute,
+} as any)
+const AppOrgRunsRouteRoute = AppOrgRunsRouteRouteImport.update({
+  id: '/runs',
+  path: '/runs',
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AppOrgSettingsRouteRoute = AppOrgSettingsRouteRouteImport.update({
@@ -136,46 +162,57 @@ const AppOrgSettingsRouteRoute = AppOrgSettingsRouteRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppOrgRoute,
 } as any)
-const AppOrgChecksIndexRoute = AppOrgChecksIndexRouteImport.update({
-  id: '/checks/',
-  path: '/checks/',
+const AppOrgStatusPagesRouteRoute = AppOrgStatusPagesRouteRouteImport.update({
+  id: '/status-pages',
+  path: '/status-pages',
   getParentRoute: () => AppOrgRoute,
 } as any)
+const AppOrgChecksIndexRoute = AppOrgChecksIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgChecksRouteRoute,
+} as any)
+const AppOrgChecksCheckIdRouteRoute =
+  AppOrgChecksCheckIdRouteRouteImport.update({
+    id: '/$checkId',
+    path: '/$checkId',
+    getParentRoute: () => AppOrgChecksRouteRoute,
+  } as any)
 const AppOrgChecksNewRoute = AppOrgChecksNewRouteImport.update({
-  id: '/checks/new',
-  path: '/checks/new',
-  getParentRoute: () => AppOrgRoute,
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => AppOrgChecksRouteRoute,
 } as any)
 const AppOrgDraftsIndexRoute = AppOrgDraftsIndexRouteImport.update({
-  id: '/drafts/',
-  path: '/drafts/',
-  getParentRoute: () => AppOrgRoute,
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgDraftsRouteRoute,
 } as any)
 const AppOrgDraftsDraftIdRoute = AppOrgDraftsDraftIdRouteImport.update({
-  id: '/drafts/$draftId',
-  path: '/drafts/$draftId',
-  getParentRoute: () => AppOrgRoute,
+  id: '/$draftId',
+  path: '/$draftId',
+  getParentRoute: () => AppOrgDraftsRouteRoute,
 } as any)
 const AppOrgIncidentsIndexRoute = AppOrgIncidentsIndexRouteImport.update({
-  id: '/incidents/',
-  path: '/incidents/',
-  getParentRoute: () => AppOrgRoute,
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgIncidentsRouteRoute,
 } as any)
 const AppOrgIncidentsIncidentIdRoute =
   AppOrgIncidentsIncidentIdRouteImport.update({
-    id: '/incidents/$incidentId',
-    path: '/incidents/$incidentId',
-    getParentRoute: () => AppOrgRoute,
+    id: '/$incidentId',
+    path: '/$incidentId',
+    getParentRoute: () => AppOrgIncidentsRouteRoute,
   } as any)
 const AppOrgRunsIndexRoute = AppOrgRunsIndexRouteImport.update({
-  id: '/runs/',
-  path: '/runs/',
-  getParentRoute: () => AppOrgRoute,
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgRunsRouteRoute,
 } as any)
 const AppOrgRunsRunIdRoute = AppOrgRunsRunIdRouteImport.update({
-  id: '/runs/$runId',
-  path: '/runs/$runId',
-  getParentRoute: () => AppOrgRoute,
+  id: '/$runId',
+  path: '/$runId',
+  getParentRoute: () => AppOrgRunsRouteRoute,
 } as any)
 const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
   id: '/',
@@ -218,25 +255,25 @@ const AppOrgSettingsUsageRoute = AppOrgSettingsUsageRouteImport.update({
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgStatusPagesIndexRoute = AppOrgStatusPagesIndexRouteImport.update({
-  id: '/status-pages/',
-  path: '/status-pages/',
-  getParentRoute: () => AppOrgRoute,
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgStatusPagesRouteRoute,
 } as any)
 const AppOrgStatusPagesPageIdRoute = AppOrgStatusPagesPageIdRouteImport.update({
-  id: '/status-pages/$pageId',
-  path: '/status-pages/$pageId',
-  getParentRoute: () => AppOrgRoute,
+  id: '/$pageId',
+  path: '/$pageId',
+  getParentRoute: () => AppOrgStatusPagesRouteRoute,
 } as any)
 const AppOrgChecksCheckIdIndexRoute =
   AppOrgChecksCheckIdIndexRouteImport.update({
-    id: '/checks/$checkId/',
-    path: '/checks/$checkId/',
-    getParentRoute: () => AppOrgRoute,
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
   } as any)
 const AppOrgChecksCheckIdEditRoute = AppOrgChecksCheckIdEditRouteImport.update({
-  id: '/checks/$checkId/edit',
-  path: '/checks/$checkId/edit',
-  getParentRoute: () => AppOrgRoute,
+  id: '/edit',
+  path: '/edit',
+  getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -251,11 +288,17 @@ export interface FileRoutesByFullPath {
   '/signup': typeof AuthSignupRoute
   '/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
+  '/$org/drafts': typeof AppOrgDraftsRouteRouteWithChildren
+  '/$org/incidents': typeof AppOrgIncidentsRouteRouteWithChildren
+  '/$org/runs': typeof AppOrgRunsRouteRouteWithChildren
   '/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
+  '/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/maintenance': typeof AppOrgMaintenanceRoute
   '/$org/': typeof AppOrgIndexRoute
+  '/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
   '/$org/checks/new': typeof AppOrgChecksNewRoute
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
@@ -328,11 +371,17 @@ export interface FileRoutesById {
   '/_auth/signup': typeof AuthSignupRoute
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/_app/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
+  '/_app/$org/drafts': typeof AppOrgDraftsRouteRouteWithChildren
+  '/_app/$org/incidents': typeof AppOrgIncidentsRouteRouteWithChildren
+  '/_app/$org/runs': typeof AppOrgRunsRouteRouteWithChildren
   '/_app/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
+  '/_app/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
   '/_app/$org/account': typeof AppOrgAccountRoute
   '/_app/$org/admin': typeof AppOrgAdminRoute
   '/_app/$org/maintenance': typeof AppOrgMaintenanceRoute
   '/_app/$org/': typeof AppOrgIndexRoute
+  '/_app/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
   '/_app/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/_app/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
@@ -368,11 +417,17 @@ export interface FileRouteTypes {
     | '/signup'
     | '/verify-email'
     | '/status/$slug'
+    | '/$org/checks'
+    | '/$org/drafts'
+    | '/$org/incidents'
+    | '/$org/runs'
     | '/$org/settings'
+    | '/$org/status-pages'
     | '/$org/account'
     | '/$org/admin'
     | '/$org/maintenance'
     | '/$org/'
+    | '/$org/checks/$checkId'
     | '/$org/checks/new'
     | '/$org/drafts/$draftId'
     | '/$org/incidents/$incidentId'
@@ -444,11 +499,17 @@ export interface FileRouteTypes {
     | '/_auth/signup'
     | '/_auth/verify-email'
     | '/status/$slug'
+    | '/_app/$org/checks'
+    | '/_app/$org/drafts'
+    | '/_app/$org/incidents'
+    | '/_app/$org/runs'
     | '/_app/$org/settings'
+    | '/_app/$org/status-pages'
     | '/_app/$org/account'
     | '/_app/$org/admin'
     | '/_app/$org/maintenance'
     | '/_app/$org/'
+    | '/_app/$org/checks/$checkId'
     | '/_app/$org/checks/new'
     | '/_app/$org/drafts/$draftId'
     | '/_app/$org/incidents/$incidentId'
@@ -593,11 +654,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgAdminRouteImport
       parentRoute: typeof AppOrgRoute
     }
+    '/_app/$org/checks': {
+      id: '/_app/$org/checks'
+      path: '/checks'
+      fullPath: '/$org/checks'
+      preLoaderRoute: typeof AppOrgChecksRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
+    '/_app/$org/drafts': {
+      id: '/_app/$org/drafts'
+      path: '/drafts'
+      fullPath: '/$org/drafts'
+      preLoaderRoute: typeof AppOrgDraftsRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
+    '/_app/$org/incidents': {
+      id: '/_app/$org/incidents'
+      path: '/incidents'
+      fullPath: '/$org/incidents'
+      preLoaderRoute: typeof AppOrgIncidentsRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
     '/_app/$org/maintenance': {
       id: '/_app/$org/maintenance'
       path: '/maintenance'
       fullPath: '/$org/maintenance'
       preLoaderRoute: typeof AppOrgMaintenanceRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
+    '/_app/$org/runs': {
+      id: '/_app/$org/runs'
+      path: '/runs'
+      fullPath: '/$org/runs'
+      preLoaderRoute: typeof AppOrgRunsRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
     '/_app/$org/settings': {
@@ -607,61 +696,75 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
+    '/_app/$org/status-pages': {
+      id: '/_app/$org/status-pages'
+      path: '/status-pages'
+      fullPath: '/$org/status-pages'
+      preLoaderRoute: typeof AppOrgStatusPagesRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
     '/_app/$org/checks/': {
       id: '/_app/$org/checks/'
-      path: '/checks'
+      path: '/'
       fullPath: '/$org/checks/'
       preLoaderRoute: typeof AppOrgChecksIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgChecksRouteRoute
+    }
+    '/_app/$org/checks/$checkId': {
+      id: '/_app/$org/checks/$checkId'
+      path: '/$checkId'
+      fullPath: '/$org/checks/$checkId'
+      preLoaderRoute: typeof AppOrgChecksCheckIdRouteRouteImport
+      parentRoute: typeof AppOrgChecksRouteRoute
     }
     '/_app/$org/checks/new': {
       id: '/_app/$org/checks/new'
-      path: '/checks/new'
+      path: '/new'
       fullPath: '/$org/checks/new'
       preLoaderRoute: typeof AppOrgChecksNewRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgChecksRouteRoute
     }
     '/_app/$org/drafts/': {
       id: '/_app/$org/drafts/'
-      path: '/drafts'
+      path: '/'
       fullPath: '/$org/drafts/'
       preLoaderRoute: typeof AppOrgDraftsIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgDraftsRouteRoute
     }
     '/_app/$org/drafts/$draftId': {
       id: '/_app/$org/drafts/$draftId'
-      path: '/drafts/$draftId'
+      path: '/$draftId'
       fullPath: '/$org/drafts/$draftId'
       preLoaderRoute: typeof AppOrgDraftsDraftIdRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgDraftsRouteRoute
     }
     '/_app/$org/incidents/': {
       id: '/_app/$org/incidents/'
-      path: '/incidents'
+      path: '/'
       fullPath: '/$org/incidents/'
       preLoaderRoute: typeof AppOrgIncidentsIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgIncidentsRouteRoute
     }
     '/_app/$org/incidents/$incidentId': {
       id: '/_app/$org/incidents/$incidentId'
-      path: '/incidents/$incidentId'
+      path: '/$incidentId'
       fullPath: '/$org/incidents/$incidentId'
       preLoaderRoute: typeof AppOrgIncidentsIncidentIdRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgIncidentsRouteRoute
     }
     '/_app/$org/runs/': {
       id: '/_app/$org/runs/'
-      path: '/runs'
+      path: '/'
       fullPath: '/$org/runs/'
       preLoaderRoute: typeof AppOrgRunsIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgRunsRouteRoute
     }
     '/_app/$org/runs/$runId': {
       id: '/_app/$org/runs/$runId'
-      path: '/runs/$runId'
+      path: '/$runId'
       fullPath: '/$org/runs/$runId'
       preLoaderRoute: typeof AppOrgRunsRunIdRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgRunsRouteRoute
     }
     '/_app/$org/settings/': {
       id: '/_app/$org/settings/'
@@ -721,34 +824,105 @@ declare module '@tanstack/react-router' {
     }
     '/_app/$org/status-pages/': {
       id: '/_app/$org/status-pages/'
-      path: '/status-pages'
+      path: '/'
       fullPath: '/$org/status-pages/'
       preLoaderRoute: typeof AppOrgStatusPagesIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgStatusPagesRouteRoute
     }
     '/_app/$org/status-pages/$pageId': {
       id: '/_app/$org/status-pages/$pageId'
-      path: '/status-pages/$pageId'
+      path: '/$pageId'
       fullPath: '/$org/status-pages/$pageId'
       preLoaderRoute: typeof AppOrgStatusPagesPageIdRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgStatusPagesRouteRoute
     }
     '/_app/$org/checks/$checkId/': {
       id: '/_app/$org/checks/$checkId/'
-      path: '/checks/$checkId'
+      path: '/'
       fullPath: '/$org/checks/$checkId/'
       preLoaderRoute: typeof AppOrgChecksCheckIdIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgChecksCheckIdRouteRoute
     }
     '/_app/$org/checks/$checkId/edit': {
       id: '/_app/$org/checks/$checkId/edit'
-      path: '/checks/$checkId/edit'
+      path: '/edit'
       fullPath: '/$org/checks/$checkId/edit'
       preLoaderRoute: typeof AppOrgChecksCheckIdEditRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgChecksCheckIdRouteRoute
     }
   }
 }
+
+interface AppOrgChecksCheckIdRouteRouteChildren {
+  AppOrgChecksCheckIdEditRoute: typeof AppOrgChecksCheckIdEditRoute
+  AppOrgChecksCheckIdIndexRoute: typeof AppOrgChecksCheckIdIndexRoute
+}
+
+const AppOrgChecksCheckIdRouteRouteChildren: AppOrgChecksCheckIdRouteRouteChildren =
+  {
+    AppOrgChecksCheckIdEditRoute: AppOrgChecksCheckIdEditRoute,
+    AppOrgChecksCheckIdIndexRoute: AppOrgChecksCheckIdIndexRoute,
+  }
+
+const AppOrgChecksCheckIdRouteRouteWithChildren =
+  AppOrgChecksCheckIdRouteRoute._addFileChildren(
+    AppOrgChecksCheckIdRouteRouteChildren,
+  )
+
+interface AppOrgChecksRouteRouteChildren {
+  AppOrgChecksCheckIdRouteRoute: typeof AppOrgChecksCheckIdRouteRouteWithChildren
+  AppOrgChecksNewRoute: typeof AppOrgChecksNewRoute
+  AppOrgChecksIndexRoute: typeof AppOrgChecksIndexRoute
+}
+
+const AppOrgChecksRouteRouteChildren: AppOrgChecksRouteRouteChildren = {
+  AppOrgChecksCheckIdRouteRoute: AppOrgChecksCheckIdRouteRouteWithChildren,
+  AppOrgChecksNewRoute: AppOrgChecksNewRoute,
+  AppOrgChecksIndexRoute: AppOrgChecksIndexRoute,
+}
+
+const AppOrgChecksRouteRouteWithChildren =
+  AppOrgChecksRouteRoute._addFileChildren(AppOrgChecksRouteRouteChildren)
+
+interface AppOrgDraftsRouteRouteChildren {
+  AppOrgDraftsDraftIdRoute: typeof AppOrgDraftsDraftIdRoute
+  AppOrgDraftsIndexRoute: typeof AppOrgDraftsIndexRoute
+}
+
+const AppOrgDraftsRouteRouteChildren: AppOrgDraftsRouteRouteChildren = {
+  AppOrgDraftsDraftIdRoute: AppOrgDraftsDraftIdRoute,
+  AppOrgDraftsIndexRoute: AppOrgDraftsIndexRoute,
+}
+
+const AppOrgDraftsRouteRouteWithChildren =
+  AppOrgDraftsRouteRoute._addFileChildren(AppOrgDraftsRouteRouteChildren)
+
+interface AppOrgIncidentsRouteRouteChildren {
+  AppOrgIncidentsIncidentIdRoute: typeof AppOrgIncidentsIncidentIdRoute
+  AppOrgIncidentsIndexRoute: typeof AppOrgIncidentsIndexRoute
+}
+
+const AppOrgIncidentsRouteRouteChildren: AppOrgIncidentsRouteRouteChildren = {
+  AppOrgIncidentsIncidentIdRoute: AppOrgIncidentsIncidentIdRoute,
+  AppOrgIncidentsIndexRoute: AppOrgIncidentsIndexRoute,
+}
+
+const AppOrgIncidentsRouteRouteWithChildren =
+  AppOrgIncidentsRouteRoute._addFileChildren(AppOrgIncidentsRouteRouteChildren)
+
+interface AppOrgRunsRouteRouteChildren {
+  AppOrgRunsRunIdRoute: typeof AppOrgRunsRunIdRoute
+  AppOrgRunsIndexRoute: typeof AppOrgRunsIndexRoute
+}
+
+const AppOrgRunsRouteRouteChildren: AppOrgRunsRouteRouteChildren = {
+  AppOrgRunsRunIdRoute: AppOrgRunsRunIdRoute,
+  AppOrgRunsIndexRoute: AppOrgRunsIndexRoute,
+}
+
+const AppOrgRunsRouteRouteWithChildren = AppOrgRunsRouteRoute._addFileChildren(
+  AppOrgRunsRouteRouteChildren,
+)
 
 interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
@@ -775,44 +949,46 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
 const AppOrgSettingsRouteRouteWithChildren =
   AppOrgSettingsRouteRoute._addFileChildren(AppOrgSettingsRouteRouteChildren)
 
+interface AppOrgStatusPagesRouteRouteChildren {
+  AppOrgStatusPagesPageIdRoute: typeof AppOrgStatusPagesPageIdRoute
+  AppOrgStatusPagesIndexRoute: typeof AppOrgStatusPagesIndexRoute
+}
+
+const AppOrgStatusPagesRouteRouteChildren: AppOrgStatusPagesRouteRouteChildren =
+  {
+    AppOrgStatusPagesPageIdRoute: AppOrgStatusPagesPageIdRoute,
+    AppOrgStatusPagesIndexRoute: AppOrgStatusPagesIndexRoute,
+  }
+
+const AppOrgStatusPagesRouteRouteWithChildren =
+  AppOrgStatusPagesRouteRoute._addFileChildren(
+    AppOrgStatusPagesRouteRouteChildren,
+  )
+
 interface AppOrgRouteChildren {
+  AppOrgChecksRouteRoute: typeof AppOrgChecksRouteRouteWithChildren
+  AppOrgDraftsRouteRoute: typeof AppOrgDraftsRouteRouteWithChildren
+  AppOrgIncidentsRouteRoute: typeof AppOrgIncidentsRouteRouteWithChildren
+  AppOrgRunsRouteRoute: typeof AppOrgRunsRouteRouteWithChildren
   AppOrgSettingsRouteRoute: typeof AppOrgSettingsRouteRouteWithChildren
+  AppOrgStatusPagesRouteRoute: typeof AppOrgStatusPagesRouteRouteWithChildren
   AppOrgAccountRoute: typeof AppOrgAccountRoute
   AppOrgAdminRoute: typeof AppOrgAdminRoute
   AppOrgMaintenanceRoute: typeof AppOrgMaintenanceRoute
   AppOrgIndexRoute: typeof AppOrgIndexRoute
-  AppOrgChecksNewRoute: typeof AppOrgChecksNewRoute
-  AppOrgDraftsDraftIdRoute: typeof AppOrgDraftsDraftIdRoute
-  AppOrgIncidentsIncidentIdRoute: typeof AppOrgIncidentsIncidentIdRoute
-  AppOrgRunsRunIdRoute: typeof AppOrgRunsRunIdRoute
-  AppOrgStatusPagesPageIdRoute: typeof AppOrgStatusPagesPageIdRoute
-  AppOrgChecksIndexRoute: typeof AppOrgChecksIndexRoute
-  AppOrgDraftsIndexRoute: typeof AppOrgDraftsIndexRoute
-  AppOrgIncidentsIndexRoute: typeof AppOrgIncidentsIndexRoute
-  AppOrgRunsIndexRoute: typeof AppOrgRunsIndexRoute
-  AppOrgStatusPagesIndexRoute: typeof AppOrgStatusPagesIndexRoute
-  AppOrgChecksCheckIdEditRoute: typeof AppOrgChecksCheckIdEditRoute
-  AppOrgChecksCheckIdIndexRoute: typeof AppOrgChecksCheckIdIndexRoute
 }
 
 const AppOrgRouteChildren: AppOrgRouteChildren = {
+  AppOrgChecksRouteRoute: AppOrgChecksRouteRouteWithChildren,
+  AppOrgDraftsRouteRoute: AppOrgDraftsRouteRouteWithChildren,
+  AppOrgIncidentsRouteRoute: AppOrgIncidentsRouteRouteWithChildren,
+  AppOrgRunsRouteRoute: AppOrgRunsRouteRouteWithChildren,
   AppOrgSettingsRouteRoute: AppOrgSettingsRouteRouteWithChildren,
+  AppOrgStatusPagesRouteRoute: AppOrgStatusPagesRouteRouteWithChildren,
   AppOrgAccountRoute: AppOrgAccountRoute,
   AppOrgAdminRoute: AppOrgAdminRoute,
   AppOrgMaintenanceRoute: AppOrgMaintenanceRoute,
   AppOrgIndexRoute: AppOrgIndexRoute,
-  AppOrgChecksNewRoute: AppOrgChecksNewRoute,
-  AppOrgDraftsDraftIdRoute: AppOrgDraftsDraftIdRoute,
-  AppOrgIncidentsIncidentIdRoute: AppOrgIncidentsIncidentIdRoute,
-  AppOrgRunsRunIdRoute: AppOrgRunsRunIdRoute,
-  AppOrgStatusPagesPageIdRoute: AppOrgStatusPagesPageIdRoute,
-  AppOrgChecksIndexRoute: AppOrgChecksIndexRoute,
-  AppOrgDraftsIndexRoute: AppOrgDraftsIndexRoute,
-  AppOrgIncidentsIndexRoute: AppOrgIncidentsIndexRoute,
-  AppOrgRunsIndexRoute: AppOrgRunsIndexRoute,
-  AppOrgStatusPagesIndexRoute: AppOrgStatusPagesIndexRoute,
-  AppOrgChecksCheckIdEditRoute: AppOrgChecksCheckIdEditRoute,
-  AppOrgChecksCheckIdIndexRoute: AppOrgChecksCheckIdIndexRoute,
 }
 
 const AppOrgRouteWithChildren =

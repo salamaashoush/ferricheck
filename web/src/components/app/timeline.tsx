@@ -3,8 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import { TEXT } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
-import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { ago, when } from "#/lib/format";
+import { Timestamp } from "#/components/app/time";
 
 export type TimelineEvent = {
   id: string;
@@ -34,14 +33,7 @@ export function Timeline({ events, className }: { events: TimelineEvent[]; class
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span>{event.title}</span>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <time dateTime={event.at} className="type-meta text-faint tabular-nums">
-                    {when(event.at)}
-                  </time>
-                </TooltipTrigger>
-                <TooltipContent>{ago(event.at)}</TooltipContent>
-              </Tooltip>
+              <Timestamp iso={event.at} absolute className="type-meta text-faint" />
             </div>
             {event.body && <div className="mt-1 type-prose break-words">{event.body}</div>}
           </div>

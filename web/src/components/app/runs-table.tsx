@@ -1,72 +1,99 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import type { RunSummary } from "#/api/queries";
+import { DataTable, LoadMore, rowLink } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
 import { StatusBadge } from "#/components/app/status";
-import { Skeleton } from "#/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
-import { ago, ms } from "#/lib/format";
+import { Timestamp } from "#/components/app/time";
+import { ms } from "#/lib/format";
 
+function trigger(run: RunSummary) {
+  const parts = [run.trigger.charAt(0).toUpperCase() + run.trigger.slice(1)];
+  if (run.attempt > 0) parts.push(`retry ${run.attempt}`);
+  if (run.inMaintenance) parts.push("maintenance");
+  return parts.join(", ");
+}
+
+/** Run history: newest first, one row per result, the row opens the run. */
 export function RunsTable({
   org,
   runs,
   locationName,
   loading,
+  error,
+  onRetry,
   showCheck = false,
+  empty,
+  pages,
 }: {
   org: string;
-  runs: RunSummary[];
+  runs: RunSummary[] | undefined;
   locationName: Map<string, string>;
   loading?: boolean;
+  error?: { message: string } | null;
+  onRetry?: () => void;
   showCheck?: boolean;
+  empty: ReactNode;
+  pages?: { hasMore: boolean; loading: boolean; onLoad: () => void };
 }) {
-  const navigate = useNavigate();
-  if (loading) return <Skeleton className="h-40" />;
-  if (runs.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">No runs yet.</p>;
+  const columns: Column<RunSummary>[] = [
+    { id: "status", header: "Status", width: "w-28", cell: (run) => <StatusBadge status={run.status} /> },
+    ...(showCheck
+      ? [
+          {
+            id: "check",
+            header: "Check",
+            cell: (run: RunSummary) => <span className="font-medium">{run.checkName}</span>,
+          },
+        ]
+      : []),
+    {
+      id: "started",
+      header: "Started",
+      className: "max-w-0 w-full",
+      cell: (run) => (
+        <div className="flex min-w-0 items-baseline gap-3">
+          <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`shrink-0 ${rowLink} font-normal`}>
+            <Timestamp iso={run.startedAt} />
+          </Link>
+          {run.error && <span className="hidden truncate text-muted-foreground lg:inline">{run.error}</span>}
+        </div>
+      ),
+    },
+    {
+      id: "location",
+      header: "Location",
+      hideBelow: "sm",
+      cell: (run) => (
+        <span className="text-muted-foreground">
+          {run.locationId ? (locationName.get(run.locationId) ?? "Unknown") : "Control plane"}
+        </span>
+      ),
+    },
+    {
+      id: "trigger",
+      header: "Trigger",
+      hideBelow: "md",
+      cell: (run) => <span className="text-muted-foreground">{trigger(run)}</span>,
+    },
+    { id: "duration", header: "Duration", align: "end", cell: (run) => ms(run.durationMs) },
+  ];
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Status</TableHead>
-          {showCheck && <TableHead>Check</TableHead>}
-          <TableHead>When</TableHead>
-          <TableHead className="hidden md:table-cell">Location</TableHead>
-          <TableHead className="hidden md:table-cell">Trigger</TableHead>
-          <TableHead className="text-right">Duration</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {runs.map((run) => (
-          <TableRow
-            key={run.id}
-            className="cursor-pointer"
-            onClick={() => void navigate({ to: "/$org/runs/$runId", params: { org, runId: run.id } })}
-          >
-            <TableCell>
-              <Link
-                to="/$org/runs/$runId"
-                params={{ org, runId: run.id }}
-                onClick={(event) => event.stopPropagation()}
-                aria-label={`Run ${run.status} ${ago(run.startedAt)}`}
-              >
-                <StatusBadge status={run.status} />
-              </Link>
-            </TableCell>
-            {showCheck && <TableCell className="font-medium">{run.checkName}</TableCell>}
-            <TableCell>
-              <div className="text-sm">{ago(run.startedAt)}</div>
-              {run.error && <div className="max-w-md truncate text-xs text-muted-foreground">{run.error}</div>}
-            </TableCell>
-            <TableCell className="hidden text-muted-foreground md:table-cell">
-              {run.locationId ? (locationName.get(run.locationId) ?? "Control plane") : "—"}
-            </TableCell>
-            <TableCell className="hidden text-muted-foreground capitalize md:table-cell">
-              {run.trigger}
-              {run.attempt > 0 && ` · retry ${run.attempt}`}
-              {run.inMaintenance && " · maintenance"}
-            </TableCell>
-            <TableCell className="text-right tabular-nums">{ms(run.durationMs)}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <DataTable
+      label="Runs"
+      density="compact"
+      rows={runs}
+      rowKey={(run) => run.id}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      columns={columns}
+      empty={empty}
+      skeletonRows={8}
+      footer={
+        pages &&
+        runs && <LoadMore shown={runs.length} hasMore={pages.hasMore} loading={pages.loading} onLoad={pages.onLoad} />
+      }
+    />
   );
 }

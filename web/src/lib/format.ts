@@ -31,14 +31,17 @@ export function clock(iso: string): string {
   return time.format(new Date(iso));
 }
 
-/** 850 ms, 1.2 s, 2 min 5 s. */
+/** 850 ms, 1.2 s, 2 min 5 s, 3 h 40 min, 2 d 4 h. */
 export function ms(value: number | null | undefined): string {
   if (value == null) return "—";
   if (value < 1000) return `${Math.round(value)} ms`;
   if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
-  const minutes = Math.floor(value / 60_000);
-  const seconds = Math.round((value % 60_000) / 1000);
-  return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`;
+  const pair = (big: number, bigUnit: string, small: number, smallUnit: string) =>
+    small ? `${big} ${bigUnit} ${small} ${smallUnit}` : `${big} ${bigUnit}`;
+  if (value < 3_600_000) return pair(Math.floor(value / 60_000), "min", Math.floor((value % 60_000) / 1000), "s");
+  if (value < 86_400_000)
+    return pair(Math.floor(value / 3_600_000), "h", Math.floor((value % 3_600_000) / 60_000), "min");
+  return pair(Math.floor(value / 86_400_000), "d", Math.floor((value % 86_400_000) / 3_600_000), "h");
 }
 
 /** 99.95%, keeping enough digits that 99.99 and 100 read differently. */

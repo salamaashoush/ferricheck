@@ -1,23 +1,37 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { BellOff, CircleAlert, Copy, Pencil, Zap } from "lucide-react";
-import { toast } from "sonner";
+import { Activity, ArrowRight, Pencil, Zap } from "lucide-react";
 import { z } from "zod";
 import { checkQuery, checkRunsQuery, checkStatsQuery, locationsQuery, vitalsQuery } from "#/api/queries";
 import type { Check } from "#/api/queries";
+import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
-import { LatencyChart, RunsChart, VitalsChart } from "#/components/app/charts";
-import { Page, PageHeader } from "#/components/app/page";
-import { KindIcon, StatusDot, kindLabel } from "#/components/app/status";
-import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
-import { Badge } from "#/components/ui/badge";
-import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
-import { Skeleton } from "#/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
+import {
+  ChartLegend,
+  LatencyChart,
+  RunsChart,
+  UptimeBars,
+  VitalsChart,
+  latencyLegend,
+  runsLegend,
+  vitalsLegend,
+} from "#/components/app/charts";
+import { checkTarget, schedule } from "#/components/app/check-columns";
+import { CodeBlock } from "#/components/app/code-block";
+import { DataTable } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { KeyValue } from "#/components/app/key-value";
+import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { RunsTable } from "#/components/app/runs-table";
-import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { ago, count, interval, ms, percent, when } from "#/lib/format";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { StatStrip } from "#/components/app/stat";
+import { KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
+import { Timestamp } from "#/components/app/time";
+import { SegmentedControl } from "#/components/app/toolbar";
+import { Button } from "#/components/ui/button";
+import { Skeleton } from "#/components/ui/skeleton";
+import { count, interval, ms, percent, when } from "#/lib/format";
 
 const WINDOWS = ["24h", "7d", "30d", "90d"] as const;
 
@@ -27,92 +41,118 @@ export const Route = createFileRoute("/_app/$org/checks/$checkId/")({
     runs: z.enum(["all", "failures"]).default("all"),
   }),
   loaderDeps: ({ search }) => ({ window: search.window }),
-  loader: ({ context, params, deps }) =>
-    Promise.all([
+  loader: async ({ context, params, deps }) => {
+    const [check] = await Promise.all([
       context.queryClient.ensureQueryData(checkQuery(params.org, params.checkId)),
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
       context.queryClient.prefetchQuery(checkStatsQuery(params.org, params.checkId, deps.window)),
-    ]),
-  head: () => ({ meta: [{ title: "Check · ferricheck" }] }),
+    ]);
+    return { name: check.name };
+  },
+  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.name ?? "Check"} · ferricheck` }] }),
+  pendingComponent: () => <PageSkeleton template="detail" />,
   component: CheckDetail,
 });
 
-function Summary({ check }: { check: Check }) {
+function Definition({ check }: { check: Check }) {
   switch (check.kind) {
     case "http":
       return (
-        <div className="flex flex-col gap-2 text-sm">
-          <div className="flex items-center gap-2 font-mono text-xs">
-            <Badge variant="secondary">{check.config.method ?? "GET"}</Badge>
-            <span className="truncate">{check.config.url}</span>
-          </div>
-          <ul className="list-inside list-disc text-muted-foreground">
-            {(check.config.assertions ?? []).map((a, i) => (
-              <li key={i}>
-                {a.source.replaceAll("_", " ")} {a.property && <code>{a.property}</code>}{" "}
-                {a.comparison.replaceAll("_", " ")} {a.target && <code>{a.target}</code>}
-              </li>
-            ))}
-          </ul>
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              {
+                label: "Request",
+                value: (
+                  <span className="font-mono type-meta break-all">{`${check.config.method ?? "GET"} ${check.config.url}`}</span>
+                ),
+              },
+              { label: "Timeout", value: ms(check.timeoutMs) },
+            ]}
+          />
+          {(check.config.assertions ?? []).length > 0 && (
+            <div>
+              <div className="mb-1 type-label text-faint">Fails when any of these does not hold</div>
+              <ul className="flex flex-col gap-1">
+                {(check.config.assertions ?? []).map((a, i) => (
+                  <li key={i} className="font-mono type-meta">
+                    {a.source.replaceAll("_", " ")}{" "}
+                    {a.property && <span className="text-muted-foreground">{a.property} </span>}
+                    {a.comparison.replaceAll("_", " ")} {a.target}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       );
     case "tcp":
       return (
-        <p className="font-mono text-sm">
-          {check.config.host}:{check.config.port}
-        </p>
+        <KeyValue
+          columns={2}
+          items={[
+            {
+              label: "Address",
+              value: <span className="font-mono type-meta">{`${check.config.host}:${check.config.port}`}</span>,
+            },
+            { label: "Timeout", value: ms(check.timeoutMs) },
+          ]}
+        />
       );
     case "browser":
-      return (
-        <pre className="max-h-72 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed">
-          {check.config.script}
-        </pre>
-      );
+      return <CodeBlock code={check.config.script} label="Copy script" />;
     case "performance":
       return (
-        <div className="flex flex-col gap-2 text-sm">
-          <div className="flex items-center gap-2 font-mono text-xs">
-            <Badge variant="secondary" className="capitalize">
-              {check.config.device ?? "desktop"}
-            </Badge>
-            <span className="truncate">{check.config.url}</span>
-          </div>
-          <ul className="list-inside list-disc text-muted-foreground">
-            {(check.config.budgets ?? []).map((budget, i) => (
-              <li key={i}>
-                {budget.metric.replace("_", " ").toUpperCase()} at most {budget.max}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <KeyValue
+          columns={2}
+          items={[
+            { label: "Page", value: <span className="font-mono type-meta break-all">{check.config.url}</span> },
+            { label: "Device", value: <span className="capitalize">{check.config.device ?? "desktop"}</span> },
+            {
+              label: "Budgets",
+              value:
+                (check.config.budgets ?? [])
+                  .map((b) => `${b.metric.replace("_", " ").toUpperCase()} at most ${b.max}`)
+                  .join(", ") || "None",
+            },
+          ]}
+        />
       );
     case "heartbeat":
-      return <HeartbeatInfo check={check} />;
+      return check.pingUrl ? (
+        <div className="flex flex-col gap-3">
+          <p className="text-muted-foreground">
+            Expected every {interval(check.config.periodSeconds)}, with {check.config.graceSeconds ?? 0} seconds grace.
+            Ping this URL when your job succeeds, or <code className="font-mono type-meta">/fail</code> after it when it
+            fails.
+          </p>
+          <CodeBlock code={`curl -fsS --retry 3 ${check.pingUrl}`} label="Copy command" />
+        </div>
+      ) : null;
   }
 }
 
-function HeartbeatInfo({ check }: { check: Check }) {
-  if (check.kind !== "heartbeat" || !check.pingUrl) return null;
-  const curl = `curl -fsS --retry 3 ${check.pingUrl}`;
-  return (
-    <div className="flex flex-col gap-2 text-sm">
-      <p className="text-muted-foreground">
-        Expected every {interval(check.config.periodSeconds)}, with {check.config.graceSeconds ?? 0} seconds grace. Ping
-        this URL when your job succeeds, or <code>/fail</code> after it when it fails.
-      </p>
-      <div className="flex items-center gap-2 rounded-md bg-muted p-2 font-mono text-xs">
-        <span className="flex-1 truncate">{curl}</span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Copy"
-          onClick={() => void navigator.clipboard.writeText(curl).then(() => toast.success("Copied"))}
-        >
-          <Copy />
-        </Button>
-      </div>
-    </div>
-  );
+/** One entry per day for the last 90, so days without runs show as no data. */
+function ninetyDays(series: Schemas["Point"][]) {
+  const byDay = new Map(series.map((point) => [point.at.slice(0, 10), point.uptime]));
+  const today = new Date();
+  return Array.from({ length: 90 }, (_, i) => {
+    const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 89 + i));
+    const day = date.toISOString().slice(0, 10);
+    return { day, uptime: byDay.get(day) ?? null };
+  });
+}
+
+/** "Failing in 2 of 3 locations": where the status comes from, in words. */
+function where(check: Check) {
+  const bad = check.states.filter((s) => s.status === "failing" || s.status === "degraded").length;
+  const total = check.kind === "heartbeat" ? 0 : check.locations.length;
+  if (check.status === "failing" || check.status === "degraded") {
+    const word = check.status === "failing" ? "Failing" : "Degraded";
+    return total > 1 ? `${word} in ${bad || 1} of ${total} locations` : word;
+  }
+  return undefined;
 }
 
 function CheckDetail() {
@@ -122,6 +162,7 @@ function CheckDetail() {
   const { data: check } = useSuspenseQuery(checkQuery(org, checkId));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const stats = useQuery(checkStatsQuery(org, checkId, window));
+  const history = useQuery(checkStatsQuery(org, checkId, "90d"));
   const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });
   const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter === "failures" ? "failures" : undefined));
   const { runNow } = useCheckActions(org, check);
@@ -129,27 +170,29 @@ function CheckDetail() {
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   const daily = window === "30d" || window === "90d";
   const perLocation = new Map((stats.data?.locations ?? []).map((l) => [l.locationId, l]));
+  const total = stats.data?.total;
+  const days = ninetyDays(history.data?.series ?? []);
 
   return (
     <Page>
       <PageHeader
-        title={
-          <span className="flex items-center gap-3">
-            <StatusDot status={check.status} />
-            {check.name}
-          </span>
-        }
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            <KindIcon kind={check.kind} className="size-3.5" /> {kindLabel(check.kind)}
-            {check.kind !== "heartbeat" && <span>· {interval(check.intervalSeconds)}</span>}
-            {check.tags.map((tag) => (
-              <Badge key={tag} variant="secondary">
-                {tag}
-              </Badge>
-            ))}
-          </span>
-        }
+        lead={<StatusDot status={check.status} className="size-2.5" />}
+        title={check.name}
+        meta={[
+          <StatusBadge key="status" status={check.enabled ? check.status : "paused"} label={where(check)} />,
+          <>
+            <KindIcon kind={check.kind} /> {kindLabel(check.kind)}
+          </>,
+          <span key="target" className="hidden truncate font-mono type-meta sm:inline">
+            {checkTarget(check)}
+          </span>,
+          check.kind !== "heartbeat" && schedule(check),
+          ...check.tags.map((tag) => (
+            <span key={tag} className="rounded-sm border px-1 type-meta">
+              {tag}
+            </span>
+          )),
+        ]}
         actions={
           <>
             {check.kind !== "heartbeat" && (
@@ -171,195 +214,246 @@ function CheckDetail() {
         }
       />
 
-      <div className="flex flex-col gap-4">
-        {check.openIncident && (
-          <Alert variant="destructive">
-            <CircleAlert />
-            <AlertTitle>Incident open</AlertTitle>
-            <AlertDescription>
-              <Link
-                to="/$org/incidents/$incidentId"
-                params={{ org, incidentId: check.openIncident }}
-                className="underline"
-              >
-                See what failed and who is on it
-              </Link>
-            </AlertDescription>
-          </Alert>
-        )}
-        {muted && (
-          <Alert>
-            <BellOff />
-            <AlertTitle>Alerts muted until {when(check.mutedUntil)}</AlertTitle>
-            <AlertDescription>The check keeps running; nobody is notified.</AlertDescription>
-          </Alert>
-        )}
-
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-medium">Performance</h2>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            value={window}
-            onValueChange={(value) =>
-              value &&
-              navigate({
-                search: (prev) => ({ ...prev, window: value as typeof window }),
-                replace: true,
-              })
-            }
-          >
-            {WINDOWS.map((w) => (
-              <ToggleGroupItem key={w} value={w} className="px-3">
-                {w}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          {[
-            ["Uptime", percent(stats.data?.total.uptime)],
-            ["p50", ms(stats.data?.total.p50Ms)],
-            ["p95", ms(stats.data?.total.p95Ms)],
-            ["Runs", stats.data ? `${count(stats.data.total.runs)} · ${count(stats.data.total.failures)} failed` : "—"],
-          ].map(([label, value]) => (
-            <Card key={label} className="gap-1 py-4">
-              <CardHeader className="px-4">
-                <CardDescription>{label}</CardDescription>
-                <CardTitle className="text-xl tabular-nums">
-                  {stats.isPending ? <Skeleton className="h-7 w-20" /> : value}
-                </CardTitle>
-              </CardHeader>
-            </Card>
-          ))}
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Runs</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {stats.data ? <RunsChart series={stats.data.series} daily={daily} /> : <Skeleton className="h-48" />}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Response time</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {stats.data ? <LatencyChart series={stats.data.series} daily={daily} /> : <Skeleton className="h-48" />}
-            </CardContent>
-          </Card>
-        </div>
-
-        {check.kind === "performance" && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Paint timings</CardTitle>
-              <CardDescription>
-                Largest and first contentful paint per run; the dashed line is the 2.5 s LCP target.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {vitals.data ? <VitalsChart points={vitals.data} /> : <Skeleton className="h-48" />}
-            </CardContent>
-          </Card>
-        )}
-
-        <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Definition</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Summary check={check} />
-            </CardContent>
-          </Card>
-          {check.kind !== "heartbeat" && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Locations</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Location</TableHead>
-                      <TableHead>Last run</TableHead>
-                      <TableHead className="text-right">Uptime</TableHead>
-                      <TableHead className="text-right">p95</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {check.locations.map((id) => {
-                      const state = check.states.find((s) => s.locationId === id);
-                      const stat = perLocation.get(id);
-                      return (
-                        <TableRow key={id}>
-                          <TableCell className="flex items-center gap-2">
-                            <StatusDot status={state?.status ?? "pending"} />
-                            {locationName.get(id) ?? "Unknown"}
-                          </TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {state ? ago(state.lastRunAt) : "pending"}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">{percent(stat?.uptime)}</TableCell>
-                          <TableCell className="text-right tabular-nums">{ms(stat?.p95Ms)}</TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-base">Recent runs</CardTitle>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={runFilter}
-              onValueChange={(value) =>
-                value &&
-                navigate({
-                  search: (prev) => ({ ...prev, runs: value as "all" | "failures" }),
-                  replace: true,
-                })
+      {(check.openIncident || muted) && (
+        <div className="mb-6 flex flex-col gap-2">
+          {check.openIncident && (
+            <InlineAlert
+              tone="bad"
+              title="Incident open"
+              action={
+                <Link
+                  to="/$org/incidents/$incidentId"
+                  params={{ org, incidentId: check.openIncident }}
+                  className="inline-flex items-center gap-1 font-medium text-link"
+                >
+                  See what failed and who is on it <ArrowRight className="size-3.5" />
+                </Link>
               }
             >
-              <ToggleGroupItem value="all" className="px-3">
-                All
-              </ToggleGroupItem>
-              <ToggleGroupItem value="failures" className="px-3">
-                Failures
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </CardHeader>
-          <CardContent>
-            <RunsTable
-              org={org}
-              runs={runs.data?.pages.flatMap((page) => page.items) ?? []}
-              locationName={locationName}
-              loading={runs.isPending}
-            />
-            {runs.hasNextPage && (
-              <Button
-                variant="ghost"
-                className="mt-2 w-full"
-                onClick={() => void runs.fetchNextPage()}
-                disabled={runs.isFetchingNextPage}
-              >
-                Load more
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+              {check.locations.length > 1 && where(check)}
+            </InlineAlert>
+          )}
+          {muted && (
+            <InlineAlert tone="warn" title={`Alerts muted until ${when(check.mutedUntil)}`}>
+              The check keeps running; nobody is notified.
+            </InlineAlert>
+          )}
+        </div>
+      )}
+
+      <Section
+        id="performance"
+        title="Performance"
+        actions={
+          <SegmentedControl
+            label="Time range"
+            size="sm"
+            value={window}
+            onChange={(value) => navigate({ search: (prev) => ({ ...prev, window: value }), replace: true })}
+            items={WINDOWS.map((w) => ({ value: w, label: w }))}
+          />
+        }
+      >
+        <StatStrip
+          loading={stats.isPending}
+          items={[
+            {
+              label: "Uptime",
+              value: percent(total?.uptime),
+              tone: total?.uptime != null && total.uptime < 99 ? "bad" : undefined,
+              sub: total ? `${count(total.failures)} failed runs` : undefined,
+            },
+            { label: "p50", value: ms(total?.p50Ms), sub: `average ${ms(total?.avgMs)}` },
+            {
+              label: "p95",
+              value: ms(total?.p95Ms),
+              tone: check.degradedMs && total?.p95Ms && total.p95Ms > check.degradedMs ? "warn" : undefined,
+              sub: check.degradedMs ? `degraded above ${ms(check.degradedMs)}` : `p99 ${ms(total?.p99Ms)}`,
+            },
+            {
+              label: "Runs",
+              value: total ? count(total.runs) : "—",
+              sub: total ? `${count(total.degraded)} degraded` : undefined,
+            },
+          ]}
+        />
+      </Section>
+
+      <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-8 lg:grid-cols-2">
+        <div>
+          <Section id="latency" title="Response time" actions={<ChartLegend items={latencyLegend(check.degradedMs)} />}>
+            <Panel className="px-2 pt-3 pb-1">
+              {stats.data ? (
+                <LatencyChart series={stats.data.series} daily={daily} budget={check.degradedMs} />
+              ) : (
+                <Skeleton className="h-52" />
+              )}
+            </Panel>
+          </Section>
+        </div>
+        <div>
+          <Section id="outcomes" title="Runs" actions={<ChartLegend items={runsLegend} />}>
+            <Panel className="px-2 pt-3 pb-1">
+              {stats.data ? (
+                <RunsChart series={stats.data.series} daily={daily} className="h-52" />
+              ) : (
+                <Skeleton className="h-52" />
+              )}
+            </Panel>
+          </Section>
+        </div>
       </div>
+
+      {check.kind === "performance" && (
+        <Section id="vitals" title="Paint timings" actions={<ChartLegend items={vitalsLegend} />}>
+          <Panel className="px-2 pt-3 pb-1">
+            {vitals.data ? <VitalsChart points={vitals.data} /> : <Skeleton className="h-52" />}
+          </Panel>
+        </Section>
+      )}
+
+      <Section
+        id="uptime"
+        title="Uptime, 90 days"
+        actions={
+          history.data && (
+            <span className="text-muted-foreground tabular-nums">{percent(history.data.total.uptime)}</span>
+          )
+        }
+      >
+        <Panel className="p-4">
+          {history.data ? (
+            <>
+              <UptimeBars days={days} />
+              <div className="mt-2 flex justify-between type-meta text-faint">
+                <span>90 days ago</span>
+                <span>Today</span>
+              </div>
+            </>
+          ) : (
+            <Skeleton className="h-8" />
+          )}
+        </Panel>
+      </Section>
+
+      <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        {check.kind !== "heartbeat" && (
+          <Section id="locations" title="Locations">
+            <DataTable
+              label="Locations"
+              rows={check.locations}
+              rowKey={(id) => id}
+              columns={locationColumns(check, locationName, perLocation)}
+            />
+          </Section>
+        )}
+        <div className={check.kind === "heartbeat" ? "lg:col-span-2" : undefined}>
+          <Section
+            id="definition"
+            title="Definition"
+            actions={
+              <Link
+                to="/$org/checks/$checkId/edit"
+                params={{ org, checkId }}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                Edit
+              </Link>
+            }
+          >
+            <Panel className="p-4">
+              <Definition check={check} />
+            </Panel>
+          </Section>
+        </div>
+      </div>
+
+      <Section
+        id="runs"
+        title="Recent runs"
+        actions={
+          <SegmentedControl
+            label="Runs"
+            size="sm"
+            value={runFilter}
+            onChange={(value) => navigate({ search: (prev) => ({ ...prev, runs: value }), replace: true })}
+            items={[
+              { value: "all", label: "All" },
+              { value: "failures", label: "Failures" },
+            ]}
+          />
+        }
+      >
+        <RunsTable
+          org={org}
+          runs={runs.data?.pages.flatMap((page) => page.items)}
+          locationName={locationName}
+          loading={runs.isPending}
+          error={runs.error}
+          onRetry={() => void runs.refetch()}
+          pages={{
+            hasMore: !!runs.hasNextPage,
+            loading: runs.isFetchingNextPage,
+            onLoad: () => void runs.fetchNextPage(),
+          }}
+          empty={
+            <EmptyState
+              icon={Activity}
+              title={runFilter === "failures" ? "No failed runs" : "No runs yet"}
+              description={
+                runFilter === "failures"
+                  ? "Every run in the history passed."
+                  : check.kind === "heartbeat"
+                    ? "A run is recorded each time the job pings, or misses its deadline."
+                    : "The first run starts within one interval, or now with Run now."
+              }
+            />
+          }
+        />
+      </Section>
     </Page>
   );
+}
+
+function locationColumns(
+  check: Check,
+  locationName: Map<string, string>,
+  perLocation: Map<string, Schemas["LocationStats"]>,
+) {
+  const state = (id: string) => check.states.find((s) => s.locationId === id);
+  return [
+    {
+      id: "location",
+      header: "Location",
+      cell: (id: string) => <span className="font-medium">{locationName.get(id) ?? "Unknown"}</span>,
+    },
+    { id: "status", header: "Status", cell: (id: string) => <StatusBadge status={state(id)?.status ?? "pending"} /> },
+    {
+      id: "uptime",
+      header: "Uptime",
+      align: "end" as const,
+      cell: (id: string) => percent(perLocation.get(id)?.uptime),
+    },
+    {
+      id: "p95",
+      header: "p95",
+      align: "end" as const,
+      hideBelow: "sm" as const,
+      cell: (id: string) => ms(perLocation.get(id)?.p95Ms),
+    },
+    {
+      id: "last",
+      header: "Last run",
+      align: "end" as const,
+      hideBelow: "md" as const,
+      cell: (id: string) => {
+        const s = state(id);
+        return s ? (
+          <Timestamp iso={s.lastRunAt} className="text-muted-foreground" />
+        ) : (
+          <span className="text-faint">Pending</span>
+        );
+      },
+    },
+  ];
 }
