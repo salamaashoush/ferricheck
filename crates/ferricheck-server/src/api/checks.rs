@@ -404,11 +404,23 @@ async fn valid_locations(
   Ok(locations)
 }
 
+/// When a newly scheduled location first runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstRun {
+  /// At once: someone just saved this check and is watching for its result.
+  Now,
+  /// Within the next few seconds, so a deploy of many checks does not land
+  /// on one tick.
+  Spread,
+}
+
 /// Brings `schedules` and `heartbeat_deadlines` in line with the check: a
 /// row per enabled location, removed when disabled or the location dropped.
-/// New rows run within the next few seconds, spread so a batch of new
-/// checks does not land on one tick.
-pub async fn sync_schedules(tx: &mut Transaction<'_, Postgres>, check: Uuid) -> sqlx::Result<()> {
+pub(crate) async fn sync_schedules(
+  tx: &mut Transaction<'_, Postgres>,
+  check: Uuid,
+  first_run: FirstRun,
+) -> sqlx::Result<()> {
   sqlx::query!(
     r#"DELETE FROM schedules s USING checks c
        WHERE s.check_id = $1 AND c.id = s.check_id
@@ -418,7 +430,10 @@ pub async fn sync_schedules(tx: &mut Transaction<'_, Postgres>, check: Uuid) -> 
   )
   .execute(&mut **tx)
   .await?;
-  let jitter_ms = f64::from(rand::rng().random_range(0..5_000_u32));
+  let jitter_ms = match first_run {
+    FirstRun::Now => 0.0,
+    FirstRun::Spread => f64::from(rand::rng().random_range(0..5_000_u32)),
+  };
   let added = sqlx::query_scalar!(
     r#"INSERT INTO schedules (check_id, location_id, next_run_at)
        SELECT c.id, cl.location_id, now() + make_interval(secs => $2::float8 / 1000)
@@ -479,6 +494,7 @@ async fn insert(
   org: Uuid,
   key: Option<&str>,
   valid: &Validated,
+  first_run: FirstRun,
 ) -> ApiResult<Uuid> {
   let kind = valid.config.kind();
   let ping_token = (kind == CheckKind::Heartbeat).then(|| crate::crypto::new_token("hb"));
@@ -505,7 +521,7 @@ async fn insert(
   .fetch_one(&mut **tx)
   .await?;
   set_locations(tx, id, &valid.locations).await?;
-  sync_schedules(tx, id).await?;
+  sync_schedules(tx, id, first_run).await?;
   Ok(id)
 }
 
@@ -518,6 +534,7 @@ pub(crate) async fn store(
   existing: Option<Uuid>,
   key: Option<&str>,
   valid: &Validated,
+  first_run: FirstRun,
 ) -> ApiResult<(Uuid, bool)> {
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
@@ -531,7 +548,7 @@ pub(crate) async fn store(
   }
   let kind = valid.config.kind();
   let Some(id) = existing else {
-    return Ok((insert(tx, org, key, valid).await?, true));
+    return Ok((insert(tx, org, key, valid, first_run).await?, true));
   };
 
   let previous = sqlx::query!(
@@ -597,7 +614,7 @@ pub(crate) async fn store(
   )
   .execute(&mut **tx)
   .await?;
-  sync_schedules(tx, id).await?;
+  sync_schedules(tx, id, first_run).await?;
   if valid.enabled && !previous.enabled && kind == CheckKind::Heartbeat {
     sqlx::query!(
       r#"UPDATE heartbeat_deadlines SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)
@@ -621,7 +638,7 @@ async fn create(
   access.write()?;
   let valid = validate(&state, access.org_id, input, None).await?;
   let mut tx = state.db.begin().await?;
-  let (id, _) = store(&mut tx, access.org_id, None, None, &valid).await?;
+  let (id, _) = store(&mut tx, access.org_id, None, None, &valid, FirstRun::Now).await?;
   audit::record(
     &mut *tx,
     &access,
@@ -649,7 +666,7 @@ async fn update(
   access.write()?;
   let valid = validate(&state, access.org_id, input, Some(id)).await?;
   let mut tx = state.db.begin().await?;
-  let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid).await?;
+  let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
     audit::record(
       &mut *tx,

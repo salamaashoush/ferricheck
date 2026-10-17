@@ -78,12 +78,12 @@
       ]
     },
     "nullable": [
-      false,
-      false,
-      false,
       true,
       true,
-      false
+      true,
+      false,
+      true,
+      true
     ]
   },
   "hash": "f786d93357123c3b46ad445a93926ffe0dc2d256b44a784787ce4ce3ad605d9c"

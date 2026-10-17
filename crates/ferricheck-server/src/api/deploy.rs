@@ -16,7 +16,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::api::checks::{CheckInput, Validated, store, validate};
+use crate::api::checks::{CheckInput, FirstRun, Validated, store, validate};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
@@ -229,7 +229,7 @@ async fn deploy(
   let mut tx = state.db.begin().await?;
   let mut changed = Vec::new();
   for (key, current, valid) in &validated {
-    let (id, did_change) = store(&mut tx, access.org_id, *current, Some(key), valid)
+    let (id, did_change) = store(&mut tx, access.org_id, *current, Some(key), valid, FirstRun::Spread)
       .await
       .map_err(|error| ApiError::Unprocessable(format!("{key}: {error}")))?;
     match (current, did_change) {
