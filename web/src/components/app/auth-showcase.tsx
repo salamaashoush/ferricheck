@@ -1,7 +1,7 @@
 import { BellRing, Gauge, Globe, MonitorPlay, Sparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
-import { Badge } from "#/components/ui/badge";
+import { StatusBadge } from "#/components/app/status";
 import { Card } from "#/components/ui/card";
 import { Logo } from "#/components/app/brand";
 
@@ -87,11 +87,7 @@ export function AuthShowcase() {
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium">{monitor.name}</span>
-                      {monitor.incident && (
-                        <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
-                          Incident
-                        </Badge>
-                      )}
+                      {monitor.incident && <StatusBadge status="open" label="Incident" className="type-meta" />}
                       <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                         {monitor.stat}
                       </span>

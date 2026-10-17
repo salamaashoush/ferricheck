@@ -4,10 +4,10 @@ import { useState } from "react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { meQuery } from "#/api/queries";
+import { AuthHeader } from "#/components/app/auth-header";
 import { Brand } from "#/components/app/brand";
 import { useAppForm } from "#/components/app/form";
-import { Alert, AlertDescription } from "#/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 
 export const Route = createFileRoute("/_app/onboarding")({
@@ -35,14 +35,14 @@ function Onboarding() {
     },
   });
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/40 p-6">
+    <div className="flex min-h-svh flex-col gap-4 p-6 md:p-10">
       <Brand className="text-lg" />
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">Create an organization</CardTitle>
-          <CardDescription>Checks, alerts and teammates live in an organization.</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <main className="flex flex-1 justify-center py-8 md:pt-[14vh]">
+        <div className="flex w-full max-w-sm flex-col gap-6">
+          <AuthHeader
+            title="Create an organization"
+            description="Checks, alerts and teammates live in an organization. You can rename it later."
+          />
           <form
             method="post"
             onSubmit={(event) => {
@@ -50,22 +50,22 @@ function Onboarding() {
               void form.handleSubmit();
             }}
           >
-            <FieldGroup>
+            <FieldGroup className="gap-5">
               {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
+                <InlineAlert tone="bad" title="Not created">
+                  {error}
+                </InlineAlert>
               )}
               <form.AppField name="name">
                 {(field) => <field.TextField label="Name" placeholder="Acme Inc." autoFocus />}
               </form.AppField>
               <form.AppForm>
-                <form.SubmitButton className="w-full">Create</form.SubmitButton>
+                <form.SubmitButton className="w-full">Create organization</form.SubmitButton>
               </form.AppForm>
             </FieldGroup>
           </form>
-        </CardContent>
-      </Card>
+        </div>
+      </main>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
 import { useAppForm } from "#/components/app/form";
-import { Alert, AlertDescription } from "#/components/ui/alert";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 
 export const Route = createFileRoute("/_auth/reset-password")({
@@ -45,14 +45,17 @@ function ResetPassword() {
       >
         <FieldGroup className="gap-5">
           {error && (
-            <Alert variant="destructive">
-              <AlertDescription>
-                {error}{" "}
-                <Link to="/forgot-password" className="underline">
-                  Request a new link.
+            <InlineAlert
+              tone="bad"
+              title="Couldn't set the password"
+              action={
+                <Link to="/forgot-password" className="font-medium text-link hover:underline">
+                  Request a new link
                 </Link>
-              </AlertDescription>
-            </Alert>
+              }
+            >
+              {error}
+            </InlineAlert>
           )}
           <form.AppField name="password">
             {(field) => (

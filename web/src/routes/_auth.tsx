@@ -9,7 +9,7 @@ function AuthLayout() {
     <div className="grid min-h-svh lg:grid-cols-2">
       <div className="flex flex-col gap-4 p-6 md:p-10">
         <Brand className="text-lg" />
-        <main className="flex flex-1 items-center justify-center py-8">
+        <main className="flex flex-1 justify-center py-8 md:pt-[14vh]">
           <div className="w-full max-w-sm">
             <Outlet />
           </div>

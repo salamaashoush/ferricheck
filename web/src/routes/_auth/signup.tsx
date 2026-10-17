@@ -5,7 +5,7 @@ import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
 import { useAppForm } from "#/components/app/form";
-import { Alert, AlertDescription } from "#/components/ui/alert";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 import { ProviderButtons } from "#/components/app/providers";
 import { landing, remember } from "#/lib/session";
@@ -71,9 +71,9 @@ function Signup() {
       >
         <FieldGroup className="gap-5">
           {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
+            <InlineAlert tone="bad" title="Couldn't create the account">
+              {error}
+            </InlineAlert>
           )}
           <ProviderButtons redirect={redirect} />
           <form.AppField name="name">
@@ -106,7 +106,7 @@ function Signup() {
           </form.AppForm>
         </FieldGroup>
       </form>
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="text-center text-muted-foreground">
         Already have an account?{" "}
         <Link
           to="/login"

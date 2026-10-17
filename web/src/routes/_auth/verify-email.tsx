@@ -1,11 +1,18 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleX } from "lucide-react";
+import { CircleCheck } from "lucide-react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { Spinner } from "#/components/ui/spinner";
 
 import { AuthHeader } from "#/components/app/auth-header";
+import { InlineAlert } from "#/components/app/inline-alert";
+
+/** Server messages are clauses; a message shown on its own reads as a sentence. */
+function sentence(text: string) {
+  const trimmed = text.trim();
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${/[.!?]$/.test(trimmed) ? "" : "."}`;
+}
 
 export const Route = createFileRoute("/_auth/verify-email")({
   validateSearch: z.object({ token: z.string().default("") }),
@@ -28,21 +35,26 @@ function VerifyEmail() {
         {verify.isPending && <Spinner className="size-6" />}
         {verify.isSuccess && (
           <>
-            <CircleCheck className="size-8 text-ok" />
+            <CircleCheck className="size-8 text-ok-foreground" aria-hidden />
             <p>Your email is confirmed.</p>
-            <Link to="/" className="underline underline-offset-4">
-              Continue
+            <Link to="/" className="font-medium text-link hover:underline">
+              Go to your checks
             </Link>
           </>
         )}
         {verify.isError && (
-          <>
-            <CircleX className="size-8 text-destructive" />
-            <p>{errorMessage(verify.error)}</p>
-            <Link to="/login" className="underline underline-offset-4">
-              Sign in to send a new link
-            </Link>
-          </>
+          <InlineAlert
+            tone="bad"
+            title="Couldn't confirm your email"
+            className="w-full"
+            action={
+              <Link to="/login" className="font-medium text-link hover:underline">
+                Sign in to send a new link
+              </Link>
+            }
+          >
+            {sentence(errorMessage(verify.error))}
+          </InlineAlert>
         )}
       </div>
     </div>

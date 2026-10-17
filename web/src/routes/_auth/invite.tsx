@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { meQuery } from "#/api/queries";
-import { Alert, AlertDescription } from "#/components/ui/alert";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 
@@ -36,11 +36,11 @@ function Invite() {
         ) : me.isSuccess ? (
           <>
             {accept.isError && (
-              <Alert variant="destructive">
-                <AlertDescription>{errorMessage(accept.error)}</AlertDescription>
-              </Alert>
+              <InlineAlert tone="bad" title="Couldn't accept the invitation">
+                {errorMessage(accept.error)}
+              </InlineAlert>
             )}
-            <p className="text-sm text-muted-foreground">Signed in as {me.data.user.email}.</p>
+            <p className="text-muted-foreground">Signed in as {me.data.user.email}.</p>
             <Button onClick={() => accept.mutate()} disabled={accept.isPending}>
               {accept.isPending && <Spinner />}
               Accept invitation

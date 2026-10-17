@@ -2,26 +2,22 @@ import { Link, useRouter } from "@tanstack/react-router";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import { CircleAlert, SearchX } from "lucide-react";
 import { ApiError } from "#/api/client";
+import { EmptyState } from "#/components/app/empty-state";
 import { Button } from "#/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "#/components/ui/empty";
 
 export function NotFound() {
   return (
     <div className="flex min-h-[60svh] items-center justify-center p-6">
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <SearchX />
-          </EmptyMedia>
-          <EmptyTitle>Nothing here</EmptyTitle>
-          <EmptyDescription>The page does not exist, or you do not have access to it.</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
+      <EmptyState
+        icon={SearchX}
+        title="Nothing here"
+        description="The page does not exist, or you do not have access to it."
+        action={
           <Button asChild>
-            <Link to="/">Go home</Link>
+            <Link to="/">Go to overview</Link>
           </Button>
-        </EmptyContent>
-      </Empty>
+        }
+      />
     </div>
   );
 }
@@ -44,16 +40,20 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
       : "Something went wrong while showing this page.";
   return (
     <div className="flex min-h-[60svh] items-center justify-center p-6">
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <CircleAlert />
-          </EmptyMedia>
-          <EmptyTitle>{unreachable ? "Can't reach ferricheck" : "This page failed to load"}</EmptyTitle>
-          <EmptyDescription>{message}</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
+      <EmptyState
+        icon={CircleAlert}
+        title={unreachable ? "Can't reach ferricheck" : "This page failed to load"}
+        description={
+          <>
+            {message}
+            {error instanceof ApiError && error.code && (
+              <span className="mt-1 block font-mono type-meta text-faint">{error.code}</span>
+            )}
+          </>
+        }
+        action={
           <Button
+            variant="outline"
             onClick={() => {
               reset();
               void router.invalidate();
@@ -61,8 +61,8 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
           >
             Try again
           </Button>
-        </EmptyContent>
-      </Empty>
+        }
+      />
     </div>
   );
 }

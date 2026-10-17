@@ -4,7 +4,7 @@ import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
 import { useAppForm } from "#/components/app/form";
-import { Alert, AlertDescription } from "#/components/ui/alert";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 
 export const Route = createFileRoute("/_auth/forgot-password")({
@@ -31,11 +31,9 @@ function ForgotPassword() {
     <div className="flex flex-col gap-6">
       <AuthHeader title="Reset your password" description="We will email you a link to choose a new one." />
       {sent ? (
-        <Alert>
-          <AlertDescription>
-            If that address has an account, a reset link is on its way. It expires in an hour.
-          </AlertDescription>
-        </Alert>
+        <InlineAlert tone="ok" title="Check your inbox">
+          If that address has an account, a reset link is on its way. It expires in an hour.
+        </InlineAlert>
       ) : (
         <form
           method="post"
@@ -46,9 +44,9 @@ function ForgotPassword() {
         >
           <FieldGroup className="gap-5">
             {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
+              <InlineAlert tone="bad" title="Couldn't send the link">
+                {error}
+              </InlineAlert>
             )}
             <form.AppField name="email">
               {(field) => <field.TextField label="Email" type="email" autoComplete="email" autoFocus />}
@@ -59,7 +57,7 @@ function ForgotPassword() {
           </FieldGroup>
         </form>
       )}
-      <p className="mt-4 text-center text-sm">
+      <p className="mt-4 text-center">
         <Link to="/login" className="text-muted-foreground underline-offset-4 hover:underline">
           Back to sign in
         </Link>

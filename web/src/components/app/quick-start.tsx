@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { keys, locationsQuery, projectsQuery } from "#/api/queries";
-import { Alert, AlertDescription } from "#/components/ui/alert";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { Checkbox } from "#/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
 import { Spinner } from "#/components/ui/spinner";
@@ -97,14 +97,14 @@ export function QuickStart({ org }: { org: string }) {
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
-      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+      <label className="flex items-center gap-2 text-muted-foreground">
         <Checkbox checked={vitals} onCheckedChange={(on) => setVitals(on === true)} />
         Also track its Core Web Vitals every hour
       </label>
       {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <InlineAlert tone="bad" title="Not monitored yet" className="text-left">
+          {error}
+        </InlineAlert>
       )}
     </form>
   );
