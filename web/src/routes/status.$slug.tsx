@@ -1,12 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, SearchX, TriangleAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { publicStatusQuery } from "#/api/queries";
 import { Logo } from "#/components/app/brand";
-import { StatusBadge, StatusDot } from "#/components/app/status";
-import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
-import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { ago, percent } from "#/lib/format";
+import { UptimeBars } from "#/components/app/charts";
+import { EmptyState } from "#/components/app/empty-state";
+import { StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
+import type { Tone } from "#/components/app/status";
+import { Timestamp } from "#/components/app/time";
+import { cn } from "cn";
+import { percent } from "#/lib/format";
 
 export const Route = createFileRoute("/status/$slug")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(publicStatusQuery(params.slug)),
@@ -17,40 +21,43 @@ export const Route = createFileRoute("/status/$slug")({
     ],
   }),
   component: PublicStatus,
-  notFoundComponent: () => <p className="p-16 text-center text-muted-foreground">This status page does not exist.</p>,
+  notFoundComponent: () => (
+    <div className="mx-auto flex min-h-svh max-w-[720px] items-center px-4">
+      <EmptyState
+        icon={SearchX}
+        title="This status page does not exist"
+        description="Check the address, or ask the team that runs the service for the right link."
+      />
+    </div>
+  ),
 });
 
-const BANNER = {
+const BANNER: Record<string, { icon: LucideIcon; text: string; tone: Tone; className: string }> = {
   operational: {
     icon: CircleCheck,
     text: "All systems operational",
-    className: "bg-ok/10 text-ok border-ok/30",
+    tone: "ok",
+    className: "bg-ok-subtle text-ok-foreground",
   },
   degraded: {
     icon: TriangleAlert,
     text: "Some systems are slow",
-    className: "bg-warn/10 text-warn border-warn/30",
+    tone: "warn",
+    className: "bg-warn-subtle text-warn-foreground",
   },
   outage: {
     icon: CircleAlert,
     text: "Some systems are down",
-    className: "bg-destructive/10 text-destructive border-destructive/30",
+    tone: "bad",
+    className: "bg-bad-subtle text-bad-foreground",
   },
-  unknown: { icon: CircleCheck, text: "No data yet", className: "bg-muted text-muted-foreground" },
-} as const;
-
-function bar(uptime: number | null | undefined): string {
-  if (uptime == null) return "bg-muted";
-  if (uptime >= 99.9) return "bg-ok";
-  if (uptime >= 99) return "bg-ok/60";
-  if (uptime >= 95) return "bg-warn";
-  return "bg-destructive";
-}
+  unknown: { icon: CircleDashed, text: "No data yet", tone: "neutral", className: "bg-muted text-muted-foreground" },
+};
 
 function PublicStatus() {
   const { slug } = Route.useParams();
   const { data } = useSuspenseQuery(publicStatusQuery(slug));
-  const banner = BANNER[data.status as keyof typeof BANNER] ?? BANNER.unknown;
+  const banner = BANNER[data.status] ?? BANNER.unknown!;
   const groups = new Map<string, typeof data.components>();
   for (const component of data.components) {
     const group = groups.get(component.groupName) ?? [];
@@ -60,83 +67,78 @@ function PublicStatus() {
   const active = data.notices.filter((n) => n.status !== "resolved");
   const past = data.notices.filter((n) => n.status === "resolved");
   return (
-    <div className="min-h-svh bg-muted/30">
-      <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-12">
-        <header className="flex flex-col gap-2">
-          <h1 className="text-3xl font-semibold tracking-tight">{data.title}</h1>
-          {data.description && <p className="text-muted-foreground">{data.description}</p>}
+    <div className="min-h-svh bg-background">
+      <div className="mx-auto flex max-w-[720px] flex-col px-4 py-12 md:py-16">
+        <header>
+          <h1 className="type-stat">{data.title}</h1>
+          {data.description && <p className="mt-1 type-prose text-muted-foreground">{data.description}</p>}
         </header>
-        <div className={`flex items-center gap-3 rounded-lg border p-4 font-medium ${banner.className}`}>
-          <banner.icon className="size-5" />
+
+        <div
+          role="status"
+          className={cn("mt-6 flex items-center gap-3 rounded-lg px-4 py-3 font-medium", banner.className)}
+        >
+          <banner.icon className="size-5 shrink-0" aria-hidden />
           {banner.text}
         </div>
+
         {active.map((notice) => (
-          <Card key={notice.id} className="border-warn/40">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <StatusBadge status={notice.impact} /> {notice.title}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm">
-              <p className="capitalize text-muted-foreground">
-                {notice.status} · updated {ago(notice.updatedAt)}
-              </p>
-              {notice.body && <p className="mt-2 whitespace-pre-wrap">{notice.body}</p>}
-            </CardContent>
-          </Card>
+          <article key={notice.id} className="mt-4 rounded-lg border border-l-[3px] border-l-warn bg-card px-4 py-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="type-heading">{notice.title}</h2>
+              <StatusBadge status={notice.status} />
+            </div>
+            <p className="mt-0.5 type-meta text-faint">
+              {statusLabel(notice.impact)} impact, updated <Timestamp iso={notice.updatedAt} />
+            </p>
+            {notice.body && <p className="mt-2 type-prose whitespace-pre-wrap">{notice.body}</p>}
+          </article>
         ))}
+
         {[...groups.entries()].map(([group, components]) => (
-          <Card key={group || "default"}>
-            {group && (
-              <CardHeader>
-                <CardTitle className="text-base">{group}</CardTitle>
-              </CardHeader>
-            )}
-            <CardContent className="flex flex-col gap-6">
+          <section key={group || "default"} className="mt-8">
+            {group && <h2 className="mb-3 type-heading">{group}</h2>}
+            <div className="divide-y rounded-lg border bg-card">
               {components.map((component) => (
-                <div key={component.name} className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
+                <div key={component.name} className="flex flex-col gap-2 px-4 py-4">
+                  <div className="flex items-center gap-2.5">
                     <StatusDot status={component.status} />
-                    <span className="flex-1 font-medium">{component.name}</span>
-                    <span className="text-sm text-muted-foreground tabular-nums">
-                      {percent(component.uptime90d)} uptime
-                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{component.name}</span>
+                    <span className="text-muted-foreground tabular-nums">{percent(component.uptime90d)} uptime</span>
                   </div>
-                  <div className="flex h-8 gap-px">
-                    {component.days.map((day) => (
-                      <Tooltip key={day.day}>
-                        <TooltipTrigger asChild>
-                          <span className={`flex-1 rounded-[2px] ${bar(day.uptime)}`} />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          {day.day}: {day.uptime == null ? "no data" : percent(day.uptime)}
-                        </TooltipContent>
-                      </Tooltip>
-                    ))}
-                  </div>
-                  <div className="flex justify-between text-xs text-muted-foreground">
+                  <UptimeBars days={component.days} />
+                  <div className="flex justify-between type-meta text-faint">
                     <span>90 days ago</span>
                     <span>Today</span>
                   </div>
                 </div>
               ))}
-            </CardContent>
-          </Card>
+            </div>
+          </section>
         ))}
+
         {past.length > 0 && (
-          <section className="flex flex-col gap-3">
-            <h2 className="font-medium">Past notices</h2>
-            {past.map((notice) => (
-              <div key={notice.id} className="rounded-lg border bg-background p-4 text-sm">
-                <div className="font-medium">{notice.title}</div>
-                <div className="text-muted-foreground">Resolved {ago(notice.resolvedAt)}</div>
-                {notice.body && <p className="mt-2">{notice.body}</p>}
-              </div>
-            ))}
+          <section className="mt-10">
+            <h2 className="mb-3 type-heading">Past notices</h2>
+            <ol className="divide-y rounded-lg border bg-card">
+              {past.map((notice) => (
+                <li key={notice.id} className="px-4 py-3">
+                  <div className="font-medium">{notice.title}</div>
+                  <div className="type-meta text-faint">
+                    Resolved {notice.resolvedAt ? <Timestamp iso={notice.resolvedAt} absolute /> : ""}
+                  </div>
+                  {notice.body && <p className="mt-1 type-prose text-muted-foreground">{notice.body}</p>}
+                </li>
+              ))}
+            </ol>
           </section>
         )}
-        <footer className="flex items-center justify-center gap-2 pt-6 text-xs text-muted-foreground">
-          <Logo className="size-4" /> Monitored by ferricheck · updated {ago(data.generatedAt)}
+
+        <footer className="mt-12 flex items-center justify-center gap-2 type-meta text-faint">
+          <Logo className="size-4" />
+          <span>
+            Monitored by ferricheck, updated <Timestamp iso={data.generatedAt} />
+          </span>
         </footer>
       </div>
     </div>

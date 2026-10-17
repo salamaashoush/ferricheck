@@ -14,6 +14,7 @@ const TONE: Record<string, Tone> = {
   sent: "ok",
   ready: "ok",
   online: "ok",
+  published: "ok",
   degraded: "warn",
   acknowledged: "warn",
   minor: "warn",
@@ -40,6 +41,7 @@ const TONE: Record<string, Tone> = {
   unknown: "neutral",
   offline: "neutral",
   none: "neutral",
+  draft: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {

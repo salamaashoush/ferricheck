@@ -5,25 +5,30 @@ import { ArrowDown, ArrowUp, ExternalLink, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, noticesQuery, statusPageQuery } from "#/api/queries";
-import { Page, PageHeader } from "#/components/app/page";
-import { StatusBadge } from "#/components/app/status";
+import { EmptyState } from "#/components/app/empty-state";
+import { FormSection } from "#/components/app/form";
+import { Narrow, Page, PageHeader } from "#/components/app/page";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { StatusBadge, statusLabel } from "#/components/app/status";
+import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
-import { ago } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/status-pages/$pageId")({
-  loader: ({ context, params }) =>
-    Promise.all([
+  loader: async ({ context, params }) => {
+    const [page] = await Promise.all([
       context.queryClient.ensureQueryData(statusPageQuery(params.org, params.pageId)),
       context.queryClient.ensureQueryData(checksQuery(params.org)),
-    ]),
-  head: () => ({ meta: [{ title: "Status page · ferricheck" }] }),
+    ]);
+    return { crumb: page.title };
+  },
+  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Status page"} · ferricheck` }] }),
+  pendingComponent: () => <PageSkeleton template="form" />,
   component: StatusPageEditor,
 });
 
@@ -46,37 +51,38 @@ function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"
     { success: "Saved", invalidates: [[...keys.org(org), "status-pages"]] },
   );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Page</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="sp-title">Title</FieldLabel>
-            <Input id="sp-title" value={title} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="sp-slug">Address</FieldLabel>
-            <Input id="sp-slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
-            <FieldDescription>Served at /status/{slug}</FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="sp-desc">Description</FieldLabel>
-            <Textarea id="sp-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
-          </Field>
-          <Field orientation="horizontal">
-            <Switch id="sp-published" checked={published} onCheckedChange={setPublished} />
-            <FieldLabel htmlFor="sp-published">Published</FieldLabel>
-          </Field>
-        </FieldGroup>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button onClick={() => save.mutate(undefined)} disabled={save.isPending}>
+    <FormSection
+      title="Page"
+      description="What your users see at the top, and where it lives."
+      actions={
+        <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
           Save
         </Button>
-      </CardFooter>
-    </Card>
+      }
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="sp-title">Title</FieldLabel>
+          <Input id="sp-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="sp-slug">Address</FieldLabel>
+          <Input id="sp-slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
+          <FieldDescription>Served at /status/{slug}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="sp-desc">Description</FieldLabel>
+          <Textarea id="sp-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        <Field orientation="horizontal" className="justify-between">
+          <div className="flex flex-col gap-1">
+            <FieldLabel htmlFor="sp-published">Published</FieldLabel>
+            <FieldDescription>Anyone with the address can see a published page.</FieldDescription>
+          </div>
+          <Switch id="sp-published" checked={published} onCheckedChange={setPublished} />
+        </Field>
+      </FieldGroup>
+    </FormSection>
   );
 }
 
@@ -104,26 +110,40 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
     setComponents(components.map((c, i) => (i === index ? { ...c, ...patch } : c)));
   const available = checks.filter((check) => !components.some((c) => c.checkId === check.id));
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Components</CardTitle>
-        <CardDescription>Each shows a check's status under a name your users understand.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+    <FormSection
+      title="Components"
+      description="Each shows a check's status under a name your users understand."
+      actions={
+        <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
+          Save components
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        {components.length === 0 && (
+          <EmptyState
+            variant="inline"
+            className="px-0 py-1"
+            title="No components yet."
+            description="Add a check below."
+          />
+        )}
         {components.map((component, index) => (
-          <div key={component.checkId} className="flex items-center gap-2">
+          <div key={component.checkId} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
             <Input
+              aria-label="Name"
               value={component.name}
               onChange={(e) => update(index, { name: e.target.value })}
-              className="flex-1"
+              className="min-w-0 flex-1 basis-40"
             />
             <Input
+              aria-label="Group"
               placeholder="Group"
               value={component.groupName ?? ""}
               onChange={(e) => update(index, { groupName: e.target.value })}
-              className="w-36"
+              className="w-32 min-w-0"
             />
-            <span className="w-40 truncate text-xs text-muted-foreground">
+            <span className="hidden w-32 truncate type-meta text-faint md:block">
               {checks.find((c) => c.id === component.checkId)?.name}
             </span>
             <Button
@@ -154,9 +174,9 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
             </Button>
           </div>
         ))}
-        <div className="flex gap-2">
+        <div className="flex gap-2 pt-1">
           <Select value={adding} onValueChange={setAdding}>
-            <SelectTrigger className="flex-1">
+            <SelectTrigger className="min-w-0 flex-1">
               <SelectValue placeholder="Add a check" />
             </SelectTrigger>
             <SelectContent>
@@ -168,7 +188,7 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
             </SelectContent>
           </Select>
           <Button
-            variant="secondary"
+            variant="outline"
             disabled={!adding}
             onClick={() => {
               const check = checks.find((c) => c.id === adding);
@@ -179,13 +199,8 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
             <Plus /> Add
           </Button>
         </div>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button onClick={() => save.mutate(undefined)} disabled={save.isPending}>
-          Save components
-        </Button>
-      </CardFooter>
-    </Card>
+      </div>
+    </FormSection>
   );
 }
 
@@ -229,84 +244,83 @@ function Notices({ org, page }: { org: string; page: string }) {
     { invalidates },
   );
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Notices</CardTitle>
-        <CardDescription>Tell your users what is happening, in your words.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <FieldGroup className="gap-3">
-          <Input
-            placeholder="Slow checkout for some customers"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <Textarea
-            placeholder="What users see, and what you are doing about it"
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-          <div className="flex gap-2">
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger className="w-40 capitalize">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {NOTICE_STATUS.map((s) => (
-                  <SelectItem key={s} value={s} className="capitalize">
-                    {s}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={impact} onValueChange={setImpact}>
-              <SelectTrigger className="w-32 capitalize">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {IMPACT.map((s) => (
-                  <SelectItem key={s} value={s} className="capitalize">
-                    {s} impact
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              className="ml-auto"
-              onClick={() => create.mutate(undefined)}
-              disabled={!title.trim() || create.isPending}
-            >
-              Post
-            </Button>
-          </div>
-        </FieldGroup>
-        <ul className="flex flex-col divide-y">
+    <FormSection title="Notices" description="Tell your users what is happening, in your words.">
+      <FieldGroup className="gap-3">
+        <Input
+          aria-label="Notice title"
+          placeholder="Slow checkout for some customers"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <Textarea
+          aria-label="Notice body"
+          placeholder="What users see, and what you are doing about it"
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Select value={status} onValueChange={setStatus}>
+            <SelectTrigger aria-label="Notice status" className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {NOTICE_STATUS.map((s) => (
+                <SelectItem key={s} value={s}>
+                  {statusLabel(s)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={impact} onValueChange={setImpact}>
+            <SelectTrigger aria-label="Impact" className="w-36">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {IMPACT.map((s) => (
+                <SelectItem key={s} value={s}>
+                  {statusLabel(s)} impact
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            className="ml-auto"
+            onClick={() => create.mutate(undefined)}
+            disabled={!title.trim() || create.isPending}
+          >
+            Post
+          </Button>
+        </div>
+      </FieldGroup>
+      {(notices.data ?? []).length > 0 && (
+        <ul className="-mx-4 -mb-4 flex flex-col divide-y border-t">
           {(notices.data ?? []).map((notice) => (
-            <li key={notice.id} className="flex flex-col gap-1 py-3">
+            <li key={notice.id} className="flex flex-col gap-1 px-4 py-3">
               <div className="flex items-center gap-2">
-                <span className="flex-1 font-medium">{notice.title}</span>
+                <StatusBadge status={notice.status} />
+                <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
                 <Select value={notice.status} onValueChange={(value) => update.mutate({ ...notice, status: value })}>
-                  <SelectTrigger size="sm" className="w-36 capitalize">
+                  <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {NOTICE_STATUS.map((s) => (
-                      <SelectItem key={s} value={s} className="capitalize">
-                        {s}
+                      <SelectItem key={s} value={s}>
+                        {statusLabel(s)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              <span className="text-xs text-muted-foreground">
-                {notice.impact} impact · posted {ago(notice.createdAt)}
+              <span className="type-meta text-faint">
+                {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />
               </span>
-              {notice.body && <p className="text-sm">{notice.body}</p>}
+              {notice.body && <p className="type-prose">{notice.body}</p>}
             </li>
           ))}
         </ul>
-      </CardContent>
-    </Card>
+      )}
+    </FormSection>
   );
 }
 
@@ -317,7 +331,12 @@ function StatusPageEditor() {
     <Page>
       <PageHeader
         title={page.title}
-        description={<StatusBadge status={page.published ? "passing" : "paused"} />}
+        meta={[
+          <StatusBadge key="status" status={page.published ? "published" : "draft"} />,
+          <span key="slug" className="font-mono type-meta">
+            /status/{page.slug}
+          </span>,
+        ]}
         actions={
           <Button variant="outline" asChild>
             <a href={`/status/${page.slug}`} target="_blank" rel="noreferrer">
@@ -326,13 +345,11 @@ function StatusPageEditor() {
           </Button>
         }
       />
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="flex flex-col gap-6">
-          <Settings org={org} page={page} />
-          <Notices org={org} page={pageId} />
-        </div>
+      <Narrow>
+        <Settings org={org} page={page} />
         <Components org={org} page={page} />
-      </div>
+        <Notices org={org} page={pageId} />
+      </Narrow>
     </Page>
   );
 }
