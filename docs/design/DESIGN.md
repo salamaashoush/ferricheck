@@ -44,40 +44,42 @@ healthy state and fits fewer rows on a screen.
 ## Tokens
 
 All tokens are CSS custom properties in `web/src/styles.css`, defined for
-`:root` and `.dark`, and mapped into Tailwind v4 with `@theme inline` so they
-are used as utilities (`bg-panel`, `text-fg-muted`, `border-line`). The shadcn
-variables (`--background`, `--card`, `--muted-foreground`, `--border`, ...)
-are kept and pointed at these tokens, so primitives from the registry render
-in the system without edits.
+`:root` and `.dark`, and mapped into Tailwind v4 with `@theme inline`. Names
+follow shadcn's roles, so primitives from the registry render in the system
+without edits; the system adds what shadcn lacks (`sunken`, `faint`, `link`,
+`border-strong`, the status and uptime colours, `chart-grid`).
 
 ### Colour roles
 
 Neutrals are an OKLCH ramp at hue 270 with chroma 0.001 to 0.016, so greys sit
 beside indigo without reading blue. Roles follow Radix step semantics.
 
-- `bg`: page background (Radix 1).
-- `panel`: tables, strips, cards, inputs (Radix 1 to 2; white in light).
-- `sunken`: table header band, code blocks, insets.
-- `subtle`: hover and selected row background, segmented control thumb
-  (Radix 3 to 4).
-- `line`: dividers and container borders (Radix 6).
-- `line-strong`: chart cursor, emphasised separators (Radix 7).
-- `ctrl`: input and outline-button borders (Radix 7 to 8).
-- `fg`: primary text (Radix 12).
-- `fg-muted`: secondary text, descriptions, table cells that are not the
-  record's name (Radix 11).
-- `fg-subtle`: tertiary text: table headers, timestamps, axis labels, hints.
-  Never below 4.5:1 on any surface it sits on.
-- `accent`: indigo, the brand. Primary button fill, focus ring, selected nav,
-  links (`accent-text`), first chart series. Never a status colour.
-- Status, each with a solid (dots, bars, chart marks), a text colour, and a
-  soft background with its strong text for pills and banners:
+- `background`: the page (Radix 1).
+- `card`: tables, strips, panels, inputs (white in light).
+- `sunken`: table header band, code blocks, form section footers.
+- `muted` and `accent`: hover and selected backgrounds (Radix 3 to 4).
+- `border`: dividers and container borders (Radix 6).
+- `border-strong`: chart cursor, emphasised separators (Radix 7).
+- `input`: input and outline-button borders (Radix 7 to 8).
+- `foreground`: primary text (Radix 12).
+- `muted-foreground`: secondary text, descriptions, table cells that are not
+  the record's name (Radix 11).
+- `faint` (`--faint-foreground`): tertiary text such as table headers,
+  timestamps, axis labels and hints. Never below 4.5:1 on any surface it sits
+  on.
+- `primary`: indigo, the brand. Primary button fill, selected nav, the first
+  chart series. `link` is its text colour, `ring` its focus colour. Never a
+  status colour.
+- Status, each with a solid (`bg-ok`: dots, bars, chart marks), a text colour
+  (`text-ok-foreground`) and a tinted background (`bg-ok-subtle`):
   - `ok` green: passing, passed, resolved, operational.
   - `warn` amber: degraded, acknowledged.
-  - `bad` red: failing, failed, open incident, outage, destructive.
+  - `bad` red: failing, failed, open incident, outage. `destructive` is the
+    same red for destructive actions.
   - `info` blue: running, queued, exploring (AI drafts), scheduled
     maintenance.
-  - `neutral` grey: paused, pending, unknown, no data.
+  - `neutral` grey: paused, pending, unknown.
+- `uptime-ok` and `uptime-none`: the quiet healthy bar and the no-data bar.
 
 Incident lifecycle maps to the same five: open is `bad`, acknowledged is
 `warn`, resolved is `ok`. That is deliberate: an acknowledged incident is
@@ -85,54 +87,45 @@ still a problem, just an owned one.
 
 ### Values
 
-| Role | Light | Dark |
-|---|---|---|
-| bg | `oklch(0.995 0.001 270)` | `oklch(0.155 0.004 270)` |
-| panel | `oklch(1 0 0)` | `oklch(0.175 0.005 270)` |
-| sunken | `oklch(0.982 0.002 270)` | `oklch(0.14 0.004 270)` |
-| subtle | `oklch(0.973 0.003 270)` | `oklch(0.21 0.006 270)` |
-| line | `oklch(0.922 0.004 270)` | `oklch(0.26 0.007 270)` |
-| ctrl | `oklch(0.82 0.007 270)` | `oklch(0.36 0.01 270)` |
-| fg | `oklch(0.21 0.006 270)` | `oklch(0.95 0.003 270)` |
-| fg-muted | `oklch(0.46 0.012 270)` | `oklch(0.76 0.01 270)` |
-| fg-subtle | `oklch(0.535 0.012 270)` | `oklch(0.64 0.012 270)` |
-| accent | `oklch(0.51 0.22 274)` | `oklch(0.55 0.2 274)` |
-| accent-text | `oklch(0.46 0.2 274)` | `oklch(0.76 0.13 274)` |
-| ok / text | `oklch(0.62 0.15 152)` / `oklch(0.5 0.13 152)` | `oklch(0.7 0.16 152)` / `oklch(0.76 0.15 152)` |
-| warn / text | `oklch(0.68 0.16 58)` / `oklch(0.53 0.13 58)` | `oklch(0.78 0.15 70)` / `oklch(0.82 0.14 75)` |
-| bad / text | `oklch(0.6 0.21 25)` / `oklch(0.53 0.2 25)` | `oklch(0.66 0.2 25)` / `oklch(0.74 0.16 25)` |
-| uptime ok | `oklch(0.72 0.13 152)` | `oklch(0.5 0.11 152)` |
-| no data | `oklch(0.93 0.004 270)` | `oklch(0.25 0.006 270)` |
+The values live in `styles.css` and nowhere else; `/_design` renders every
+swatch. Light neutrals run from `oklch(0.995 0.001 270)` (background) to
+`oklch(0.21 0.006 270)` (foreground); dark from `oklch(0.155 0.004 270)` to
+`oklch(0.95 0.003 270)`, with cards two lightness points above the page and
+popovers two above that. Brand indigo is `oklch(0.51 0.22 274)` in light and
+`oklch(0.55 0.2 274)` in dark.
 
 ### Measured contrast
 
-WCAG 2.2 ratios, computed from the OKLCH values (sRGB, clipped) by
-`web/scripts/contrast.ts` in CI once the tokens land; the numbers below are
-from the same formula. Text needs 4.5:1, large text and meaningful graphics
-3:1.
+WCAG 2 ratios, computed from the OKLCH values (sRGB, clipped, alpha blended
+in gamma space) by `bun run contrast`, which fails when any pair drops below
+its minimum and prints every ratio with `--table`. Text needs 4.5:1, marks
+and focus indicators 3:1.
 
-Light: fg on bg 17.47, fg-muted 7.03, fg-subtle on bg 5.10 and on
-subtle 4.78, accent-text on panel 7.66, white on accent 6.05, status text on
-panel ok 5.64 / warn 5.50 / bad 5.86, status solids on panel ok 3.41 / warn
-3.02 / bad 4.38 / neutral 3.24. Dark: fg 16.89, fg-muted 9.10, fg-subtle 5.81
-(5.26 on subtle), accent-text 8.61, white on accent 5.01, status text 9.37 /
-10.67 / 7.66, solids 7.59 / 9.23 / 5.55 / 3.91.
+At the time of writing, light: foreground 17.47, muted-foreground 7.03,
+faint on background 5.10 and on muted 4.78, link 7.66, white on primary 6.05,
+status text on card 5.50 to 6.01, status text on its tinted background 5.09
+to 5.50, status solids on card ok 3.41, warn 3.02, bad 5.41, info 3.93,
+neutral 3.24, the 50% focus ring 3.04, chart series 3.87 to 6.22, white on
+destructive 5.41. Dark: foreground 16.89, muted-foreground 9.10, faint 5.81
+(5.26 on muted), link 8.61, white on primary 5.01, status text 8.83 to 10.67,
+solids 3.91 to 9.23, focus ring 3.41, chart series 6.20 to 8.07.
 
 Known exceptions, accepted on purpose:
 
-- Dividers (`line`, about 1.25:1) and input borders (`ctrl`, 1.5 to 1.75:1)
+- Dividers (`border`, about 1.25:1) and input borders (`input`, about 1.6:1)
   are below 3:1, as in Geist, Primer and Linear. Inputs are never identified
   by their border alone: every input has a visible label, and focus draws a
   ring at 5:1 or more.
-- The quiet healthy uptime bar is 2.35:1 in light. The bar's state
+- The quiet healthy uptime bar is 2.35:1 in light (3.33:1 in dark). The bar's state
   is also given as text (the uptime percentage beside it, and the tooltip and
   accessible label per day), and the colours that need attention, degraded
   and failing, are 3.02:1 and 4.38:1.
 
-The old dark primary (white on `oklch(0.63 0.19 274)`, 3.56:1) is replaced by
-`oklch(0.55 0.2 274)` at 5.01:1. The old light warning (2.24:1) is replaced
-by `oklch(0.68 0.16 58)` at 3.02:1 for marks and `oklch(0.53 0.13 58)` at
-5.50:1 for text.
+Registry primitives draw focus as a 3px ring at 50% opacity, so `ring` is
+dark enough (`oklch(0.33 0.17 274)` in light) that the blended ring still
+clears 3:1. The old dark primary (white on `oklch(0.63 0.19 274)`, 3.56:1) is
+replaced at 5.01:1, and the old light warning (2.24:1) by a 3.02:1 mark and a
+5.50:1 text colour.
 
 ### Chart palette
 
@@ -156,20 +149,27 @@ Geist Variable for UI, Geist Mono Variable for code, IDs, URLs, status codes
 and request targets. Weights 400, 500 and 600 only. `tabular-nums` on every
 number in a table, stat, chart tooltip or timer.
 
-| Token | Size, weight | Use |
-|---|---|---|
-| `text-title` | 20/28, 600, -0.01em | Page `h1`. One per page. |
-| `text-heading` | 14/20, 600 | Section headings (`h2`). |
-| `text-body` | 13/20, 400 | Default UI text, table cells, controls, form labels (500). |
-| `text-prose` | 14/22, 400 | Descriptions and help paragraphs over one line. |
-| `text-label` | 12/16, 500 | Table headers, stat labels, nav group labels. |
-| `text-meta` | 12/16, 400 | Timestamps, hints under fields; axis ticks at 11. |
-| `text-stat` | 24/32, 600, -0.02em | Stat values. |
-| `text-mono` | 12/16 | Inline code, IDs, URLs. Code blocks 12/20. |
+The scale is a set of `type-*` utilities rather than `text-*` theme sizes.
+Class merging (`cn`) reads any unknown `text-*` class as a colour, so
+`text-label text-faint` would silently drop the size; `type-*` never
+collides. Tailwind's `text-sm` is redefined to the 13px body size so the
+registry primitives, which all use it, match. Do not pass a `type-*` class to
+a primitive that sets its own `text-*` size; wrap the content instead.
 
-Nothing in the app is larger than `text-stat`, which the public status page
-title also uses. Arbitrary sizes (`text-[11px]`) are not allowed outside
-chart internals.
+| Utility | Size, weight | Use |
+|---|---|---|
+| `type-title` | 20/28, 600, -0.01em | Page `h1`. One per page. |
+| `type-heading` | 14/20, 600 | Section headings (`h2`). |
+| `type-body` | 13/20, 400 | Default UI text, table cells, controls, form labels (500). |
+| `type-prose` | 14/22, 400 | Descriptions and help paragraphs over one line. |
+| `type-label` | 12/16, 500 | Table headers, stat labels, nav group labels. |
+| `type-meta` | 12/16, 400 | Timestamps, hints under fields; axis ticks at 11. |
+| `type-stat` | 24/32, 600, -0.02em | Stat values. |
+
+Mono uses `font-mono` with `type-meta` (12/16) inline and 12/20 in code
+blocks. Nothing in the app is larger than `type-stat`, which the public
+status page title also uses. Arbitrary sizes (`text-[11px]`) are not allowed
+outside chart internals.
 
 ### Spacing
 
@@ -185,7 +185,9 @@ chart internals.
 
 ### Control sizes, radii, shadows
 
-- Controls: `sm` 28, `md` 32 (default), `lg` 36. Inputs,
+- Controls: `sm` 32, `md` 36 (default), `lg` 40, the registry's own heights,
+  so primitives stay untouched. Toolbars and page actions use the default;
+  `sm` is for actions inside tables, form section footers and empty states. Inputs,
   selects, buttons and segmented controls on one row are the same height,
   always. Icon buttons are square at the same height.
 - Radii: `--radius-sm` 4 (badges, bars), `--radius-md` 6 (controls),
@@ -193,7 +195,8 @@ chart internals.
   Pills are full.
 - Shadows: none on in-page surfaces.
   Popovers, menus and dialogs use `--shadow-overlay`
-  (`0 8px 24px -6px oklch(0.2 0.02 270 / 0.16), 0 0 0 1px line`). Dark mode
+  (`0 8px 24px -6px oklch(0.2 0.02 270 / 0.16), 0 0 0 1px border`, as Tailwind's `shadow-md`
+  and `shadow-lg` so registry popovers get it). Dark mode
   separates layers by lightness and a 1px line, not shadow.
 
 ### Motion
@@ -201,8 +204,8 @@ chart internals.
 - `--duration-fast` 120ms (hover, press, toggle), `--duration-base` 200ms
   (popover, accordion, tab indicator), `--duration-slow` 300ms (sheet,
   dialog). Easing `cubic-bezier(0.2, 0, 0, 1)` in, linear for opacity out.
-- Nothing loops except a spinner inside a busy button and the live indicator
-  (one 2s pulse on the "Live" dot in the top bar). Status dots do not ping.
+- Nothing loops except a spinner inside a busy button and skeleton shimmer.
+  Status dots do not ping; the top bar's "Live" dot is static.
 - `prefers-reduced-motion` removes transforms and keeps opacity.
 
 ### Z layers
@@ -215,15 +218,16 @@ chart internals.
 
 ### App shell
 
-- Sidebar: 232px on `bg` with a right `line`. Collapses
+- Sidebar: 232px on `background` with a right `border`. Collapses
   to a sheet below `md`. Order: organization switcher; Monitor (Overview,
   Checks, Incidents, Runs, AI drafts); Communicate (Status pages,
   Maintenance); at the bottom Settings (one entry for all settings pages) and
   the account menu. The incidents count shows only when non-zero, in `bad`.
 - Top bar: 48px, sticky, breadcrumb on the left (organization is implied,
   the first crumb is the section), search and the live indicator on the right.
-- Content container: one width for every app page, `max-w-[1200px]`, centred in the space right of the sidebar, padding as
-  above. The left edge of the title never moves between pages.
+- Content container: `Page`, one width for every app page,
+  `max-w-[1200px]`, centred in the space right of the sidebar, padding as
+  above. `Page` takes no class name, so a route cannot change it. The left edge of the title never moves between pages.
 - Narrow content (forms, settings sections, incident timelines) is
   constrained inside the container to `max-w-[720px]`, left-aligned with the
   title, never centred on its own.
@@ -285,15 +289,17 @@ a primitive with layout or colour classes that a component prop could carry.
   `actions`, `tabs`. Actions: at most one primary, then outline buttons, then
   an overflow menu. On mobile actions wrap under the title; the title wraps,
   never truncates.
-- **Breadcrumb**: section, then object, in the top bar. Set by the route
-  through PageHeader, not by hand.
+- **Breadcrumb**: section, then object, in the top bar. A section route
+  names itself with `staticData: { crumb }`; a detail route returns
+  `{ crumb }` from its loader, so the trail renders on the server with the
+  object's name. Pages never draw their own.
 - **Section**: `title`, `description`, `actions` (right of the heading),
   children. The only way to put a heading above a block.
 - **StatStrip / Stat**: label, value, optional `sub` line, optional
   sparkline, `tone` only for `bad` or `warn` when the value itself is the
   problem (uptime below target, p95 over budget). Two values never share one
   stat. Rendered as one bordered strip with dividers, two-up on mobile.
-- **DataTable**: wraps shadcn `Table` with TanStack Table.
+- **DataTable**: typed columns over shadcn `Table`.
   - Columns take `align: "end"` for numbers, `hideBelow: "md"` and `mono`.
   - `rowHref` makes the whole row a link. An `<a>` in the primary cell is
     stretched over the row, so keyboard, middle-click and screen readers all
@@ -303,7 +309,7 @@ a primitive with layout or colour classes that a component prop could carry.
   - `loading` renders skeleton rows of the final height. `empty` and `error`
     are slots.
   - Pagination is by cursor: "Load more" with a "Showing 25" count.
-  - Headers are `text-label` in `fg-subtle`, sentence case. Numbers are
+  - Headers are `type-label` in `faint`, sentence case. Numbers are
     right-aligned, tabular, with units. Empty cells are blank. There is at
     most one row action column, last, with no header.
 - **Toolbar / FilterBar**: search (min 240px, `/` focuses it), then
@@ -319,13 +325,13 @@ a primitive with layout or colour classes that a component prop could carry.
   map, no animation, `aria-hidden` when a label is beside it.
 - **StatusBadge**: dot plus label in the status text colour.
   Always carries text. Labels come from one map in `status.tsx`.
-- **UptimeBars**: one bar per day (90 on detail and status pages, 30 in
-  lists), flexing to the width with a 2px gap, 32px tall on detail and status
-  pages, 16px in tables, 2px radius. Colours: ok, warn, bad, no data (never
-  green for no data). Each bar has a tooltip with the date, status, uptime
+- **UptimeBars**: one bar per day (90 on detail and status pages, 30 where
+  a list has the history), flexing to the width with a 2px gap, 32px tall, or
+  16px `compact`, 2px radius. A day is ok at 99.9% or more, partial (warn)
+  from 95%, an outage (bad) below, and no data when nothing ran (never green). Each bar has a tooltip with the date, status, uptime
   percentage and incident count, and the group has an accessible summary
   ("99.71% uptime over 90 days, 2 days with failures").
-- **Sparkline**: inline SVG, 1.25px stroke, `fg-subtle`,
+- **Sparkline**: inline SVG, 1.25px stroke, `faint`,
   no axes. Only for latency or volume trends, never for uptime.
 - **Chart**: wrappers around shadcn `chart` (recharts): `LatencyChart`
   (p50 solid, p95 dashed, optional budget line), `RunsChart` (stacked passed,
@@ -333,7 +339,7 @@ a primitive with layout or colour classes that a component prop could carry.
   to four horizontal gridlines, no vertical ones, y-axis units in one unit per
   axis, x labels sparse, tooltip with absolute time and tabular values,
   legend in the Section's actions slot.
-- **EmptyState**: icon tile (20px lucide icon in a 40px `subtle` square),
+- **EmptyState**: icon tile (20px lucide icon in a 40px `muted` square),
   title, one sentence, one primary action, optional link. Variants: `first`
   (nothing exists yet; names the action that creates the first one),
   `filtered` (quotes the query, offers "Clear filters"), `inline` (one line
@@ -343,7 +349,7 @@ a primitive with layout or colour classes that a component prop could carry.
   200ms delay. Every template has its own skeleton as the route's
   `pendingComponent`.
 - **InlineAlert**: one line (title plus optional description plus one action
-  link) with a 3px left rule in the tone colour on `panel`.
+  link) with a 3px left rule in the tone colour on `card`.
   Tones `bad`, `warn`, `info`, `neutral`. For page-level conditions only;
   field errors belong to the field.
 - **ConfirmDialog**: shadcn `alert-dialog`. Title is the question ("Delete
@@ -351,19 +357,19 @@ a primitive with layout or colour classes that a component prop could carry.
   verb ("Delete check"). Typing the name is required only for deleting an
   organization.
 - **KeyValue**: a `dl` of label and value pairs in two columns (label
-  `text-label` `fg-subtle`, value `text-body`), for run and incident metadata.
+  `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
   horizontal scroll, optional line numbers for scripts.
 - **Timeline**: vertical rail, 16px icon per event in the tone colour, actor
-  and verb in `fg`, absolute time in `fg-subtle` with relative time in a
+  and verb in `foreground`, absolute time in `faint` with relative time in a
   tooltip, comment bodies as prose. Used by incident detail, the status page
   and draft progress.
-- **Tabs**: underline tabs with a 2px `fg` indicator under the
+- **Tabs**: underline tabs with a 2px `foreground` indicator under the
   header; tab state in the URL. Not used for filtering lists.
 - **FormSection / Field / ActionBar**: section heading and description on top,
   fields in a single 720px column, two-up only for short related
   pairs (method and URL, starts and ends). Help text 4px under the input in
-  `text-meta`. Errors replace help text in `bad-text`. The ActionBar is sticky
+  `type-meta`. Errors replace help text in `bad-text`. The ActionBar is sticky
   at the bottom with a top line, Cancel left of the primary.
 
 ## Voice and microcopy
@@ -396,7 +402,7 @@ lucide-react only. 16px in buttons, inputs, nav, tables and menus; 14px only
 next to 12 to 13px meta text; 20px in empty-state tiles. Default stroke (2 on
 the 24 grid, which draws at 1.33px at 16px); never `absoluteStrokeWidth` and
 never a per-icon stroke override. Icons take `currentColor`, muted by default,
-`fg` when active. Check kinds always use the same five icons (Globe for HTTP,
+`foreground` when active. Check kinds always use the same five icons (Globe for HTTP,
 Network for TCP, MonitorPlay for Browser, Gauge for Performance, Heart for
 Heartbeat). Icon-only buttons carry an `aria-label` and a tooltip.
 
@@ -423,7 +429,7 @@ Run on every change that touches a route, by screenshot and by script:
 
 1. The title's left edge is at the same x on every app page at 1440 and 390.
 2. One `h1` per page, rendered by PageHeader; no other element uses
-   `text-title`.
+   `type-title`.
 3. Every table is a DataTable: same header height, row height and header
    colour.
 4. Status colours come only from `status.tsx`; no raw Tailwind colour classes

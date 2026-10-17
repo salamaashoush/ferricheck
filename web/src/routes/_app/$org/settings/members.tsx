@@ -78,7 +78,7 @@ function Members() {
   );
 
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader
         title="Members"
         description="Owners manage owners and billing; admins manage settings; members edit checks; viewers look."

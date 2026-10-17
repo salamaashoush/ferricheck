@@ -29,7 +29,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
       <CardHeader className="px-4">
         <CardDescription>{label}</CardDescription>
         <CardTitle
-          className={`text-2xl tabular-nums ${tone === "bad" ? "text-destructive" : tone === "ok" ? "text-success" : ""}`}
+          className={`text-2xl tabular-nums ${tone === "bad" ? "text-destructive" : tone === "ok" ? "text-ok" : ""}`}
         >
           {value}
         </CardTitle>

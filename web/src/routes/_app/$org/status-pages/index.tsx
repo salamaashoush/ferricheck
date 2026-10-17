@@ -36,7 +36,7 @@ function StatusPages() {
     },
   );
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader
         title="Status pages"
         description="A public page showing your users which parts of your service work, and what you are doing about the rest."

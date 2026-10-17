@@ -55,7 +55,7 @@ function Account() {
     },
   );
   return (
-    <Page className="max-w-3xl">
+    <Page>
       <PageHeader title="Account" description={me.user.email} />
       <div className="flex flex-col gap-6">
         {!me.user.emailVerified && (

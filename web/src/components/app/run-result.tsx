@@ -51,7 +51,7 @@ export function Assertions({ assertions }: { assertions: Schemas["AssertionResul
       {assertions.map((assertion, index) => (
         <li key={index} className="flex items-start gap-2">
           {assertion.passed ? (
-            <Check className="mt-0.5 size-4 text-success" />
+            <Check className="mt-0.5 size-4 text-ok" />
           ) : (
             <X className="mt-0.5 size-4 text-destructive" />
           )}
@@ -78,7 +78,7 @@ export function Tests({ tests }: { tests: Schemas["TestOutcome"][] }) {
         <li key={index} className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
             {test.status === "passed" ? (
-              <Check className="size-4 text-success" />
+              <Check className="size-4 text-ok" />
             ) : (
               <X className="size-4 text-destructive" />
             )}
@@ -141,8 +141,8 @@ const RATING: Record<string, [number, number]> = {
 function rating(key: string, value: number | null | undefined): string {
   const bounds = RATING[key];
   if (value == null || !bounds) return "";
-  if (value <= bounds[0]) return "text-success";
-  if (value <= bounds[1]) return "text-warning";
+  if (value <= bounds[0]) return "text-ok";
+  if (value <= bounds[1]) return "text-warn";
   return "text-destructive";
 }
 

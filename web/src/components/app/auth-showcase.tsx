@@ -33,7 +33,7 @@ const MONITORS: Array<{ name: string; icon: LucideIcon; kind: string; stat: stri
     { name: "acme.com", icon: Gauge, kind: "Vitals", stat: "LCP 1.2s", runs: runs("......~.........~............") },
   ];
 
-const BAR: Record<Run, string> = { ok: "bg-success", slow: "bg-warning", fail: "bg-destructive" };
+const BAR: Record<Run, string> = { ok: "bg-ok", slow: "bg-warn", fail: "bg-destructive" };
 
 const FEATURES: Array<{ icon: LucideIcon; title: string; body: string }> = [
   {

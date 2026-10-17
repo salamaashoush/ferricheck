@@ -363,7 +363,7 @@ function Alerts() {
         : "Every check";
 
   return (
-    <Page className="max-w-5xl">
+    <Page>
       <PageHeader
         title="Alerts"
         description="Channels say where incidents are announced; routes say which checks go where."

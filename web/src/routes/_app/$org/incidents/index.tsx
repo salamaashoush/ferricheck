@@ -29,18 +29,14 @@ function Incidents() {
       <PageHeader
         title="Incidents"
         description="Opened when a check crosses its failure threshold, resolved when it recovers."
-      >
-        <Tabs
-          value={status}
-          onValueChange={(value) => navigate({ search: { status: value as "open" }, replace: true })}
-        >
-          <TabsList>
-            <TabsTrigger value="open">Open</TabsTrigger>
-            <TabsTrigger value="resolved">Resolved</TabsTrigger>
-            <TabsTrigger value="all">All</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </PageHeader>
+      />
+      <Tabs value={status} onValueChange={(value) => navigate({ search: { status: value as "open" }, replace: true })}>
+        <TabsList>
+          <TabsTrigger value="open">Open</TabsTrigger>
+          <TabsTrigger value="resolved">Resolved</TabsTrigger>
+          <TabsTrigger value="all">All</TabsTrigger>
+        </TabsList>
+      </Tabs>
       {incidents.isPending ? (
         <Skeleton className="h-64" />
       ) : items.length === 0 ? (

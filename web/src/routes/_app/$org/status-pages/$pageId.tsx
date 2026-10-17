@@ -314,7 +314,7 @@ function StatusPageEditor() {
   const { org, pageId } = Route.useParams();
   const { data: page } = useSuspenseQuery(statusPageQuery(org, pageId));
   return (
-    <Page className="max-w-5xl">
+    <Page>
       <PageHeader
         title={page.title}
         description={<StatusBadge status={page.published ? "passing" : "paused"} />}

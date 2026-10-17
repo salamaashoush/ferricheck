@@ -24,12 +24,12 @@ const BANNER = {
   operational: {
     icon: CircleCheck,
     text: "All systems operational",
-    className: "bg-success/10 text-success border-success/30",
+    className: "bg-ok/10 text-ok border-ok/30",
   },
   degraded: {
     icon: TriangleAlert,
     text: "Some systems are slow",
-    className: "bg-warning/10 text-warning border-warning/30",
+    className: "bg-warn/10 text-warn border-warn/30",
   },
   outage: {
     icon: CircleAlert,
@@ -41,9 +41,9 @@ const BANNER = {
 
 function bar(uptime: number | null | undefined): string {
   if (uptime == null) return "bg-muted";
-  if (uptime >= 99.9) return "bg-success";
-  if (uptime >= 99) return "bg-success/60";
-  if (uptime >= 95) return "bg-warning";
+  if (uptime >= 99.9) return "bg-ok";
+  if (uptime >= 99) return "bg-ok/60";
+  if (uptime >= 95) return "bg-warn";
   return "bg-destructive";
 }
 
@@ -71,7 +71,7 @@ function PublicStatus() {
           {banner.text}
         </div>
         {active.map((notice) => (
-          <Card key={notice.id} className="border-warning/40">
+          <Card key={notice.id} className="border-warn/40">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 <StatusBadge status={notice.impact} /> {notice.title}

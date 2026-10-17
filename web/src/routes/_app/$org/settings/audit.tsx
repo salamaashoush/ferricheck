@@ -18,7 +18,7 @@ function Audit() {
   const audit = useInfiniteQuery(auditQuery(org));
   const entries = audit.data?.pages.flatMap((page) => page.items) ?? [];
   return (
-    <Page className="max-w-5xl">
+    <Page>
       <PageHeader title="Audit log" description="Who changed what, from where. Admins only." />
       <Card>
         <CardContent>

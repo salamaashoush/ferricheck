@@ -38,7 +38,7 @@ function DraftDetail() {
   const steps = (draft.transcript as Step[]) ?? [];
   const working = !SETTLED.has(draft.status);
   return (
-    <Page className="max-w-5xl">
+    <Page>
       <PageHeader
         title={draft.goal}
         description={
@@ -68,7 +68,7 @@ function DraftDetail() {
                 return (
                   <li key={index} className="flex gap-3 text-sm">
                     <Icon
-                      className={`mt-0.5 size-4 shrink-0 ${step.step === "failed" ? "text-destructive" : step.step === "passed" ? "text-success" : "text-muted-foreground"}`}
+                      className={`mt-0.5 size-4 shrink-0 ${step.step === "failed" ? "text-destructive" : step.step === "passed" ? "text-ok" : "text-muted-foreground"}`}
                     />
                     <div className="min-w-0">
                       <div>{STEP[step.step]?.text ?? step.step}</div>

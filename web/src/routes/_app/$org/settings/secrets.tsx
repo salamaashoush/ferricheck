@@ -81,7 +81,7 @@ function Secrets() {
   );
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader
         title="Secrets"
         description={

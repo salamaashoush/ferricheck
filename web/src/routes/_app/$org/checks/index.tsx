@@ -101,71 +101,70 @@ function Checks() {
             </Button>
           </>
         }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="w-64">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              placeholder="Filter by name or tag"
-              defaultValue={filters.q}
-              onChange={(event) => set({ q: event.target.value || undefined })}
-            />
-          </InputGroup>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            value={filters.status}
-            onValueChange={(value) => value && set({ status: value as z.infer<typeof search>["status"] })}
-          >
-            {(["all", "failing", "degraded", "passing", "paused"] as const).map((status) => (
-              <ToggleGroupItem key={status} value={status} className="gap-1.5 px-3 capitalize">
-                {status !== "all" && <StatusDot status={status} className="size-2" />}
-                {status}
-                <span className="text-muted-foreground tabular-nums">{counts[status] ?? 0}</span>
-              </ToggleGroupItem>
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="w-64">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            placeholder="Filter by name or tag"
+            defaultValue={filters.q}
+            onChange={(event) => set({ q: event.target.value || undefined })}
+          />
+        </InputGroup>
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={filters.status}
+          onValueChange={(value) => value && set({ status: value as z.infer<typeof search>["status"] })}
+        >
+          {(["all", "failing", "degraded", "passing", "paused"] as const).map((status) => (
+            <ToggleGroupItem key={status} value={status} className="gap-1.5 px-3 capitalize">
+              {status !== "all" && <StatusDot status={status} className="size-2" />}
+              {status}
+              <span className="text-muted-foreground tabular-nums">{counts[status] ?? 0}</span>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <Select value={filters.kind} onValueChange={(kind) => set({ kind: kind as z.infer<typeof search>["kind"] })}>
+          <SelectTrigger size="sm" className="w-36">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All kinds</SelectItem>
+            {(["http", "tcp", "browser", "performance", "heartbeat"] as const).map((kind) => (
+              <SelectItem key={kind} value={kind}>
+                {kindLabel(kind)}
+              </SelectItem>
             ))}
-          </ToggleGroup>
-          <Select value={filters.kind} onValueChange={(kind) => set({ kind: kind as z.infer<typeof search>["kind"] })}>
-            <SelectTrigger size="sm" className="w-36">
+          </SelectContent>
+        </Select>
+        {projects.length > 1 && (
+          <Select
+            value={filters.project ?? "all"}
+            onValueChange={(project) => set({ project: project === "all" ? undefined : project })}
+          >
+            <SelectTrigger size="sm" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All kinds</SelectItem>
-              {(["http", "tcp", "browser", "performance", "heartbeat"] as const).map((kind) => (
-                <SelectItem key={kind} value={kind}>
-                  {kindLabel(kind)}
+              <SelectItem value="all">All projects</SelectItem>
+              {projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  {project.name}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          {projects.length > 1 && (
-            <Select
-              value={filters.project ?? "all"}
-              onValueChange={(project) => set({ project: project === "all" ? undefined : project })}
-            >
-              <SelectTrigger size="sm" className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All projects</SelectItem>
-                {projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id}>
-                    {project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          {filters.tag && (
-            <Badge variant="secondary" className="cursor-pointer" onClick={() => set({ tag: undefined })}>
-              tag: {filters.tag} ×
-            </Badge>
-          )}
-        </div>
-      </PageHeader>
+        )}
+        {filters.tag && (
+          <Badge variant="secondary" className="cursor-pointer" onClick={() => set({ tag: undefined })}>
+            tag: {filters.tag} ×
+          </Badge>
+        )}
+      </div>
 
       {visible.length === 0 ? (
         <Empty className="border">

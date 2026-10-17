@@ -27,8 +27,8 @@ export const Route = createFileRoute("/_app/$org/runs/$runId")({
 
 const CATEGORY: Record<string, { label: string; tone: string }> = {
   app_regression: { label: "Users are affected", tone: "text-destructive" },
-  check_drift: { label: "The check is out of date", tone: "text-warning" },
-  network: { label: "Network between runner and site", tone: "text-warning" },
+  check_drift: { label: "The check is out of date", tone: "text-warn" },
+  network: { label: "Network between runner and site", tone: "text-warn" },
   flaky: { label: "Timing-dependent", tone: "text-muted-foreground" },
   unknown: { label: "Unclear", tone: "text-muted-foreground" },
 };

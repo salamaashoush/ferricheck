@@ -1,6 +1,7 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
 import { Eye, EyeOff } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
+import { cn } from "cn";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -154,6 +155,46 @@ function SubmitButton({ children, ...props }: ComponentProps<typeof Button>) {
         </Button>
       )}
     </form.Subscribe>
+  );
+}
+
+/** A titled group of fields; forms are a stack of these in the narrow column. */
+export function FormSection({
+  title,
+  description,
+  children,
+  actions,
+  tone,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  /** Buttons that act on this section alone, aligned under its fields. */
+  actions?: ReactNode;
+  /** `bad` marks a section whose actions destroy data. */
+  tone?: "bad";
+}) {
+  return (
+    <section className="mt-8 first:mt-0">
+      <h2 className="type-heading">{title}</h2>
+      {description && <p className="mt-0.5 text-muted-foreground">{description}</p>}
+      <div className={cn("mt-3 rounded-lg border bg-card", tone === "bad" && "border-bad/40")}>
+        <div className="flex flex-col gap-5 p-4">{children}</div>
+        {actions && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-sunken px-4 py-2.5">{actions}</div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The form's own actions, kept in view at the bottom of the viewport. */
+export function ActionBar({ children, note }: { children: ReactNode; note?: ReactNode }) {
+  return (
+    <div className="sticky bottom-0 z-(--z-sticky) -mx-4 mt-8 flex flex-wrap items-center justify-end gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
+      {note && <span className="mr-auto type-meta text-faint">{note}</span>}
+      {children}
+    </div>
   );
 }
 

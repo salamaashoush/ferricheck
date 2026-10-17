@@ -72,7 +72,7 @@ function Maintenance() {
   );
   const checkName = new Map(checks.map((c) => [c.id, c.name]));
   return (
-    <Page className="max-w-5xl">
+    <Page>
       <PageHeader
         title="Maintenance"
         description="During a window checks keep running and recording, but nobody is alerted and the runs are marked."
@@ -89,7 +89,7 @@ function Maintenance() {
                 <div className="flex-1">
                   <div className="flex items-center gap-2 font-medium">
                     {window.name}
-                    {window.active && <Badge className="bg-warning text-black">Active</Badge>}
+                    {window.active && <Badge className="bg-warn text-black">Active</Badge>}
                   </div>
                   <div className="text-sm text-muted-foreground">
                     {when(window.startsAt)} to {when(window.endsAt)} ({duration(window.startsAt, window.endsAt)})

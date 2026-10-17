@@ -2,9 +2,9 @@ import { Gauge, Globe, Heart, MonitorPlay, Network } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import { cn } from "cn";
-import { Badge } from "#/components/ui/badge";
 
-type Tone = "ok" | "warn" | "bad" | "idle" | "muted";
+/** The five status tones; every status string in the product maps to one. */
+export type Tone = "ok" | "warn" | "bad" | "info" | "neutral";
 
 const TONE: Record<string, Tone> = {
   passing: "ok",
@@ -13,13 +13,12 @@ const TONE: Record<string, Tone> = {
   resolved: "ok",
   sent: "ok",
   ready: "ok",
+  online: "ok",
   degraded: "warn",
   acknowledged: "warn",
   minor: "warn",
-  pending: "idle",
-  exploring: "idle",
-  writing: "idle",
-  trying: "idle",
+  partial: "warn",
+  identified: "warn",
   failing: "bad",
   failed: "bad",
   error: "bad",
@@ -27,16 +26,36 @@ const TONE: Record<string, Tone> = {
   outage: "bad",
   major: "bad",
   critical: "bad",
-  paused: "muted",
-  unknown: "muted",
+  investigating: "bad",
+  pending: "info",
+  queued: "info",
+  running: "info",
+  exploring: "info",
+  writing: "info",
+  trying: "info",
+  scheduled: "info",
+  monitoring: "info",
+  active: "info",
+  paused: "neutral",
+  unknown: "neutral",
+  offline: "neutral",
+  none: "neutral",
 };
 
-const DOT: Record<Tone, string> = {
-  ok: "bg-success",
-  warn: "bg-warning",
-  bad: "bg-destructive",
-  idle: "bg-sky-500",
-  muted: "bg-muted-foreground/50",
+export const DOT: Record<Tone, string> = {
+  ok: "bg-ok",
+  warn: "bg-warn",
+  bad: "bg-bad",
+  info: "bg-info",
+  neutral: "bg-neutral",
+};
+
+export const TEXT: Record<Tone, string> = {
+  ok: "text-ok-foreground",
+  warn: "text-warn-foreground",
+  bad: "text-bad-foreground",
+  info: "text-info-foreground",
+  neutral: "text-neutral-foreground",
 };
 
 const LABEL: Record<string, string> = {
@@ -51,28 +70,35 @@ const LABEL: Record<string, string> = {
   open: "Open",
   acknowledged: "Acknowledged",
   resolved: "Resolved",
+  operational: "Operational",
+  exploring: "Exploring",
+  writing: "Writing",
+  trying: "Trying",
+  ready: "Ready",
 };
 
 export function toneOf(status: string): Tone {
-  return TONE[status] ?? "muted";
+  return TONE[status] ?? "neutral";
 }
 
-export function StatusDot({ status, className }: { status: string; className?: string }) {
+export function statusLabel(status: string): string {
+  return LABEL[status] ?? status.charAt(0).toUpperCase() + status.slice(1).replaceAll("_", " ");
+}
+
+/** A colour mark; decorative when a label sits beside it. */
+export function StatusDot({ status, tone, className }: { status?: string; tone?: Tone; className?: string }) {
+  const t = tone ?? toneOf(status ?? "unknown");
+  return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", DOT[t], className)} />;
+}
+
+/** Dot and word in the tone's text colour: the one way status is written. */
+export function StatusBadge({ status, label, className }: { status: string; label?: string; className?: string }) {
   const tone = toneOf(status);
   return (
-    <span className={cn("relative inline-flex size-2.5 shrink-0", className)}>
-      {tone === "bad" && <span className={cn("absolute inset-0 animate-ping rounded-full opacity-60", DOT[tone])} />}
-      <span className={cn("relative inline-flex size-2.5 rounded-full", DOT[tone])} />
+    <span className={cn("inline-flex items-center gap-1.5 font-medium whitespace-nowrap", TEXT[tone], className)}>
+      <StatusDot tone={tone} />
+      {label ?? statusLabel(status)}
     </span>
-  );
-}
-
-export function StatusBadge({ status, className }: { status: string; className?: string }) {
-  return (
-    <Badge variant="outline" className={cn("gap-1.5 font-normal", className)}>
-      <StatusDot status={status} className="size-2" />
-      {LABEL[status] ?? status.charAt(0).toUpperCase() + status.slice(1)}
-    </Badge>
   );
 }
 
@@ -89,7 +115,7 @@ const KIND: Record<CheckKind, { icon: LucideIcon; label: string }> = {
 
 export function KindIcon({ kind, className }: { kind: CheckKind; className?: string }) {
   const Icon = KIND[kind].icon;
-  return <Icon className={cn("size-4 text-muted-foreground", className)} aria-label={KIND[kind].label} />;
+  return <Icon className={cn("size-4 text-faint", className)} aria-label={KIND[kind].label} />;
 }
 
 export function kindLabel(kind: CheckKind): string {

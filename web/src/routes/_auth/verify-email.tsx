@@ -28,7 +28,7 @@ function VerifyEmail() {
         {verify.isPending && <Spinner className="size-6" />}
         {verify.isSuccess && (
           <>
-            <CircleCheck className="size-8 text-success" />
+            <CircleCheck className="size-8 text-ok" />
             <p>Your email is confirmed.</p>
             <Link to="/" className="underline underline-offset-4">
               Continue

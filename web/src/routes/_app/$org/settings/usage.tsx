@@ -89,7 +89,7 @@ function Usage() {
   const { data: usage } = useSuspenseQuery(usageQuery(org));
   const total = usage.days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader title="Usage" description={<span className="capitalize">{usage.plan} plan</span>} />
       <div className="flex flex-col gap-6">
         <Billing org={org} usage={usage} />

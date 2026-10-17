@@ -70,7 +70,7 @@ function General() {
   });
 
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader title="Settings" description="Your organization and its projects." />
       <div className="flex flex-col gap-6">
         <Card>

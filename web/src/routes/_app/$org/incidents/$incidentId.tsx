@@ -61,7 +61,7 @@ function IncidentDetail() {
   const open = incident.status !== "resolved";
 
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader
         title={incident.title}
         description={

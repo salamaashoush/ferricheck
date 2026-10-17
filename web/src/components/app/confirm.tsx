@@ -11,34 +11,63 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "#/components/ui/alert-dialog";
+import { Input } from "#/components/ui/input";
+import { Label } from "#/components/ui/label";
 
-/** Wraps a trigger in a destructive confirmation. */
+/**
+ * Wraps a trigger in a destructive confirmation. The title asks the question,
+ * the description says what is lost, and the action repeats the verb.
+ * `confirmText` makes the user type it first, for what cannot be undone.
+ */
 export function Confirm({
   title,
   description,
   action = "Delete",
+  confirmText,
   onConfirm,
   children,
 }: {
   title: string;
   description: ReactNode;
   action?: string;
+  confirmText?: string;
   onConfirm: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setTyped("");
+      }}
+    >
       <AlertDialogTrigger asChild>{children}</AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {confirmText && (
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="confirm-text">
+              Type <span className="font-mono">{confirmText}</span> to confirm
+            </Label>
+            <Input
+              id="confirm-text"
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+              autoComplete="off"
+            />
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            className="bg-destructive text-white hover:bg-destructive/90"
+            variant="destructive"
+            disabled={confirmText !== undefined && typed !== confirmText}
             onClick={() => {
               onConfirm();
               setOpen(false);

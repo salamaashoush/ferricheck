@@ -131,7 +131,7 @@ function Locations() {
   const shared = locations.filter((l) => !l.private);
   const own = locations.filter((l) => l.private);
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader
         title="Locations"
         description="Where checks run from. Private locations are runners you host, so checks can reach internal services; they only call out to ferricheck."
