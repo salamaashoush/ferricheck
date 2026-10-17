@@ -1,19 +1,22 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import type { Schemas } from "#/api/client";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { draftsQuery, keys, locationsQuery, projectsQuery } from "#/api/queries";
-import { useAppForm } from "#/components/app/form";
-import { Page, PageHeader } from "#/components/app/page";
+import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { FormSection, useAppForm } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { Narrow, Page, PageHeader, Section } from "#/components/app/page";
+import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge } from "#/components/app/status";
-import { Alert, AlertDescription } from "#/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
-import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Timestamp } from "#/components/app/time";
+import { Field, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
-import { ago } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/drafts/")({
   loader: ({ context, params }) =>
@@ -22,6 +25,7 @@ export const Route = createFileRoute("/_app/$org/drafts/")({
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
     ]),
   head: () => ({ meta: [{ title: "AI drafts · ferricheck" }] }),
+  pendingComponent: () => <PageSkeleton template="list" />,
   component: Drafts,
 });
 
@@ -68,156 +72,147 @@ function Drafts() {
         title="AI drafts"
         description="Describe what a user should be able to do. ferricheck opens the page, writes a browser check, and runs it until it passes."
       />
-      <div className="grid gap-6 lg:grid-cols-[420px_1fr]">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Sparkles className="size-4" /> New draft
-            </CardTitle>
-            <CardDescription>The model writes the script once; scheduled runs never call it.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              method="post"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void form.handleSubmit();
-              }}
-            >
-              <FieldGroup>
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-                <form.AppField name="goal">
-                  {(field) => (
-                    <field.TextareaField
-                      label="Goal"
-                      rows={4}
-                      placeholder="A visitor can search for 'running shoes', open the first result and add it to the cart."
-                    />
-                  )}
-                </form.AppField>
-                <form.AppField name="url">{(field) => <field.TextField label="Start URL" />}</form.AppField>
-                <div className="grid grid-cols-2 gap-3">
-                  <form.Field name="locationId">
-                    {(field) => (
-                      <Field>
-                        <FieldLabel>Location</FieldLabel>
-                        <Select value={field.state.value} onValueChange={field.handleChange}>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {locations.map((l) => (
-                              <SelectItem key={l.id} value={l.id}>
-                                {l.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                    )}
-                  </form.Field>
-                  <form.Field name="browser">
-                    {(field) => (
-                      <Field>
-                        <FieldLabel>Browser</FieldLabel>
-                        <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="chromium">Chromium</SelectItem>
-                            <SelectItem value="firefox">Firefox</SelectItem>
-                            <SelectItem value="webkit">WebKit</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                    )}
-                  </form.Field>
-                </div>
-                {projects.length > 1 && (
-                  <form.Field name="projectId">
-                    {(field) => (
-                      <Field>
-                        <FieldLabel>Project</FieldLabel>
-                        <Select value={field.state.value} onValueChange={field.handleChange}>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {projects.map((p) => (
-                              <SelectItem key={p.id} value={p.id}>
-                                {p.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                    )}
-                  </form.Field>
-                )}
-                <form.AppForm>
-                  <form.SubmitButton>
-                    <Sparkles /> Write the check
-                  </form.SubmitButton>
-                </form.AppForm>
-              </FieldGroup>
-            </form>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Recent drafts</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {drafts.data?.items.length ? (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Goal</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Started</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {drafts.data.items.map((draft) => (
-                    <TableRow
-                      key={draft.id}
-                      className="cursor-pointer"
-                      onClick={() =>
-                        navigate({
-                          to: "/$org/drafts/$draftId",
-                          params: { org, draftId: draft.id },
-                        })
-                      }
-                    >
-                      <TableCell className="max-w-md truncate">
-                        <Link
-                          to="/$org/drafts/$draftId"
-                          params={{ org, draftId: draft.id }}
-                          className="hover:underline"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          {draft.goal}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={draft.status} />
-                      </TableCell>
-                      <TableCell className="text-right text-muted-foreground">{ago(draft.createdAt)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : (
-              <p className="py-8 text-center text-sm text-muted-foreground">No drafts yet.</p>
+      <Narrow>
+        <form
+          method="post"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void form.handleSubmit();
+          }}
+        >
+          <FormSection
+            title="New draft"
+            description="The model writes the script once; scheduled runs never call it."
+            actions={
+              <form.AppForm>
+                <form.SubmitButton size="sm">
+                  <Sparkles /> Write the check
+                </form.SubmitButton>
+              </form.AppForm>
+            }
+          >
+            {error && (
+              <InlineAlert tone="bad" title="Could not start the draft">
+                {error}
+              </InlineAlert>
             )}
-          </CardContent>
-        </Card>
-      </div>
+            <form.AppField name="goal">
+              {(field) => (
+                <field.TextareaField
+                  label="Goal"
+                  rows={3}
+                  placeholder="A visitor can search for 'running shoes', open the first result and add it to the cart."
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="url">{(field) => <field.TextField label="Start URL" />}</form.AppField>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <form.Field name="locationId">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Location</FieldLabel>
+                    <Select value={field.state.value} onValueChange={field.handleChange}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {locations.map((l) => (
+                          <SelectItem key={l.id} value={l.id}>
+                            {l.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </form.Field>
+              <form.Field name="browser">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Browser</FieldLabel>
+                    <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="chromium">Chromium</SelectItem>
+                        <SelectItem value="firefox">Firefox</SelectItem>
+                        <SelectItem value="webkit">WebKit</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </form.Field>
+            </div>
+            {projects.length > 1 && (
+              <form.Field name="projectId">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Project</FieldLabel>
+                    <Select value={field.state.value} onValueChange={field.handleChange}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projects.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </form.Field>
+            )}
+          </FormSection>
+        </form>
+      </Narrow>
+
+      <Section id="drafts" title="Recent drafts">
+        <DataTable
+          label="Drafts"
+          rows={drafts.data?.items}
+          loading={drafts.isPending}
+          error={drafts.error}
+          onRetry={() => void drafts.refetch()}
+          rowKey={(draft) => draft.id}
+          columns={columns(org)}
+          empty={
+            <EmptyState
+              icon={Sparkles}
+              title="No drafts yet"
+              description="Describe a journey above and ferricheck writes a browser check for it."
+            />
+          }
+        />
+      </Section>
     </Page>
   );
+}
+
+function columns(org: string): Column<Schemas["Draft"]>[] {
+  return [
+    {
+      id: "goal",
+      header: "Goal",
+      className: "max-w-0 w-full",
+      cell: (draft) => (
+        <div className="flex min-w-0 items-baseline gap-3">
+          <Link to="/$org/drafts/$draftId" params={{ org, draftId: draft.id }} className={`truncate ${rowLink}`}>
+            {draft.goal}
+          </Link>
+          <span className="hidden truncate font-mono type-meta text-faint lg:inline">{draft.url}</span>
+        </div>
+      ),
+    },
+    { id: "status", header: "Status", width: "w-32", cell: (draft) => <StatusBadge status={draft.status} /> },
+    {
+      id: "started",
+      header: "Started",
+      align: "end",
+      hideBelow: "sm",
+      cell: (draft) => <Timestamp iso={draft.createdAt} className={`text-muted-foreground ${aboveRowLink}`} />,
+    },
+  ];
 }
