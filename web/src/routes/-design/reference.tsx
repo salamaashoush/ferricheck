@@ -26,6 +26,7 @@ import { PageSkeleton, TableSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
+import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
 import { SearchField, SegmentedControl, Toolbar } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -487,6 +488,8 @@ export function DesignReference() {
                   { label: "Location", value: "Frankfurt" },
                   { label: "Duration", value: <span className="tabular-nums">2.31 s</span> },
                   { label: "Run ID", value: <span className="font-mono type-meta">01a14978-35b3-76b2-b051</span> },
+                  { label: "Relative", value: <Timestamp iso="2026-10-17T10:46:12Z" /> },
+                  { label: "Ongoing for", value: <Elapsed from="2026-10-17T10:32:00Z" /> },
                 ]}
               />
               <CodeBlock className="mt-4" code={"curl -fsS --retry 3 https://ferricheck.example.com/ping/8f3a1c"} />

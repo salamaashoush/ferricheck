@@ -6,6 +6,7 @@ import { publicStatusQuery } from "#/api/queries";
 import { Logo } from "#/components/app/brand";
 import { UptimeBars } from "#/components/app/charts";
 import { EmptyState } from "#/components/app/empty-state";
+import { Panel } from "#/components/app/page";
 import { StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -110,7 +111,7 @@ function PublicStatus() {
         {[...groups.entries()].map(([group, components]) => (
           <section key={group || "default"} className="mt-8">
             {group && <h2 className="mb-3 type-heading">{group}</h2>}
-            <div className="divide-y rounded-lg border bg-card">
+            <Panel className="divide-y">
               {components.map((component) => (
                 <div key={component.name} className="flex flex-col gap-2 px-4 py-4">
                   <div className="flex items-center gap-2.5">
@@ -125,7 +126,7 @@ function PublicStatus() {
                   </div>
                 </div>
               ))}
-            </div>
+            </Panel>
           </section>
         ))}
 

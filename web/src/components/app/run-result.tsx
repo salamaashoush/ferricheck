@@ -99,6 +99,15 @@ export function Tests({ tests }: { tests: Schemas["TestOutcome"][] }) {
   );
 }
 
+/** A run's error message, as the runner reported it. */
+export function FailureText({ children }: { children: string }) {
+  return (
+    <p className="rounded-lg border border-l-[3px] border-l-bad bg-card px-4 py-3 font-mono type-meta break-words whitespace-pre-wrap">
+      {children}
+    </p>
+  );
+}
+
 /** A compact view of a report: status, error, and whatever detail it has. */
 export function RunResult({
   report,
@@ -112,11 +121,7 @@ export function RunResult({
         <StatusBadge status={report.status} />
         <span className="text-muted-foreground tabular-nums">{ms(report.durationMs)}</span>
       </div>
-      {report.error && (
-        <p className="rounded-md border border-l-[3px] border-l-bad bg-card px-3 py-2 font-mono type-meta break-words whitespace-pre-wrap">
-          {report.error}
-        </p>
-      )}
+      {report.error && <FailureText>{report.error}</FailureText>}
       {detail?.timings && <Timings timings={detail.timings} />}
       {detail?.webVitals && <VitalsStrip vitals={detail.webVitals} />}
       {detail?.assertions && detail.assertions.length > 0 && <Assertions assertions={detail.assertions} />}
@@ -141,7 +146,7 @@ const RATING: Record<string, [number, number]> = {
   ttfbMs: [800, 1800],
 };
 
-function rating(key: string, value: number | null | undefined): StatItem["tone"] {
+function rating(key: string, value: number | null | undefined): "ok" | "warn" | "bad" | undefined {
   const bounds = RATING[key];
   if (value == null || !bounds) return undefined;
   if (value <= bounds[0]) return "ok";

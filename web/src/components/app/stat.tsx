@@ -6,8 +6,8 @@ export type StatItem = {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
-  /** Only when the value itself is the problem. */
-  tone?: "bad" | "warn" | "ok";
+  /** Only when the value itself is the problem; a good value is never coloured. */
+  tone?: "bad" | "warn";
   aside?: ReactNode;
 };
 
@@ -42,7 +42,6 @@ export function StatStrip({ items, loading }: { items: StatItem[]; loading?: boo
                   "truncate type-stat tabular-nums",
                   item.tone === "bad" && "text-bad-foreground",
                   item.tone === "warn" && "text-warn-foreground",
-                  item.tone === "ok" && "text-ok-foreground",
                 )}
               >
                 {item.value}

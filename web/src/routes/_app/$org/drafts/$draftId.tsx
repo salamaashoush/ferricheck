@@ -5,7 +5,7 @@ import { draftQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -72,8 +72,8 @@ function DraftDetail() {
           <span className="whitespace-pre-wrap">{draft.error}</span>
         </InlineAlert>
       )}
-      <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="min-w-0">
+      <DetailLayout>
+        <DetailMain>
           <Section id="script" title="Script">
             {draft.script ? (
               <CodeBlock code={draft.script} label="Copy script" />
@@ -91,8 +91,8 @@ function DraftDetail() {
               </Panel>
             )}
           </Section>
-        </div>
-        <aside aria-label="Progress" className="min-w-0">
+        </DetailMain>
+        <DetailRail label="Progress">
           <Section id="progress" title="Progress">
             <Panel className="p-4">
               <Timeline
@@ -132,8 +132,8 @@ function DraftDetail() {
               )}
             </Panel>
           </Section>
-        </aside>
-      </div>
+        </DetailRail>
+      </DetailLayout>
     </Page>
   );
 }

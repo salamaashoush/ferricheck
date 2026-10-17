@@ -6,8 +6,8 @@ import { api, unwrap } from "#/api/client";
 import { keys, locationsQuery, runQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { KeyValue } from "#/components/app/key-value";
-import { Page, PageHeader, Panel, Section } from "#/components/app/page";
-import { Assertions, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { Assertions, FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot, TEXT } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -106,13 +106,11 @@ function RunDetail() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="min-w-0">
+      <DetailLayout>
+        <DetailMain>
           {run.error && (
             <Section id="error" title="What failed">
-              <div className="rounded-lg border border-l-[3px] border-l-bad bg-card px-4 py-3 font-mono type-meta break-words whitespace-pre-wrap">
-                {run.error}
-              </div>
+              <FailureText>{run.error}</FailureText>
             </Section>
           )}
 
@@ -225,9 +223,9 @@ function RunDetail() {
               </TabsContent>
             </Tabs>
           </Section>
-        </div>
+        </DetailMain>
 
-        <aside aria-label="Details" className="min-w-0">
+        <DetailRail>
           <Section id="details" title="Details">
             <Panel className="p-4">
               <KeyValue
@@ -260,9 +258,9 @@ function RunDetail() {
                 </>
               }
             >
-              <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+              <Panel className="divide-y overflow-hidden">
                 {others.map((file) => (
-                  <li key={file.name}>
+                  <div key={file.name}>
                     <a
                       href={artifact(file.name)}
                       download
@@ -277,13 +275,13 @@ function RunDetail() {
                       <span className="type-meta text-faint tabular-nums">{Math.round(file.size / 1024)} KB</span>
                       <Download className="size-4 text-muted-foreground" />
                     </a>
-                  </li>
+                  </div>
                 ))}
-              </ul>
+              </Panel>
             </Section>
           )}
-        </aside>
-      </div>
+        </DetailRail>
+      </DetailLayout>
     </Page>
   );
 }

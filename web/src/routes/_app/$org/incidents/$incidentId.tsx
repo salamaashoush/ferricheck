@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import { incidentQuery, keys, locationsQuery } from "#/api/queries";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
-import { Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
 import type { CheckKind, Tone } from "#/components/app/status";
@@ -104,8 +104,8 @@ function IncidentDetail() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <div className="min-w-0">
+      <DetailLayout>
+        <DetailMain>
           {incident.cause && (
             <InlineAlert tone="info" title="Likely cause" className="mb-8">
               <Sparkles className="mr-1 inline size-3.5 align-[-2px]" aria-hidden />
@@ -159,9 +159,9 @@ function IncidentDetail() {
               </form>
             </Panel>
           </Section>
-        </div>
+        </DetailMain>
 
-        <aside aria-label="Details">
+        <DetailRail>
           <Section id="details" title="Details">
             <Panel className="p-4">
               <KeyValue
@@ -192,8 +192,8 @@ function IncidentDetail() {
               />
             </Panel>
           </Section>
-        </aside>
-      </div>
+        </DetailRail>
+      </DetailLayout>
     </Page>
   );
 }

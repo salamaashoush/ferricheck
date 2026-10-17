@@ -95,6 +95,23 @@ export function Section({
   );
 }
 
+/** Detail pages: the story in the main column, the object's metadata in a rail at `lg`. */
+export function DetailLayout({ children }: { children: ReactNode }) {
+  return <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_300px]">{children}</div>;
+}
+
+export function DetailMain({ children }: { children: ReactNode }) {
+  return <div className="min-w-0">{children}</div>;
+}
+
+export function DetailRail({ children, label = "Details" }: { children: ReactNode; label?: string }) {
+  return (
+    <aside aria-label={label} className="min-w-0">
+      {children}
+    </aside>
+  );
+}
+
 /** A bordered surface for a block that is not a table: a definition, a chart, a form. */
 export function Panel({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("min-w-0 rounded-lg border bg-card", className)}>{children}</div>;
