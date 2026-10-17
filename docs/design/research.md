@@ -1,0 +1,187 @@
+# Design research for the ferricheck design system
+
+Input for `DESIGN.md`. Collected 2026-10-17. Every number marked "measured" comes from `getComputedStyle` or `getBoundingClientRect` on the live public page at 1440x900, run through ferridriver. Numbers marked "docs" come from the system's own documentation. Numbers marked "from screenshot" are estimates read off a docs image, so treat them as approximate. Logged-in product UIs (Better Stack, Checkly, Vercel, Sentry, Datadog, Supabase dashboards) were not reachable headless, so those findings come from public docs screenshots or from the vendors' public status pages, which are built with the same design language.
+
+Current ferricheck baseline (`web/src/styles.css`): Geist and Geist Mono variable, `--radius: 0.625rem` (10px), primary `oklch(0.51 0.22 274)`, lucide-react icons, recharts, shadcn `table`, `empty`, `skeleton`, `spinner`, `badge` already installed.
+
+## 1. Type scale
+
+**Vercel Geist (measured on vercel.com/geist/typography, class to computed style):**
+
+| Class | Size / line height | Weight | Letter spacing |
+|---|---|---|---|
+| text-heading-32 | 32 / 40 | 500 | -1.28px |
+| text-heading-24 | 24 / 32 | 500 | -0.96px |
+| text-heading-20 | 20 / 26 | 500 | -0.4px |
+| text-heading-16 | 16 / 24 | 500 | -0.32px |
+| text-heading-14 | 14 / 20 | 600 | -0.28px |
+| text-label-14 | 14 / 20 | 500 | 0 |
+| text-label-13 | 13 / 16 | 500 | 0 |
+| text-label-12 | 12 / 16 | 500 | 0 |
+| text-label-14-mono | 14 / 20 | 400 | 0 (Geist Mono) |
+| text-label-13-mono | 13 / 20 | 400 | 0 (Geist Mono) |
+| text-label-12-mono | 12 / 16 | 400 | 0 (Geist Mono) |
+| text-copy-14 | 14 / 20 | 400 | 0 |
+| text-copy-13 | 13 / 18 | 400 | 0 |
+| text-button-14 | 14 / 20 | 500 | 0 |
+| text-button-12 | 12 / 16 | 500 | 0 |
+
+Heading tracking is about -4% of size at display sizes (40px uses -2.4px) and about -2% at 14 to 24px. Body and labels use no tracking. The docs page body text is 14/20/400 (114 of ~200 text nodes), secondary text colour is gray-900 `#4d4d4d`, primary gray-1000 `#171717`. Badges set `font-variant-numeric: tabular-nums` (measured). Vercel's Web Interface Guidelines (docs): "Use `font-variant-numeric: tabular-nums` or a monospace like Geist Mono" for comparisons, a space before units (`10 MB`), and the `…` character.
+
+**Linear (measured on linear.app, the embedded app mock, and linear.app/changelog):** Inter Variable with non-standard weights 510 (labels, nav) and 590 (headings). Sidebar nav label 13px/510. Issue title 20/26.6/590/-0.24px. Section heading 16/28/590. Body in the mock 13/19.5/400/-0.13px. Meta lines 12/16.8/400. Mono is Berkeley Mono for issue IDs (`DRV-8852`) and inline code (103 of 500 text nodes on the home page). Changelog headings 32/36/590/-0.704px and 24/31.92/590/-0.288px. Linear's redesign post (docs): Inter Display for headings, regular Inter elsewhere. The Linear status page (incident.io) uses 14/20/400 with -0.07px, and 12/16/500 for meta.
+
+**Better Stack status page (measured):** body 13/19.5, labels 13/19.5/500, service name 15/22.5/500, headline 32/35.2/700, meta 12/18/500. Notably small: 13px base.
+
+**Grafana (measured on play.grafana.org):** 14/22/400 with +0.15px tracking, secondary 12/18/400, page title 28/32/400, panel title 14/500.
+
+**IBM Carbon productive set (docs):** label-01 12/16/400/+0.32px, body-compact-01 14/18/400/+0.16px, body-01 14/20/400, heading-compact-01 14/18/600, heading-01 14/20/600, heading-03 20/28/400, heading-04 28/36/400, heading-05 32/40/400, code-01 12/16 mono. Productive (14px base, fixed headings) is for product UI; expressive (16px base, fluid headings) is for marketing.
+
+**GitHub Primer (docs):** title large 32 at 1.5 / 600, title medium 20 at 1.625 / 600, title small 16 at 1.5 / 600, body medium 14 at 1.5, body small 12 at 1.625, caption 12 at 1.25 / 400, code block 13 at 1.5. Line heights align to a 4px grid.
+
+**Consensus / recommendation.** 14px is the product body size everywhere except Better Stack (13) and Linear (13 in dense app chrome). Use Geist's scale nearly verbatim since ferricheck already ships Geist: body 14/20/400, dense body 13/18, labels 13/16/500 and 12/16/500, page title 24/32/600 at -0.96px (Geist docs pages use 600 for page h2), section title 16/24/600 at -0.32px, card title 14/20/600 at -0.28px. No size above 32 in the app. Only three weights: 400, 500, 600. Geist Mono 12 or 13 for run IDs, request IDs, URLs, status codes, durations in tables, and code. Apply `tabular-nums` to every number that sits in a column, a stat tile, or a ticking timer, and in badges.
+
+## 2. Spacing and density
+
+**Geist (measured CSS custom properties on vercel.com):** base `--geist-space: 4px`, scale 4, 8, 12, 16, 24, 32, 40, 64, 96, 128, 192, 256. Named sizes: `--geist-space-small 32px`, `medium 36px`, `large 40px` (control heights), `--geist-gap 24px`, `gap-half 12px`, `gap-quarter 8px`, `--geist-gap-section 32px`, `--geist-page-margin 24px`, `--geist-page-width 1200px`, `--ds-page-width 1400px`. Popover: padding 6px, row height 36px, row radius 6px, row padding `0 8px`. Form font 14px at 36px height, 16px at 40px.
+
+**Geist controls (measured):** buttons small 32h, padding 0 6px, 14/500, radius 6; default 36h, padding 0 10px, radius 6; large 40h, padding 0 14px, 16px text, radius 8. Inputs 32 / 36 / 40h, padding 0 12px. Badges 20h (11px/500, padding 2px 8px, +0.2px tracking), 24h (12px, padding 2px 12px), 32h (14px). Status dot 10px.
+
+**Linear (measured):** sidebar nav rows 28h, padding 0 7px, radius 8, icon 14px. Status-page buttons 34h, padding 6px 10px, 14/500, radius 6.
+
+**Grafana (measured):** sidebar nav items 32h at 14px, buttons 32h radius 6, list rows about 40px (from screenshot).
+
+**Primer (docs):** scale 2, 4, 6, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 64, 80, 96, 112, 128. Controls xsmall 24, small 28, medium 32, large 40, xlarge 48; inline padding 12 normal. Stack gap condensed 8, normal 16, spacious 24. Overlay padding 16, radius 6, offset 4. Radius small 3, default 6, large 12.
+
+**Carbon (docs):** 2, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80, 96, 160. **Atlassian (docs):** 8px base, tokens 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80; 0 to 8 inside compact components and table cells, 12 to 24 for button padding and larger components, 32 to 80 for page structure.
+
+**Consensus / recommendation.** 4px base, with the working set 4, 8, 12, 16, 24, 32, 48. Control heights: sm 32, md 36 (default), lg 40, matching Geist and shadcn's `h-8 / h-9 / h-10`. Icon-only buttons square at the same heights. Sidebar nav rows 28 to 32. Menu rows 32 to 36. Page padding 24 (32 at 1280 and up), 24 between stacked cards, 32 between page sections, 8 to 12 inside toolbars. Radius: 6 on controls, 8 on cards and table containers, 12 on dialogs and popovers; pills at 9999. The current 10px `--radius` is rounder than every reference measured (Geist 6, Primer 6, Grafana 6, Linear 6 to 8).
+
+## 3. Page structure
+
+**Grafana alert rules list (screenshot, measured):** 48px top bar with breadcrumb (`Alerts & IRM > Alerting > Alert rules`) and global search on the right. Left sidebar about 320 wide, nested, with active item marked by a 2px orange left bar. Page title 28/32/400, one-line muted description below, overflow "More" button right-aligned on the title row. Underline tabs below the header (2px orange indicator). Then a full-width search input with "Saved searches" and a Grouped/List segmented toggle, and a filter column about 232 wide on the left of the results.
+
+**Sentry issues list (docs screenshot):** title "Feed" with a single icon action at the right. A toolbar row of joined dropdowns (project, environment, date range "90D") on the left, sort dropdown and primary "Save As" on the right. A full-width token search bar under it. Then the table.
+
+**Sentry issue detail (docs screenshot):** breadcrumb (`Issues > JAVASCRIPT-SHGH`), title made of bold type plus muted message, culprit line under it with a red dot. Top-right summary numbers (Events 678, Users 320). A separate workflow bar (Resolve primary with split menu, Archive, bell, overflow) with priority and assignee pickers on the right. Content left, a right rail about 290 wide for metadata and activity (Last seen, First seen, Issue tracking, Activity, People).
+
+**Datadog Synthetics (docs screenshots):** product name plus top tabs (Tests, Results Explorer, Test Coverage, Dashboards) with a primary "New Test" at the far right. Time picker with explicit timezone label (`UTC-05:00`, `Past 1 Week`) right-aligned on the second row. Facet sidebar about 285 wide on the left of a dense table. The API run detail uses a header strip of chips (status, time, duration, location, run type) with "Declare Incident" and previous/next arrows on the right, then a label/value grid (URL, resolved IP, DNS server, HTTP version), tabs, a timing waterfall, collapsible "Assertions (3)" and "Response Details" sections.
+
+**Checkly (docs screenshots):** check editor header is an inline-editable title with toggles (Activated, Muted) and Settings / Create check on the right. Public dashboard: one card per check, left side name, last-run time and tags, right side three stat columns (Availability, P95, P99).
+
+**Better Stack app (from the screenshot on betterstack.com/uptime, small):** back link "Monitors", monitor URL as title with a green status dot, subtitle "Up · Checked every 30 seconds". Below it sits an action row of text buttons (Send a test alert, Incidents, Pause this monitor, Configure). Then three stat cards (Currently up for, Last checked, Incidents) and a response-time chart with a Day / Week / Month / Quarter segmented control.
+
+**Content widths (measured):** Geist page width 1200 (marketing) and 1400 (dashboard), margin 24. Status pages: Linear and Supabase 670, Checkly about 760, Better Stack 820, Vercel and Sentry 850. Geist docs content 862.
+
+**Settings:** not observed directly in a live product this session (all behind login). Grafana uses the nested left sidebar for its administration area; Primer documents SplitPageLayout with a left pane for settings-like pages. Treat this as a recommendation from docs, not an observation.
+
+**Consensus / recommendation.** Header anatomy, top to bottom: breadcrumb (13px muted, only on detail pages), title row (24px title, optional leading status dot or icon, trailing badge, actions right-aligned with at most one primary), one-line description or meta row (13px muted: URL, interval, regions, last run), then underline tabs flush with the header bottom border. Lists: toolbar row with search left (min 240 wide), filters as compact dropdowns, sort and view toggles right; no separate filter column until filters exceed four. Detail pages: stat strip of 3 to 4 tiles, then chart, then tabs (Overview, Runs, Incidents, Settings), right rail about 300 wide only for incident and run detail where metadata is long. Dashboard and list content at max 1400; settings and forms at max 768 inside a left-nav layout (nav about 200 wide) rather than tabs once there are more than five sections. Public status pages at 720 to 850.
+
+## 4. Status, incidents and time series
+
+**Uptime bars (measured on public status pages):**
+
+| Source | Bars | Bar width | Gap | Height | Radius | Operational colour |
+|---|---|---|---|---|---|---|
+| Better Stack | 90 | 7.56 | 1 | 32 | 1px, outer ends 4px | `rgb(5,150,105)` |
+| Checkly (is.checkly.online) | 90 | 7.36 | 1 | 32 | 2px | `rgb(39,164,104)` |
+| GitHub (Atlassian Statuspage) | 90 | 3 | 2 | 34 | 0 | `rgb(40,167,69)` |
+| Vercel (Statuspage) | 90 | 5.69 | 3.79 | 34 | 0 | `rgb(0,112,243)` blue |
+| Sentry (Statuspage) | 90 | 5.41 | 3.61 | 34 | 0 | `rgb(77,199,113)` |
+| Linear (incident.io) | 91 | 4.76 | 2.23 | 15.23 | 0 | `rgb(31,163,130)` |
+| Supabase (incident.io) | 31 | 18.21 | 2.31 | 15.23 | 0 | `rgb(36,193,154)` |
+
+Bars stretch to fill the track (634 to 850 wide), so width is derived, not fixed. Labels under the track: "90 days ago" left, "Today" right (Better Stack, Checkly, GitHub). Uptime percentage on the right of the service name: "100% uptime", "99.52% uptime", "99.93% uptime" (two decimals once below 100). Degraded and outage colours: Linear amber `rgb(245,158,11)` and red `rgb(239,68,68)`; Supabase amber `rgb(251,191,36)` and red `rgb(248,113,113)`; Statuspage interpolates continuously from green through yellow and orange to red by downtime fraction (measured colours such as `rgb(160,170,29)`, `rgb(225,85,26)`). Checkly draws a degraded day as a grey bar with a small amber segment at the bottom. No data: Supabase uses `rgb(247,247,248)` on white, a near-invisible empty slot; Linear shows grey. Tooltips on hover: Better Stack 13px, padding 6, radius 12, white, about 400 wide, "Oct 12, 2026 · Operational"; Linear "Mon, Oct 12, 2026" then a green check and "No incidents"; GitHub "12 Oct 2026" then "No downtime recorded on this day."
+
+**Status colour semantics.** Better Stack and Checkly status pages use one colour in normal operation (green) plus amber and red. Geist status dot (measured, 10px circles): Queued and Canceled grey `rgb(234,234,234)`, Building amber `rgb(245,166,35)`, Error red `rgb(238,0,0)`, Ready teal `rgb(80,227,194)`. Vercel uses blue for "operational", not green. Datadog uses solid filled uppercase badges (green PASSED, red FAILED). Atlassian lozenge (docs): semantic colours only for status, sentence case, max width 200px with truncation, non-interactive, never colour alone. Better Stack's incident pill "Resolved" is a green tint background with green text.
+
+**Incident timelines (Better Stack, screenshot):** month cards, a grey date band per day ("Sep 04, 2026" left, "1 incident" right), incident title with status pill right-aligned, then the latest update in a grey inset card: bold status ("Resolved") plus absolute time ("Sep 6, 2026 at 9:13pm CEST"), body text, and a vertical rail with status icons. Older updates collapse into "3 previous updates". Empty month reads "No incidents reported" with a grey check.
+
+**Latency and time-series charts.** Vercel Observability (docs screenshot): three horizontal gridlines only (0, mid, max), no vertical gridlines, abbreviated y labels (150k, 300k), x labels only at the ends ("1 day ago", "Now"), legend as coloured dots top-right of the card, step lines with about 10% area fill, 2XX blue, 4XX amber, 5XX red. Grafana: five y ticks, x ticks every 5 minutes as `HH:mm`, faint gridlines on both axes, legend at the right with 2px line swatches. PostHog: dashed horizontal gridlines and one rotated label per day across 90 days, which is unreadable and worth avoiding. Checkly dashboard: one bar per recent run with height equal to response time and colour equal to result; P95 and P99 shown as large numbers with the unit smaller and lighter ("5.02 s", "500 ms") and a delta chip (red "+0.1%", green "-0.1%"). Datadog HTTP run: timing waterfall with rows DNS, Connection, SSL, Time to first byte, Download, each with a percentage, a mini bar and a ms label, ticks every 50 ms. Sentry: a grey sparkline of events per bucket in the table with the max value labelled. Explicit p50 and p95 lines on one chart were not observed in any reachable source; Checkly reports percentiles as numbers instead.
+
+**Consensus / recommendation.** Five status colours at most: success (green), degraded (amber), failure (red), info or in-progress (blue), neutral (grey for paused, pending, no data). Brand indigo is never a status colour. Use a 6 to 8px dot with a text label in tables and nav, a tinted pill (sentence case, 20 to 24 high) for incident and run state, and never solid saturated badges like Datadog's. Uptime bar: 90 days, 32 high, 1 to 2px gap, 2px radius, bars flex to the container, no-data in the neutral step-3 grey so missing data never reads as green, degraded days amber, outage days red (no continuous interpolation; it is unreadable for colour-blind users), tooltip with date, status, uptime percentage and incident links. Latency chart: p50 as a solid line, p95 as a thinner or dashed line of the same hue, three to four horizontal gridlines, no vertical gridlines, endpoint x labels plus hover crosshair, tooltip with absolute time, region and both percentiles in tabular mono. HTTP run detail: a Datadog-style phase waterfall.
+
+## 5. Tables
+
+**Geist table (measured):** header 36h, 14/20/500, colour gray-900 `#4d4d4d`, sentence case, padding 0 8px. Body rows 40h, cells padding 10px 8px, 14/20/400. Striped variant uses `rgb(250,250,250)` (background-200) on alternating rows, with 6px radius on the row ends. Docs tables in Geist use 56h header rows for prose content.
+
+**Carbon (docs):** rows 24, 32, 40, 48, 64; header height matches row size; 16px padding between columns; column header 14/600; body 14/400; zebra uses `$layer-accent`.
+
+**Primer data table (docs):** right-align numbers and use `tabular-nums`. Prefer wrapping to truncation; truncate only with fixed widths and show full text in a tooltip. Empty cells stay blank (no "-" or "x"). Pagination starts at 20 rows. Skeleton rows match final content so height does not change. One column is sorted by default. A single row action goes in the last column without a header; more actions go in a menu.
+
+**Sentry issues (docs screenshot):** title-case headers ("Last Seen", "Events"), about 95px two-line rows (title, message, meta line with project ID and route), full-width row dividers, no zebra, relative times underlined (hover reveals absolute), numbers abbreviated (462k, 8.3k) and right-aligned, checkbox column. **Datadog (docs screenshot):** uppercase 12px headers, rows about 37 high, absolute timestamps `Feb 24 14:08:27`, sortable header with an arrow, mono-like IDs, long location truncated with an ellipsis. **Vercel Observability:** sentence-case headers with sort chevrons, numeric columns right-aligned, inline proportional bar behind the number.
+
+**Consensus / recommendation.** Header: 12 or 13px/500, sentence case, muted foreground, 36 high, a bottom border only. Rows: 40 default, 32 compact (run history), hairline row dividers, no zebra, hover background at neutral step 2. Numbers right-aligned in tabular Geist Mono with units ("238 ms", "99.98%"). The whole row is a link when it opens one entity, with a real `<a>` on the primary cell and the row hover as the affordance; secondary actions stay in a trailing overflow menu. Truncate URLs and names in the middle or end with a tooltip, never wrap IDs. Sticky header inside the scroll container for lists over one screen. Cursor pagination at 25 or 50 per page with "Previous / Next" and a count, no page numbers.
+
+## 6. Empty, loading and error states
+
+**Geist empty state (docs page, screenshot):** four variants: blank slate (first run), informational (with CTA and docs link), educational, guide. Layout: 40px icon tile, title 14/500, one-line description, at most one primary CTA plus one secondary ("Three CTAs is a smell"), and a "Learn more" link. Rules: no-results for filtered lists, permission and tier denials full-page, error variant pairs the message with a copyable request ID and a "Try Again" button, quote the user's query (`No logs match "{query}". Clear the filter to see all logs.`), onboarding bodies name the action that creates the first item. Geist puts titles and CTAs in Title Case and bans "Get Started", "Continue" and "OK".
+
+**Atlassian (docs):** titles short, sentence case, no punctuation except questions; body one or two sentences, gives the reason and the next step, never repeats the title; CTA starts with an imperative verb ("Create", "Try", "Remove") and is one or two words; never a dead end.
+
+**Primer blankslate (docs):** visual, heading, description, one primary action, optional secondary as a text link ("Learn more about X"); border off by default, on when sharing a page with other content; reduced spacing in narrow containers.
+
+**Loading (Vercel guidelines, docs):** show-delay about 150 to 300 ms and minimum visible time about 300 to 500 ms for spinners and skeletons; skeletons mirror final layout exactly; loading buttons keep their label and add an indicator; progress labels end with an ellipsis ("Saving…"). Geist skeleton docs show skeletons wrapping real content, leaving buttons visible ("Not hidden by skeleton").
+
+**Consensus / recommendation.** Skeletons for anything with known layout (tables, stat tiles, charts), with the same row height so nothing shifts; a spinner only inside buttons and for actions under 2 s; both behind a 200 ms show-delay. Empty states: icon, title, one sentence, one primary action, optional docs link, centred in the region they replace. Copy patterns: first use "No checks yet" + "Create a check to start monitoring a URL." + "Create check"; filtered "No checks match \"api\"" + "Clear filters"; error "Couldn't load runs" + the reason + "Try again" + request ID in mono.
+
+## 7. Colour
+
+**Geist light (measured):** gray 100 to 1000 is pure neutral HSL lightness 95, 92, 90, 92, 79, 66, 56, 49, 30, 9 (%). gray-alpha uses black at 5%, 8%, 10%, 8%, 21%, 34%, 44%, 51%, 70%, 91%. Background-100 white, background-200 `#fafafa`. Borders measured at `rgb(235,235,235)` (gray-alpha-400, 8% black) and `rgb(230,230,230)`. Card borders are often drawn as `box-shadow: 0 0 0 1px #00000014` (`--ds-shadow-border-base`). Shadows are faint: small `0 2px 2px #0000000a`, medium adds `0 8px 8px -8px #0000000a`, large `0 8px 16px -4px #0000000a`. Focus ring `0 0 0 2px bg, 0 0 0 4px blue-700`.
+
+**Geist dark (measured):** background-100 `hsl(0 0% 4%)`, background-200 black, gray 100 to 400 at 10, 12, 16, 18%, gray-1000 93%. Borders white at 9% to 14% alpha. Status page dark (vercel-status.com) uses `oklch(0.3012 0 0)` borders on black.
+
+**Linear dark (measured on linear.app):** page `rgb(8,9,10)`, raised panel `rgb(15,16,17)`, further surfaces `rgb(28,28,31)` and `rgb(35,37,42)`, borders `rgba(255,255,255,0.08)` (66 instances), `0.05` and `0.12`. Text primary `rgb(247,248,248)`, secondary `rgb(208,214,224)`, tertiary `rgb(138,143,152)`, quaternary `rgb(98,102,109)`: four text levels. Brand indigo `rgb(94,106,210)` appears once on the changelog page. The redesign post (docs): themes generated in LCH from three inputs (base, accent, contrast) instead of 98 variables, elevation built from black and white opacities, and "limited blue chrome" for "a more neutral and timeless appearance".
+
+**Grafana dark (measured):** canvas `rgb(17,18,23)`, panel `rgb(24,27,31)` with `1px rgba(204,204,220,0.12)` border and 10px radius, text `rgb(204,204,220)` and 65% alpha for secondary.
+
+**Radix scale (docs):** 1 to 2 app and subtle backgrounds; 3, 4, 5 component background normal, hover, pressed; 6 non-interactive borders; 7 interactive borders; 8 strong borders and focus rings; 9 solid; 10 solid hover; 11 low-contrast text (APCA Lc 60 on step 2); 12 high-contrast text (Lc 90 on step 2). Step 9 takes white text except Sky, Mint, Lime, Yellow, Amber, which need dark text.
+
+**Atlassian elevation (docs):** sunken, default, raised, overlay. In dark mode "the higher the elevation, the lighter the surface looks"; raised and overlay still pair with shadows. **Supabase (docs):** "Use accent text colors sparingly to avoid visual overload"; separate surface tokens 100, 200, 300 and border, border-strong, border-stronger.
+
+**Consensus / recommendation.** Build a 12-step neutral with Radix semantics in OKLCH, with a hue of about 270 at chroma 0.005 to 0.015 so it sits next to indigo without reading blue. Three text levels (12, 11, and a step-10 tertiary for timestamps), two border levels (6 for dividers, 7 for inputs). Indigo appears on the primary button, focus ring, selected nav item, links and the chart's first series, and nowhere else; status colours carry meaning. Dark mode: three surfaces (page, raised card, overlay) each a few L points lighter, separated by 1px white-alpha borders at 8 to 12%; shadows only on overlays. Light mode: white cards on a `#fafafa`-equivalent page with 1px borders, shadows reserved for popovers and dialogs.
+
+## 8. Voice and microcopy
+
+**Case.** Sentence case: Linear ("Report a problem", "Subscribe to updates", "My issues"), Better Stack ("Get in touch", "Previous incidents", "No incidents reported"), Supabase, Checkly status ("All systems operational"), Atlassian and Primer guidance. Title Case: Vercel's guidelines ("Headings and buttons use Title Case") and Atlassian Statuspage ("All Systems Operational"). Uppercase: Datadog headers and badges, Checkly dashboard stat labels. Sentence case is the majority and matches Linear.
+
+**Button verbs.** Verb plus noun, specific: "Create check", "Subscribe to updates", "Send a test alert", "Pause this monitor", "Declare Incident", "Resolve", "Archive". Vercel bans vague labels ("Continue"); Atlassian bans "OK".
+
+**Timestamps.** Relative in lists: Sentry compact ("17s ago", "4mo"), Linear "2min ago", Checkly long form ("1 minute ago", "about 10 hours ago"). Absolute for events of record: Better Stack incident updates "Sep 6, 2026 at 9:13pm CEST", "Last updated on Oct 17, 2026 at 12:46pm CEST"; Datadog run tables `Feb 24 14:08:27` with the timezone shown on the picker (`UTC-05:00`). Primer relative-time defaults to relative within 30 days, then "on Jan 2, 2020", with the full timestamp in a title tooltip.
+
+**Numbers.** Abbreviated counts (Sentry 462k, 8.3k; Vercel 210k). Durations with a space and unit in most places (Datadog "538 ms", Checkly "5.02 s"), though Vercel's own chart table omits the space ("746ms") against its guidelines. Uptime with up to three decimals (Checkly "99.896 %", Linear "99.52%").
+
+**Recommendation.** Sentence case everywhere including buttons and table headers; no uppercase labels. Buttons are verb plus object. Relative time in lists and stat tiles ("3m ago") with the absolute time in a tooltip; absolute time with timezone in run detail, incident timelines and exports (`Oct 17, 2026, 12:46:03 CEST`, 24-hour clock optional by locale). Durations: `ms` below 1 s with no decimals, then `s` with two decimals; always a space before the unit. Uptime: two decimals, never round up to 100.00% when any failure occurred. Counts: full numbers below 10,000, then `12.4k`.
+
+## 9. Icons
+
+**Geist (measured on vercel.com/geist/icons):** 16x16 viewBox, filled `currentColor` paths (not strokes); 34 of 40 visible icons render at 16px, others at 14 and 20. **Linear (measured):** nav icons 14px next to 13px labels, meta icons 16px. **Grafana:** 16px. **Lucide (docs):** 24x24 canvas, 2px centred stroke, round caps and joins, 2px corner radius, 1px minimum padding; at 16px the 2px stroke renders at about 1.33px, close to Geist's visual weight.
+
+**Recommendation.** Stay on lucide-react. 16px in buttons, inputs, nav and table actions; 14px only beside 12 to 13px meta text; 20px for empty-state tiles. Keep the default scaling stroke (do not set `absoluteStrokeWidth`), so 16px icons draw at 1.33px and match Geist text weight. Icons inherit `currentColor`, muted by default and full foreground on hover or active.
+
+## Screenshots
+
+Third-party screenshots are not committed. The captures listed below were taken
+with ferridriver during the research session and can be retaken from the URLs
+named in each section.
+
+- `betterstack-status.png`: status.betterstack.com, 90-bar uptime card, status pills.
+- `betterstack-status-incidents.png`: Better Stack previous-incidents timeline (full page).
+- `betterstack-status-tooltip.png`: uptime bar hover tooltip.
+- `betterstack-uptime.png`: Better Stack Uptime marketing page with a small app screenshot.
+- `checkly-status-page.png`: is.checkly.online, 90-bar rows with partial-degraded days.
+- `checkly-dashboard.png`: Checkly public dashboard from docs, per-run bars and P95/P99.
+- `checkly-browser-check-overview.png`: Checkly browser check editor header from docs.
+- `checkly-home.png`: checklyhq.com marketing hero.
+- `datadog-test-runs-explorer.png`: Datadog Synthetics results explorer table from docs.
+- `datadog-api-test-run.png`: Datadog API run detail with timing waterfall from docs.
+- `geist-typography.png`, `geist-colors.png`, `geist-button.png`, `geist-input.png`, `geist-table.png`, `geist-badge.png`, `geist-status-dot.png`, `geist-empty-state.png` (full page with best practices), `geist-materials.png`, `geist-skeleton.png`, `geist-grid.png`, `geist-icons.png`: Geist docs pages.
+- `githubstatus.png`, `githubstatus-tooltip.png`, `githubstatus-history.png`: Atlassian Statuspage reference.
+- `grafana-play-home.png`, `grafana-play-alerting.png`, `grafana-play-timeseries.png`: Grafana shell, alert rules list, time-series panel.
+- `linear-home.png`: linear.app with the embedded app mock (dark surfaces, nav density).
+- `linear-changelog.png`: Linear changelog typography.
+- `linear-status.png`, `linear-status-tooltip.png`: incident.io status page for Linear.
+- `posthog-trends-dark.png`: PostHog trends chart and date presets from docs.
+- `sentry-issues-list.png`, `sentry-issue-detail.png`: Sentry docs screenshots.
+- `sentry-status.png`, `supabase-status.png`, `vercel-status.png`, `vercel-status-dark.png`: further status pages.
+- `vercel-observability.png`: Vercel Observability chart and table from docs.
+
