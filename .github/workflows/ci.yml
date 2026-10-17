@@ -43,11 +43,16 @@ jobs:
         run: |
           (cd web && bun install --frozen-lockfile && bun run typecheck:e2e)
           cd web/e2e && ferridriver test --no-inherit -c ferridriver.toml
+      # ferridriver names result files after the test title, and `>` is not
+      # allowed in an artifact path, so they travel as one archive.
+      - name: Pack web end-to-end results
+        if: failure()
+        run: tar -czf web-e2e-results.tgz -C web/e2e test-results
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: web-e2e-results
-          path: web/e2e/test-results/
+          path: web-e2e-results.tgz
           retention-days: 7
 
   web:
