@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { QueryKey } from "@tanstack/react-query";
 import { keys } from "#/api/queries";
@@ -50,8 +50,9 @@ const EVENTS = [
  * Invalidations are batched per animation frame, so a burst of results
  * refetches each list once rather than once per run.
  */
-export function useLiveEvents(org: string) {
+export function useLiveEvents(org: string): boolean {
   const queryClient = useQueryClient();
+  const [live, setLive] = useState(false);
   useEffect(() => {
     const source = new EventSource(`/api/v1/orgs/${org}/events`);
     const pending = new Map<string, QueryKey>();
@@ -79,10 +80,14 @@ export function useLiveEvents(org: string) {
     source.addEventListener("ready", () => {
       if (opened) resync();
       opened = true;
+      setLive(true);
     });
+    source.addEventListener("error", () => setLive(false));
     return () => {
       source.close();
+      setLive(false);
       if (frame) cancelAnimationFrame(frame);
     };
   }, [org, queryClient]);
+  return live;
 }

@@ -15,6 +15,8 @@ export function getRouter() {
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
     defaultNotFoundComponent: NotFound,
+    defaultPendingMs: 200,
+    defaultPendingMinMs: 300,
     defaultErrorComponent: RouteError,
   });
 
@@ -26,5 +28,9 @@ export function getRouter() {
 declare module "@tanstack/react-router" {
   interface Register {
     router: ReturnType<typeof getRouter>;
+  }
+  interface StaticDataRouteOption {
+    /** The route's name in the top bar's breadcrumb. */
+    crumb?: string;
   }
 }

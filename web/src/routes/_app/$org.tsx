@@ -1,9 +1,9 @@
 import { Outlet, createFileRoute, notFound } from "@tanstack/react-router";
+import type { CSSProperties } from "react";
 import { useLiveEvents } from "#/hooks/use-live-events";
 import { AppSidebar } from "#/components/app/app-sidebar";
-import { CommandMenu } from "#/components/app/command-menu";
-import { Separator } from "#/components/ui/separator";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "#/components/ui/sidebar";
+import { TopBar } from "#/components/app/top-bar";
+import { SidebarInset, SidebarProvider } from "#/components/ui/sidebar";
 
 export const Route = createFileRoute("/_app/$org")({
   beforeLoad: ({ context, params }) => {
@@ -17,19 +17,15 @@ export const Route = createFileRoute("/_app/$org")({
 function OrgLayout() {
   const { org } = Route.useParams();
   const { me } = Route.useRouteContext();
-  useLiveEvents(org);
+  const live = useLiveEvents(org);
   return (
-    <SidebarProvider>
+    <SidebarProvider style={{ "--sidebar-width": "14.5rem" } as CSSProperties}>
       <AppSidebar me={me} org={org} />
       <SidebarInset>
-        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
-          <SidebarTrigger className="-ml-1" />
-          <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
-          <div className="ml-auto">
-            <CommandMenu org={org} />
-          </div>
-        </header>
-        <Outlet />
+        <TopBar org={org} live={live} />
+        <div className="flex-1">
+          <Outlet />
+        </div>
       </SidebarInset>
     </SidebarProvider>
   );

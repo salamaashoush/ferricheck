@@ -1,0 +1,664 @@
+import { Link } from "@tanstack/react-router";
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { BellOff, CircleCheck, Hand, ListChecks, MessageSquare, Pencil, Plus, Trash2, Zap } from "lucide-react";
+import type { Schemas } from "#/api/client";
+import {
+  ChartLegend,
+  LatencyChart,
+  RunsChart,
+  Sparkline,
+  UptimeBars,
+  latencyLegend,
+  runsLegend,
+} from "#/components/app/charts";
+import type { Day } from "#/components/app/charts";
+import { CodeBlock } from "#/components/app/code-block";
+import { Confirm } from "#/components/app/confirm";
+import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
+import { EmptyState } from "#/components/app/empty-state";
+import { ActionBar, FormSection } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { KeyValue } from "#/components/app/key-value";
+import { Narrow, Page, PageHeader, PageTabs, Panel, Section } from "#/components/app/page";
+import { PageSkeleton, TableSkeleton } from "#/components/app/skeletons";
+import { StatStrip } from "#/components/app/stat";
+import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
+import type { CheckKind } from "#/components/app/status";
+import { Timeline } from "#/components/app/timeline";
+import { SearchField, SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { Button } from "#/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Switch } from "#/components/ui/switch";
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+const START = Date.UTC(2026, 9, 16, 11);
+
+const series: Schemas["Point"][] = (() => {
+  const r = rng(3);
+  return Array.from({ length: 48 }, (_, i) => {
+    const spike = i > 42 ? (i - 42) * 260 : 0;
+    const p50 = Math.round(170 + r() * 40 + spike * 0.5);
+    const failures = i > 43 ? 2 + Math.floor(r() * 3) : r() > 0.94 ? 1 : 0;
+    const degraded = i > 41 ? 1 : 0;
+    return {
+      at: new Date(START + i * 30 * 60_000).toISOString(),
+      runs: 60,
+      failures,
+      degraded,
+      uptime: ((60 - failures) / 60) * 100,
+      p50Ms: p50,
+      p95Ms: Math.round(p50 * 1.9 + r() * 60 + spike),
+    };
+  });
+})();
+
+const days: Day[] = Array.from({ length: 90 }, (_, i) => ({
+  day: new Date(Date.UTC(2026, 6, 20) + i * 86_400_000).toISOString().slice(0, 10),
+  uptime: i < 6 ? null : i === 61 ? 91.2 : [40, 41, 88].includes(i) ? 99.1 : i === 89 ? 97.4 : 100,
+  incidents: i === 61 || i === 89 ? 1 : 0,
+}));
+
+type Row = {
+  id: string;
+  name: string;
+  kind: CheckKind;
+  status: string;
+  target: string;
+  uptime: string;
+  p95: string;
+  last: string;
+};
+
+const ROWS: Row[] = [
+  {
+    id: "1",
+    name: "Checkout API",
+    kind: "http",
+    status: "failing",
+    target: "POST api.acme.com/v2/checkout",
+    uptime: "97.42%",
+    p95: "1.84 s",
+    last: "12s ago",
+  },
+  {
+    id: "2",
+    name: "Nightly backup job",
+    kind: "heartbeat",
+    status: "failing",
+    target: "every 24 hours",
+    uptime: "0.0%",
+    p95: "",
+    last: "6h ago",
+  },
+  {
+    id: "3",
+    name: "Sign in flow",
+    kind: "browser",
+    status: "degraded",
+    target: "app.acme.com/login",
+    uptime: "100%",
+    p95: "6.42 s",
+    last: "3m ago",
+  },
+  {
+    id: "4",
+    name: "Marketing site",
+    kind: "http",
+    status: "passing",
+    target: "GET www.acme.com",
+    uptime: "100%",
+    p95: "212 ms",
+    last: "8s ago",
+  },
+  {
+    id: "5",
+    name: "Postgres primary",
+    kind: "tcp",
+    status: "passing",
+    target: "db.internal.acme.com:5432",
+    uptime: "99.98%",
+    p95: "4 ms",
+    last: "31s ago",
+  },
+  {
+    id: "6",
+    name: "Homepage vitals",
+    kind: "performance",
+    status: "paused",
+    target: "www.acme.com, mobile",
+    uptime: "100%",
+    p95: "2.90 s",
+    last: "2d ago",
+  },
+];
+
+const COLUMNS: Column<Row>[] = [
+  {
+    id: "name",
+    header: "Name",
+    sortable: true,
+    cell: (row) => (
+      <div className="flex min-w-0 items-center gap-3">
+        <StatusDot status={row.status} />
+        <Link to="/_design" className={rowLink}>
+          {row.name}
+        </Link>
+        <span className="hidden min-w-0 items-center gap-1.5 truncate font-mono type-meta text-faint lg:flex">
+          <KindIcon kind={row.kind} className="size-3.5" />
+          {row.target}
+        </span>
+      </div>
+    ),
+  },
+  { id: "status", header: "Status", hideBelow: "sm", cell: (row) => <StatusBadge status={row.status} /> },
+  { id: "uptime", header: "Uptime 24h", align: "end", sortable: true, cell: (row) => row.uptime },
+  { id: "p95", header: "p95", align: "end", hideBelow: "md", cell: (row) => row.p95 },
+  {
+    id: "last",
+    header: "Last run",
+    align: "end",
+    hideBelow: "md",
+    cell: (row) => <span className="text-muted-foreground">{row.last}</span>,
+  },
+  {
+    id: "actions",
+    header: <span className="sr-only">Actions</span>,
+    width: "w-10",
+    cell: () => (
+      <Button variant="ghost" size="icon-sm" aria-label="Run now" className={aboveRowLink}>
+        <Zap />
+      </Button>
+    ),
+  },
+];
+
+const COLOURS = [
+  ["background", "foreground", "card", "sunken", "muted", "accent", "border", "border-strong", "input", "ring"],
+  ["primary", "link", "muted-foreground", "faint-foreground", "destructive"],
+  ["ok", "ok-foreground", "ok-subtle", "warn", "warn-foreground", "warn-subtle", "bad", "bad-foreground", "bad-subtle"],
+  ["info", "info-foreground", "info-subtle", "neutral", "neutral-foreground", "uptime-ok", "uptime-none"],
+  ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-grid"],
+];
+
+const TYPE = [
+  ["type-title", "Checkout API"],
+  ["type-heading", "Recent runs"],
+  ["type-prose", "Opened when a check crosses its failure threshold, resolved when it recovers."],
+  ["type-body", "Response time above 2 s in Frankfurt and Singapore."],
+  ["type-label", "Uptime 24h"],
+  ["type-meta", "12 seconds ago"],
+  ["type-stat", "99.98%"],
+];
+
+function Block({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
+  return (
+    <Section id={title.toLowerCase().replaceAll(" ", "-")} title={title} description={note}>
+      {children}
+    </Section>
+  );
+}
+
+export function DesignReference() {
+  const [status, setStatus] = useState("all");
+  const [range, setRange] = useState("24h");
+  const [query, setQuery] = useState("");
+  return (
+    <div className="min-h-svh">
+      <header className="sticky top-0 z-(--z-header) flex h-12 items-center gap-3 border-b bg-background/90 px-6 backdrop-blur">
+        <span className="font-medium">Design reference</span>
+        <span className="text-faint">docs/design/DESIGN.md, rendered</span>
+      </header>
+      <Page>
+        <PageHeader
+          lead={<StatusDot status="failing" className="size-2.5" />}
+          title="Checkout API"
+          meta={[
+            <StatusBadge key="s" status="failing" label="Failing in 2 of 3 locations" />,
+            <>
+              <KindIcon kind="http" /> HTTP
+            </>,
+            <span key="t" className="font-mono type-meta">
+              POST api.acme.com/v2/checkout
+            </span>,
+            "every minute",
+          ]}
+          actions={
+            <>
+              <Button variant="outline">
+                <Zap /> Run now
+              </Button>
+              <Button variant="outline">
+                <Pencil /> Edit
+              </Button>
+              <Button>
+                <Plus /> New check
+              </Button>
+            </>
+          }
+        />
+        <PageTabs
+          active="Overview"
+          tabs={[
+            { label: "Overview", to: "/_design" },
+            { label: "Runs", to: "/_design", count: 4320 },
+            { label: "Definition", to: "/_design" },
+          ]}
+          aside={
+            <SegmentedControl
+              label="Time range"
+              value={range}
+              onChange={setRange}
+              size="sm"
+              items={["24h", "7d", "30d", "90d"].map((value) => ({ value, label: value }))}
+            />
+          }
+        />
+
+        <Block title="Inline alerts" note="One per page-level condition, never for field errors.">
+          <div className="flex flex-col gap-2">
+            <InlineAlert
+              tone="bad"
+              title="Incident open for 14 min"
+              action={
+                <Link to="/_design" className="font-medium text-link">
+                  View incident
+                </Link>
+              }
+            >
+              Response time above 2 s in Frankfurt and Singapore.
+            </InlineAlert>
+            <InlineAlert tone="warn" title="Alerts muted until Oct 18, 09:00">
+              The check keeps running; nobody is notified.
+            </InlineAlert>
+            <InlineAlert tone="info" title="Maintenance window active">
+              Database upgrade, until 04:00.
+            </InlineAlert>
+            <InlineAlert tone="ok" title="Recovered">
+              Passing in every location since 10:52.
+            </InlineAlert>
+          </div>
+        </Block>
+
+        <Block title="Stats">
+          <StatStrip
+            items={[
+              { label: "Uptime", value: "97.42%", sub: "37 min of failures", tone: "bad" },
+              {
+                label: "p50",
+                value: "196 ms",
+                sub: "+12 ms vs previous 24h",
+                aside: <Sparkline values={series.map((p) => p.p50Ms)} />,
+              },
+              { label: "p95", value: "1.84 s", sub: "degraded above 1.50 s", tone: "warn" },
+              { label: "Runs", value: "4,320", sub: "111 failed" },
+            ]}
+          />
+          <div className="mt-3">
+            <StatStrip
+              loading
+              items={[
+                { label: "Uptime", value: "", sub: "" },
+                { label: "p50", value: "", sub: "" },
+                { label: "p95", value: "", sub: "" },
+                { label: "Runs", value: "", sub: "" },
+              ]}
+            />
+          </div>
+        </Block>
+
+        <Block title="Charts">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="type-label text-muted-foreground">Response time</span>
+                <ChartLegend items={latencyLegend(1500)} />
+              </div>
+              <Panel className="px-2 pt-3 pb-1">
+                <LatencyChart series={series} budget={1500} />
+              </Panel>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="type-label text-muted-foreground">Runs</span>
+                <ChartLegend items={runsLegend} />
+              </div>
+              <Panel className="px-2 pt-3 pb-1">
+                <RunsChart series={series} />
+              </Panel>
+            </div>
+          </div>
+        </Block>
+
+        <Block title="Uptime bars" note="Healthy days stay quiet; degraded and failing days carry the colour.">
+          <Panel className="flex flex-col gap-4 p-4">
+            <UptimeBars days={days} />
+            <div className="flex justify-between type-meta text-faint">
+              <span>90 days ago</span>
+              <span>Today</span>
+            </div>
+            <UptimeBars days={days.slice(-30)} size="compact" />
+          </Panel>
+        </Block>
+
+        <Block title="Toolbar and data table">
+          <Toolbar
+            end={
+              <Select defaultValue="all">
+                <SelectTrigger aria-label="Kind" className="w-36">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All kinds</SelectItem>
+                  <SelectItem value="http">HTTP</SelectItem>
+                </SelectContent>
+              </Select>
+            }
+          >
+            <SearchField value={query} onChange={setQuery} placeholder="Filter by name or tag" />
+            <SegmentedControl
+              label="Status"
+              value={status}
+              onChange={setStatus}
+              items={[
+                { value: "all", label: "All", count: 6 },
+                { value: "failing", label: "Failing", count: 2, tone: "bad" },
+                { value: "degraded", label: "Degraded", count: 1, tone: "warn" },
+                { value: "passing", label: "Passing", count: 2, tone: "ok" },
+                { value: "paused", label: "Paused", count: 1, tone: "neutral" },
+              ]}
+            />
+          </Toolbar>
+          <DataTable
+            label="Checks"
+            columns={COLUMNS}
+            rows={ROWS}
+            rowKey={(row) => row.id}
+            sort={{ id: "uptime", desc: false }}
+            onSort={() => undefined}
+            footer={<LoadMore shown={25} hasMore onLoad={() => undefined} />}
+          />
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <DataTable
+              label="Checks loading"
+              columns={COLUMNS.slice(0, 3)}
+              rows={undefined}
+              loading
+              rowKey={(row) => row.id}
+              skeletonRows={3}
+            />
+            <DataTable
+              label="Checks"
+              columns={COLUMNS}
+              rows={[]}
+              rowKey={(row) => row.id}
+              empty={
+                <EmptyState
+                  icon={ListChecks}
+                  title={`No checks match "api"`}
+                  description="Clear the filters to see every check."
+                  action={
+                    <Button variant="outline" size="sm">
+                      Clear filters
+                    </Button>
+                  }
+                />
+              }
+            />
+          </div>
+          <div className="mt-4">
+            <DataTable
+              label="Runs"
+              columns={COLUMNS.slice(0, 3)}
+              rows={undefined}
+              rowKey={(row) => row.id}
+              error={{ message: "The server answered 502 Bad Gateway. Request ID 01a14978-35b3." }}
+              onRetry={() => undefined}
+            />
+          </div>
+        </Block>
+
+        <Block title="Status">
+          <Panel className="flex flex-wrap gap-x-6 gap-y-3 p-4">
+            {[
+              "passing",
+              "degraded",
+              "failing",
+              "paused",
+              "pending",
+              "open",
+              "acknowledged",
+              "resolved",
+              "passed",
+              "failed",
+              "exploring",
+            ].map((s) => (
+              <StatusBadge key={s} status={s} />
+            ))}
+          </Panel>
+        </Block>
+
+        <Block title="Empty states">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Panel>
+              <EmptyState
+                icon={ListChecks}
+                title="No checks yet"
+                description="Create one to start monitoring a URL, an API or a sign-in flow."
+                action={
+                  <Button>
+                    <Plus /> Create check
+                  </Button>
+                }
+              />
+            </Panel>
+            <Panel>
+              <EmptyState
+                variant="inline"
+                title="No alert channels."
+                description="Incidents still open, but nobody hears about them."
+                action={
+                  <Button variant="outline" size="sm">
+                    Add channel
+                  </Button>
+                }
+              />
+            </Panel>
+          </div>
+        </Block>
+
+        <Block title="Key value, code, timeline">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel className="p-4">
+              <KeyValue
+                columns={2}
+                items={[
+                  { label: "Started", value: "Oct 17, 2026, 10:46:12" },
+                  { label: "Location", value: "Frankfurt" },
+                  { label: "Duration", value: <span className="tabular-nums">2.31 s</span> },
+                  { label: "Run ID", value: <span className="font-mono type-meta">01a14978-35b3-76b2-b051</span> },
+                ]}
+              />
+              <CodeBlock className="mt-4" code={"curl -fsS --retry 3 https://ferricheck.example.com/ping/8f3a1c"} />
+            </Panel>
+            <Panel className="p-4">
+              <Timeline
+                events={[
+                  {
+                    id: "1",
+                    icon: CircleCheck,
+                    tone: "ok",
+                    title: (
+                      <>
+                        <span className="font-medium">ferricheck</span> resolved
+                      </>
+                    ),
+                    at: "2026-10-17T10:58:00Z",
+                  },
+                  {
+                    id: "2",
+                    icon: MessageSquare,
+                    title: (
+                      <>
+                        <span className="font-medium">Salama</span> commented
+                      </>
+                    ),
+                    at: "2026-10-17T10:50:00Z",
+                    body: "Rolled back the route table change.",
+                  },
+                  {
+                    id: "3",
+                    icon: Hand,
+                    tone: "warn",
+                    title: (
+                      <>
+                        <span className="font-medium">Salama</span> acknowledged
+                      </>
+                    ),
+                    at: "2026-10-17T10:41:00Z",
+                  },
+                  {
+                    id: "4",
+                    icon: BellOff,
+                    tone: "bad",
+                    title: (
+                      <>
+                        <span className="font-medium">ferricheck</span> opened the incident
+                      </>
+                    ),
+                    at: "2026-10-17T10:32:00Z",
+                    body: "Expected status code is less than 400, got 404",
+                  },
+                ]}
+              />
+            </Panel>
+          </div>
+        </Block>
+
+        <Block title="Controls">
+          <Panel className="flex flex-col gap-4 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button>Create check</Button>
+              <Button variant="outline">Run now</Button>
+              <Button variant="secondary">Secondary</Button>
+              <Button variant="ghost">Ghost</Button>
+              <Button variant="link">Link</Button>
+              <Confirm
+                title="Delete Checkout API?"
+                description="Its runs, incidents and artifacts are deleted with it."
+                action="Delete check"
+                onConfirm={() => undefined}
+              >
+                <Button variant="destructive">
+                  <Trash2 /> Delete check
+                </Button>
+              </Confirm>
+              <Button disabled>Disabled</Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input className="w-56" placeholder="https://" aria-label="URL" />
+              <Button>Same height</Button>
+              <Button size="sm" variant="outline">
+                Small
+              </Button>
+              <Button size="icon" variant="outline" aria-label="Edit">
+                <Pencil />
+              </Button>
+            </div>
+          </Panel>
+        </Block>
+
+        <Block title="Form section and action bar">
+          <Narrow>
+            <FormSection
+              title="Organization"
+              description="Names in alerts and the address of every page."
+              actions={<Button size="sm">Save</Button>}
+            >
+              <Field>
+                <FieldLabel htmlFor="d-name">Name</FieldLabel>
+                <Input id="d-name" defaultValue="Acme" />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="d-slug">URL</FieldLabel>
+                <Input id="d-slug" defaultValue="acme" />
+                <FieldDescription>Links in alerts and bookmarks change with it.</FieldDescription>
+              </Field>
+              <Field orientation="horizontal" className="justify-between">
+                <FieldLabel htmlFor="d-digest">Weekly digest</FieldLabel>
+                <Switch id="d-digest" defaultChecked />
+              </Field>
+            </FormSection>
+            <FormSection
+              tone="bad"
+              title="Delete organization"
+              description="Every check, run, artifact and incident goes with it."
+              actions={
+                <Confirm
+                  title="Delete Acme?"
+                  description="This cannot be undone."
+                  action="Delete organization"
+                  confirmText="acme"
+                  onConfirm={() => undefined}
+                >
+                  <Button variant="destructive" size="sm">
+                    Delete organization
+                  </Button>
+                </Confirm>
+              }
+            >
+              <p className="text-muted-foreground">Export anything you need first; there is no undo.</p>
+            </FormSection>
+          </Narrow>
+          <ActionBar note="Unsaved changes">
+            <Button variant="outline">Cancel</Button>
+            <Button>Save check</Button>
+          </ActionBar>
+        </Block>
+
+        <Block title="Type">
+          <Panel className="flex flex-col gap-3 p-4">
+            {TYPE.map(([cls, sample]) => (
+              <div key={cls} className="flex items-baseline gap-6">
+                <span className="w-28 shrink-0 font-mono type-meta text-faint">{cls}</span>
+                <span className={cls}>{sample}</span>
+              </div>
+            ))}
+          </Panel>
+        </Block>
+
+        <Block title="Colour" note="Contrast for every pair is checked by bun run contrast.">
+          <div className="flex flex-col gap-3">
+            {COLOURS.map((row, i) => (
+              <div key={i} className="flex flex-wrap gap-3">
+                {row.map((name) => (
+                  <div key={name} className="w-32">
+                    <div className="h-10 rounded-md border" style={{ background: `var(--${name})` }} />
+                    <div className="mt-1 font-mono type-meta text-faint">{name}</div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </Block>
+
+        <Block title="Skeletons" note="Each template's pendingComponent, shown after 200 ms.">
+          <TableSkeleton rows={3} />
+          <div className="mt-4 overflow-hidden rounded-lg border">
+            <PageSkeleton template="detail" />
+          </div>
+        </Block>
+      </Page>
+    </div>
+  );
+}

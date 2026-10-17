@@ -8,24 +8,17 @@ import {
   ChevronsUpDown,
   CircleAlert,
   Gauge,
-  KeyRound,
   ListChecks,
   LogOut,
-  MapPin,
   Megaphone,
   Monitor,
   Moon,
   Plus,
-  ScrollText,
   Settings,
   Shield,
   Sparkles,
   Sun,
   User,
-  Users,
-  Bell,
-  Lock,
-  BarChart3,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { ComponentType } from "react";
@@ -82,17 +75,6 @@ const COMMUNICATE: Item[] = [
   { to: "/$org/maintenance", label: "Maintenance", icon: CalendarClock },
 ];
 
-const SETTINGS: Item[] = [
-  { to: "/$org/settings", label: "General", icon: Settings, exact: true },
-  { to: "/$org/settings/members", label: "Members", icon: Users },
-  { to: "/$org/settings/alerts", label: "Alerts", icon: Bell },
-  { to: "/$org/settings/locations", label: "Locations", icon: MapPin },
-  { to: "/$org/settings/secrets", label: "Secrets", icon: Lock },
-  { to: "/$org/settings/api-keys", label: "API keys", icon: KeyRound },
-  { to: "/$org/settings/usage", label: "Usage", icon: BarChart3 },
-  { to: "/$org/settings/audit", label: "Audit log", icon: ScrollText },
-];
-
 function NavGroup({
   label,
   items,
@@ -123,7 +105,7 @@ function NavGroup({
                 </Link>
               </SidebarMenuButton>
               {badges?.[item.to] ? (
-                <SidebarMenuBadge className="text-destructive">{badges[item.to]}</SidebarMenuBadge>
+                <SidebarMenuBadge className="text-bad-foreground tabular-nums">{badges[item.to]}</SidebarMenuBadge>
               ) : null}
             </SidebarMenuItem>
           ))}
@@ -140,7 +122,7 @@ function OrgSwitcher({ me, org }: { me: Schemas["Me"]; org: string }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
-          <Logo className="size-8" />
+          <Logo className="size-7" />
           <div className="grid flex-1 text-left text-sm leading-tight">
             <span className="truncate font-semibold">{current?.name ?? org}</span>
             <span className="truncate text-xs text-muted-foreground capitalize">{current?.plan ?? "free"} plan</span>
@@ -255,10 +237,17 @@ export function AppSidebar({ me, org }: { me: Schemas["Me"]; org: string }) {
       <SidebarContent>
         <NavGroup label="Monitor" items={MONITOR} org={org} badges={{ "/$org/incidents": open.data ?? 0 }} />
         <NavGroup label="Communicate" items={COMMUNICATE} org={org} />
-        <NavGroup label="Settings" items={SETTINGS} org={org} />
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild tooltip="Settings">
+              <Link to="/$org/settings" params={{ org }} activeProps={{ "data-active": true }}>
+                <Settings />
+                <span>Settings</span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <UserMenu me={me} org={org} />
           </SidebarMenuItem>

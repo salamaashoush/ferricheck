@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/_auth'
+import { Route as DesignRouteImport } from './routes/[_]design'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
 import { Route as AppOnboardingRouteImport } from './routes/_app/onboarding'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
@@ -25,6 +26,7 @@ import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
 import { Route as AppOrgAccountRouteImport } from './routes/_app/$org/account'
 import { Route as AppOrgAdminRouteImport } from './routes/_app/$org/admin'
 import { Route as AppOrgMaintenanceRouteImport } from './routes/_app/$org/maintenance'
+import { Route as AppOrgSettingsRouteRouteImport } from './routes/_app/$org/settings/route'
 import { Route as AppOrgChecksIndexRouteImport } from './routes/_app/$org/checks/index'
 import { Route as AppOrgChecksNewRouteImport } from './routes/_app/$org/checks/new'
 import { Route as AppOrgDraftsIndexRouteImport } from './routes/_app/$org/drafts/index'
@@ -57,6 +59,11 @@ const AppRoute = AppRouteImport.update({
 } as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/_auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DesignRoute = DesignRouteImport.update({
+  id: '/_design',
+  path: '/_design',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppOrgRoute = AppOrgRouteImport.update({
@@ -124,6 +131,11 @@ const AppOrgMaintenanceRoute = AppOrgMaintenanceRouteImport.update({
   path: '/maintenance',
   getParentRoute: () => AppOrgRoute,
 } as any)
+const AppOrgSettingsRouteRoute = AppOrgSettingsRouteRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppOrgRoute,
+} as any)
 const AppOrgChecksIndexRoute = AppOrgChecksIndexRouteImport.update({
   id: '/checks/',
   path: '/checks/',
@@ -166,44 +178,44 @@ const AppOrgRunsRunIdRoute = AppOrgRunsRunIdRouteImport.update({
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
-  id: '/settings/',
-  path: '/settings/',
-  getParentRoute: () => AppOrgRoute,
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsAlertsRoute = AppOrgSettingsAlertsRouteImport.update({
-  id: '/settings/alerts',
-  path: '/settings/alerts',
-  getParentRoute: () => AppOrgRoute,
+  id: '/alerts',
+  path: '/alerts',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsApiKeysRoute = AppOrgSettingsApiKeysRouteImport.update({
-  id: '/settings/api-keys',
-  path: '/settings/api-keys',
-  getParentRoute: () => AppOrgRoute,
+  id: '/api-keys',
+  path: '/api-keys',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsAuditRoute = AppOrgSettingsAuditRouteImport.update({
-  id: '/settings/audit',
-  path: '/settings/audit',
-  getParentRoute: () => AppOrgRoute,
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsLocationsRoute = AppOrgSettingsLocationsRouteImport.update({
-  id: '/settings/locations',
-  path: '/settings/locations',
-  getParentRoute: () => AppOrgRoute,
+  id: '/locations',
+  path: '/locations',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsMembersRoute = AppOrgSettingsMembersRouteImport.update({
-  id: '/settings/members',
-  path: '/settings/members',
-  getParentRoute: () => AppOrgRoute,
+  id: '/members',
+  path: '/members',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsSecretsRoute = AppOrgSettingsSecretsRouteImport.update({
-  id: '/settings/secrets',
-  path: '/settings/secrets',
-  getParentRoute: () => AppOrgRoute,
+  id: '/secrets',
+  path: '/secrets',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgSettingsUsageRoute = AppOrgSettingsUsageRouteImport.update({
-  id: '/settings/usage',
-  path: '/settings/usage',
-  getParentRoute: () => AppOrgRoute,
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
 const AppOrgStatusPagesIndexRoute = AppOrgStatusPagesIndexRouteImport.update({
   id: '/status-pages/',
@@ -229,6 +241,7 @@ const AppOrgChecksCheckIdEditRoute = AppOrgChecksCheckIdEditRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/_design': typeof DesignRoute
   '/$org': typeof AppOrgRouteWithChildren
   '/onboarding': typeof AppOnboardingRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
@@ -238,6 +251,7 @@ export interface FileRoutesByFullPath {
   '/signup': typeof AuthSignupRoute
   '/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/maintenance': typeof AppOrgMaintenanceRoute
@@ -265,6 +279,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/_design': typeof DesignRoute
   '/onboarding': typeof AppOnboardingRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
@@ -303,6 +318,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
   '/_auth': typeof AuthRouteWithChildren
+  '/_design': typeof DesignRoute
   '/_app/$org': typeof AppOrgRouteWithChildren
   '/_app/onboarding': typeof AppOnboardingRoute
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
@@ -312,6 +328,7 @@ export interface FileRoutesById {
   '/_auth/signup': typeof AuthSignupRoute
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/_app/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
   '/_app/$org/account': typeof AppOrgAccountRoute
   '/_app/$org/admin': typeof AppOrgAdminRoute
   '/_app/$org/maintenance': typeof AppOrgMaintenanceRoute
@@ -341,6 +358,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/_design'
     | '/$org'
     | '/onboarding'
     | '/forgot-password'
@@ -350,6 +368,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/verify-email'
     | '/status/$slug'
+    | '/$org/settings'
     | '/$org/account'
     | '/$org/admin'
     | '/$org/maintenance'
@@ -377,6 +396,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/_design'
     | '/onboarding'
     | '/forgot-password'
     | '/invite'
@@ -414,6 +434,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_app'
     | '/_auth'
+    | '/_design'
     | '/_app/$org'
     | '/_app/onboarding'
     | '/_auth/forgot-password'
@@ -423,6 +444,7 @@ export interface FileRouteTypes {
     | '/_auth/signup'
     | '/_auth/verify-email'
     | '/status/$slug'
+    | '/_app/$org/settings'
     | '/_app/$org/account'
     | '/_app/$org/admin'
     | '/_app/$org/maintenance'
@@ -453,6 +475,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
+  DesignRoute: typeof DesignRoute
   StatusSlugRoute: typeof StatusSlugRoute
 }
 
@@ -477,6 +500,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_design': {
+      id: '/_design'
+      path: '/_design'
+      fullPath: '/_design'
+      preLoaderRoute: typeof DesignRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/$org': {
@@ -570,6 +600,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgMaintenanceRouteImport
       parentRoute: typeof AppOrgRoute
     }
+    '/_app/$org/settings': {
+      id: '/_app/$org/settings'
+      path: '/settings'
+      fullPath: '/$org/settings'
+      preLoaderRoute: typeof AppOrgSettingsRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
     '/_app/$org/checks/': {
       id: '/_app/$org/checks/'
       path: '/checks'
@@ -628,59 +665,59 @@ declare module '@tanstack/react-router' {
     }
     '/_app/$org/settings/': {
       id: '/_app/$org/settings/'
-      path: '/settings'
+      path: '/'
       fullPath: '/$org/settings/'
       preLoaderRoute: typeof AppOrgSettingsIndexRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/alerts': {
       id: '/_app/$org/settings/alerts'
-      path: '/settings/alerts'
+      path: '/alerts'
       fullPath: '/$org/settings/alerts'
       preLoaderRoute: typeof AppOrgSettingsAlertsRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/api-keys': {
       id: '/_app/$org/settings/api-keys'
-      path: '/settings/api-keys'
+      path: '/api-keys'
       fullPath: '/$org/settings/api-keys'
       preLoaderRoute: typeof AppOrgSettingsApiKeysRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/audit': {
       id: '/_app/$org/settings/audit'
-      path: '/settings/audit'
+      path: '/audit'
       fullPath: '/$org/settings/audit'
       preLoaderRoute: typeof AppOrgSettingsAuditRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/locations': {
       id: '/_app/$org/settings/locations'
-      path: '/settings/locations'
+      path: '/locations'
       fullPath: '/$org/settings/locations'
       preLoaderRoute: typeof AppOrgSettingsLocationsRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/members': {
       id: '/_app/$org/settings/members'
-      path: '/settings/members'
+      path: '/members'
       fullPath: '/$org/settings/members'
       preLoaderRoute: typeof AppOrgSettingsMembersRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/secrets': {
       id: '/_app/$org/settings/secrets'
-      path: '/settings/secrets'
+      path: '/secrets'
       fullPath: '/$org/settings/secrets'
       preLoaderRoute: typeof AppOrgSettingsSecretsRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/usage': {
       id: '/_app/$org/settings/usage'
-      path: '/settings/usage'
+      path: '/usage'
       fullPath: '/$org/settings/usage'
       preLoaderRoute: typeof AppOrgSettingsUsageRouteImport
-      parentRoute: typeof AppOrgRoute
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/status-pages/': {
       id: '/_app/$org/status-pages/'
@@ -713,7 +750,33 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppOrgSettingsRouteRouteChildren {
+  AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
+  AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
+  AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
+  AppOrgSettingsLocationsRoute: typeof AppOrgSettingsLocationsRoute
+  AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
+  AppOrgSettingsSecretsRoute: typeof AppOrgSettingsSecretsRoute
+  AppOrgSettingsUsageRoute: typeof AppOrgSettingsUsageRoute
+  AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
+}
+
+const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
+  AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
+  AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
+  AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
+  AppOrgSettingsLocationsRoute: AppOrgSettingsLocationsRoute,
+  AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
+  AppOrgSettingsSecretsRoute: AppOrgSettingsSecretsRoute,
+  AppOrgSettingsUsageRoute: AppOrgSettingsUsageRoute,
+  AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,
+}
+
+const AppOrgSettingsRouteRouteWithChildren =
+  AppOrgSettingsRouteRoute._addFileChildren(AppOrgSettingsRouteRouteChildren)
+
 interface AppOrgRouteChildren {
+  AppOrgSettingsRouteRoute: typeof AppOrgSettingsRouteRouteWithChildren
   AppOrgAccountRoute: typeof AppOrgAccountRoute
   AppOrgAdminRoute: typeof AppOrgAdminRoute
   AppOrgMaintenanceRoute: typeof AppOrgMaintenanceRoute
@@ -722,25 +785,18 @@ interface AppOrgRouteChildren {
   AppOrgDraftsDraftIdRoute: typeof AppOrgDraftsDraftIdRoute
   AppOrgIncidentsIncidentIdRoute: typeof AppOrgIncidentsIncidentIdRoute
   AppOrgRunsRunIdRoute: typeof AppOrgRunsRunIdRoute
-  AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
-  AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
-  AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
-  AppOrgSettingsLocationsRoute: typeof AppOrgSettingsLocationsRoute
-  AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
-  AppOrgSettingsSecretsRoute: typeof AppOrgSettingsSecretsRoute
-  AppOrgSettingsUsageRoute: typeof AppOrgSettingsUsageRoute
   AppOrgStatusPagesPageIdRoute: typeof AppOrgStatusPagesPageIdRoute
   AppOrgChecksIndexRoute: typeof AppOrgChecksIndexRoute
   AppOrgDraftsIndexRoute: typeof AppOrgDraftsIndexRoute
   AppOrgIncidentsIndexRoute: typeof AppOrgIncidentsIndexRoute
   AppOrgRunsIndexRoute: typeof AppOrgRunsIndexRoute
-  AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
   AppOrgStatusPagesIndexRoute: typeof AppOrgStatusPagesIndexRoute
   AppOrgChecksCheckIdEditRoute: typeof AppOrgChecksCheckIdEditRoute
   AppOrgChecksCheckIdIndexRoute: typeof AppOrgChecksCheckIdIndexRoute
 }
 
 const AppOrgRouteChildren: AppOrgRouteChildren = {
+  AppOrgSettingsRouteRoute: AppOrgSettingsRouteRouteWithChildren,
   AppOrgAccountRoute: AppOrgAccountRoute,
   AppOrgAdminRoute: AppOrgAdminRoute,
   AppOrgMaintenanceRoute: AppOrgMaintenanceRoute,
@@ -749,19 +805,11 @@ const AppOrgRouteChildren: AppOrgRouteChildren = {
   AppOrgDraftsDraftIdRoute: AppOrgDraftsDraftIdRoute,
   AppOrgIncidentsIncidentIdRoute: AppOrgIncidentsIncidentIdRoute,
   AppOrgRunsRunIdRoute: AppOrgRunsRunIdRoute,
-  AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
-  AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
-  AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
-  AppOrgSettingsLocationsRoute: AppOrgSettingsLocationsRoute,
-  AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
-  AppOrgSettingsSecretsRoute: AppOrgSettingsSecretsRoute,
-  AppOrgSettingsUsageRoute: AppOrgSettingsUsageRoute,
   AppOrgStatusPagesPageIdRoute: AppOrgStatusPagesPageIdRoute,
   AppOrgChecksIndexRoute: AppOrgChecksIndexRoute,
   AppOrgDraftsIndexRoute: AppOrgDraftsIndexRoute,
   AppOrgIncidentsIndexRoute: AppOrgIncidentsIndexRoute,
   AppOrgRunsIndexRoute: AppOrgRunsIndexRoute,
-  AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,
   AppOrgStatusPagesIndexRoute: AppOrgStatusPagesIndexRoute,
   AppOrgChecksCheckIdEditRoute: AppOrgChecksCheckIdEditRoute,
   AppOrgChecksCheckIdIndexRoute: AppOrgChecksCheckIdIndexRoute,
@@ -806,6 +854,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
+  DesignRoute: DesignRoute,
   StatusSlugRoute: StatusSlugRoute,
 }
 export const routeTree = rootRouteImport
