@@ -6,6 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2.workspace = true
+ferridriver-viewer.workspace = true
 ferricheck-core = { workspace = true, features = ["openapi"] }
 aes-gcm.workspace = true
 anyhow.workspace = true
@@ -52,6 +54,7 @@ utoipa-scalar.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+zip.workspace = true
 hex.workspace = true
 hmac.workspace = true
 sha2.workspace = true

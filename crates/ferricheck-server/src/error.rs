@@ -18,6 +18,8 @@ pub enum ApiError {
   #[error("{0}")]
   Unprocessable(String),
   #[error("{0}")]
+  Gone(String),
+  #[error("{0}")]
   TooMany(&'static str),
   #[error("{0}")]
   Unavailable(String),
@@ -48,6 +50,7 @@ impl ApiError {
       Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
       Self::Unprocessable(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+      Self::Gone(_) => (StatusCode::GONE, "gone"),
       Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
       Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),

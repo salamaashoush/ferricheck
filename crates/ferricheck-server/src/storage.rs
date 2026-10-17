@@ -63,6 +63,51 @@ impl Storage {
     Ok(self.store.get(&Path::parse(key)?).await?)
   }
 
+  /// `range` of the object, streamed; the whole object when `None`.
+  pub async fn get_opts(
+    &self,
+    key: &str,
+    range: Option<std::ops::Range<u64>>,
+  ) -> anyhow::Result<object_store::GetResult> {
+    let options = object_store::GetOptions {
+      range: range.map(object_store::GetRange::Bounded),
+      ..object_store::GetOptions::default()
+    };
+    Ok(self.store.get_opts(&Path::parse(key)?, options).await?)
+  }
+
+  pub async fn get_range(&self, key: &str, range: std::ops::Range<u64>) -> anyhow::Result<bytes::Bytes> {
+    Ok(self.store.get_range(&Path::parse(key)?, range).await?)
+  }
+
+  pub async fn size(&self, key: &str) -> anyhow::Result<u64> {
+    Ok(self.store.head(&Path::parse(key)?).await?.size)
+  }
+
+  /// One entry of a zip object, read with ranged gets: the end of central
+  /// directory, the directory, then the entry. A trace's film-strip frames
+  /// are served this way, without fetching the whole trace per frame.
+  pub async fn zip_entry(&self, key: &str, name: &str) -> anyhow::Result<Option<bytes::Bytes>> {
+    let size = self.size(key).await?;
+    let tail_len = size.min(64 * 1024 + 22);
+    let tail = self.get_range(key, size - tail_len..size).await?;
+    let (directory_offset, directory_len) = crate::zip_index::end_of_directory(&tail)?;
+    let directory = self
+      .get_range(key, directory_offset..directory_offset + directory_len)
+      .await?;
+    let Some(entry) = crate::zip_index::find(&directory, name)? else {
+      return Ok(None);
+    };
+    let header = self
+      .get_range(key, entry.header_offset..(entry.header_offset + 30).min(size))
+      .await?;
+    let data_offset = entry.header_offset + crate::zip_index::local_header_len(&header)?;
+    let data = self
+      .get_range(key, data_offset..data_offset + entry.compressed_size)
+      .await?;
+    Ok(Some(crate::zip_index::decompress(entry, data)?))
+  }
+
   pub async fn delete(&self, key: &str) -> anyhow::Result<()> {
     self.store.delete(&Path::parse(key)?).await?;
     Ok(())

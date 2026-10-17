@@ -67,7 +67,10 @@ into the job a runner has claimed.
   paths; TLS certificate expiry.
 - `tcp`: connect latency.
 - `browser`: a ferridriver test file, run by the runner on Chromium, Firefox
-  or WebKit; trace, screenshot and console as artifacts; Web Vitals.
+  or WebKit. The trace is always recorded and read into steps, a verdict and
+  a network log; the trace itself and video are kept per the check's capture
+  policy, with an outage cap and an hourly passing baseline decided by the
+  control plane when it hands out the job. See `design/run-detail.md`.
 - `heartbeat`: the monitored job pings `/ping/{token}`; a missed deadline is a
   failed run produced by the control plane, no runner involved.
 

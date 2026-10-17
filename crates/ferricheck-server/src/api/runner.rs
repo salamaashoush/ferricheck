@@ -8,6 +8,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{post, put};
 use axum::{Json, Router};
+use ferricheck_core::capture::CaptureState;
 use ferricheck_core::protocol::{Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, RunReport, Task};
 use ferricheck_core::{BrowserName, CheckConfig, CheckKind, JobKind, Trigger};
 use serde_json::json;
@@ -145,6 +146,9 @@ struct Claimed {
   timeout_ms: Option<i32>,
   degraded_ms: Option<i32>,
   project_id: Option<Uuid>,
+  kept_failures: Option<i32>,
+  since_kept_failure: Option<i64>,
+  since_baseline: Option<i64>,
 }
 
 async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiResult<Vec<Job>> {
@@ -167,8 +171,11 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
        )
        SELECT l.id AS "id!", l.org_id AS "org_id!", l.check_id, l.kind AS "kind!", l.attempt AS "attempt!", l.payload,
               c.kind AS "check_kind?", c.config AS "config?", c.timeout_ms AS "timeout_ms?", c.degraded_ms,
-              c.project_id AS "project_id?"
-       FROM leased l LEFT JOIN checks c ON c.id = l.check_id"#,
+              c.project_id AS "project_id?", cs.kept_failures AS "kept_failures?",
+              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
+              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline
+       FROM leased l LEFT JOIN checks c ON c.id = l.check_id
+       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1"#,
     runner.location,
     i64::from(capacity),
     runner.runner,
@@ -259,13 +266,27 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
     },
   };
   let env = secrets_for(state, row.org_id, project, &task).await?;
+  let attempt = u16::try_from(row.attempt).unwrap_or(0);
+  let capture = match &task {
+    Task::Check { spec } => spec.config.capture().map(|policy| {
+      let seconds = |value: Option<i64>| value.map(|s| u64::try_from(s).unwrap_or(0));
+      policy.directive(CaptureState {
+        attempt,
+        kept_failures: row.kept_failures.and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+        since_kept_failure: seconds(row.since_kept_failure),
+        since_baseline: seconds(row.since_baseline),
+      })
+    }),
+    Task::Explore { .. } => None,
+  };
   Ok(Job {
     id: row.id,
     kind,
-    attempt: u16::try_from(row.attempt).unwrap_or(0),
+    attempt,
     task,
     env,
     lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
+    capture: capture.unwrap_or_default(),
   })
 }
 
@@ -315,12 +336,13 @@ struct LeasedJob {
   trigger: String,
   attempt: i16,
   draft_id: Option<Uuid>,
+  retry_of: Option<Uuid>,
 }
 
 async fn leased_job(state: &AppState, runner: RunnerAuth, job: Uuid) -> ApiResult<LeasedJob> {
   sqlx::query_as!(
     LeasedJob,
-    "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id FROM jobs
+    "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id, retry_of FROM jobs
      WHERE id = $1 AND runner_id = $2 AND status = 'leased'",
     job,
     runner.runner,
@@ -355,6 +377,8 @@ async fn upload(
     key,
     content_type,
     size,
+    kind: None,
+    expires_at: None,
   }))
 }
 
@@ -384,6 +408,7 @@ async fn report(
           job_id: Some(job),
           trigger: leased.trigger.parse().unwrap_or(Trigger::Schedule),
           attempt: u16::try_from(leased.attempt).unwrap_or(0),
+          retry_of: leased.retry_of,
           report,
         },
       )

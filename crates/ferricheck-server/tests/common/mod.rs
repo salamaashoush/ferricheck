@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use ferricheck_server::config::{Role, ServerConfig, Signup};
 use ferricheck_server::{AppState, api};
@@ -110,6 +110,30 @@ impl TestApp {
       body,
       set_cookie,
     }
+  }
+
+  /// A GET whose body is bytes, not JSON: artifacts, frames, ranges.
+  pub async fn raw(&self, path: &str, auth: &str, range: Option<&str>) -> (StatusCode, axum::http::HeaderMap, Bytes) {
+    let mut builder = Request::builder()
+      .method(Method::GET)
+      .uri(path)
+      .header(header::ORIGIN, ORIGIN)
+      .header(header::COOKIE, auth);
+    if let Some(range) = range {
+      builder = builder.header(header::RANGE, range);
+    }
+    let response = self
+      .router
+      .clone()
+      .oneshot(builder.body(Body::empty()).unwrap())
+      .await
+      .unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    (
+      status,
+      headers,
+      response.into_body().collect().await.unwrap().to_bytes(),
+    )
   }
 
   pub async fn get(&self, path: &str, auth: &str) -> Response {

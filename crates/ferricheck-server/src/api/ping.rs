@@ -8,12 +8,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::routing::any;
 use chrono::Utc;
+use ferricheck_core::detail::Ping;
 use ferricheck_core::protocol::{RunDetail, RunReport};
 use ferricheck_core::{RunStatus, Trigger};
 
+use crate::auth::ClientIp;
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::limiter::Limiter;
@@ -28,15 +30,40 @@ pub fn router() -> Router<AppState> {
     .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
-async fn success(State(state): State<AppState>, Path(token): Path<String>, body: Bytes) -> ApiResult<StatusCode> {
-  ping(&state, &token, RunStatus::Passed, &body).await
+async fn success(
+  State(state): State<AppState>,
+  Path(token): Path<String>,
+  method: Method,
+  ClientIp(ip): ClientIp,
+  headers: HeaderMap,
+  body: Bytes,
+) -> ApiResult<StatusCode> {
+  ping(&state, &token, RunStatus::Passed, sender(&method, ip, &headers), &body).await
 }
 
-async fn failure(State(state): State<AppState>, Path(token): Path<String>, body: Bytes) -> ApiResult<StatusCode> {
-  ping(&state, &token, RunStatus::Failed, &body).await
+async fn failure(
+  State(state): State<AppState>,
+  Path(token): Path<String>,
+  method: Method,
+  ClientIp(ip): ClientIp,
+  headers: HeaderMap,
+  body: Bytes,
+) -> ApiResult<StatusCode> {
+  ping(&state, &token, RunStatus::Failed, sender(&method, ip, &headers), &body).await
 }
 
-async fn ping(state: &AppState, token: &str, status: RunStatus, body: &[u8]) -> ApiResult<StatusCode> {
+fn sender(method: &Method, ip: Option<std::net::IpAddr>, headers: &HeaderMap) -> Ping {
+  Ping {
+    method: method.to_string(),
+    address: ip.map(|ip| ip.to_string()),
+    user_agent: headers
+      .get(header::USER_AGENT)
+      .and_then(|v| v.to_str().ok())
+      .map(|ua| ua.chars().take(200).collect()),
+  }
+}
+
+async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body: &[u8]) -> ApiResult<StatusCode> {
   if !PINGS.allow(token) {
     return Err(ApiError::TooMany("too many pings for this check"));
   }
@@ -62,6 +89,7 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, body: &[u8]) -> 
       job_id: None,
       trigger: Trigger::Api,
       attempt: 0,
+      retry_of: None,
       report: RunReport {
         status,
         started_at: Utc::now(),
@@ -69,6 +97,7 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, body: &[u8]) -> 
         error: (status == RunStatus::Failed).then(|| "The job reported a failure".to_owned()),
         detail: RunDetail {
           log,
+          ping: Some(from),
           ..RunDetail::default()
         },
         artifacts: Vec::new(),

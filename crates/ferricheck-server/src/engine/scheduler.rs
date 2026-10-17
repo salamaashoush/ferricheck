@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use chrono::Utc;
+use ferricheck_core::detail::HeartbeatMiss;
 use ferricheck_core::protocol::{RunDetail, RunReport};
-use ferricheck_core::{RunStatus, Trigger};
+use ferricheck_core::{HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
@@ -97,7 +98,7 @@ pub async fn run_heartbeats(state: AppState) {
 pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
   let overdue = sqlx::query!(
     r#"WITH due AS (
-         SELECT d.check_id FROM heartbeat_deadlines d
+         SELECT d.check_id, d.deadline_at FROM heartbeat_deadlines d
          WHERE d.deadline_at <= now()
          LIMIT 500
          FOR UPDATE SKIP LOCKED
@@ -106,7 +107,7 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
        SET deadline_at = now() + make_interval(secs => (c.config->>'periodSeconds')::int)
        FROM due JOIN checks c ON c.id = due.check_id
        WHERE d.check_id = due.check_id AND c.enabled
-       RETURNING c.id, c.org_id, d.last_ping_at"#,
+       RETURNING c.id, c.org_id, c.config, d.last_ping_at, due.deadline_at AS overdue_since"#,
   )
   .fetch_all(&state.db)
   .await?;
@@ -124,12 +125,23 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
         job_id: None,
         trigger: Trigger::Schedule,
         attempt: 0,
+        retry_of: None,
         report: RunReport {
           status: RunStatus::Failed,
           started_at: Utc::now(),
           duration_ms: 0,
           error: Some(error),
-          detail: RunDetail::default(),
+          detail: RunDetail {
+            heartbeat: serde_json::from_value::<HeartbeatConfig>(row.config.clone())
+              .ok()
+              .map(|config| HeartbeatMiss {
+                last_ping_at: row.last_ping_at,
+                period_seconds: config.period_seconds,
+                grace_seconds: config.grace_seconds,
+                overdue_since: row.overdue_since,
+              }),
+            ..RunDetail::default()
+          },
           artifacts: Vec::new(),
         },
       },
@@ -201,6 +213,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
         job_id: None,
         trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
         attempt: u16::try_from(job.attempt).unwrap_or(0),
+        retry_of: None,
         report: RunReport {
           status: RunStatus::Error,
           started_at: Utc::now(),

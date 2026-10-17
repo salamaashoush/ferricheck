@@ -24,6 +24,7 @@ pub mod runs;
 pub mod secrets;
 pub mod stats;
 pub mod status_pages;
+pub mod trace_viewer;
 pub mod types;
 
 use std::time::Duration;
@@ -35,6 +36,7 @@ use metrics_exporter_prometheus::PrometheusHandle;
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate as _};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -162,10 +164,20 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(api)
     .merge(runner::router())
     .merge(ping::router())
+    .merge(trace_viewer::router())
     .merge(health::router(metrics))
     .layer(
       ServiceBuilder::new()
-        .layer(CompressionLayer::new())
+        // Video and archives are already compressed, and a byte range of a
+        // compressed body is not the range that was asked for.
+        .layer(
+          CompressionLayer::new().compress_when(
+            DefaultPredicate::new()
+              .and(NotForContentType::const_new("video/"))
+              .and(NotForContentType::const_new("application/zip"))
+              .and(NotForContentType::const_new("application/gzip")),
+          ),
+        )
         .layer(TimeoutLayer::with_status_code(
           axum::http::StatusCode::REQUEST_TIMEOUT,
           Duration::from_secs(60),

@@ -3,7 +3,7 @@
 //! incident it opens or resolves, and the notifications that go out.
 
 use chrono::{DateTime, Utc};
-use ferricheck_core::protocol::RunReport;
+use ferricheck_core::protocol::{Artifact, ArtifactKind, RunReport};
 use ferricheck_core::stats;
 use ferricheck_core::{CheckKind, RunStatus, Trigger};
 use serde_json::json;
@@ -30,6 +30,8 @@ pub struct RunInput {
   pub job_id: Option<Uuid>,
   pub trigger: Trigger,
   pub attempt: u16,
+  /// The run this attempt retried.
+  pub retry_of: Option<Uuid>,
   pub report: RunReport,
 }
 
@@ -42,14 +44,18 @@ struct CheckFacts {
   failure_threshold: i16,
   recovery_threshold: i16,
   muted_until: Option<DateTime<Utc>>,
+  version: i32,
+  plan: String,
 }
 
 pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
   let mut tx = state.db.begin().await?;
   let Some(check) = sqlx::query_as!(
     CheckFacts,
-    r#"SELECT name, project_id, kind, retries, degraded_ms, failure_threshold, recovery_threshold, muted_until
-       FROM checks WHERE id = $1 AND org_id = $2 FOR SHARE"#,
+    r#"SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
+              c.muted_until, c.version, o.plan
+       FROM checks c JOIN organizations o ON o.id = c.org_id
+       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
     input.check_id,
     input.org_id,
   )
@@ -82,7 +88,11 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
 
   let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
-  let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration).await?;
+  expire_artifacts(&mut tx, &mut input.report.artifacts, &check.plan).await?;
+  let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version).await?;
+  if matches!(check.kind.as_str(), "browser" | "performance") {
+    note_capture(&mut tx, &input, status).await?;
+  }
 
   if let Some(job) = input.job_id {
     sqlx::query!("UPDATE jobs SET status = 'done', lease_until = NULL WHERE id = $1", job)
@@ -95,12 +105,13 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   if retry_left {
     // An attempt with retries left is shown but judged by its retry.
     sqlx::query!(
-      r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt)
-         VALUES ($1, $2, $3, 'run', 'retry', $4)"#,
+      r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, retry_of)
+         VALUES ($1, $2, $3, 'run', 'retry', $4, $5)"#,
       input.org_id,
       input.check_id,
       input.location_id,
       i16::try_from(input.attempt + 1).unwrap_or(i16::MAX),
+      run_id,
     )
     .execute(&mut *tx)
     .await?;
@@ -143,6 +154,7 @@ async fn insert_run(
   run_id: Uuid,
   status: RunStatus,
   duration: i32,
+  check_version: i32,
 ) -> anyhow::Result<bool> {
   let in_maintenance = sqlx::query_scalar!(
     r#"SELECT EXISTS (
@@ -157,8 +169,8 @@ async fn insert_run(
   .await?;
   sqlx::query!(
     r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
-                         duration_ms, error, detail, artifacts, in_maintenance)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"#,
+                         duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)"#,
     run_id,
     input.org_id,
     input.check_id,
@@ -173,10 +185,69 @@ async fn insert_run(
     serde_json::to_value(&input.report.detail)?,
     serde_json::to_value(&input.report.artifacts)?,
     in_maintenance,
+    input.retry_of,
+    check_version,
   )
   .execute(&mut **tx)
   .await?;
   Ok(in_maintenance)
+}
+
+/// Heavy artifacts get the plan's expiry; the network log and anything the
+/// run summary depends on live as long as the run.
+async fn expire_artifacts(
+  tx: &mut Transaction<'_, Postgres>,
+  artifacts: &mut [Artifact],
+  plan: &str,
+) -> sqlx::Result<()> {
+  let expires_at = Utc::now() + chrono::Days::new(u64::from(crate::plans::limits(plan).artifact_days));
+  for artifact in artifacts.iter_mut() {
+    if matches!(artifact.kind(), ArtifactKind::Detail | ArtifactKind::Log) {
+      continue;
+    }
+    artifact.expires_at = Some(expires_at);
+    sqlx::query!(
+      "INSERT INTO artifact_expiry (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2",
+      artifact.key,
+      expires_at,
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  Ok(())
+}
+
+/// What this location kept, for the next job's capture directive: kept
+/// failures count up through an outage and reset on a pass, and a passing
+/// run that kept its trace is the new baseline.
+async fn note_capture(tx: &mut Transaction<'_, Postgres>, input: &RunInput, status: RunStatus) -> sqlx::Result<()> {
+  let kept = input.report.artifacts.iter().any(|a| {
+    matches!(
+      a.kind(),
+      ArtifactKind::Trace | ArtifactKind::Video | ArtifactKind::PerfTrace
+    )
+  });
+  let failed = status.is_failure();
+  if !kept && failed {
+    return Ok(());
+  }
+  sqlx::query!(
+    r#"INSERT INTO capture_state AS cs (check_id, location_id, kept_failures, last_kept_failure_at, last_baseline_at)
+       VALUES ($1, $2, CASE WHEN $3 THEN 1 ELSE 0 END,
+               CASE WHEN $3 THEN now() END, CASE WHEN $4 AND NOT $3 THEN now() END)
+       ON CONFLICT (check_id, location_id) DO UPDATE SET
+         kept_failures = CASE WHEN $3 THEN cs.kept_failures + 1 ELSE 0 END,
+         last_kept_failure_at = CASE WHEN $3 THEN now() ELSE cs.last_kept_failure_at END,
+         last_baseline_at = CASE WHEN $4 AND NOT $3 THEN now() ELSE cs.last_baseline_at END
+       WHERE $3 OR $4 OR cs.kept_failures <> 0"#,
+    input.check_id,
+    input.location_id,
+    failed,
+    kept,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 async fn publish_run(

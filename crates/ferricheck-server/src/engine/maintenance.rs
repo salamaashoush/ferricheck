@@ -19,6 +19,7 @@ pub async fn run_maintenance(state: AppState) {
 pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   ensure_partitions(state).await?;
   drop_expired_partitions(state).await?;
+  delete_expired_artifacts(state).await?;
   sqlx::query!("DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'")
     .execute(&state.db)
     .await?;
@@ -90,6 +91,33 @@ async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
     tracing::info!(partition = table, "dropped expired runs partition");
   }
   Ok(())
+}
+
+/// Traces, videos and screenshots past their plan's expiry. Their runs keep
+/// the manifest, marked expired, so the page can say what was there.
+pub async fn delete_expired_artifacts(state: &AppState) -> anyhow::Result<usize> {
+  let mut deleted = 0;
+  loop {
+    let mut tx = state.db.begin().await?;
+    let keys = sqlx::query_scalar!(
+      "SELECT key FROM artifact_expiry WHERE expires_at <= now() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED"
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if keys.is_empty() {
+      return Ok(deleted);
+    }
+    for key in &keys {
+      if let Err(error) = state.storage.delete(key).await {
+        tracing::warn!(%error, key, "artifact delete failed");
+      }
+    }
+    sqlx::query!("DELETE FROM artifact_expiry WHERE key = ANY($1)", &keys)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    deleted += keys.len();
+  }
 }
 
 fn first_of_month(date: NaiveDate) -> NaiveDate {

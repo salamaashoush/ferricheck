@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO capture_state AS cs (check_id, location_id, kept_failures, last_kept_failure_at, last_baseline_at)\n       VALUES ($1, $2, CASE WHEN $3 THEN 1 ELSE 0 END,\n               CASE WHEN $3 THEN now() END, CASE WHEN $4 AND NOT $3 THEN now() END)\n       ON CONFLICT (check_id, location_id) DO UPDATE SET\n         kept_failures = CASE WHEN $3 THEN cs.kept_failures + 1 ELSE 0 END,\n         last_kept_failure_at = CASE WHEN $3 THEN now() ELSE cs.last_kept_failure_at END,\n         last_baseline_at = CASE WHEN $4 AND NOT $3 THEN now() ELSE cs.last_baseline_at END\n       WHERE $3 OR $4 OR cs.kept_failures <> 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "772bc2a529a0a67be2605941b468e0f0159823faeae6380ae0547aadf391aa40"
+}

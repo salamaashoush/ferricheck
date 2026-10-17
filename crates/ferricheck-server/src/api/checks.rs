@@ -313,6 +313,9 @@ pub(crate) async fn validate(
   if input.retries > 3 {
     return Err(ApiError::Unprocessable("at most 3 retries".to_owned()));
   }
+  if let Some(refusal) = config.capture().and_then(|policy| limits.capture_refusal(policy)) {
+    return Err(ApiError::Unprocessable(refusal.to_owned()));
+  }
 
   let counts = sqlx::query!(
     r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind IN ('browser', 'performance')) AS "browser!"

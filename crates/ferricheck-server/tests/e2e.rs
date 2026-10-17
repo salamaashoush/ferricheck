@@ -318,25 +318,72 @@ fn ferridriver() -> std::path::PathBuf {
 const PAGE: &str = r#"<!doctype html><title>Acme shop</title>
 <h1>Welcome to Acme</h1>
 <label>Email <input name="email"></label>
-<button onclick="document.querySelector('#out').textContent = 'Signed up ' + document.querySelector('input').value">Sign up</button>
-<p id="out"></p>"#;
+<button onclick="signUp()">Sign up</button>
+<p id="out"></p>
+<script>
+async function signUp() {
+  const email = document.querySelector('input').value;
+  document.querySelector('#out').textContent = 'Signed up ' + email;
+  const cart = await fetch('/api/cart?email=' + encodeURIComponent(email), { headers: { 'x-email': email } });
+  if (!cart.ok) console.error('cart answered ' + cart.status + ' for ' + email);
+}
+</script>"#;
+
+/// Everything readable in a run's artifacts: the entries of zips, the
+/// contents of gzips, and anything else as it is.
+fn artifact_text(name: &str, bytes: &[u8]) -> String {
+  use std::io::Read as _;
+  let ext = std::path::Path::new(name)
+    .extension()
+    .and_then(|e| e.to_str())
+    .unwrap_or_default();
+  if ext.eq_ignore_ascii_case("zip") {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut text = String::new();
+    for index in 0..archive.len() {
+      let mut entry = archive.by_index(index).unwrap();
+      let mut content = Vec::new();
+      entry.read_to_end(&mut content).unwrap();
+      text.push_str(&String::from_utf8_lossy(&content));
+    }
+    text
+  } else if ext.eq_ignore_ascii_case("gz") {
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(bytes).read_to_string(&mut text).unwrap();
+    text
+  } else {
+    String::from_utf8_lossy(bytes).into_owned()
+  }
+}
+
+const SECRET: &str = "signup.s3cret@example.com";
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn browser_checks_run_through_ferridriver(pool: PgPool) {
   let app = TestApp::new(pool.clone());
-  tokio::spawn(app.state.hub.clone().run(pool));
+  tokio::spawn(app.state.hub.clone().run(pool.clone()));
   ferricheck_server::engine::spawn_all(&app.state);
   let plane = serve(app.router.clone()).await;
-  let site = serve(Router::new().route("/", get(|| async { axum::response::Html(PAGE) }))).await;
+  let site = serve(
+    Router::new()
+      .route("/", get(|| async { axum::response::Html(PAGE) }))
+      .route("/api/cart", get(|| async { StatusCode::INTERNAL_SERVER_ERROR })),
+  )
+  .await;
 
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  // Video is a paid capture.
+  sqlx::query!("UPDATE organizations SET plan = 'team' WHERE slug = $1", org)
+    .execute(&pool)
+    .await
+    .unwrap();
   let project = app.project(&cookie, &org).await;
   let (location, token) = app.location(&cookie, &org).await;
   let secret = app
     .post(
       &format!("/api/v1/orgs/{org}/secrets"),
       &cookie,
-      json!({ "name": "SIGNUP_EMAIL", "value": "salama@example.com" }),
+      json!({ "name": "SIGNUP_EMAIL", "value": SECRET }),
     )
     .await;
   assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
@@ -359,10 +406,15 @@ async fn browser_checks_run_through_ferridriver(pool: PgPool) {
     format!(
       r"import {{ test, expect }} from '@ferridriver/test';
 test('signs up', async ({{ page }}) => {{
-  await page.goto('http://{site}/');
-  await page.getByLabel('Email').fill(process.env.SIGNUP_EMAIL);
-  await page.getByRole('button', {{ name: 'Sign up' }}).click();
-  await expect(page.locator('#out')).toHaveText('{expected}', {{ timeout: 2000 }});
+  await test.step('open the shop', async () => {{
+    await page.goto('http://{site}/');
+  }});
+  await test.step('sign up', async () => {{
+    await page.getByLabel('Email').fill(process.env.SIGNUP_EMAIL);
+    await page.getByRole('button', {{ name: 'Sign up' }}).click();
+    console.log('signed up as ' + process.env.SIGNUP_EMAIL);
+    await expect(page.locator('#out')).toHaveText('{expected}', {{ timeout: 2000 }});
+  }});
 }});
 "
     )
@@ -372,11 +424,12 @@ test('signs up', async ({{ page }}) => {{
     app.post(
       &checks,
       &cookie,
-      json!({ "projectId": project, "name": name, "kind": "browser", "config": { "script": script },
+      json!({ "projectId": project, "name": name, "kind": "browser",
+              "config": { "script": script, "capture": { "trace": "on_failure", "video": "on_failure" } },
               "intervalSeconds": 3600, "locations": [location] }),
     )
   };
-  let good = create("Signup", script("Signed up salama@example.com")).await;
+  let good = create("Signup", script(&format!("Signed up {SECRET}"))).await;
   assert_eq!(good.status, StatusCode::CREATED, "{}", good.body);
   let bad = create("Signup (broken)", script("Welcome back")).await;
   assert_eq!(bad.status, StatusCode::CREATED, "{}", bad.body);
@@ -398,37 +451,119 @@ test('signs up', async ({{ page }}) => {{
 
   let failed = latest(bad.body["id"].as_str().unwrap().to_owned()).await;
   assert_eq!(failed["status"], "failed", "{failed}");
-  let run = app
-    .get(
-      &format!("/api/v1/orgs/{org}/runs/{}", failed["id"].as_str().unwrap()),
-      &cookie,
-    )
-    .await;
-  assert_eq!(run.body["detail"]["tests"][0]["title"], "signs up");
-  let log = run.body["detail"]["log"].as_str().unwrap_or_default();
-  assert!(!log.contains("salama@example.com"), "secrets are scrubbed from the log");
-  let names: Vec<&str> = run.body["artifacts"]
+  let id = failed["id"].as_str().unwrap();
+  let runs = format!("/api/v1/orgs/{org}/runs/{id}");
+  let run = app.get(&runs, &cookie).await;
+  let detail = &run.body["detail"];
+  assert_eq!(run.body["checkKind"], "browser");
+  assert_eq!(detail["tests"][0]["title"], "signs up");
+
+  // Steps with timings, the failing one holding the action that failed.
+  let steps = detail["steps"].as_array().unwrap();
+  let titles: Vec<&str> = steps.iter().map(|s| s["title"].as_str().unwrap()).collect();
+  assert_eq!(titles, ["open the shop", "sign up"], "{detail}");
+  assert_eq!(steps[1]["status"], "failed");
+  let failing = steps[1]["children"]
     .as_array()
     .unwrap()
     .iter()
-    .map(|a| a["name"].as_str().unwrap())
-    .collect();
+    .find(|a| a["status"] == "failed")
+    .unwrap();
+  assert_eq!(failing["category"], "expect");
   assert!(
-    names.contains(&"trace-1.zip") && names.contains(&"screenshot-1.png"),
-    "{names:?}"
+    failing["error"]["message"].as_str().unwrap().contains("Received"),
+    "{failing}"
   );
-  let trace = app
-    .request(
-      Method::GET,
+  let fill = &steps[1]["children"][0];
+  assert_eq!(
+    fill["title"],
+    "Fill \"<secret>SIGNUP_EMAIL</secret>\" into getByLabel('Email')"
+  );
+  let verdict = &detail["verdict"];
+  assert_eq!(verdict["kind"], "assertion");
+  assert_eq!(verdict["stepId"], steps[1]["id"]);
+  assert_eq!(
+    verdict["summary"],
+    "Step 2, sign up: locator('#out') showed \"Signed up <secret>SIGNUP_EMAIL</secret>\", expected \"Welcome back\"."
+  );
+  assert_eq!(run.body["error"], verdict["summary"]);
+
+  // The failing step's frame, read out of the kept trace.
+  let frame = &failing["frameAfter"];
+  assert_eq!(frame["trace"], "trace.zip", "{failing}");
+  let (status, headers, jpeg) = app
+    .raw(
       &format!(
-        "/api/v1/orgs/{org}/runs/{}/artifacts/trace-1.zip",
-        failed["id"].as_str().unwrap()
+        "{runs}/artifacts/trace.zip/entries/{}",
+        frame["entry"].as_str().unwrap().replace('/', "%2F")
       ),
-      Some(&cookie),
+      &cookie,
       None,
     )
     .await;
-  assert_eq!(trace.status, StatusCode::OK);
+  assert_eq!(status, StatusCode::OK);
+  assert_eq!(headers["content-type"], "image/jpeg");
+  assert_eq!(&jpeg[..2], b"\xff\xd8");
+
+  // The request that failed, and the page's console, in the network log.
+  let network = app.get(&format!("{runs}/network"), &cookie).await;
+  assert_eq!(network.status, StatusCode::OK, "{}", network.body);
+  let cart = network.body["entries"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|e| e["url"].as_str().unwrap().contains("/api/cart"))
+    .unwrap_or_else(|| panic!("no cart request in {}", network.body));
+  assert_eq!(cart["status"], 500);
+  assert_eq!(cart["stepId"], steps[1]["id"]);
+  assert!(
+    cart["url"].as_str().unwrap().contains("<secret>SIGNUP_EMAIL</secret>"),
+    "{cart}"
+  );
+  assert!(network.body["frames"].as_array().unwrap().len() > 1);
+  let console = network.body["console"].as_array().unwrap();
+  assert!(
+    console
+      .iter()
+      .any(|c| c["source"] == "page" && c["level"] == "error" && c["text"].as_str().unwrap().contains("500")),
+    "{console:?}"
+  );
+  assert_eq!(detail["counts"]["failedRequests"], 1);
+
+  // Trace, video and network log kept, the heavy ones with an expiry.
+  let artifacts = run.body["artifacts"].as_array().unwrap();
+  let kinds: Vec<&str> = artifacts.iter().map(|a| a["kind"].as_str().unwrap()).collect();
+  for kind in ["trace", "video", "detail"] {
+    assert!(kinds.contains(&kind), "{kind} missing from {kinds:?}");
+  }
+  assert!(artifacts.iter().find(|a| a["kind"] == "trace").unwrap()["expiresAt"].is_string());
+  let video = artifacts.iter().find(|a| a["kind"] == "video").unwrap()["name"]
+    .as_str()
+    .unwrap();
+  let (status, headers, part) = app
+    .raw(&format!("{runs}/artifacts/{video}"), &cookie, Some("bytes=0-99"))
+    .await;
+  assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+  assert_eq!(part.len(), 100);
+  assert!(headers["content-range"].to_str().unwrap().starts_with("bytes 0-99/"));
+
+  // The secret appears nowhere: not in the run, not in any artifact.
+  assert!(!run.body.to_string().contains(SECRET), "the run leaks the secret");
+  assert!(
+    !network.body.to_string().contains(SECRET),
+    "the network log leaks the secret"
+  );
+  for artifact in artifacts {
+    let name = artifact["name"].as_str().unwrap();
+    let (status, _, bytes) = app.raw(&format!("{runs}/artifacts/{name}"), &cookie, None).await;
+    assert_eq!(status, StatusCode::OK, "{name}");
+    assert!(!artifact_text(name, &bytes).contains(SECRET), "{name} leaks the secret");
+  }
+
+  let context = app.get(&format!("{runs}/context"), &cookie).await;
+  assert_eq!(context.status, StatusCode::OK, "{}", context.body);
+  assert_eq!(context.body["consecutiveFailures"], 1);
+  assert!(context.body["lastPass"].is_null(), "this check never passed");
 
   shutdown.cancel();
   runner.await.unwrap().unwrap();

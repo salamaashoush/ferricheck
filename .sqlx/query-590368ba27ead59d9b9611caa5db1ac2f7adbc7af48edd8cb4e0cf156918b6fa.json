@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id FROM jobs\n     WHERE id = $1 AND runner_id = $2 AND status = 'leased'",
+  "query": "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id, retry_of FROM jobs\n     WHERE id = $1 AND runner_id = $2 AND status = 'leased'",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "draft_id"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "retry_of",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "retry_of"
+          }
+        }
       }
     ],
     "parameters": {
@@ -94,8 +105,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "0af1eeb902e26a59edf04b0680bbcf6bbbcbd359dce859714c52d3859c6901cc"
+  "hash": "590368ba27ead59d9b9611caa5db1ac2f7adbc7af48edd8cb4e0cf156918b6fa"
 }

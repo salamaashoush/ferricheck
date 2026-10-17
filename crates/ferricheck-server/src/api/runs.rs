@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use ferricheck_core::protocol::{Artifact, RunDetail};
+use ferricheck_core::compare::RunDiff;
+use ferricheck_core::detail::{NETWORK_LOG, NetworkLog};
+use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::types::{Cursor, Page};
@@ -24,7 +26,10 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_runs))
     .routes(routes!(check_runs))
     .routes(routes!(get_run))
+    .routes(routes!(run_context))
+    .routes(routes!(network))
     .routes(routes!(artifact))
+    .routes(routes!(artifact_entry))
     .routes(routes!(diagnose))
 }
 
@@ -129,6 +134,10 @@ async fn check_runs(
 pub struct Run {
   #[serde(flatten)]
   pub summary: RunSummary,
+  pub check_kind: String,
+  /// The check's version when this run happened; absent on older runs.
+  pub check_version: Option<i32>,
+  pub retry_of: Option<Uuid>,
   pub detail: RunDetail,
   pub artifacts: Vec<Artifact>,
   pub diagnosis: Option<Diagnosis>,
@@ -147,8 +156,9 @@ async fn get_run(
 
 async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
   let row = sqlx::query!(
-    r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.in_maintenance, r.detail, r.artifacts, r.diagnosis
+    r#"SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,
+              r.attempt, r.started_at, r.duration_ms, r.error, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
+              r.check_version, r.retry_of
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.id = $1 AND r.org_id = $2"#,
     id,
@@ -171,6 +181,9 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
       error: row.error,
       in_maintenance: row.in_maintenance,
     },
+    check_kind: row.check_kind,
+    check_version: row.check_version,
+    retry_of: row.retry_of,
     detail: serde_json::from_value(row.detail).map_err(anyhow::Error::from)?,
     artifacts: serde_json::from_value(row.artifacts).map_err(anyhow::Error::from)?,
     // A diagnosis written by an older shape is dropped rather than failing the run.
@@ -178,43 +191,372 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
   })
 }
 
-/// Streams an artifact (trace, screenshot, log) recorded with a run.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
-  responses((status = 200, content_type = "application/octet-stream")))]
-async fn artifact(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid, String)>,
-) -> ApiResult<Response> {
-  let (_, id, name) = path;
-  let artifact = sqlx::query!(
-    r#"SELECT a->>'key' AS "key!", a->>'contentType' AS "content_type!"
-       FROM runs r, jsonb_array_elements(r.artifacts) AS a
+async fn artifact_row(state: &AppState, org: Uuid, run: Uuid, name: &str) -> ApiResult<Artifact> {
+  let value = sqlx::query_scalar!(
+    r#"SELECT a AS "a!" FROM runs r, jsonb_array_elements(r.artifacts) AS a
        WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3"#,
-    id,
-    access.org_id,
+    run,
+    org,
     name,
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("artifact"))?;
+  let artifact: Artifact = serde_json::from_value(value).map_err(anyhow::Error::from)?;
+  if artifact.expires_at.is_some_and(|at| at <= chrono::Utc::now()) {
+    return Err(ApiError::Gone("this artifact has expired".to_owned()));
+  }
+  Ok(artifact)
+}
+
+/// `bytes=start-end` or `bytes=start-` against an object of `size` bytes.
+fn byte_range(headers: &HeaderMap, size: u64) -> Option<std::ops::Range<u64>> {
+  let spec = headers.get(header::RANGE)?.to_str().ok()?.strip_prefix("bytes=")?;
+  if spec.contains(',') {
+    return None;
+  }
+  let (start, end) = spec.split_once('-')?;
+  let range = match (start.trim(), end.trim()) {
+    ("", suffix) => size.saturating_sub(suffix.parse().ok()?)..size,
+    (start, "") => start.parse().ok()?..size,
+    (start, end) => start.parse().ok()?..end.parse::<u64>().ok()?.saturating_add(1).min(size),
+  };
+  (range.start < range.end).then_some(range)
+}
+
+/// Streams an artifact (trace, video, screenshot, network log) recorded with
+/// a run. Answers byte ranges, so a video seeks.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}", tag = "runs",
+  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path)),
+  responses((status = 200, content_type = "application/octet-stream"), (status = 206, content_type = "application/octet-stream")))]
+async fn artifact(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid, String)>,
+  headers: HeaderMap,
+) -> ApiResult<Response> {
+  let (_, id, name) = path;
+  let artifact = artifact_row(&state, access.org_id, id, &name).await?;
+  let size = state
+    .storage
+    .size(&artifact.key)
+    .await
+    .map_err(|_| ApiError::NotFound("artifact"))?;
+  let range = byte_range(&headers, size);
   let object = state
+    .storage
+    .get_opts(&artifact.key, range.clone())
+    .await
+    .map_err(|_| ApiError::NotFound("artifact"))?;
+  let served = object.range.clone();
+  let mut response = Response::builder()
+    .header(header::CONTENT_TYPE, artifact.content_type)
+    .header(header::CONTENT_LENGTH, served.end - served.start)
+    .header(header::ACCEPT_RANGES, "bytes")
+    .header(header::CACHE_CONTROL, "private, max-age=86400, immutable")
+    .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{name}\""))
+    .header("x-content-type-options", "nosniff");
+  response = if range.is_some() {
+    response.status(StatusCode::PARTIAL_CONTENT).header(
+      header::CONTENT_RANGE,
+      format!("bytes {}-{}/{size}", served.start, served.end.saturating_sub(1)),
+    )
+  } else {
+    response.status(StatusCode::OK)
+  };
+  response
+    .body(Body::from_stream(object.into_stream()))
+    .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// One file inside a run's trace: a film-strip frame or a response body.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/artifacts/{name}/entries/{entry}", tag = "runs",
+  params(("org" = String, Path), ("id" = Uuid, Path), ("name" = String, Path), ("entry" = String, Path)),
+  responses((status = 200, content_type = "application/octet-stream")))]
+async fn artifact_entry(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid, String, String)>,
+) -> ApiResult<Response> {
+  let (_, id, name, entry) = path;
+  let artifact = artifact_row(&state, access.org_id, id, &name).await?;
+  if artifact.kind() != ArtifactKind::Trace {
+    return Err(ApiError::NotFound("entry"));
+  }
+  let bytes = state
+    .storage
+    .zip_entry(&artifact.key, &entry)
+    .await?
+    .ok_or(ApiError::NotFound("entry"))?;
+  let content_type = match std::path::Path::new(&entry).extension().and_then(|e| e.to_str()) {
+    Some("jpeg" | "jpg") => "image/jpeg",
+    Some("png") => "image/png",
+    _ => "application/octet-stream",
+  };
+  Response::builder()
+    .status(StatusCode::OK)
+    .header(header::CONTENT_TYPE, content_type)
+    .header(header::CACHE_CONTROL, "private, max-age=86400, immutable")
+    .header("x-content-type-options", "nosniff")
+    .body(Body::from(bytes))
+    .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// The run's requests, console and film strip, kept beside the run.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/network", tag = "runs",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = NetworkLog)))]
+async fn network(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<NetworkLog>> {
+  let (_, id) = path;
+  Ok(Json(read_network(&state, access.org_id, id).await?))
+}
+
+async fn read_network(state: &AppState, org: Uuid, run: Uuid) -> ApiResult<NetworkLog> {
+  let artifact = artifact_row(state, org, run, NETWORK_LOG).await?;
+  let bytes = state
     .storage
     .get(&artifact.key)
     .await
-    .map_err(|_| ApiError::NotFound("artifact"))?;
-  let size = object.meta.size;
-  let body = Body::from_stream(object.into_stream());
-  Response::builder()
-    .status(StatusCode::OK)
-    .header(header::CONTENT_TYPE, artifact.content_type)
-    .header(header::CONTENT_LENGTH, size)
-    .header(header::CACHE_CONTROL, "private, max-age=86400, immutable")
-    .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{name}\""))
-    .header("x-content-type-options", "nosniff")
-    .body(body)
-    .map_err(|e| ApiError::Internal(e.into()))
+    .map_err(|_| ApiError::NotFound("network log"))?
+    .bytes()
+    .await
+    .map_err(anyhow::Error::from)?;
+  let log = tokio::task::spawn_blocking(move || -> anyhow::Result<NetworkLog> {
+    Ok(serde_json::from_reader(flate2::read::GzDecoder::new(&bytes[..]))?)
+  })
+  .await
+  .map_err(anyhow::Error::from)??;
+  Ok(log)
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRef {
+  pub id: Uuid,
+  pub location_id: Option<Uuid>,
+  pub status: String,
+  pub attempt: i16,
+  pub started_at: DateTime<Utc>,
+  pub duration_ms: i32,
+  pub error: Option<String>,
+}
+
+/// Where this run sits: what came before it at its location, what else ran
+/// at the same time, and what changed since the last pass.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunContext {
+  /// Failures in a row at this location, ending with this run.
+  pub consecutive_failures: u32,
+  /// When the current run of failures began.
+  pub failing_since: Option<DateTime<Utc>>,
+  pub incident_id: Option<Uuid>,
+  pub last_pass: Option<RunRef>,
+  pub last_pass_version: Option<i32>,
+  /// The check's version now, to say whether it was edited since.
+  pub check_version: i32,
+  pub diff: Option<RunDiff>,
+  /// The same check at other locations around the same time.
+  pub siblings: Vec<RunRef>,
+  /// The retry chain this run belongs to, first attempt first.
+  pub attempts: Vec<RunRef>,
+  pub previous: Option<Uuid>,
+  pub next: Option<Uuid>,
+  /// The last runs at this location, oldest first, ending with this one.
+  pub recent: Vec<RunRef>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/context", tag = "runs",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunContext)))]
+async fn run_context(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<RunContext>> {
+  let (_, id) = path;
+  let run = load_run(&state, access.org_id, id).await?;
+  let check = sqlx::query!(
+    "SELECT version, interval_seconds FROM checks WHERE id = $1",
+    run.summary.check_id
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let place = Place {
+    check: run.summary.check_id,
+    location: run.summary.location_id,
+    run: id,
+  };
+  let history = history(&state, place).await?;
+  let (last_pass_version, diff) = match &history.last_pass {
+    Some(pass) => {
+      let before = load_run(&state, access.org_id, pass.id).await?;
+      let network_now = read_network(&state, access.org_id, id).await.ok();
+      let network_before = read_network(&state, access.org_id, pass.id).await.ok();
+      let network = network_now
+        .as_ref()
+        .zip(network_before.as_ref())
+        .map(|(now, before)| (now.entries.as_slice(), before.entries.as_slice()));
+      (
+        before.check_version,
+        Some(ferricheck_core::compare::diff(&run.detail, &before.detail, network)),
+      )
+    },
+    None => (None, None),
+  };
+  let half = f64::from(check.interval_seconds.max(60)) / 2.0;
+  let siblings = sqlx::query_as!(
+    RunRef,
+    r#"SELECT DISTINCT ON (location_id) id, location_id, status, attempt, started_at, duration_ms, error FROM runs
+       WHERE check_id = $1 AND location_id IS DISTINCT FROM $2
+         AND id >= uuid_floor($3::timestamptz - make_interval(secs => $4))
+         AND id < uuid_floor($3::timestamptz + make_interval(secs => $4))
+       ORDER BY location_id, abs(extract(epoch FROM started_at - $3::timestamptz))"#,
+    place.check,
+    place.location,
+    run.summary.started_at,
+    half,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let incident_id = sqlx::query_scalar!(
+    r#"SELECT id FROM incidents WHERE check_id = $1 AND first_run_id <= $2
+         AND (status <> 'resolved' OR last_run_id >= $2)
+       ORDER BY id DESC LIMIT 1"#,
+    place.check,
+    id,
+  )
+  .fetch_optional(&state.db)
+  .await?;
+
+  Ok(Json(RunContext {
+    consecutive_failures: history.consecutive_failures,
+    failing_since: history.failing_since,
+    incident_id,
+    last_pass: history.last_pass,
+    last_pass_version,
+    check_version: check.version,
+    diff,
+    siblings,
+    attempts: attempts(&state, place, run.retry_of).await?,
+    previous: history.recent.iter().rev().nth(1).map(|r| r.id),
+    next: history.next,
+    recent: history.recent,
+  }))
+}
+
+/// A run's check and location: the line of runs it belongs to.
+#[derive(Clone, Copy)]
+struct Place {
+  check: Uuid,
+  location: Option<Uuid>,
+  run: Uuid,
+}
+
+struct History {
+  consecutive_failures: u32,
+  failing_since: Option<DateTime<Utc>>,
+  last_pass: Option<RunRef>,
+  recent: Vec<RunRef>,
+  next: Option<Uuid>,
+}
+
+/// The runs before this one at its location: the failures in a row that end
+/// with it, the last pass, the last 30, and the run after it.
+async fn history(state: &AppState, place: Place) -> ApiResult<History> {
+  let earlier = sqlx::query_as!(
+    RunRef,
+    r#"SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs
+       WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id <= $3
+       ORDER BY id DESC LIMIT 60"#,
+    place.check,
+    place.location,
+    place.run,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let failed = |status: &str| status == "failed" || status == "error";
+  let streak: Vec<&RunRef> = earlier.iter().take_while(|r| failed(&r.status)).collect();
+  let consecutive_failures = u32::try_from(streak.len()).unwrap_or(u32::MAX);
+  let failing_since = streak.last().map(|r| r.started_at);
+  let last_pass = match earlier.iter().position(|r| r.status == "passed" && r.id != place.run) {
+    Some(at) => Some(earlier[at].clone()),
+    None => {
+      sqlx::query_as!(
+        RunRef,
+        r#"SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs
+           WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id < $3 AND status = 'passed'
+           ORDER BY id DESC LIMIT 1"#,
+        place.check,
+        place.location,
+        place.run,
+      )
+      .fetch_optional(&state.db)
+      .await?
+    },
+  };
+  let mut recent: Vec<RunRef> = earlier.into_iter().take(30).collect();
+  recent.reverse();
+  let next = sqlx::query_scalar!(
+    r#"SELECT id FROM runs WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id > $3
+       ORDER BY id LIMIT 1"#,
+    place.check,
+    place.location,
+    place.run,
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  Ok(History {
+    consecutive_failures,
+    failing_since,
+    last_pass,
+    recent,
+    next,
+  })
+}
+
+/// The retry chain a run belongs to, first attempt first; empty for a run
+/// that was never retried.
+async fn attempts(state: &AppState, place: Place, retry_of: Option<Uuid>) -> ApiResult<Vec<RunRef>> {
+  // Up the chain to the first attempt; a check retries at most three times.
+  let mut root = place.run;
+  let mut parent = retry_of;
+  for _ in 0..8 {
+    let Some(up) = parent else { break };
+    root = up;
+    parent = sqlx::query_scalar!("SELECT retry_of FROM runs WHERE id = $1", up)
+      .fetch_optional(&state.db)
+      .await?
+      .flatten();
+  }
+  let mut chain = Vec::new();
+  let mut cursor = Some(root);
+  while let Some(at) = cursor.filter(|_| chain.len() < 8) {
+    let Some(row) = sqlx::query_as!(
+      RunRef,
+      "SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs WHERE id = $1",
+      at
+    )
+    .fetch_optional(&state.db)
+    .await?
+    else {
+      break;
+    };
+    chain.push(row);
+    cursor = sqlx::query_scalar!(
+      "SELECT id FROM runs WHERE check_id = $1 AND retry_of = $2 AND id > $2 ORDER BY id LIMIT 1",
+      place.check,
+      at
+    )
+    .fetch_optional(&state.db)
+    .await?;
+  }
+  if chain.len() < 2 {
+    chain.clear();
+  }
+  Ok(chain)
 }
 
 /// Asks the model what went wrong with a failed run. Cached on the run.

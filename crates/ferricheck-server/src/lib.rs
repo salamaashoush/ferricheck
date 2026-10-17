@@ -16,6 +16,7 @@ pub mod notify;
 pub mod plans;
 pub mod state;
 pub mod storage;
+mod zip_index;
 
 use std::net::SocketAddr;
 use std::time::Duration;

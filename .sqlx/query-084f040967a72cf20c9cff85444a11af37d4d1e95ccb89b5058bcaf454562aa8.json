@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a AS \"a!\" FROM runs r, jsonb_array_elements(r.artifacts) AS a\n       WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "a!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "084f040967a72cf20c9cff85444a11af37d4d1e95ccb89b5058bcaf454562aa8"
+}

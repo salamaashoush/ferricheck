@@ -252,7 +252,11 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
     &transcript,
   )
   .await?;
-  let config = CheckConfig::Browser(BrowserConfig { script, browser });
+  let config = CheckConfig::Browser(BrowserConfig {
+    script,
+    browser,
+    capture: ferricheck_core::capture::CapturePolicy::default(),
+  });
   enqueue_trial(
     state,
     draft.org_id,
