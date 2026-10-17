@@ -14,7 +14,7 @@ test("a failing check opens an incident that can be acknowledged", async ({ page
   await expect(page.getByText("Incident open")).toBeVisible();
   await page.getByRole("link", { name: "See what failed and who is on it" }).click();
   await page.getByRole("button", { name: "Acknowledge" }).click();
-  await expect(page.getByText("acknowledged ·")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Timeline" }).getByText("acknowledged", { exact: true })).toBeVisible();
 
   await page.getByPlaceholder("Add an update for your team").fill("Looking at the route table.");
   await page.getByRole("button", { name: "Comment" }).click();

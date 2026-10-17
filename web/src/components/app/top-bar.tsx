@@ -33,7 +33,7 @@ export function TopBar({ org, live }: { org: string; live: boolean }) {
             const last = i === crumbs.length - 1;
             return (
               <Fragment key={crumb.id}>
-                {i > 0 && <ChevronRight aria-hidden className="size-3.5 shrink-0 text-faint" />}
+                {i > 0 && <ChevronRight aria-hidden className="hidden size-3.5 shrink-0 text-faint sm:block" />}
                 <li className={cn("min-w-0", !last && "hidden shrink-0 sm:block")}>
                   {last ? (
                     <span aria-current="page" className="block truncate font-medium">

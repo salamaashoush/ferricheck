@@ -38,10 +38,12 @@ export function PageHeader({
   return (
     <header className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="min-w-0 flex-1 basis-80">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          {lead}
-          <h1 className="min-w-0 type-title break-words">{title}</h1>
-          {badge}
+        <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1">
+          <div className="flex min-w-0 items-start gap-2.5">
+            {lead && <span className="flex h-7 shrink-0 items-center">{lead}</span>}
+            <h1 className="min-w-0 type-title break-words">{title}</h1>
+          </div>
+          {badge && <span className="flex h-7 items-center">{badge}</span>}
         </div>
         {facts && facts.length > 0 && (
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
@@ -76,7 +78,7 @@ export function Section({
   return (
     <section id={id} className="mt-8 first:mt-0" aria-labelledby={id && title ? `${id}-title` : undefined}>
       {(title || actions) && (
-        <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
             {title && (
               <h2 id={id ? `${id}-title` : undefined} className="type-heading">

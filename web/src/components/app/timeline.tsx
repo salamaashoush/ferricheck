@@ -16,9 +16,17 @@ export type TimelineEvent = {
 };
 
 /** Events in order on a vertical rail, with absolute times and the relative one on hover. */
-export function Timeline({ events, className }: { events: TimelineEvent[]; className?: string }) {
+export function Timeline({
+  events,
+  label = "Timeline",
+  className,
+}: {
+  events: TimelineEvent[];
+  label?: string;
+  className?: string;
+}) {
   return (
-    <ol className={cn("flex flex-col", className)}>
+    <ol aria-label={label} className={cn("flex flex-col", className)}>
       {events.map((event, i) => (
         <li key={event.id} className="relative flex gap-3 pb-5 last:pb-0">
           {i < events.length - 1 && <span aria-hidden className="absolute top-6 bottom-0 left-[9px] w-px bg-border" />}

@@ -1,5 +1,8 @@
 import { Check, X } from "lucide-react";
 import type { Schemas } from "#/api/client";
+import { CodeBlock } from "#/components/app/code-block";
+import { StatStrip } from "#/components/app/stat";
+import type { StatItem } from "#/components/app/stat";
 import { StatusBadge } from "#/components/app/status";
 import { ms } from "#/lib/format";
 
@@ -17,18 +20,18 @@ export function Timings({ timings }: { timings: Schemas["Timings"] }) {
   const total = Math.max(timings.totalMs, 1);
   let offset = 0;
   return (
-    <div className="flex flex-col gap-1.5 text-xs">
+    <div className="flex flex-col gap-2">
       {PHASES.map(({ key, label, color }) => {
         const value = timings[key] as number | null | undefined;
         if (value == null) return null;
         const left = (offset / total) * 100;
         offset += value;
         return (
-          <div key={key} className="grid grid-cols-[80px_1fr_64px] items-center gap-2">
+          <div key={key} className="grid grid-cols-[72px_1fr_56px] items-center gap-2">
             <span className="text-muted-foreground">{label}</span>
-            <div className="relative h-2 rounded bg-muted">
+            <div className="relative h-1.5 rounded-full bg-muted">
               <div
-                className={`absolute h-2 rounded ${color}`}
+                className={`absolute h-1.5 rounded-full ${color}`}
                 style={{ left: `${left}%`, width: `${Math.max((value / total) * 100, 1)}%` }}
               />
             </div>
@@ -36,7 +39,7 @@ export function Timings({ timings }: { timings: Schemas["Timings"] }) {
           </div>
         );
       })}
-      <div className="grid grid-cols-[80px_1fr_64px] gap-2 font-medium">
+      <div className="grid grid-cols-[72px_1fr_56px] gap-2 border-t pt-2 font-medium">
         <span>Total</span>
         <span />
         <span className="text-right tabular-nums">{ms(timings.totalMs)}</span>
@@ -45,24 +48,32 @@ export function Timings({ timings }: { timings: Schemas["Timings"] }) {
   );
 }
 
+function Mark({ passed }: { passed: boolean }) {
+  return passed ? (
+    <Check className="mt-0.5 size-4 shrink-0 text-ok-foreground" aria-label="Passed" />
+  ) : (
+    <X className="mt-0.5 size-4 shrink-0 text-bad-foreground" aria-label="Failed" />
+  );
+}
+
 export function Assertions({ assertions }: { assertions: Schemas["AssertionResult"][] }) {
   return (
-    <ul className="flex flex-col gap-1 text-sm">
+    <ul className="flex flex-col gap-1.5">
       {assertions.map((assertion, index) => (
         <li key={index} className="flex items-start gap-2">
-          {assertion.passed ? (
-            <Check className="mt-0.5 size-4 text-ok" />
-          ) : (
-            <X className="mt-0.5 size-4 text-destructive" />
-          )}
-          <span>
+          <Mark passed={assertion.passed} />
+          <span className="min-w-0">
             <span className="font-medium">{assertion.source.replaceAll("_", " ")}</span>
-            {assertion.property && <code className="mx-1 text-xs">{assertion.property}</code>}{" "}
+            {assertion.property && <code className="mx-1 font-mono type-meta">{assertion.property}</code>}{" "}
             {assertion.comparison.replaceAll("_", " ")}{" "}
-            {assertion.target && <code className="text-xs">{assertion.target}</code>}
+            {assertion.target && <code className="font-mono type-meta">{assertion.target}</code>}
             <span className="text-muted-foreground">
-              {" "}
-              · got {assertion.actual ? <code className="text-xs">{assertion.actual.slice(0, 80)}</code> : "nothing"}
+              , got{" "}
+              {assertion.actual ? (
+                <code className="font-mono type-meta break-all">{assertion.actual.slice(0, 80)}</code>
+              ) : (
+                "nothing"
+              )}
             </span>
           </span>
         </li>
@@ -73,21 +84,15 @@ export function Assertions({ assertions }: { assertions: Schemas["AssertionResul
 
 export function Tests({ tests }: { tests: Schemas["TestOutcome"][] }) {
   return (
-    <ul className="flex flex-col gap-2 text-sm">
+    <ul className="flex flex-col gap-3">
       {tests.map((test, index) => (
-        <li key={index} className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            {test.status === "passed" ? (
-              <Check className="size-4 text-ok" />
-            ) : (
-              <X className="size-4 text-destructive" />
-            )}
+        <li key={index} className="flex flex-col gap-1.5">
+          <div className="flex items-start gap-2">
+            <Mark passed={test.status === "passed"} />
             <span className="font-medium">{test.title}</span>
             <span className="ml-auto text-muted-foreground tabular-nums">{ms(test.durationMs)}</span>
           </div>
-          {test.error && (
-            <pre className="overflow-x-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">{test.error}</pre>
-          )}
+          {test.error && <CodeBlock code={test.error} wrap label="Copy error" />}
         </li>
       ))}
     </ul>
@@ -105,23 +110,21 @@ export function RunResult({
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <StatusBadge status={report.status} />
-        <span className="text-sm text-muted-foreground tabular-nums">{ms(report.durationMs)}</span>
+        <span className="text-muted-foreground tabular-nums">{ms(report.durationMs)}</span>
       </div>
       {report.error && (
-        <pre className="overflow-x-auto rounded bg-destructive/10 p-2 text-xs whitespace-pre-wrap text-destructive">
+        <p className="rounded-md border border-l-[3px] border-l-bad bg-card px-3 py-2 font-mono type-meta break-words whitespace-pre-wrap">
           {report.error}
-        </pre>
+        </p>
       )}
       {detail?.timings && <Timings timings={detail.timings} />}
-      {detail?.webVitals && <VitalsCards vitals={detail.webVitals} />}
+      {detail?.webVitals && <VitalsStrip vitals={detail.webVitals} />}
       {detail?.assertions && detail.assertions.length > 0 && <Assertions assertions={detail.assertions} />}
       {detail?.tests && detail.tests.length > 0 && <Tests tests={detail.tests} />}
       {detail?.response && (
-        <details className="text-xs">
+        <details>
           <summary className="cursor-pointer text-muted-foreground">Response {detail.response.status}</summary>
-          <pre className="mt-2 max-h-64 overflow-auto rounded bg-muted p-2 whitespace-pre-wrap">
-            {detail.response.bodyPreview}
-          </pre>
+          <CodeBlock className="mt-2" code={detail.response.bodyPreview} wrap label="Copy body" />
         </details>
       )}
     </div>
@@ -138,46 +141,42 @@ const RATING: Record<string, [number, number]> = {
   ttfbMs: [800, 1800],
 };
 
-function rating(key: string, value: number | null | undefined): string {
+function rating(key: string, value: number | null | undefined): StatItem["tone"] {
   const bounds = RATING[key];
-  if (value == null || !bounds) return "";
-  if (value <= bounds[0]) return "text-ok";
-  if (value <= bounds[1]) return "text-warn";
-  return "text-destructive";
+  if (value == null || !bounds) return undefined;
+  if (value <= bounds[0]) return "ok";
+  if (value <= bounds[1]) return "warn";
+  return "bad";
 }
 
-export function VitalsCards({ vitals }: { vitals: Vitals }) {
-  const cards: [string, string, string][] = [
-    ["lcpMs", "LCP", ms(vitals.lcpMs)],
-    ["fcpMs", "FCP", ms(vitals.fcpMs)],
-    ["cls", "CLS", vitals.cls == null ? "—" : vitals.cls.toFixed(3)],
-    ["ttfbMs", "TTFB", ms(vitals.ttfbMs)],
-    ["loadMs", "Load", ms(vitals.loadMs)],
-    ["requests", "Requests", `${vitals.requests} · ${Math.round(vitals.transferBytes / 1024)} KB`],
-  ];
+const RATING_TEXT = { ok: "good", warn: "needs improvement", bad: "poor" } as const;
+
+export function VitalsStrip({ vitals }: { vitals: Vitals }) {
+  const item = (key: keyof Vitals & string, label: string, value: string): StatItem => {
+    const tone = rating(key, vitals[key] as number | null);
+    return { label, value, tone: tone === "ok" ? undefined : tone, sub: tone ? RATING_TEXT[tone] : "" };
+  };
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-      {cards.map(([key, label, value]) => (
-        <div key={key} className="rounded-lg border p-3">
-          <div className="text-xs text-muted-foreground">{label}</div>
-          <div
-            className={`text-lg font-semibold tabular-nums ${rating(key, vitals[key as keyof Vitals] as number | null)}`}
-          >
-            {value}
-          </div>
-        </div>
-      ))}
-    </div>
+    <StatStrip
+      items={[
+        item("lcpMs", "LCP", ms(vitals.lcpMs)),
+        item("fcpMs", "FCP", ms(vitals.fcpMs)),
+        item("cls", "CLS", vitals.cls == null ? "—" : vitals.cls.toFixed(3)),
+        item("ttfbMs", "TTFB", ms(vitals.ttfbMs)),
+        { label: "Load", value: ms(vitals.loadMs), sub: "" },
+        { label: "Requests", value: String(vitals.requests), sub: `${Math.round(vitals.transferBytes / 1024)} KB` },
+      ]}
+    />
   );
 }
 
 function InsightItem({ insight }: { insight: Schemas["InsightSummary"] }) {
   return (
-    <li className="flex gap-2 text-sm">
+    <li className="flex gap-2">
       {insight.severity === "fail" ? (
-        <X className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <X className="mt-0.5 size-4 shrink-0 text-bad-foreground" aria-label="Problem" />
       ) : (
-        <span className="mt-1.5 size-2 shrink-0 rounded-full bg-muted-foreground/40" />
+        <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-neutral" />
       )}
       <div>
         <div className="font-medium">{insight.title}</div>
@@ -194,7 +193,7 @@ export function Insights({ insights }: { insights: Schemas["InsightSummary"][] }
   return (
     <div className="flex flex-col gap-3">
       {failing.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing DevTools would flag as a problem.</p>
+        <p className="text-muted-foreground">Nothing DevTools would flag as a problem.</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {failing.map((insight) => (
@@ -203,7 +202,7 @@ export function Insights({ insights }: { insights: Schemas["InsightSummary"][] }
         </ul>
       )}
       {notes.length > 0 && (
-        <details className="text-sm">
+        <details>
           <summary className="cursor-pointer text-muted-foreground">{notes.length} more to look at</summary>
           <ul className="mt-3 flex flex-col gap-3">
             {notes.map((insight) => (
