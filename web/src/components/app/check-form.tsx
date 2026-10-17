@@ -271,7 +271,7 @@ function TestRun({ org, values }: { org: string; values: CheckValues }) {
       <div className="mt-3 flex flex-col gap-4 rounded-lg border bg-card p-4">
         <div className="flex gap-2">
           <Select value={location} onValueChange={setLocation}>
-            <SelectTrigger className="flex-1">
+            <SelectTrigger aria-label="Test location" className="flex-1">
               <SelectValue placeholder="Location" />
             </SelectTrigger>
             <SelectContent>
@@ -325,8 +325,12 @@ export function CheckForm({
       ? (limits?.minBrowserIntervalSeconds ?? 0)
       : (limits?.minIntervalSeconds ?? 0);
   const [error, setError] = useState<string>();
+  // Callers rebuild `initial` on every render, and the form resets whenever
+  // its defaults change, so a live update or any parent render would wipe
+  // what the user has typed. The form starts from the values it mounted with.
+  const [start] = useState(initial);
   const form = useAppForm({
-    defaultValues: initial,
+    defaultValues: start,
     onSubmit: async ({ value }) => {
       setError(undefined);
       if (!value.name.trim()) return setError("Give the check a name.");
@@ -392,7 +396,7 @@ export function CheckForm({
                   <Field>
                     <FieldLabel>Project</FieldLabel>
                     <Select value={field.state.value} onValueChange={field.handleChange}>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Project">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -431,7 +435,7 @@ export function CheckForm({
                       <Field>
                         <FieldLabel>Browser</FieldLabel>
                         <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as "chromium")}>
-                          <SelectTrigger className="w-48">
+                          <SelectTrigger aria-label="Browser" className="w-48">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -538,7 +542,7 @@ export function CheckForm({
                               value={String(field.state.value)}
                               onValueChange={(v) => field.handleChange(Number(v))}
                             >
-                              <SelectTrigger>
+                              <SelectTrigger aria-label="Run every">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -630,7 +634,7 @@ const HttpFields = withForm({
               <Field>
                 <FieldLabel>Method</FieldLabel>
                 <Select value={field.state.value} onValueChange={field.handleChange}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Method">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -664,6 +668,7 @@ const HttpFields = withForm({
                   <form.Field name={`http.headers[${index}].name`}>
                     {(field) => (
                       <Input
+                        aria-label={`Header ${index + 1} name`}
                         placeholder="Authorization"
                         value={field.state.value}
                         onChange={(e) => field.handleChange(e.target.value)}
@@ -673,6 +678,7 @@ const HttpFields = withForm({
                   <form.Field name={`http.headers[${index}].value`}>
                     {(field) => (
                       <Input
+                        aria-label={`Header ${index + 1} value`}
                         placeholder="Bearer {{API_TOKEN}}"
                         value={field.state.value}
                         onChange={(e) => field.handleChange(e.target.value)}
@@ -729,7 +735,7 @@ const HttpFields = withForm({
                           value={field.state.value}
                           onValueChange={(v) => field.handleChange(v as Assertion["source"])}
                         >
-                          <SelectTrigger className="w-52">
+                          <SelectTrigger aria-label={`Assertion ${index + 1} source`} className="w-52">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -746,6 +752,7 @@ const HttpFields = withForm({
                       <form.Field name={`http.assertions[${index}].property`}>
                         {(field) => (
                           <Input
+                            aria-label={`Assertion ${index + 1} ${source.property}`}
                             className="w-40"
                             placeholder={source.property}
                             value={field.state.value ?? ""}
@@ -760,7 +767,7 @@ const HttpFields = withForm({
                           value={field.state.value}
                           onValueChange={(v) => field.handleChange(v as Assertion["comparison"])}
                         >
-                          <SelectTrigger className="w-44">
+                          <SelectTrigger aria-label={`Assertion ${index + 1} comparison`} className="w-44">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -777,6 +784,7 @@ const HttpFields = withForm({
                       <form.Field name={`http.assertions[${index}].target`}>
                         {(field) => (
                           <Input
+                            aria-label={`Assertion ${index + 1} target`}
                             className="w-36 flex-1"
                             value={field.state.value ?? ""}
                             onChange={(e) => field.handleChange(e.target.value)}
@@ -862,7 +870,7 @@ const PerformanceFields = withForm({
               <Field>
                 <FieldLabel>Device</FieldLabel>
                 <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Device"])}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Device">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -890,7 +898,7 @@ const PerformanceFields = withForm({
                         value={field.state.value}
                         onValueChange={(v) => field.handleChange(v as Budget["metric"])}
                       >
-                        <SelectTrigger className="w-64">
+                        <SelectTrigger aria-label={`Budget ${index + 1} metric`} className="w-64">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -906,6 +914,7 @@ const PerformanceFields = withForm({
                   <form.Field name={`performance.budgets[${index}].max`}>
                     {(field) => (
                       <Input
+                        aria-label={`Budget ${index + 1} maximum`}
                         type="number"
                         step="any"
                         className="w-36"
