@@ -1,6 +1,8 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
 
 mod deploy;
+mod remote;
+mod trigger;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -48,6 +50,10 @@ enum Command {
   },
   /// Sync the checks declared in a file to a project.
   Deploy(deploy::DeployArgs),
+  /// Print a project's checks as a file `deploy` takes.
+  Export(deploy::ExportArgs),
+  /// Run checks now, by tag or id; with `--wait`, fail when any run fails.
+  Trigger(trigger::TriggerArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
 }
@@ -123,6 +129,8 @@ async fn main() -> anyhow::Result<()> {
       Ok(())
     },
     Command::Deploy(args) => deploy::run(args).await,
+    Command::Export(args) => deploy::export(args).await,
+    Command::Trigger(args) => trigger::run(args).await,
     Command::Openapi => {
       println!("{}", serde_json::to_string_pretty(&ferricheck_server::api::openapi())?);
       Ok(())

@@ -23,26 +23,23 @@
 //! ```
 //!
 //! A browser check's `scriptFile` is read relative to the declaration and
-//! sent as `script`.
+//! sent as `script`. `ferricheck export` writes this file from a project.
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
+use reqwest::Method;
 use serde_json::Value;
+
+use crate::remote::Remote;
 
 #[derive(Debug, clap::Args)]
 pub struct DeployArgs {
   /// The declaration.
   #[arg(short, long, default_value = "ferricheck.toml")]
   file: PathBuf,
-  #[arg(long, env = "FERRICHECK_URL", default_value = "http://localhost:8080")]
-  url: url::Url,
-  /// An API key with the member role or above.
-  #[arg(long, env = "FERRICHECK_API_KEY", hide_env_values = true)]
-  api_key: String,
-  /// The organization's slug.
-  #[arg(long, env = "FERRICHECK_ORG")]
-  org: String,
+  #[command(flatten)]
+  remote: Remote,
   /// Show what would change without changing it.
   #[arg(long)]
   dry_run: bool,
@@ -85,22 +82,7 @@ pub async fn run(args: DeployArgs) -> anyhow::Result<()> {
   let mut body = load(&args.file)?;
   body["dryRun"] = Value::Bool(args.dry_run);
   body["prune"] = Value::Bool(!args.no_prune);
-  let url = args.url.join(&format!("api/v1/orgs/{}/deploy", args.org))?;
-  let response = reqwest::Client::new()
-    .post(url)
-    .bearer_auth(&args.api_key)
-    .json(&body)
-    .send()
-    .await
-    .context("reaching the control plane")?;
-  let status = response.status();
-  let result: Value = response.json().await.context("reading the answer")?;
-  if !status.is_success() {
-    bail!(
-      "{}",
-      result["error"]["message"].as_str().unwrap_or("the deploy was refused")
-    );
-  }
+  let result = args.remote.send(Method::POST, "deploy", Some(&body)).await?;
   let list = |field: &str| -> Vec<String> {
     result[field]
       .as_array()
@@ -119,6 +101,82 @@ pub async fn run(args: DeployArgs) -> anyhow::Result<()> {
   let verb = if args.dry_run { "would change" } else { "changed" };
   println!("{verb}: {created} created, {updated} updated, {deleted} deleted");
   Ok(())
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ExportArgs {
+  /// The project's slug.
+  #[arg(long, default_value = "default")]
+  project: String,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+/// Prints the project's checks as a declaration. The control plane gives
+/// every check a key on the way out, so deploying the file changes nothing.
+pub async fn export(args: ExportArgs) -> anyhow::Result<()> {
+  let body = serde_json::json!({ "project": args.project });
+  let declaration = args.remote.send(Method::POST, "export", Some(&body)).await?;
+  print!("{}", to_toml(&declaration)?);
+  Ok(())
+}
+
+/// Written first, in this order, so each check reads top-down; anything
+/// else the API returns follows, and `config` comes last as a table.
+const LEADING: [&str; 12] = [
+  "key",
+  "name",
+  "kind",
+  "enabled",
+  "intervalSeconds",
+  "timeoutMs",
+  "retries",
+  "degradedMs",
+  "failureThreshold",
+  "recoveryThreshold",
+  "tags",
+  "locations",
+];
+
+/// The API's declaration as the file `load` reads back.
+pub fn to_toml(declaration: &Value) -> anyhow::Result<String> {
+  let project = declaration["project"].as_str().context("the export names no project")?;
+  let checks: Vec<toml::Value> = declaration["checks"]
+    .as_array()
+    .context("the export lists no checks")?
+    .iter()
+    .filter_map(Value::as_object)
+    .map(|check| {
+      let leading = LEADING.iter().filter_map(|key| check.get_key_value(*key));
+      let rest = check.iter().filter(|(key, _)| !LEADING.contains(&key.as_str()));
+      toml::Value::Table(table(leading.chain(rest)))
+    })
+    .collect();
+  let mut file = toml::Table::new();
+  file.insert("project".to_owned(), toml::Value::String(project.to_owned()));
+  file.insert("check".to_owned(), toml::Value::Array(checks));
+  Ok(toml::to_string(&file)?)
+}
+
+fn table<'a>(entries: impl Iterator<Item = (&'a String, &'a Value)>) -> toml::Table {
+  entries
+    .filter_map(|(key, value)| Some((key.clone(), toml_value(value)?)))
+    .collect()
+}
+
+/// TOML has no null: an absent value is left out.
+fn toml_value(value: &Value) -> Option<toml::Value> {
+  Some(match value {
+    Value::Null => return None,
+    Value::Bool(b) => toml::Value::Boolean(*b),
+    Value::Number(n) => n.as_i64().map_or_else(
+      || toml::Value::Float(n.as_f64().unwrap_or_default()),
+      toml::Value::Integer,
+    ),
+    Value::String(s) => toml::Value::String(s.clone()),
+    Value::Array(items) => toml::Value::Array(items.iter().filter_map(toml_value).collect()),
+    Value::Object(map) => toml::Value::Table(table(map.iter())),
+  })
 }
 
 #[cfg(test)]
@@ -147,6 +205,41 @@ config = { scriptFile = "checks/signup.test.ts" }
     assert_eq!(body["project"], "web");
     assert_eq!(body["checks"][0]["config"]["script"], "test('x', async () => {});\n");
     assert!(body["checks"][0]["config"].get("scriptFile").is_none());
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn exports_read_back_as_they_were() {
+    let declaration = serde_json::json!({
+      "project": "web",
+      "checks": [
+        { "key": "signup", "name": "Sign-up \"journey\"", "kind": "browser", "enabled": false, "intervalSeconds": 600,
+          "timeoutMs": 60000, "retries": 1, "failureThreshold": 2, "recoveryThreshold": 1, "tags": ["smoke"],
+          "locations": ["office"],
+          "config": { "browser": "chromium", "script": "test('x', async ({ page }) => {\n  await page.goto('https://example.com/');\n});\n",
+                      "capture": { "trace": "on_failure", "video": "never" }, "context": { "locale": "de-DE" } } },
+        { "key": "api", "name": "API", "kind": "http", "enabled": true, "intervalSeconds": 60, "timeoutMs": 10000,
+          "retries": 0, "degradedMs": 800, "failureThreshold": 1, "recoveryThreshold": 1, "tags": [], "locations": ["office", "eu"],
+          "config": { "url": "https://example.com/{{API_TOKEN}}", "method": "POST", "body": "{\"a\":1.5}",
+                      "headers": [{ "name": "X-Acme", "value": "1" }],
+                      "assertions": [{ "source": "status_code", "comparison": "equals", "target": "200" }] } },
+        { "key": "backups", "name": "Backups", "kind": "heartbeat", "enabled": true, "intervalSeconds": 60,
+          "timeoutMs": 10000, "retries": 0, "failureThreshold": 1, "recoveryThreshold": 1, "tags": [], "locations": [],
+          "config": { "periodSeconds": 3600, "graceSeconds": null } }
+      ]
+    });
+    let text = to_toml(&declaration).unwrap();
+    assert!(text.starts_with("project = \"web\""), "{text}");
+    let dir = std::env::temp_dir().join(format!("ferricheck-export-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ferricheck.toml"), &text).unwrap();
+    let loaded = load(&dir.join("ferricheck.toml")).unwrap();
+    let mut expected = declaration;
+    expected["checks"][2]["config"]
+      .as_object_mut()
+      .unwrap()
+      .remove("graceSeconds");
+    assert_eq!(loaded, expected, "{text}");
     std::fs::remove_dir_all(dir).ok();
   }
 }
