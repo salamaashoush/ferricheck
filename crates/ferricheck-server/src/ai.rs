@@ -4,10 +4,15 @@
 use std::fmt::Write as _;
 
 use anyhow::{Context, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 const VERSION: &str = "2023-06-01";
+/// Room for a whole script, which a repair returns in full; 16k keeps a
+/// non-streaming call inside its timeout.
+const MAX_TOKENS: u32 = 16_000;
 
 #[derive(Clone)]
 pub struct Ai {
@@ -99,7 +104,7 @@ impl Ai {
       .post(&self.messages)
       .header("x-api-key", &self.key)
       .header("anthropic-version", VERSION)
-      .timeout(std::time::Duration::from_secs(120))
+      .timeout(std::time::Duration::from_secs(300))
       .json(&body)
       .send()
       .await
@@ -112,7 +117,14 @@ impl Ai {
         value["error"]["message"].as_str().unwrap_or("no message")
       );
     }
-    Ok(value)
+    match value["stop_reason"].as_str() {
+      Some("refusal") => bail!(
+        "the model declined ({})",
+        value["stop_details"]["category"].as_str().unwrap_or("no category")
+      ),
+      Some("max_tokens") => bail!("the model's reply was cut off at {MAX_TOKENS} tokens"),
+      _ => Ok(value),
+    }
   }
 
   /// Writes (or rewrites, given the previous attempt and how it failed) a
@@ -138,7 +150,7 @@ impl Ai {
     let reply = self
       .call(json!({
         "model": self.model,
-        "max_tokens": 4096,
+        "max_tokens": MAX_TOKENS,
         "system": SCRIPT_GUIDE,
         "messages": [{ "role": "user", "content": prompt }],
       }))
@@ -152,40 +164,53 @@ impl Ai {
     extract_code(&text).context("the model's reply had no code block")
   }
 
-  pub async fn diagnose(&self, input: &DiagnosisInput<'_>) -> anyhow::Result<Diagnosis> {
+  /// `screenshot`: the page as the failing step left it, a JPEG.
+  pub async fn diagnose(&self, input: &DiagnosisInput<'_>, screenshot: Option<&[u8]>) -> anyhow::Result<Diagnosis> {
+    // Structured output rather than a forced tool call, which current models
+    // reject; every property is required, so an absent repair is `null`.
     let schema = json!({
       "type": "object",
       "properties": {
         "category": { "type": "string", "enum": ["app_regression", "check_drift", "network", "flaky", "unknown"] },
         "summary": { "type": "string" },
-        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "repairedScript": { "type": "string" }
+        "confidence": { "type": "number" },
+        "repairedScript": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
       },
-      "required": ["category", "summary", "confidence"]
+      "required": ["category", "summary", "confidence", "repairedScript"],
+      "additionalProperties": false
     });
+    let mut content = Vec::new();
+    if let Some(jpeg) = screenshot {
+      content.push(json!({
+        "type": "image",
+        "source": { "type": "base64", "media_type": "image/jpeg", "data": BASE64.encode(jpeg) },
+      }));
+      content.push(json!({ "type": "text", "text": "The page when the failing step ended:" }));
+    }
+    content.push(json!({ "type": "text", "text": serde_json::to_string_pretty(input)? }));
     let reply = self
       .call(json!({
         "model": self.model,
-        "max_tokens": 4096,
+        "max_tokens": MAX_TOKENS,
         "system": format!(
           "You triage failed synthetic checks for the engineer on call. Decide whether users are affected \
            (app_regression), only the check is out of date (check_drift), the network between runner and target \
            failed (network), or it is timing-dependent (flaky). Be specific about what broke, citing the evidence. \
            For check_drift on a browser check, include the full repaired script.\n\n{SCRIPT_GUIDE}"
         ),
-        "tools": [{ "name": "report", "description": "Report the diagnosis.", "input_schema": schema }],
-        "tool_choice": { "type": "tool", "name": "report" },
-        "messages": [{ "role": "user", "content": serde_json::to_string_pretty(input)? }],
+        "output_config": { "format": { "type": "json_schema", "schema": schema } },
+        "messages": [{ "role": "user", "content": content }],
       }))
       .await?;
-    let input = reply["content"]
+    let text = reply["content"]
       .as_array()
       .into_iter()
       .flatten()
-      .find(|block| block["type"] == "tool_use")
-      .map(|block| block["input"].clone())
-      .context("the model did not report a diagnosis")?;
-    let mut diagnosis: Diagnosis = serde_json::from_value(input)?;
+      .filter(|block| block["type"] == "text")
+      .filter_map(|block| block["text"].as_str())
+      .collect::<String>();
+    let mut diagnosis: Diagnosis =
+      serde_json::from_str(&text).context("the model's diagnosis was not the JSON asked for")?;
     diagnosis.confidence = diagnosis.confidence.clamp(0.0, 1.0);
     diagnosis.model.clone_from(&self.model);
     Ok(diagnosis)
@@ -217,6 +242,61 @@ fn extract_code(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A stand-in Messages API that checks the diagnosis request's shape and
+  /// answers as structured output does: the JSON as the text block.
+  async fn model() -> url::Url {
+    let app = axum::Router::new().route(
+      "/v1/messages",
+      axum::routing::post(|axum::Json(request): axum::Json<serde_json::Value>| async move {
+        assert!(request.get("tool_choice").is_none(), "current models reject forced tool use");
+        assert_eq!(request["output_config"]["format"]["type"], "json_schema");
+        assert_eq!(request["messages"][0]["content"][0]["type"], "image");
+        assert_eq!(request["messages"][0]["content"][0]["source"]["media_type"], "image/jpeg");
+        axum::Json(json!({
+          "stop_reason": "end_turn",
+          "content": [{ "type": "text", "text": r#"{"category":"check_drift","summary":"The button was renamed.","confidence":1.4,"repairedScript":null}"# }]
+        }))
+      }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}").parse().unwrap()
+  }
+
+  #[tokio::test]
+  async fn diagnoses_with_structured_output_and_the_failing_frame() {
+    let ai = Ai::new(
+      reqwest::Client::new(),
+      &model().await,
+      "key".into(),
+      "claude-sonnet-5-5".into(),
+    );
+    let detail = ferricheck_core::protocol::RunDetail::default();
+    let config = json!({});
+    let diagnosis = ai
+      .diagnose(
+        &DiagnosisInput {
+          check_name: "Checkout",
+          kind: "browser",
+          config: &config,
+          error: Some("locator not found"),
+          detail: &detail,
+          last_pass: None,
+          recent_statuses: &[],
+        },
+        Some(b"\xff\xd8jpeg"),
+      )
+      .await
+      .unwrap();
+    assert_eq!(diagnosis.category, FailureCategory::CheckDrift);
+    assert!(
+      (diagnosis.confidence - 1.0).abs() < f32::EPSILON,
+      "confidence is clamped"
+    );
+    assert!(diagnosis.repaired_script.is_none());
+  }
 
   #[test]
   fn extracts_the_first_code_block() {

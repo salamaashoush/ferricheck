@@ -597,6 +597,41 @@ async fn diagnose(
 
 /// Gathers the evidence for a run, asks the model, and stores the answer on
 /// the run (and on its incident, as the likely cause).
+/// The page as the failing step left it: that step's last film-strip frame,
+/// or the screenshot a run keeps when its trace was not kept.
+async fn failure_frame(state: &AppState, run: &Run) -> Option<Vec<u8>> {
+  fn failed(steps: &[ferricheck_core::detail::Step]) -> Option<&ferricheck_core::detail::Frame> {
+    steps
+      .iter()
+      .filter(|step| step.status != ferricheck_core::detail::StepStatus::Passed)
+      .find_map(|step| failed(&step.children).or(step.frame_after.as_ref()))
+  }
+  if let Some(frame) = failed(&run.detail.steps)
+    && let Some(trace) = run.artifacts.iter().find(|a| a.name == frame.trace)
+  {
+    return state
+      .storage
+      .zip_entry(&trace.key, &frame.entry)
+      .await
+      .ok()
+      .flatten()
+      .map(|b| b.to_vec());
+  }
+  let shot = run
+    .artifacts
+    .iter()
+    .find(|a| a.kind() == ArtifactKind::Screenshot && a.content_type == "image/jpeg")?;
+  state
+    .storage
+    .get(&shot.key)
+    .await
+    .ok()?
+    .bytes()
+    .await
+    .ok()
+    .map(|b| b.to_vec())
+}
+
 pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid) -> ApiResult<Diagnosis> {
   let ai = state
     .ai
@@ -623,16 +658,20 @@ pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid) -> ApiResul
   )
   .fetch_all(&state.db)
   .await?;
+  let screenshot = failure_frame(state, &run).await;
   let diagnosis = ai
-    .diagnose(&DiagnosisInput {
-      check_name: &check.name,
-      kind: &check.kind,
-      config: &check.config,
-      error: run.summary.error.as_deref(),
-      detail: &run.detail,
-      last_pass: last_pass.as_ref(),
-      recent_statuses: &recent,
-    })
+    .diagnose(
+      &DiagnosisInput {
+        check_name: &check.name,
+        kind: &check.kind,
+        config: &check.config,
+        error: run.summary.error.as_deref(),
+        detail: &run.detail,
+        last_pass: last_pass.as_ref(),
+        recent_statuses: &recent,
+      },
+      screenshot.as_deref(),
+    )
     .await
     .map_err(|e| ApiError::Unavailable(format!("the model call failed: {e:#}")))?;
   let value = serde_json::to_value(&diagnosis).map_err(anyhow::Error::from)?;
