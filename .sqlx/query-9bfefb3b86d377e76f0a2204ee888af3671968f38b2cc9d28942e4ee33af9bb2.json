@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,\n                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+  "query": "INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,\n                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,\n                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -31,6 +31,10 @@
         "Int2",
         "TextArray",
         "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Int2",
         "Text"
       ]
     },
@@ -38,5 +42,5 @@
       false
     ]
   },
-  "hash": "add08fa2fc6410c6a34bf7f4c731c1d6985e92d59a46a9fd2e1cac16267e1def"
+  "hash": "9bfefb3b86d377e76f0a2204ee888af3671968f38b2cc9d28942e4ee33af9bb2"
 }

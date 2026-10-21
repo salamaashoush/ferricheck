@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT kind, enabled, version,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS \"locations!\"\n       FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE",
+  "query": "SELECT kind, enabled, version, run_strategy,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS \"locations!\"\n       FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "run_strategy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "run_strategy"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "locations!",
         "type_info": "UuidArray",
         "origin": "Expression"
@@ -53,8 +64,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "9ed12cda584e385ae23d56d7a2c97334228ad386f4f6cdcbbb4581cfe3708b97"
+  "hash": "8c9b8798abe3f83acc7369300e8c414d3f5f151603cb4c3d2b6e7979cc163997"
 }

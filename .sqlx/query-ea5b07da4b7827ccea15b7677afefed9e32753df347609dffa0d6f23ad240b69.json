@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM incidents WHERE check_id = $1 AND status <> 'resolved')\n           OR (SELECT count(*) FROM check_state WHERE check_id = $1 AND consecutive_failures >= $2)\n              >= least($3::int, (SELECT count(*) FROM check_locations WHERE check_id = $1)::int) AS \"reached!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reached!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ea5b07da4b7827ccea15b7677afefed9e32753df347609dffa0d6f23ad240b69"
+}

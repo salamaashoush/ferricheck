@@ -4899,6 +4899,9 @@
             "$ref": "#/components/schemas/CheckConfig"
           },
           {
+            "$ref": "#/components/schemas/RunPolicy"
+          },
+          {
             "type": "object",
             "required": [
               "id",
@@ -5134,6 +5137,9 @@
             "$ref": "#/components/schemas/CheckConfig"
           },
           {
+            "$ref": "#/components/schemas/RunPolicy"
+          },
+          {
             "type": "object",
             "required": [
               "projectId",
@@ -5307,6 +5313,42 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "retryDelaySeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "retryBackoff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RetryBackoff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locationQuorum": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "runStrategy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunStrategy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tags": {
             "type": [
@@ -5676,6 +5718,9 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/CheckConfig"
+          },
+          {
+            "$ref": "#/components/schemas/RunPolicy"
           },
           {
             "type": "object",
@@ -8216,6 +8261,15 @@
           }
         }
       },
+      "RetryBackoff": {
+        "type": "string",
+        "description": "How the wait before each retry grows.",
+        "enum": [
+          "fixed",
+          "linear",
+          "exponential"
+        ]
+      },
       "Role": {
         "type": "string",
         "description": "Ordered from most to least privileged.",
@@ -8649,6 +8703,29 @@
           }
         }
       },
+      "RunPolicy": {
+        "type": "object",
+        "properties": {
+          "retryDelaySeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long a failed attempt waits before its retry.",
+            "minimum": 0
+          },
+          "retryBackoff": {
+            "$ref": "#/components/schemas/RetryBackoff"
+          },
+          "locationQuorum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Locations that must be failing before an incident opens; capped at the\ncheck's location count.",
+            "minimum": 0
+          },
+          "runStrategy": {
+            "$ref": "#/components/schemas/RunStrategy"
+          }
+        }
+      },
       "RunRef": {
         "type": "object",
         "required": [
@@ -8737,6 +8814,14 @@
           "degraded",
           "failed",
           "error"
+        ]
+      },
+      "RunStrategy": {
+        "type": "string",
+        "description": "Whether every location runs each interval, or one location in turn.",
+        "enum": [
+          "parallel",
+          "round_robin"
         ]
       },
       "RunSummary": {

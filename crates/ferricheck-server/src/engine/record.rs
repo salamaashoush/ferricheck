@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunReport};
 use ferricheck_core::stats;
-use ferricheck_core::{CheckKind, RunStatus, Trigger};
+use ferricheck_core::{CheckKind, RunPolicy, RunStatus, Trigger};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -43,6 +43,9 @@ struct CheckFacts {
   degraded_ms: Option<i32>,
   failure_threshold: i16,
   recovery_threshold: i16,
+  retry_delay_seconds: i32,
+  retry_backoff: String,
+  location_quorum: i16,
   muted_until: Option<DateTime<Utc>>,
   version: i32,
   plan: String,
@@ -53,7 +56,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let Some(check) = sqlx::query_as!(
     CheckFacts,
     r#"SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
-              c.muted_until, c.version, o.plan
+              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, o.plan
        FROM checks c JOIN organizations o ON o.id = c.org_id
        WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
     input.check_id,
@@ -103,15 +106,22 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
   let retry_left = status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
   if retry_left {
-    // An attempt with retries left is shown but judged by its retry.
+    // An attempt with retries left is shown but judged by its retry, which
+    // waits out the backoff so a blip has time to clear.
+    let policy = RunPolicy {
+      retry_delay_seconds: u32::try_from(check.retry_delay_seconds).unwrap_or(0),
+      retry_backoff: check.retry_backoff.parse().unwrap_or_default(),
+      ..RunPolicy::default()
+    };
     sqlx::query!(
-      r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, retry_of)
-         VALUES ($1, $2, $3, 'run', 'retry', $4, $5)"#,
+      r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, retry_of, scheduled_at)
+         VALUES ($1, $2, $3, 'run', 'retry', $4, $5, now() + make_interval(secs => $6))"#,
       input.org_id,
       input.check_id,
       input.location_id,
       i16::try_from(input.attempt + 1).unwrap_or(i16::MAX),
       run_id,
+      f64::from(policy.retry_delay(input.attempt + 1)),
     )
     .execute(&mut *tx)
     .await?;
@@ -135,7 +145,10 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     opened_incident: None,
     resolved_incident: None,
   };
-  if status.is_failure() && failures >= i32::from(check.failure_threshold) {
+  if status.is_failure()
+    && failures >= i32::from(check.failure_threshold)
+    && quorum_reached(&mut tx, &input, &check).await?
+  {
     outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id, silenced).await?;
   } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
     outcome.resolved_incident = recover(&mut tx, &input, &check, run_id, silenced).await?;
@@ -145,6 +158,30 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   tx.commit().await?;
   metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
   Ok(outcome)
+}
+
+/// Whether enough locations are past the failure threshold to open an
+/// incident, or one is already open and this location joins it. The quorum
+/// never exceeds the locations the check runs from, so removing one cannot
+/// leave a check that can never alert.
+async fn quorum_reached(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+) -> sqlx::Result<bool> {
+  if check.location_quorum <= 1 {
+    return Ok(true);
+  }
+  sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM incidents WHERE check_id = $1 AND status <> 'resolved')
+           OR (SELECT count(*) FROM check_state WHERE check_id = $1 AND consecutive_failures >= $2)
+              >= least($3::int, (SELECT count(*) FROM check_locations WHERE check_id = $1)::int) AS "reached!""#,
+    input.check_id,
+    i32::from(check.failure_threshold),
+    i32::from(check.location_quorum),
+  )
+  .fetch_one(&mut **tx)
+  .await
 }
 
 /// Inserts the run row; returns whether a maintenance window covers it.

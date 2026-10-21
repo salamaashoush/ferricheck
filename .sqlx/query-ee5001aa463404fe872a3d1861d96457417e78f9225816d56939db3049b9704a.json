@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.muted_until, c.version, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+  "query": "SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,39 @@
       },
       {
         "ordinal": 7,
+        "name": "retry_delay_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_delay_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "retry_backoff",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_backoff"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "location_quorum",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "location_quorum"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "muted_until",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +125,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -103,7 +136,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 12,
         "name": "plan",
         "type_info": "Text",
         "origin": {
@@ -128,10 +161,13 @@
       true,
       false,
       false,
+      false,
+      false,
+      false,
       true,
       false,
       false
     ]
   },
-  "hash": "71ee6a3a52ec74caec300a4567d413dff0715b447fa1799e57914bf7457ad62e"
+  "hash": "ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a"
 }

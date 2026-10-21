@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind};
+use ferricheck_core::{CheckConfig, CheckKind, RunPolicy};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -55,6 +55,8 @@ pub struct Check {
   pub degraded_ms: Option<i32>,
   pub failure_threshold: i16,
   pub recovery_threshold: i16,
+  #[serde(flatten)]
+  pub policy: RunPolicy,
   pub tags: Vec<String>,
   pub muted_until: Option<DateTime<Utc>>,
   pub locations: Vec<Uuid>,
@@ -100,6 +102,10 @@ struct CheckRow {
   degraded_ms: Option<i32>,
   failure_threshold: i16,
   recovery_threshold: i16,
+  retry_delay_seconds: i32,
+  retry_backoff: String,
+  location_quorum: i16,
+  run_strategy: String,
   tags: Vec<String>,
   muted_until: Option<DateTime<Utc>>,
   ping_token: Option<String>,
@@ -119,7 +125,8 @@ async fn fetch(state: &AppState, org: Uuid, id: Option<Uuid>, filter: &CheckFilt
   let rows = sqlx::query_as!(
     CheckRow,
     r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
-              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.tags, c.muted_until, c.ping_token, c.version,
+              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
+              c.location_quorum, c.run_strategy, c.tags, c.muted_until, c.ping_token, c.version,
               c.key, c.created_at, c.updated_at,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -185,6 +192,12 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     degraded_ms: row.degraded_ms,
     failure_threshold: row.failure_threshold,
     recovery_threshold: row.recovery_threshold,
+    policy: RunPolicy {
+      retry_delay_seconds: u32::try_from(row.retry_delay_seconds).unwrap_or(0),
+      retry_backoff: row.retry_backoff.parse()?,
+      location_quorum: u8::try_from(row.location_quorum).unwrap_or(1),
+      run_strategy: row.run_strategy.parse()?,
+    },
     tags: row.tags,
     muted_until: row.muted_until,
     locations: row
@@ -249,6 +262,8 @@ pub struct CheckInput {
   pub degraded_ms: Option<u32>,
   pub failure_threshold: Option<u8>,
   pub recovery_threshold: Option<u8>,
+  #[serde(flatten)]
+  pub policy: RunPolicy,
   #[serde(default)]
   pub tags: Vec<String>,
   /// Where it runs; ignored for heartbeats.
@@ -277,6 +292,7 @@ pub(crate) struct Validated {
   degraded: Option<i32>,
   failure_threshold: i16,
   recovery_threshold: i16,
+  policy: RunPolicy,
   tags: Vec<String>,
   locations: Vec<Uuid>,
   version: Option<i32>,
@@ -355,18 +371,8 @@ pub(crate) async fn validate(
   }
 
   let locations = valid_locations(state, org, kind, input.locations, &limits).await?;
-
-  let mut tags: Vec<String> = input
-    .tags
-    .iter()
-    .map(|t| t.trim().to_lowercase())
-    .filter(|t| !t.is_empty())
-    .collect();
-  tags.sort_unstable();
-  tags.dedup();
-  if tags.len() > 20 || tags.iter().any(|t| t.len() > 40) {
-    return Err(ApiError::invalid("tags", "at most 20 tags of 40 characters"));
-  }
+  validate_policy(input.policy, kind, locations.len())?;
+  let tags = normalize_tags(&input.tags)?;
   Ok(Validated {
     project: input.project_id,
     enabled: input.enabled,
@@ -378,10 +384,42 @@ pub(crate) async fn validate(
     interval: i32::try_from(input.interval_seconds.max(10)).unwrap_or(i32::MAX),
     timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
     degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+    policy: input.policy,
     tags,
     locations,
     version: input.version,
   })
+}
+
+fn validate_policy(policy: RunPolicy, kind: CheckKind, locations: usize) -> ApiResult<()> {
+  if policy.retry_delay_seconds > ferricheck_core::policy::MAX_RETRY_DELAY_SECONDS {
+    return Err(ApiError::invalid(
+      "retryDelaySeconds",
+      "a retry waits at most 10 minutes",
+    ));
+  }
+  if policy.location_quorum == 0 || (kind != CheckKind::Heartbeat && usize::from(policy.location_quorum) > locations) {
+    return Err(ApiError::invalid(
+      "locationQuorum",
+      format!("between 1 and the number of locations ({locations})"),
+    ));
+  }
+  Ok(())
+}
+
+/// Lowercase, trimmed, sorted and unique.
+fn normalize_tags(tags: &[String]) -> ApiResult<Vec<String>> {
+  let mut tags: Vec<String> = tags
+    .iter()
+    .map(|t| t.trim().to_lowercase())
+    .filter(|t| !t.is_empty())
+    .collect();
+  tags.sort_unstable();
+  tags.dedup();
+  if tags.len() > 20 || tags.iter().any(|t| t.len() > 40) {
+    return Err(ApiError::invalid("tags", "at most 20 tags of 40 characters"));
+  }
+  Ok(tags)
 }
 
 /// Deduplicated locations the organization may use; heartbeats get the
@@ -517,7 +555,7 @@ pub(crate) async fn sync_schedules(
   check: Uuid,
   first_run: FirstRun,
 ) -> sqlx::Result<()> {
-  sqlx::query!(
+  let removed = sqlx::query!(
     r#"DELETE FROM schedules s USING checks c
        WHERE s.check_id = $1 AND c.id = s.check_id
          AND (NOT c.enabled OR c.kind = 'heartbeat'
@@ -525,7 +563,8 @@ pub(crate) async fn sync_schedules(
     check
   )
   .execute(&mut **tx)
-  .await?;
+  .await?
+  .rows_affected();
   let jitter_ms = match first_run {
     FirstRun::Now => 0.0,
     FirstRun::Spread => f64::from(rand::rng().random_range(0..5_000_u32)),
@@ -542,6 +581,9 @@ pub(crate) async fn sync_schedules(
   )
   .fetch_all(&mut **tx)
   .await?;
+  if removed > 0 || !added.is_empty() {
+    stagger(tx, check).await?;
+  }
   for location in added {
     wake_location(&mut **tx, location).await?;
   }
@@ -557,6 +599,22 @@ pub(crate) async fn sync_schedules(
   sqlx::query!(
     "DELETE FROM heartbeat_deadlines d USING checks c WHERE d.check_id = $1 AND c.id = d.check_id AND NOT c.enabled",
     check
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// Spaces a round-robin check's locations one interval apart, so each tick
+/// runs one of them; the scheduler then moves each on by interval times the
+/// location count. Parallel checks are left as they are.
+async fn stagger(tx: &mut Transaction<'_, Postgres>, check: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    r#"UPDATE schedules s SET next_run_at = now() + make_interval(secs => (c.interval_seconds * (r.n - 1))::float8)
+       FROM (SELECT location_id, row_number() OVER (ORDER BY location_id) AS n FROM schedules WHERE check_id = $1) r,
+            checks c
+       WHERE s.check_id = $1 AND s.location_id = r.location_id AND c.id = $1 AND c.run_strategy = 'round_robin'"#,
+    check,
   )
   .execute(&mut **tx)
   .await?;
@@ -596,8 +654,9 @@ async fn insert(
   let ping_token = (kind == CheckKind::Heartbeat).then(|| crate::crypto::new_token("hb"));
   let id = sqlx::query_scalar!(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
-                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id"#,
+                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
+                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id"#,
     org,
     valid.project,
     valid.name,
@@ -613,12 +672,59 @@ async fn insert(
     &valid.tags,
     ping_token,
     key,
+    i32::try_from(valid.policy.retry_delay_seconds).unwrap_or(0),
+    valid.policy.retry_backoff.as_str(),
+    i16::from(valid.policy.location_quorum),
+    valid.policy.run_strategy.as_str(),
   )
   .fetch_one(&mut **tx)
   .await?;
   set_locations(tx, id, &valid.locations).await?;
   sync_schedules(tx, id, first_run).await?;
   Ok(id)
+}
+
+/// Writes the validated fields over the check's row; false when nothing differs.
+async fn update_fields(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  id: Uuid,
+  key: Option<&str>,
+  valid: &Validated,
+) -> sqlx::Result<bool> {
+  Ok(sqlx::query_scalar!(
+    r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
+         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
+         key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
+         run_strategy = $18, version = version + 1, updated_at = now()
+       WHERE id = $1 AND org_id = $2
+         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
+              failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
+              run_strategy)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18)
+       RETURNING id"#,
+    id,
+    org,
+    valid.project,
+    valid.name,
+    valid.config.body(),
+    valid.enabled,
+    valid.interval,
+    valid.timeout,
+    valid.retries,
+    valid.degraded,
+    valid.failure_threshold,
+    valid.recovery_threshold,
+    &valid.tags,
+    key,
+    i32::try_from(valid.policy.retry_delay_seconds).unwrap_or(0),
+    valid.policy.retry_backoff.as_str(),
+    i16::from(valid.policy.location_quorum),
+    valid.policy.run_strategy.as_str(),
+  )
+  .fetch_optional(&mut **tx)
+  .await?
+  .is_some())
 }
 
 /// Inserts a check, or updates one in place. Returns its id and whether
@@ -648,7 +754,7 @@ pub(crate) async fn store(
   };
 
   let previous = sqlx::query!(
-    r#"SELECT kind, enabled, version,
+    r#"SELECT kind, enabled, version, run_strategy,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS "locations!"
        FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE"#,
     id,
@@ -670,33 +776,7 @@ pub(crate) async fn store(
       "a check cannot change kind; create a new one".to_owned(),
     ));
   }
-  let fields_changed = sqlx::query_scalar!(
-    r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
-         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
-         key = coalesce($14, key), version = version + 1, updated_at = now()
-       WHERE id = $1 AND org_id = $2
-         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
-              failure_threshold, recovery_threshold, tags)
-             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-       RETURNING id"#,
-    id,
-    org,
-    valid.project,
-    valid.name,
-    valid.config.body(),
-    valid.enabled,
-    valid.interval,
-    valid.timeout,
-    valid.retries,
-    valid.degraded,
-    valid.failure_threshold,
-    valid.recovery_threshold,
-    &valid.tags,
-    key,
-  )
-  .fetch_optional(&mut **tx)
-  .await?
-  .is_some();
+  let fields_changed = update_fields(tx, org, id, key, valid).await?;
   let locations_changed = previous.locations != valid.locations;
   if !fields_changed && !locations_changed {
     return Ok((id, false));
@@ -710,6 +790,9 @@ pub(crate) async fn store(
     .await?;
   }
   set_locations(tx, id, &valid.locations).await?;
+  if previous.run_strategy != valid.policy.run_strategy.as_str() {
+    stagger(tx, id).await?;
+  }
   // A shorter interval takes effect now rather than after the old one.
   sqlx::query!(
     "UPDATE schedules SET next_run_at = least(next_run_at, now() + make_interval(secs => $2)) WHERE check_id = $1",

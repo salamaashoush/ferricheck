@@ -53,7 +53,11 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
        ),
        moved AS (
          UPDATE schedules s
-         SET next_run_at = greatest(due.next_run_at + make_interval(secs => c.interval_seconds), now())
+         -- Round robin: each location waits its turn among the others.
+         SET next_run_at = greatest(due.next_run_at + make_interval(secs => c.interval_seconds * CASE
+               WHEN c.run_strategy = 'round_robin'
+               THEN greatest((SELECT count(*) FROM check_locations cl WHERE cl.check_id = c.id), 1)::int
+               ELSE 1 END), now())
          FROM due JOIN checks c ON c.id = due.check_id
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
          RETURNING s.check_id, s.location_id, c.org_id, c.enabled

@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 macro_rules! text_enum {
-  ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+  ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
     $(#[$meta])*
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
     #[serde(rename_all = "snake_case")]
-    pub enum $name { $($variant),+ }
+    pub enum $name { $($(#[$vmeta])* $variant),+ }
 
     impl $name {
       pub const ALL: &'static [Self] = &[$(Self::$variant),+];
@@ -129,3 +129,15 @@ mod tests {
     assert!("nope".parse::<RunStatus>().is_err());
   }
 }
+
+text_enum!(
+  /// Whether every location runs each interval, or one location in turn.
+  #[derive(Default)]
+  RunStrategy { #[default] Parallel = "parallel", RoundRobin = "round_robin" }
+);
+
+text_enum!(
+  /// How the wait before each retry grows.
+  #[derive(Default)]
+  RetryBackoff { #[default] Fixed = "fixed", Linear = "linear", Exponential = "exponential" }
+);

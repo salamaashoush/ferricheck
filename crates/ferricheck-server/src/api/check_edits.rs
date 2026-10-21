@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind};
+use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, RunStrategy};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -62,6 +62,7 @@ fn input_of(check: Check) -> CheckInput {
     degraded_ms: check.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
     failure_threshold: u8::try_from(check.failure_threshold).ok(),
     recovery_threshold: u8::try_from(check.recovery_threshold).ok(),
+    policy: check.policy,
     tags: check.tags,
     locations: check.locations,
     version: Some(check.version),
@@ -103,6 +104,10 @@ pub struct CheckPatch {
   pub degraded_ms: Threshold,
   pub failure_threshold: Option<u8>,
   pub recovery_threshold: Option<u8>,
+  pub retry_delay_seconds: Option<u32>,
+  pub retry_backoff: Option<RetryBackoff>,
+  pub location_quorum: Option<u8>,
+  pub run_strategy: Option<RunStrategy>,
   pub tags: Option<Vec<String>>,
   pub locations: Option<Vec<Uuid>>,
   /// As on `PUT`: the version the change started from.
@@ -153,6 +158,18 @@ async fn patch(
   }
   if let Some(n) = change.recovery_threshold {
     input.recovery_threshold = Some(n);
+  }
+  if let Some(seconds) = change.retry_delay_seconds {
+    input.policy.retry_delay_seconds = seconds;
+  }
+  if let Some(backoff) = change.retry_backoff {
+    input.policy.retry_backoff = backoff;
+  }
+  if let Some(quorum) = change.location_quorum {
+    input.policy.location_quorum = quorum;
+  }
+  if let Some(strategy) = change.run_strategy {
+    input.policy.run_strategy = strategy;
   }
   if let Some(tags) = change.tags {
     input.tags = tags;

@@ -1674,7 +1674,7 @@ export interface components {
             config?: components["schemas"]["ChannelConfig"] | null;
             enabled?: boolean | null;
         };
-        Check: components["schemas"]["CheckConfig"] & {
+        Check: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -1742,7 +1742,7 @@ export interface components {
             /** @enum {string} */
             kind: "heartbeat";
         };
-        CheckInput: components["schemas"]["CheckConfig"] & {
+        CheckInput: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
             projectId: string;
             name: string;
@@ -1795,6 +1795,12 @@ export interface components {
             failureThreshold?: number | null;
             /** Format: int32 */
             recoveryThreshold?: number | null;
+            /** Format: int32 */
+            retryDelaySeconds?: number | null;
+            retryBackoff?: components["schemas"]["RetryBackoff"] | null;
+            /** Format: int32 */
+            locationQuorum?: number | null;
+            runStrategy?: components["schemas"]["RunStrategy"] | null;
             tags?: string[] | null;
             locations?: string[] | null;
             /**
@@ -1903,7 +1909,7 @@ export interface components {
             /** Format: date-time */
             sentAt?: string | null;
         };
-        DeployCheck: components["schemas"]["CheckConfig"] & {
+        DeployCheck: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** @description Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`. */
             key: string;
             name: string;
@@ -2667,6 +2673,11 @@ export interface components {
             certExpiresAt?: string | null;
         };
         /**
+         * @description How the wait before each retry grows.
+         * @enum {string}
+         */
+        RetryBackoff: "fixed" | "linear" | "exponential";
+        /**
          * @description Ordered from most to least privileged.
          * @enum {string}
          */
@@ -2782,6 +2793,21 @@ export interface components {
             /** @description Defaults to every location of the check. */
             locations?: string[] | null;
         };
+        RunPolicy: {
+            /**
+             * Format: int32
+             * @description How long a failed attempt waits before its retry.
+             */
+            retryDelaySeconds?: number;
+            retryBackoff?: components["schemas"]["RetryBackoff"];
+            /**
+             * Format: int32
+             * @description Locations that must be failing before an incident opens; capped at the
+             *     check's location count.
+             */
+            locationQuorum?: number;
+            runStrategy?: components["schemas"]["RunStrategy"];
+        };
         RunRef: {
             /** Format: uuid */
             id: string;
@@ -2808,6 +2834,11 @@ export interface components {
         };
         /** @enum {string} */
         RunStatus: "passed" | "degraded" | "failed" | "error";
+        /**
+         * @description Whether every location runs each interval, or one location in turn.
+         * @enum {string}
+         */
+        RunStrategy: "parallel" | "round_robin";
         RunSummary: {
             /** Format: uuid */
             id: string;
