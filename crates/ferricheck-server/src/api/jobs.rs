@@ -9,7 +9,7 @@ use axum::response::Response;
 use chrono::{DateTime, Utc};
 use ferricheck_core::RunStatus;
 use ferricheck_core::detail::{NETWORK_LOG, NetworkLog};
-use ferricheck_core::protocol::{Artifact, RunDetail, RunReport};
+use ferricheck_core::protocol::{Artifact, LiveStep, RunDetail, RunReport};
 use serde::Serialize;
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -45,6 +45,8 @@ pub struct JobView {
   pub result: Option<RunReport>,
   /// Run jobs: the run they produced.
   pub run_id: Option<Uuid>,
+  /// Browser tests: the steps so far while it runs.
+  pub progress: Option<Vec<LiveStep>>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}", tag = "jobs",
@@ -56,7 +58,7 @@ async fn get_job(
 ) -> ApiResult<Json<JobView>> {
   let (_, id) = path;
   let row = sqlx::query!(
-    r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result,
+    r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
        FROM jobs j WHERE j.id = $1 AND j.org_id = $2"#,
@@ -75,6 +77,7 @@ async fn get_job(
     leased_at: row.leased_at,
     result: row.result.and_then(|value| serde_json::from_value(value).ok()),
     run_id: row.run_id,
+    progress: row.progress.and_then(|value| serde_json::from_value(value).ok()),
   }))
 }
 

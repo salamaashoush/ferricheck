@@ -7284,6 +7284,16 @@
             ],
             "format": "uuid",
             "description": "Run jobs: the run they produced."
+          },
+          "progress": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LiveStep"
+            },
+            "description": "Browser tests: the steps so far while it runs."
           }
         }
       },
@@ -7386,6 +7396,56 @@
           },
           "ai": {
             "type": "boolean"
+          }
+        }
+      },
+      "LiveStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "passed",
+          "failed"
+        ]
+      },
+      "LiveStep": {
+        "type": "object",
+        "description": "A step of a test as it runs, for someone watching it from the editor.",
+        "required": [
+          "title",
+          "category",
+          "depth",
+          "status"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "description": "Playwright's step category: `test.step`, `pw:api` or `expect`."
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many shown steps enclose it.",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/LiveStatus"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

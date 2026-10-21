@@ -2405,6 +2405,8 @@ export interface components {
              * @description Run jobs: the run they produced.
              */
             runId?: string | null;
+            /** @description Browser tests: the steps so far while it runs. */
+            progress?: components["schemas"]["LiveStep"][] | null;
         };
         KeyCreated: {
             key: components["schemas"]["ApiKey"];
@@ -2440,6 +2442,23 @@ export interface components {
             trace: components["schemas"]["Allowance"];
             video: components["schemas"]["Allowance"];
             ai: boolean;
+        };
+        /** @enum {string} */
+        LiveStatus: "running" | "passed" | "failed";
+        /** @description A step of a test as it runs, for someone watching it from the editor. */
+        LiveStep: {
+            title: string;
+            /** @description Playwright's step category: `test.step`, `pw:api` or `expect`. */
+            category: string;
+            /**
+             * Format: int32
+             * @description How many shown steps enclose it.
+             */
+            depth: number;
+            status: components["schemas"]["LiveStatus"];
+            /** Format: int32 */
+            durationMs?: number | null;
+            error?: string | null;
         };
         Location: {
             /** Format: uuid */

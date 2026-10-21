@@ -99,6 +99,36 @@ impl std::fmt::Debug for EnvVar {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LiveStatus {
+  Running,
+  Passed,
+  Failed,
+}
+
+/// A step of a test as it runs, for someone watching it from the editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStep {
+  pub title: String,
+  /// Playwright's step category: `test.step`, `pw:api` or `expect`.
+  pub category: String,
+  /// How many shown steps enclose it.
+  pub depth: u8,
+  pub status: LiveStatus,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub duration_ms: Option<u32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+}
+
+/// The most steps one progress update carries; a script past this is
+/// shown up to it until its result arrives.
+pub const MAX_LIVE_STEPS: usize = 500;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]

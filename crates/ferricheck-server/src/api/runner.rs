@@ -9,7 +9,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
-use ferricheck_core::protocol::{Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, RunReport, Task};
+use ferricheck_core::protocol::{
+  Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, LiveStep, MAX_LIVE_STEPS, RunReport, Task,
+};
 use ferricheck_core::{BrowserName, CheckConfig, CheckKind, JobKind, Trigger};
 use serde_json::json;
 use uuid::Uuid;
@@ -36,6 +38,30 @@ pub fn router() -> Router<AppState> {
       "/runner/v1/jobs/{job}/report",
       post(report).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
     )
+    .route(
+      "/runner/v1/jobs/{job}/progress",
+      put(progress).layer(DefaultBodyLimit::max(512 * 1024)),
+    )
+}
+
+/// The steps of a test someone is watching, replacing the last update.
+/// Only a test still leased to this runner takes one.
+async fn progress(
+  State(state): State<AppState>,
+  runner: RunnerAuth,
+  Path(job): Path<Uuid>,
+  Json(mut steps): Json<Vec<LiveStep>>,
+) -> ApiResult<StatusCode> {
+  steps.truncate(MAX_LIVE_STEPS);
+  sqlx::query!(
+    "UPDATE jobs SET progress = $3 WHERE id = $1 AND runner_id = $2 AND status = 'leased' AND kind = 'trial'",
+    job,
+    runner.runner,
+    serde_json::to_value(&steps).map_err(anyhow::Error::from)?,
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Clone, Copy)]

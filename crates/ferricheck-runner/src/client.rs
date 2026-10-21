@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use ferricheck_core::protocol::{Artifact, ClaimRequest, ClaimResponse, RunReport};
+use ferricheck_core::protocol::{Artifact, ClaimRequest, ClaimResponse, LiveStep, RunReport};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use uuid::Uuid;
 
@@ -57,6 +57,18 @@ impl ControlPlane {
       .send()
       .await?;
     Ok(response.error_for_status()?.json().await?)
+  }
+
+  pub async fn progress(&self, job: Uuid, steps: &[LiveStep]) -> anyhow::Result<()> {
+    self
+      .http
+      .put(self.url(&format!("runner/v1/jobs/{job}/progress"))?)
+      .timeout(Duration::from_secs(5))
+      .json(steps)
+      .send()
+      .await?
+      .error_for_status()?;
+    Ok(())
   }
 
   /// Retries transient failures: losing a finished result costs a rerun.

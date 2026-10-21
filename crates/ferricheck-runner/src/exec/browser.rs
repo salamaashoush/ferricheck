@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
-use ferricheck_core::protocol::{ArtifactKind, RunDetail, TestOutcome};
+use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
 use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, RunStatus};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
@@ -24,10 +24,12 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::exec::evidence::{self, TestTrace};
 use crate::exec::http::elapsed_ms;
+use crate::exec::live;
 use crate::exec::{Context, LocalFile, Outcome};
 use crate::secrets::Secrets;
 
@@ -214,6 +216,7 @@ pub async fn run(
   ctx: &Context,
   job: Uuid,
   capture: CaptureDirective,
+  live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
 ) -> Outcome {
   let started = Instant::now();
   let dir = job_dir(ctx, job);
@@ -231,7 +234,16 @@ pub async fn run(
     "json",
     "--headless",
   ]);
-  let finished = match run_child(command, timeout + STARTUP_GRACE, MAX_LOG).await {
+  let stop = CancellationToken::new();
+  if let Some(sender) = live
+    && live::write_reporter(&dir).await.is_ok()
+  {
+    command.args(["--reporter", &format!("./{}", live::REPORTER)]);
+    tokio::spawn(live::follow(dir.clone(), secrets.clone(), sender, stop.clone()));
+  }
+  let finished = run_child(command, timeout + STARTUP_GRACE, MAX_LOG).await;
+  stop.cancel();
+  let finished = match finished {
     Ok(finished) => finished,
     Err(error) => return Outcome::error(elapsed_ms(started), error),
   };

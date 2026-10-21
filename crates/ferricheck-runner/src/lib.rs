@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use ferricheck_core::protocol::{ClaimRequest, Job, RunReport, Task};
+use ferricheck_core::{CheckConfig, JobKind};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use tokio::sync::{Notify, Semaphore};
@@ -193,10 +194,40 @@ async fn spawn_job(runner: &Arc<Runner>, job: Job) {
   });
 }
 
+/// Sends the steps of a test someone is watching, at most a few times a
+/// second; a lost update is replaced by the next one, so none is retried.
+async fn post_progress(
+  plane: ControlPlane,
+  job: uuid::Uuid,
+  mut steps: tokio::sync::watch::Receiver<Vec<ferricheck_core::protocol::LiveStep>>,
+) {
+  while steps.changed().await.is_ok() {
+    let latest = steps.borrow_and_update().clone();
+    if let Err(error) = plane.progress(job, &latest).await {
+      tracing::debug!(%job, error = %format!("{error:#}"), "progress update failed");
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+  }
+}
+
 async fn handle(runner: &Runner, job: &Job) {
   let secrets = Secrets::new(job.env.clone());
   let started_at = chrono::Utc::now();
-  let outcome = exec::execute(&job.task, &secrets, &runner.ctx, job.id, job.capture).await;
+  let watched = job.kind == JobKind::Trial
+    && matches!(&job.task, Task::Check { spec } if matches!(spec.config, CheckConfig::Browser(_)));
+  let (live, poster) = if watched {
+    let (sender, receiver) = tokio::sync::watch::channel(Vec::new());
+    (
+      Some(sender),
+      Some(tokio::spawn(post_progress(runner.plane.clone(), job.id, receiver))),
+    )
+  } else {
+    (None, None)
+  };
+  let outcome = exec::execute(&job.task, &secrets, &runner.ctx, job.id, job.capture, live).await;
+  if let Some(poster) = poster {
+    poster.abort();
+  }
   let mut artifacts = Vec::new();
   for file in &outcome.files {
     match tokio::fs::read(&file.path).await {

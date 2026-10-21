@@ -4,6 +4,7 @@ pub mod browser;
 pub mod dns;
 pub mod evidence;
 pub mod http;
+pub mod live;
 pub mod multistep;
 pub mod perf;
 pub mod ssl;
@@ -103,6 +104,7 @@ pub async fn execute(
   ctx: &Context,
   job: uuid::Uuid,
   capture: ferricheck_core::capture::CaptureDirective,
+  live: Option<tokio::sync::watch::Sender<Vec<ferricheck_core::protocol::LiveStep>>>,
 ) -> Outcome {
   match task {
     Task::Check { spec } => {
@@ -110,7 +112,7 @@ pub async fn execute(
       match &spec.config {
         CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx).await,
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
-        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, capture, live).await,
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
         CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,

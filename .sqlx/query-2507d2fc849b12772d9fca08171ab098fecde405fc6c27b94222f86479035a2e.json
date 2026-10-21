@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result,\n              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id\n               ORDER BY r.id LIMIT 1) AS run_id\n       FROM jobs j WHERE j.id = $1 AND j.org_id = $2",
+  "query": "SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,\n              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id\n               ORDER BY r.id LIMIT 1) AS run_id\n       FROM jobs j WHERE j.id = $1 AND j.org_id = $2",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "progress",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "progress"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "run_id",
         "type_info": "Uuid",
         "origin": "Expression"
@@ -101,8 +112,9 @@
       false,
       true,
       true,
+      true,
       null
     ]
   },
-  "hash": "95738ffd088204d82be097f7bf400da7e7a987b12ba29785ab78dae242533590"
+  "hash": "2507d2fc849b12772d9fca08171ab098fecde405fc6c27b94222f86479035a2e"
 }
