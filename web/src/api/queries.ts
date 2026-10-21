@@ -224,6 +224,12 @@ export const channelsQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/channels", { params: { path: { org } } })),
   });
 
+export const channelQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "channels", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/channels/{id}", { params: { path: { org, id } } })),
+  });
+
 export const routesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "alert-routes"],
@@ -245,6 +251,12 @@ export const maintenanceQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "maintenance"],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/maintenance", { params: { path: { org } } })),
+  });
+
+export const maintenanceWindowQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "maintenance", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id } } })),
   });
 
 export const secretsQuery = (org: string) =>

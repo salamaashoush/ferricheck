@@ -1,0 +1,486 @@
+import { useStore } from "@tanstack/react-form";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Check as CheckIcon, ChevronsUpDown } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { cn } from "cn";
+import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
+import { checksQuery, keys } from "#/api/queries";
+import { Errors } from "#/components/app/check-form/shared";
+import {
+  ActionBar,
+  FormSection,
+  LeaveGuard,
+  clearServerErrors,
+  placeError,
+  retireServerError,
+  showServerError,
+  useAppForm,
+  withForm,
+} from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { Narrow } from "#/components/app/page";
+import { StatusBadge } from "#/components/app/status";
+import { SearchField, SegmentedControl } from "#/components/app/toolbar";
+import { Button } from "#/components/ui/button";
+import { Checkbox } from "#/components/ui/checkbox";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "#/components/ui/command";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
+import { ScrollArea } from "#/components/ui/scroll-area";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Spinner } from "#/components/ui/spinner";
+import { fromZonedInput, timeZones, toZonedInput } from "#/lib/time-zone";
+
+type Recurrence = Schemas["Recurrence"];
+
+/** Start and end are wall-clock times in `timezone`, as `datetime-local` holds them. */
+export type WindowValues = {
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  recurrence: Recurrence;
+  scope: "all" | "some";
+  tags: string;
+  checkIds: string[];
+};
+
+export function newWindow(timezone: string, now = Date.now()): WindowValues {
+  const start = Math.ceil(now / 900_000) * 900_000;
+  return {
+    name: "",
+    startsAt: toZonedInput(new Date(start), timezone),
+    endsAt: toZonedInput(new Date(start + 3_600_000), timezone),
+    timezone,
+    recurrence: "none",
+    scope: "all",
+    tags: "",
+    checkIds: [],
+  };
+}
+
+export function fromWindow(window: Schemas["Window"]): WindowValues {
+  return {
+    name: window.name,
+    startsAt: toZonedInput(window.startsAt, window.timezone),
+    endsAt: toZonedInput(window.endsAt, window.timezone),
+    timezone: window.timezone,
+    recurrence: window.recurrence,
+    scope: window.tags.length || window.checkIds.length ? "some" : "all",
+    tags: window.tags.join(", "),
+    checkIds: window.checkIds,
+  };
+}
+
+function tagList(text: string): string[] {
+  return text
+    .split(",")
+    .map((tag) => tag.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function inputFrom(values: WindowValues): Schemas["WindowInput"] {
+  const some = values.scope === "some";
+  return {
+    name: values.name,
+    startsAt: fromZonedInput(values.startsAt, values.timezone),
+    endsAt: fromZonedInput(values.endsAt, values.timezone),
+    timezone: values.timezone,
+    recurrence: values.recurrence,
+    tags: some ? tagList(values.tags) : [],
+    checkIds: some ? values.checkIds : [],
+  };
+}
+
+const weekday = (local: string) =>
+  new Intl.DateTimeFormat("en", { weekday: "long", timeZone: "UTC" }).format(new Date(`${local}:00Z`));
+const clockOf = (local: string) => local.slice(11, 16);
+
+/** When a window applies, in its own time zone: "Daily, 02:00 to 04:00 Europe/Berlin". */
+export function describeWhen(window: Schemas["Window"]): string {
+  const start = toZonedInput(window.startsAt, window.timezone);
+  const end = toZonedInput(window.endsAt, window.timezone);
+  if (window.recurrence === "daily") return `Daily, ${clockOf(start)} to ${clockOf(end)} ${window.timezone}`;
+  if (window.recurrence === "weekly")
+    return `${weekday(start)}s, ${clockOf(start)} to ${clockOf(end)} ${window.timezone}`;
+  const format = new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: window.timezone,
+  });
+  return `${format.format(new Date(window.startsAt))} to ${format.format(new Date(window.endsAt))} ${window.timezone}`;
+}
+
+export function WindowStatus({ window }: { window: Schemas["Window"] }) {
+  if (window.active) return <StatusBadge status="active" label="Active" />;
+  if (window.recurrence === "none" && new Date(window.endsAt) < new Date())
+    return <StatusBadge status="none" label="Ended" />;
+  return <StatusBadge status="scheduled" label="Scheduled" />;
+}
+
+/** Which checks a window covers, in a few words. */
+export function describeScope(window: Schemas["Window"], checkName: (id: string) => string): string {
+  if (window.tags.length === 0 && window.checkIds.length === 0) return "Every check";
+  const parts = [];
+  if (window.tags.length) parts.push(`Tagged ${window.tags.join(", ")}`);
+  if (window.checkIds.length) parts.push(window.checkIds.map(checkName).join(", "));
+  return parts.join("; ");
+}
+
+function TimeZonePicker({
+  value,
+  onChange,
+  invalid,
+}: {
+  value: string;
+  onChange: (zone: string) => void;
+  invalid?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const zones = useMemo(timeZones, []);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Time zone"
+          aria-invalid={invalid}
+          className="w-full justify-between font-normal"
+        >
+          <span className="truncate">{value}</span>
+          <ChevronsUpDown className="text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
+        <Command>
+          <CommandInput placeholder="Search time zones" />
+          <CommandList>
+            <CommandEmpty>No time zone matches.</CommandEmpty>
+            {zones.map((zone) => (
+              <CommandItem
+                key={zone}
+                value={zone}
+                onSelect={() => {
+                  onChange(zone);
+                  setOpen(false);
+                }}
+              >
+                <CheckIcon className={cn(zone === value ? "opacity-100" : "opacity-0")} />
+                {zone}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const WhenFields = withForm({
+  defaultValues: newWindow("UTC", 0),
+  render: function WhenFields({ form }) {
+    return (
+      <FieldGroup>
+        <form.AppField name="name">
+          {(field) => <field.TextField label="Name" placeholder="Database upgrade" />}
+        </form.AppField>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <form.AppField name="startsAt">
+            {(field) => <field.TextField label="Starts" type="datetime-local" />}
+          </form.AppField>
+          <form.AppField name="endsAt">
+            {(field) => <field.TextField label="Ends" type="datetime-local" />}
+          </form.AppField>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <form.Field name="timezone">
+            {(field) => (
+              <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
+                <FieldLabel>Time zone</FieldLabel>
+                <TimeZonePicker
+                  value={field.state.value}
+                  onChange={field.handleChange}
+                  invalid={field.state.meta.errors.length > 0}
+                />
+                {field.state.meta.errors.length > 0 ? (
+                  <Errors meta={field.state.meta} />
+                ) : (
+                  <FieldDescription>Start and end are clock times here.</FieldDescription>
+                )}
+              </Field>
+            )}
+          </form.Field>
+          <form.Subscribe selector={(state) => state.values.startsAt}>
+            {(startsAt) => (
+              <form.Field name="recurrence">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Repeats</FieldLabel>
+                    <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Recurrence)}>
+                      <SelectTrigger aria-label="Repeats">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Does not repeat</SelectItem>
+                        <SelectItem value="daily">Every day</SelectItem>
+                        <SelectItem value="weekly">Every week{startsAt ? ` on ${weekday(startsAt)}` : ""}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>
+                      {field.state.value === "none"
+                        ? "Once, then it ends."
+                        : "Until you delete it, keeping the clock time across daylight saving changes."}
+                    </FieldDescription>
+                  </Field>
+                )}
+              </form.Field>
+            )}
+          </form.Subscribe>
+        </div>
+      </FieldGroup>
+    );
+  },
+});
+
+const ScopeFields = withForm({
+  defaultValues: newWindow("UTC", 0),
+  props: { checks: [] as { id: string; name: string; tags: string[] }[] },
+  render: function ScopeFields({ form, checks }) {
+    const [search, setSearch] = useState("");
+    const inUse = useMemo(() => [...new Set(checks.flatMap((check) => check.tags))].sort(), [checks]);
+    const shown = checks.filter((check) => check.name.toLowerCase().includes(search.trim().toLowerCase()));
+    return (
+      <FieldGroup>
+        <form.Field name="scope">
+          {(field) => (
+            <Field>
+              <FieldLabel>Covers</FieldLabel>
+              <SegmentedControl
+                label="Covers"
+                value={field.state.value}
+                onChange={field.handleChange}
+                items={[
+                  { value: "all", label: "Every check" },
+                  { value: "some", label: "Some checks" },
+                ]}
+              />
+            </Field>
+          )}
+        </form.Field>
+        <form.Subscribe selector={(state) => [state.values.scope, state.values.tags, state.values.checkIds] as const}>
+          {([scope, tags, checkIds]) => {
+            if (scope === "all")
+              return (
+                <p className="text-muted-foreground">
+                  Every check in the organization, including checks created during the window.
+                </p>
+              );
+            const wanted = new Set(tagList(tags));
+            const covered = checks.filter(
+              (check) => checkIds.includes(check.id) || check.tags.some((tag) => wanted.has(tag)),
+            ).length;
+            return (
+              <>
+                <form.AppField name="tags">
+                  {(field) => (
+                    <field.TextField
+                      label="Tags"
+                      placeholder="db, checkout"
+                      autoComplete="off"
+                      description={
+                        inUse.length
+                          ? `Comma separated; covers every check carrying one, including later ones. In use: ${inUse.join(", ")}.`
+                          : "Comma separated; covers every check carrying one, including later ones."
+                      }
+                    />
+                  )}
+                </form.AppField>
+                <form.Field name="checkIds">
+                  {(field) => (
+                    <FieldSet>
+                      <FieldLegend variant="label">Checks</FieldLegend>
+                      <SearchField
+                        value={search}
+                        onChange={setSearch}
+                        placeholder="Find a check"
+                        label="Find a check"
+                      />
+                      <ScrollArea className="h-48 rounded-md border">
+                        <div className="flex flex-col p-1">
+                          {shown.length === 0 && (
+                            <p className="px-2 py-1.5 text-muted-foreground">No checks match “{search}”.</p>
+                          )}
+                          {shown.map((check) => (
+                            <label
+                              key={check.id}
+                              className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-accent"
+                            >
+                              <Checkbox
+                                checked={field.state.value.includes(check.id)}
+                                onCheckedChange={(on) =>
+                                  field.handleChange(
+                                    on
+                                      ? [...field.state.value, check.id]
+                                      : field.state.value.filter((id) => id !== check.id),
+                                  )
+                                }
+                              />
+                              <span className="min-w-0 flex-1 truncate">{check.name}</span>
+                              {check.tags.length > 0 && (
+                                <span className="truncate type-meta text-faint">{check.tags.join(", ")}</span>
+                              )}
+                            </label>
+                          ))}
+                        </div>
+                      </ScrollArea>
+                      {field.state.meta.errors.length > 0 ? (
+                        <Errors meta={field.state.meta} />
+                      ) : (
+                        <FieldDescription>
+                          {covered === 1 ? "Covers 1 check now" : `Covers ${covered} checks now`}: the ones ticked here
+                          and the ones carrying a tag above.
+                        </FieldDescription>
+                      )}
+                    </FieldSet>
+                  )}
+                </form.Field>
+              </>
+            );
+          }}
+        </form.Subscribe>
+      </FieldGroup>
+    );
+  },
+});
+
+/**
+ * Creates a window (`window` absent: one section with its submit in the
+ * footer) or edits one (two sections over a sticky action bar).
+ */
+export function MaintenanceForm({
+  org,
+  initial,
+  window,
+  onSaved,
+  onCancel,
+}: {
+  org: string;
+  initial: WindowValues;
+  window?: Schemas["Window"];
+  onSaved: (saved: Schemas["Window"]) => void;
+  onCancel?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { data: checks } = useSuspenseQuery(checksQuery(org));
+  const [error, setError] = useState<string>();
+  const saved = useRef(false);
+  const [start] = useState(initial);
+  const form = useAppForm({
+    defaultValues: start,
+    listeners: { onChange: retireServerError },
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      const local: [string, string][] = [];
+      if (!value.name.trim()) local.push(["name", "Name the work, so the runs it covers explain themselves."]);
+      if (!value.startsAt) local.push(["startsAt", "Pick when it starts."]);
+      if (!value.endsAt) local.push(["endsAt", "Pick when it ends."]);
+      else if (value.startsAt && value.endsAt <= value.startsAt) local.push(["endsAt", "End after the start."]);
+      if (value.scope === "some" && value.checkIds.length === 0 && tagList(value.tags).length === 0)
+        local.push(["checkIds", "Tick checks or enter tags, or cover every check."]);
+      if (local.length > 0) {
+        for (const [name, message] of local) showServerError(form, name, message);
+        return;
+      }
+      try {
+        saved.current = true;
+        const body = inputFrom(value);
+        const result = await unwrap(
+          window
+            ? api.PUT("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id: window.id } }, body })
+            : api.POST("/api/v1/orgs/{org}/maintenance", { params: { path: { org } }, body }),
+        );
+        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "maintenance"] });
+        if (!window) {
+          form.reset(newWindow(value.timezone));
+          saved.current = false;
+        }
+        onSaved(result);
+      } catch (cause) {
+        saved.current = false;
+        setError(placeError(form, cause));
+      }
+    },
+  });
+  const dirty = useStore(form.store, (state) => state.isDirty);
+  const alert = error && (
+    <InlineAlert tone="bad" title={window ? "Not saved" : "Not scheduled"}>
+      {error}
+    </InlineAlert>
+  );
+  const submit = (label: ReactNode, size?: "sm") => (
+    <form.Subscribe selector={(state) => state.isSubmitting}>
+      {(submitting) => (
+        <Button type="submit" size={size} disabled={submitting}>
+          {submitting && <Spinner />}
+          {label}
+        </Button>
+      )}
+    </form.Subscribe>
+  );
+  return (
+    <form
+      method="post"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        clearServerErrors(form);
+        void form.handleSubmit();
+      }}
+    >
+      {window ? (
+        <>
+          <Narrow>
+            <FormSection title="Window" description="When the work happens, in the time zone it happens in.">
+              <WhenFields form={form} />
+            </FormSection>
+            <FormSection title="Checks" description="Which checks keep running without alerting anyone.">
+              <ScopeFields form={form} checks={checks} />
+            </FormSection>
+            {alert && <div className="mt-6">{alert}</div>}
+          </Narrow>
+          <ActionBar note={dirty ? "Unsaved changes" : undefined}>
+            {onCancel && (
+              <Button type="button" variant="outline" onClick={onCancel}>
+                Cancel
+              </Button>
+            )}
+            {submit("Save window")}
+          </ActionBar>
+        </>
+      ) : (
+        <FormSection
+          title="Schedule a window"
+          description="Checks keep running during it; their runs are marked and nobody is alerted."
+          actions={submit("Schedule window", "sm")}
+        >
+          {alert}
+          <WhenFields form={form} />
+          <ScopeFields form={form} checks={checks} />
+        </FormSection>
+      )}
+      <LeaveGuard
+        shouldBlock={() => dirty && !saved.current}
+        description={
+          window
+            ? "The changes to this window are lost if you leave now."
+            : "The window you started is not scheduled if you leave now."
+        }
+      />
+    </form>
+  );
+}

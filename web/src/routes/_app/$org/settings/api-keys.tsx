@@ -1,15 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { apiKeysQuery, keys } from "#/api/queries";
+import { Errors } from "#/components/app/check-form/shared";
 import { Confirm } from "#/components/app/confirm";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection } from "#/components/app/form";
+import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -17,8 +19,7 @@ import { statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Field, FieldLabel } from "#/components/ui/field";
-import { Input } from "#/components/ui/input";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 export const Route = createFileRoute("/_app/$org/settings/api-keys")({
@@ -29,32 +30,65 @@ export const Route = createFileRoute("/_app/$org/settings/api-keys")({
   component: ApiKeys,
 });
 
+const EXPIRY = [
+  { value: "7", label: "In 7 days" },
+  { value: "30", label: "In 30 days" },
+  { value: "90", label: "In 90 days" },
+  { value: "365", label: "In a year" },
+  { value: "never", label: "Never" },
+] as const;
+
+type KeyValues = { name: string; role: Schemas["Role"]; expiry: (typeof EXPIRY)[number]["value"] };
+
+function expiresAt(expiry: KeyValues["expiry"]): string | null {
+  return expiry === "never" ? null : new Date(Date.now() + Number(expiry) * 86_400_000).toISOString();
+}
+
+function Expiry({ iso }: { iso: string | null | undefined }) {
+  if (!iso) return <span className="text-faint">Never</span>;
+  if (new Date(iso).getTime() <= Date.now())
+    return (
+      <span className="text-bad-foreground" suppressHydrationWarning>
+        Expired <Timestamp iso={iso} />
+      </span>
+    );
+  return <Timestamp iso={iso} className="text-muted-foreground" />;
+}
+
 function ApiKeys() {
   const { org } = Route.useParams();
+  const queryClient = useQueryClient();
   const { data: apiKeys } = useSuspenseQuery(apiKeysQuery(org));
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<Schemas["Role"]>("member");
   const [token, setToken] = useState<string>();
+  const [error, setError] = useState<string>();
   const invalidates = [[...keys.org(org), "api-keys"]];
   // The server cannot know the address the browser used; fill it in after hydration.
   const [origin, setOrigin] = useState("https://ferricheck.example.com");
   useEffect(() => setOrigin(window.location.origin), []);
-  const create = useAction(
-    () =>
-      unwrap(
-        api.POST("/api/v1/orgs/{org}/api-keys", {
-          params: { path: { org } },
-          body: { name, role, expiresAt: null },
-        }),
-      ),
-    {
-      invalidates,
-      onSuccess: (created) => {
-        setToken(created.token);
-        setName("");
-      },
+  const form = useAppForm({
+    defaultValues: { name: "", role: "member", expiry: "90" } as KeyValues,
+    listeners: { onChange: retireServerError },
+    validators: {
+      onSubmit: ({ value }) =>
+        value.name.trim() ? undefined : { fields: { name: "Name the key after what uses it." } },
     },
-  );
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      try {
+        const created = await unwrap(
+          api.POST("/api/v1/orgs/{org}/api-keys", {
+            params: { path: { org } },
+            body: { name: value.name, role: value.role, expiresAt: expiresAt(value.expiry) },
+          }),
+        );
+        await queryClient.invalidateQueries({ queryKey: invalidates[0] });
+        setToken(created.token);
+        form.reset();
+      } catch (cause) {
+        setError(placeError(form, cause, (field) => (field === "expiresAt" ? "expiry" : field)));
+      }
+    },
+  });
   const revoke = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/api-keys/{id}", { params: { path: { org, id } } })),
     {
@@ -79,44 +113,79 @@ function ApiKeys() {
       />
       <form
         method="post"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (name.trim()) create.mutate(undefined);
+          clearServerErrors(form);
+          void form.handleSubmit();
         }}
       >
         <FormSection
           title="Create a key"
-          description="A key acts with its role in this organization only."
+          description="A key acts with its role in this organization only, until it expires or you revoke it."
           actions={
-            <Button type="submit" size="sm" disabled={!name.trim() || create.isPending}>
-              <Plus /> Create key
-            </Button>
+            <form.AppForm>
+              <form.SubmitButton size="sm">
+                <Plus /> Create key
+              </form.SubmitButton>
+            </form.AppForm>
           }
         >
           {token && <SecretReveal title="Your new key" value={token} />}
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
-            <Field>
-              <FieldLabel htmlFor="key-name">Name</FieldLabel>
-              <Input
-                id="key-name"
-                placeholder="GitHub Actions"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Role</FieldLabel>
-              <Select value={role} onValueChange={(v) => setRole(v as Schemas["Role"])}>
-                <SelectTrigger aria-label="Role">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="member">Member</SelectItem>
-                  <SelectItem value="viewer">Viewer</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
+          {error && (
+            <InlineAlert tone="bad" title="Key not created">
+              {error}
+            </InlineAlert>
+          )}
+          <form.AppField name="name">
+            {(field) => <field.TextField label="Name" placeholder="GitHub Actions" autoComplete="off" />}
+          </form.AppField>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <form.Field name="role">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Role</FieldLabel>
+                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
+                    <SelectTrigger aria-label="Role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="admin">Admin</SelectItem>
+                      <SelectItem value="member">Member</SelectItem>
+                      <SelectItem value="viewer">Viewer</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </form.Field>
+            <form.Field name="expiry">
+              {(field) => (
+                <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
+                  <FieldLabel>Expires</FieldLabel>
+                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as KeyValues["expiry"])}>
+                    <SelectTrigger aria-label="Expires" aria-invalid={field.state.meta.errors.length > 0}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {EXPIRY.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {field.state.meta.errors.length > 0 ? (
+                    <Errors meta={field.state.meta} />
+                  ) : (
+                    <FieldDescription>
+                      {field.state.value === "never"
+                        ? "Works until revoked. Prefer an expiry for keys stored in CI."
+                        : "Create a new key before then; an expired key stops working."}
+                    </FieldDescription>
+                  )}
+                </Field>
+              )}
+            </form.Field>
           </div>
         </FormSection>
       </form>
@@ -185,6 +254,12 @@ function ApiKeys() {
                 ) : (
                   <span className="text-faint">Never</span>
                 ),
+            },
+            {
+              id: "expires",
+              header: "Expires",
+              align: "end",
+              cell: (key) => <Expiry iso={key.expiresAt} />,
             },
             {
               id: "revoke",

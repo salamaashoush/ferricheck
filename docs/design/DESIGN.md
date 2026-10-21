@@ -443,6 +443,14 @@ a primitive with layout or colour classes that a component prop could carry.
   pairs (method and URL, starts and ends). Help text 4px under the input in
   `type-meta`. Errors replace help text in `bad-text`. The ActionBar is sticky
   at the bottom with a top line, Cancel left of the primary.
+  - An API error naming a field (`error.field`) lands on that field through
+    `placeError`; only errors about no one field go to the form's InlineAlert.
+  - A form whose edits a navigation would drop mounts `LeaveGuard`, which asks
+    "Leave without saving?" first.
+  - A stored credential (webhook URL, signing secret, routing key) is
+    write-only. Its field starts blank with a `••••` placeholder and help text
+    saying it is set; blank keeps it, and removing it is a separate link
+    ("Stop signing"), never an emptied field.
 
 ## Voice and microcopy
 

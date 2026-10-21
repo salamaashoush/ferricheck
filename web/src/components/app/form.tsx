@@ -1,7 +1,20 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
+import type { AnyFieldApi, AnyFormApi } from "@tanstack/react-form";
+import { useBlocker } from "@tanstack/react-router";
 import { Eye, EyeOff } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
+import { ApiError, errorMessage } from "#/api/client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -195,6 +208,63 @@ export function ActionBar({ children, note }: { children: ReactNode; note?: Reac
       {note && <span className="mr-auto type-meta text-faint">{note}</span>}
       {children}
     </div>
+  );
+}
+
+/** A form's `listeners.onChange`: a server error describes the value it saw, so editing the field retires it. */
+export function retireServerError({ fieldApi }: { fieldApi: AnyFieldApi }) {
+  if (fieldApi.state.meta.errorMap.onServer)
+    fieldApi.setMeta((meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: undefined } }));
+}
+
+/** Retires every server error, so the next submit is judged afresh. */
+export function clearServerErrors(form: AnyFormApi) {
+  for (const name of Object.keys(form.fieldInfo)) {
+    if (form.getFieldMeta(name)?.errorMap.onServer)
+      form.setFieldMeta(name, (meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: undefined } }));
+  }
+}
+
+/** Puts `message` on the named field; false when the form has no such field. */
+export function showServerError(form: AnyFormApi, name: string, message: string): boolean {
+  if (!form.getFieldInfo(name)?.instance) return false;
+  form.setFieldMeta(name, (meta) => ({ ...meta, isTouched: true, errorMap: { ...meta.errorMap, onServer: message } }));
+  return true;
+}
+
+/**
+ * Puts a failed save's error on the field the API names, translated by
+ * `fieldOf` where the form calls it something else. Returns the message when
+ * no field takes it, for the form's own alert.
+ */
+export function placeError(
+  form: AnyFormApi,
+  cause: unknown,
+  fieldOf: (field: string) => string | undefined = (field) => field,
+): string | undefined {
+  const field = cause instanceof ApiError && cause.field ? fieldOf(cause.field) : undefined;
+  if (field && showServerError(form, field, errorMessage(cause))) return undefined;
+  return errorMessage(cause);
+}
+
+/** Asks before navigating away from, or closing, a page with unsaved changes. */
+export function LeaveGuard({ shouldBlock, description }: { shouldBlock: () => boolean; description: string }) {
+  const blocker = useBlocker({ shouldBlockFn: shouldBlock, enableBeforeUnload: shouldBlock, withResolver: true });
+  return (
+    <AlertDialog open={blocker.status === "blocked"}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={() => blocker.reset?.()}>Keep editing</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => blocker.proceed?.()}>
+            Leave
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

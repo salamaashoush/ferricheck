@@ -1,9 +1,8 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
-import { useBlocker } from "@tanstack/react-router";
 import { GitCompare } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { ApiError, errorMessage } from "#/api/client";
+import { ApiError } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { locationsQuery, projectsQuery, secretsQuery, usageQuery } from "#/api/queries";
 import { CodeDiff } from "#/components/app/code/code-diff";
@@ -17,21 +16,20 @@ import { Errors, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import { formField, inputFrom } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
-import { ActionBar, FormSection, useAppForm } from "#/components/app/form";
+import {
+  ActionBar,
+  FormSection,
+  LeaveGuard,
+  clearServerErrors,
+  placeError,
+  retireServerError,
+  showServerError,
+  useAppForm,
+} from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KindIcon, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import type { CheckKind } from "#/components/app/status";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import {
   Dialog,
@@ -109,13 +107,7 @@ export function CheckForm({
   const [start] = useState(initial);
   const form = useAppForm({
     defaultValues: start,
-    listeners: {
-      // A server error describes the value it saw; editing the field retires it.
-      onChange: ({ fieldApi }) => {
-        if (fieldApi.state.meta.errorMap.onServer)
-          fieldApi.setMeta((meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: undefined } }));
-      },
-    },
+    listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
       setError(undefined);
       setConflict(undefined);
@@ -124,7 +116,7 @@ export function CheckForm({
       if (value.kind !== "heartbeat" && value.locations.length === 0)
         local.push(["locations", "Pick at least one location."]);
       if (local.length > 0) {
-        for (const [name, message] of local) showFieldError(name, message);
+        for (const [name, message] of local) showServerError(form, name, message);
         return;
       }
       try {
@@ -136,32 +128,10 @@ export function CheckForm({
           setConflict(cause.message);
           return;
         }
-        const field = cause instanceof ApiError && cause.field ? formField(value.kind, cause.field) : undefined;
-        if (!field || !showFieldError(field, errorMessage(cause))) setError(errorMessage(cause));
+        setError(placeError(form, cause, (field) => formField(value.kind, field)));
       }
     },
   });
-
-  /** Retires every server error, so the next submit is judged afresh. */
-  function clearServerErrors() {
-    for (const name of Object.keys(form.fieldInfo)) {
-      const meta = form.getFieldMeta(name as never);
-      if (meta?.errorMap.onServer)
-        form.setFieldMeta(name as never, (m) => ({ ...m, errorMap: { ...m.errorMap, onServer: undefined } }));
-    }
-  }
-
-  /** Puts `message` on the named field; false when the form has no such field. */
-  function showFieldError(name: string, message: string): boolean {
-    const info = form.getFieldInfo(name as never);
-    if (!info?.instance) return false;
-    form.setFieldMeta(name as never, (meta) => ({
-      ...meta,
-      isTouched: true,
-      errorMap: { ...meta.errorMap, onServer: message },
-    }));
-    return true;
-  }
 
   const projectId = useStore(form.store, (state) => state.values.projectId);
   const dirty = useStore(form.store, (state) => state.isDirty);
@@ -169,11 +139,6 @@ export function CheckForm({
     () => (secrets ?? []).filter((s) => !s.projectId || s.projectId === projectId).map((s) => s.name),
     [secrets, projectId],
   );
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty && !saved.current,
-    enableBeforeUnload: () => dirty && !saved.current,
-    withResolver: true,
-  });
 
   return (
     <form
@@ -182,7 +147,7 @@ export function CheckForm({
       className="grid grid-cols-1 gap-x-8 gap-y-8 xl:grid-cols-[minmax(0,1fr)_minmax(380px,460px)]"
       onSubmit={(event) => {
         event.preventDefault();
-        clearServerErrors();
+        clearServerErrors(form);
         void form.handleSubmit();
       }}
     >
@@ -219,7 +184,7 @@ export function CheckForm({
               listeners={{
                 // A kind with a longer minimum interval moves the schedule up to it.
                 onChange: ({ value }) => {
-                  clearServerErrors();
+                  clearServerErrors(form);
                   const floor = minInterval(value);
                   if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
                   if ((value === "browser" || value === "performance") && form.getFieldValue("timeoutMs") < 30_000)
@@ -622,20 +587,10 @@ export function CheckForm({
         </Dialog>
       )}
 
-      <AlertDialog open={blocker.status === "blocked"}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
-            <AlertDialogDescription>The changes to this check are lost if you leave now.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => blocker.reset?.()}>Keep editing</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => blocker.proceed?.()}>
-              Leave
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <LeaveGuard
+        shouldBlock={() => dirty && !saved.current}
+        description="The changes to this check are lost if you leave now."
+      />
     </form>
   );
 }

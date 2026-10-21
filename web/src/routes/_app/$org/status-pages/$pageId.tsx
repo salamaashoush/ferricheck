@@ -1,22 +1,33 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useStore } from "@tanstack/react-form";
+import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, noticesQuery, statusPageQuery } from "#/api/queries";
+import { Confirm } from "#/components/app/confirm";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection } from "#/components/app/form";
+import {
+  FormSection,
+  LeaveGuard,
+  clearServerErrors,
+  placeError,
+  retireServerError,
+  useAppForm,
+} from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { Narrow, Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { FieldGroup } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-import { Switch } from "#/components/ui/switch";
+import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
 
 export const Route = createFileRoute("/_app/$org/status-pages/$pageId")({
@@ -36,52 +47,160 @@ const NOTICE_STATUS = ["investigating", "identified", "monitoring", "resolved", 
 const IMPACT = ["none", "minor", "major", "critical"] as const;
 
 function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
-  const [title, setTitle] = useState(page.title);
-  const [slug, setSlug] = useState(page.slug);
-  const [description, setDescription] = useState(page.description);
-  const [published, setPublished] = useState(page.published);
-  const save = useAction(
-    () =>
-      unwrap(
-        api.PUT("/api/v1/orgs/{org}/status-pages/{id}", {
-          params: { path: { org, id: page.id } },
-          body: { title, slug, description, published, customDomain: page.customDomain ?? null },
-        }),
-      ),
-    { success: "Saved", invalidates: [[...keys.org(org), "status-pages"]] },
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string>();
+  const saved = useRef(false);
+  const form = useAppForm({
+    defaultValues: {
+      title: page.title,
+      slug: page.slug,
+      description: page.description,
+      customDomain: page.customDomain ?? "",
+      published: page.published,
+    },
+    listeners: { onChange: retireServerError },
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      try {
+        saved.current = true;
+        const next = await unwrap(
+          api.PUT("/api/v1/orgs/{org}/status-pages/{id}", {
+            params: { path: { org, id: page.id } },
+            body: { ...value, customDomain: value.customDomain.trim() || null },
+          }),
+        );
+        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
+        form.reset({ ...value, slug: next.slug, customDomain: next.customDomain ?? "" });
+        toast.success("Saved");
+      } catch (cause) {
+        setError(placeError(form, cause));
+      } finally {
+        saved.current = false;
+      }
+    },
+  });
+  const dirty = useStore(form.store, (state) => state.isDirty);
+  return (
+    <form
+      method="post"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        clearServerErrors(form);
+        void form.handleSubmit();
+      }}
+    >
+      <FormSection
+        title="Page"
+        description="What your users see at the top, and where it lives."
+        actions={
+          <>
+            {dirty && <span className="mr-auto type-meta text-faint">Unsaved changes</span>}
+            <form.AppForm>
+              <form.SubmitButton size="sm">Save</form.SubmitButton>
+            </form.AppForm>
+          </>
+        }
+      >
+        {error && (
+          <InlineAlert tone="bad" title="Not saved">
+            {error}
+          </InlineAlert>
+        )}
+        <FieldGroup>
+          <form.AppField name="title">{(field) => <field.TextField label="Title" />}</form.AppField>
+          <form.Subscribe selector={(state) => state.values.slug}>
+            {(slug) => (
+              <form.AppField name="slug">
+                {(field) => <field.TextField label="Address" description={`Served at /status/${slug}`} />}
+              </form.AppField>
+            )}
+          </form.Subscribe>
+          <form.AppField name="description">{(field) => <field.TextareaField label="Description" />}</form.AppField>
+          <form.Subscribe selector={(state) => state.values.customDomain.trim().toLowerCase()}>
+            {(domain) => (
+              <form.AppField name="customDomain">
+                {(field) => (
+                  <field.TextField
+                    label="Custom domain"
+                    placeholder="status.example.com"
+                    autoComplete="off"
+                    spellCheck={false}
+                    description={
+                      domain ? (
+                        <>
+                          Add a CNAME record for <code className="font-mono">{domain}</code> pointing at{" "}
+                          <code className="font-mono">{page.dnsTarget}</code>. ferricheck does not issue a certificate
+                          for it: serve HTTPS for the domain from your proxy or CDN, forwarding to{" "}
+                          <code className="font-mono">/status/{page.slug}</code>.
+                        </>
+                      ) : (
+                        "Optional. Your own hostname for this page, such as status.example.com."
+                      )
+                    }
+                  />
+                )}
+              </form.AppField>
+            )}
+          </form.Subscribe>
+          <form.AppField name="published">
+            {(field) => (
+              <field.SwitchField label="Published" description="Anyone with the address can see a published page." />
+            )}
+          </form.AppField>
+        </FieldGroup>
+      </FormSection>
+      <LeaveGuard
+        shouldBlock={() => dirty && !saved.current}
+        description="The changes to this page's settings are lost if you leave now."
+      />
+    </form>
+  );
+}
+
+function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const remove = useAction(
+    () => unwrap(api.DELETE("/api/v1/orgs/{org}/status-pages/{id}", { params: { path: { org, id: page.id } } })),
+    {
+      success: `Deleted ${page.title}`,
+      // Leave first: refetching the deleted page while it is on screen would show not-found.
+      onSuccess: async () => {
+        await navigate({ to: "/$org/status-pages", params: { org } });
+        queryClient.removeQueries({ queryKey: statusPageQuery(org, page.id).queryKey });
+        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "status-pages"] });
+      },
+    },
   );
   return (
     <FormSection
-      title="Page"
-      description="What your users see at the top, and where it lives."
+      title="Delete page"
+      description="Its address stops answering at once. Checks and their history stay."
+      tone="bad"
       actions={
-        <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
-          Save
-        </Button>
+        <Confirm
+          title={`Delete ${page.title}?`}
+          description="The page, its components and its notices are deleted, and anyone visiting its address sees nothing."
+          action="Delete page"
+          onConfirm={() => remove.mutate(undefined)}
+        >
+          <Button variant="destructive" size="sm" disabled={remove.isPending}>
+            {remove.isPending && <Spinner />}
+            Delete page
+          </Button>
+        </Confirm>
       }
     >
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="sp-title">Title</FieldLabel>
-          <Input id="sp-title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="sp-slug">Address</FieldLabel>
-          <Input id="sp-slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
-          <FieldDescription>Served at /status/{slug}</FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="sp-desc">Description</FieldLabel>
-          <Textarea id="sp-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
-        </Field>
-        <Field orientation="horizontal" className="justify-between">
-          <div className="flex flex-col gap-1">
-            <FieldLabel htmlFor="sp-published">Published</FieldLabel>
-            <FieldDescription>Anyone with the address can see a published page.</FieldDescription>
-          </div>
-          <Switch id="sp-published" checked={published} onCheckedChange={setPublished} />
-        </Field>
-      </FieldGroup>
+      <p className="text-muted-foreground">
+        {page.published ? (
+          <>
+            <span className="font-mono">/status/{page.slug}</span> is published now.
+          </>
+        ) : (
+          "The page is a draft; nobody outside the organization can see it."
+        )}
+      </p>
     </FormSection>
   );
 }
@@ -349,6 +468,7 @@ function StatusPageEditor() {
         <Settings org={org} page={page} />
         <Components org={org} page={page} />
         <Notices org={org} page={pageId} />
+        <DeletePage org={org} page={page} />
       </Narrow>
     </Page>
   );

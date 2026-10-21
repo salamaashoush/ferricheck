@@ -1,7 +1,8 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleX, Compass, PenLine, Play, Save } from "lucide-react";
-import { draftQuery } from "#/api/queries";
+import { CircleCheck, CircleX, Compass, PenLine, Play, RotateCcw, Save } from "lucide-react";
+import { api, unwrap } from "#/api/client";
+import { draftQuery, keys } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -10,6 +11,7 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timeline } from "#/components/app/timeline";
+import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ms } from "#/lib/format";
@@ -45,6 +47,16 @@ function DraftDetail() {
   });
   const steps = (draft.transcript as Step[]) ?? [];
   const working = !SETTLED.has(draft.status);
+  const retry = useAction(
+    () => unwrap(api.POST("/api/v1/orgs/{org}/drafts/{id}/retry", { params: { path: { org, id: draftId } } })),
+    { invalidates: [keys.drafts(org)] },
+  );
+  const retryButton = (
+    <Button onClick={() => retry.mutate(undefined)} disabled={retry.isPending}>
+      {retry.isPending ? <Spinner /> : <RotateCcw />}
+      Try again
+    </Button>
+  );
   return (
     <Page>
       <PageHeader
@@ -58,18 +70,29 @@ function DraftDetail() {
           `Attempt ${draft.attempts} of 3`,
         ]}
         actions={
-          draft.status === "ready" && (
+          draft.status === "ready" ? (
             <Button asChild>
               <Link to="/$org/checks/new" params={{ org }} search={{ draft: draft.id }}>
                 <Save /> Save as check
               </Link>
             </Button>
+          ) : (
+            draft.status === "failed" && retryButton
           )
         }
       />
       {draft.status === "failed" && (
-        <InlineAlert tone="bad" title={`No passing script after ${draft.attempts} attempts`} className="mb-6">
+        <InlineAlert
+          tone="bad"
+          title={
+            draft.attempts > 0 ? `No passing script after ${draft.attempts} attempts` : "The draft could not start"
+          }
+          className="mb-6"
+        >
           <span className="whitespace-pre-wrap">{draft.error}</span>
+          <p className="mt-1 text-muted-foreground">
+            Try again to explore the page afresh and write a new script, with three more attempts.
+          </p>
         </InlineAlert>
       )}
       <DetailLayout>
@@ -98,7 +121,10 @@ function DraftDetail() {
               <Timeline
                 label="Progress"
                 events={steps.map((step, index) => {
-                  const known = STEP[step.step] ?? { icon: Play, text: step.step };
+                  const known =
+                    step.step === "explore" && index > 0
+                      ? { icon: RotateCcw, text: "Started again", tone: undefined }
+                      : (STEP[step.step] ?? { icon: Play, text: step.step });
                   return {
                     id: String(index),
                     icon: known.icon,
