@@ -6,6 +6,7 @@ import { checkQuery, checkRunsQuery, checkStatsQuery, locationsQuery, vitalsQuer
 import type { Check } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
+import { CheckHistory } from "#/components/app/check-history";
 import {
   ChartLegend,
   LatencyChart,
@@ -367,6 +368,10 @@ function CheckDetail() {
           </Section>
         </div>
       </div>
+
+      <Section id="history" title="History" description="Every saved definition, newest first.">
+        <CheckHistory org={org} check={check} />
+      </Section>
 
       <Section
         id="runs"

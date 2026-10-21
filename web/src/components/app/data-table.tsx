@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import { EmptyState } from "#/components/app/empty-state";
 import { Button } from "#/components/ui/button";
+import { Checkbox } from "#/components/ui/checkbox";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
@@ -24,6 +25,9 @@ export type Column<T> = {
 };
 
 export type Sort = { id: string; desc: boolean };
+
+/** Row selection: the keys selected, and how to change them. */
+export type Selection = { selected: ReadonlySet<string>; onChange: (selected: Set<string>) => void };
 
 const HIDE = { sm: "hidden sm:table-cell", md: "hidden md:table-cell", lg: "hidden lg:table-cell" } as const;
 
@@ -52,6 +56,7 @@ export function DataTable<T>({
   onSort,
   footer,
   skeletonRows = 5,
+  selection,
 }: {
   /** Accessible name of the table. */
   label: string;
@@ -68,6 +73,8 @@ export function DataTable<T>({
   onSort?: (sort: Sort) => void;
   footer?: ReactNode;
   skeletonRows?: number;
+  /** Adds a checkbox to every row, for actions on several at once. */
+  selection?: Selection;
 }) {
   const height = density === "compact" ? "h-8" : "h-10";
   if (error) {
@@ -96,6 +103,11 @@ export function DataTable<T>({
       <Table aria-label={label} aria-busy={loading || undefined}>
         <TableHeader className="bg-sunken">
           <TableRow className="hover:bg-transparent">
+            {selection && (
+              <TableHead scope="col" className="h-8 w-10 pr-0 pl-4">
+                <SelectAll rows={rows ?? []} rowKey={rowKey} selection={selection} label={label} />
+              </TableHead>
+            )}
             {columns.map((column) => {
               const sorted = sort?.id === column.id ? (sort.desc ? "descending" : "ascending") : undefined;
               return (
@@ -136,6 +148,7 @@ export function DataTable<T>({
           {loading || !rows
             ? Array.from({ length: skeletonRows }, (_, i) => (
                 <TableRow key={i} className={cn(height, "hover:bg-transparent")}>
+                  {selection && <TableCell className="w-10 pr-0 pl-4" />}
                   {columns.map((column) => (
                     <TableCell
                       key={column.id}
@@ -147,7 +160,26 @@ export function DataTable<T>({
                 </TableRow>
               ))
             : rows.map((row) => (
-                <TableRow key={rowKey(row)} className={cn("relative", height)}>
+                <TableRow
+                  key={rowKey(row)}
+                  className={cn("relative", height)}
+                  data-state={selection?.selected.has(rowKey(row)) ? "selected" : undefined}
+                >
+                  {selection && (
+                    <TableCell className="w-10 pr-0 pl-4">
+                      <Checkbox
+                        aria-label="Select row"
+                        className={aboveRowLink}
+                        checked={selection.selected.has(rowKey(row))}
+                        onCheckedChange={(checked) => {
+                          const next = new Set(selection.selected);
+                          if (checked) next.add(rowKey(row));
+                          else next.delete(rowKey(row));
+                          selection.onChange(next);
+                        }}
+                      />
+                    </TableCell>
+                  )}
                   {columns.map((column) => (
                     <TableCell
                       key={column.id}
@@ -169,6 +201,29 @@ export function DataTable<T>({
       </Table>
       {footer}
     </div>
+  );
+}
+
+function SelectAll<T>({
+  rows,
+  rowKey,
+  selection,
+  label,
+}: {
+  rows: T[];
+  rowKey: (row: T) => string;
+  selection: Selection;
+  label: string;
+}) {
+  const keys = rows.map(rowKey);
+  const count = keys.filter((key) => selection.selected.has(key)).length;
+  return (
+    <Checkbox
+      aria-label={`Select all ${label.toLowerCase()}`}
+      disabled={keys.length === 0}
+      checked={count === 0 ? false : count === keys.length ? true : "indeterminate"}
+      onCheckedChange={(checked) => selection.onChange(checked ? new Set(keys) : new Set())}
+    />
   );
 }
 

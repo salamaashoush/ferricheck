@@ -1,8 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { BellOff, MoreHorizontal, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
+import { BellOff, Copy, MoreHorizontal, Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
 import type { Check } from "#/api/queries";
 import { useAction } from "#/hooks/use-action";
@@ -35,25 +34,6 @@ const MUTES = [
   { label: "1 week", hours: 168 },
 ];
 
-/** Builds the full input a check update needs from the check as it is. */
-export function inputOf(check: Check): Schemas["CheckInput"] {
-  return {
-    projectId: check.projectId,
-    name: check.name,
-    kind: check.kind,
-    config: check.config,
-    enabled: check.enabled,
-    intervalSeconds: check.intervalSeconds,
-    timeoutMs: check.timeoutMs,
-    retries: check.retries,
-    degradedMs: check.degradedMs ?? null,
-    failureThreshold: check.failureThreshold,
-    recoveryThreshold: check.recoveryThreshold,
-    tags: check.tags,
-    locations: check.locations,
-  } as Schemas["CheckInput"];
-}
-
 export function useCheckActions(org: string, check: Check) {
   const params = { path: { org, id: check.id } };
   const invalidates = [keys.checks(org)];
@@ -61,15 +41,13 @@ export function useCheckActions(org: string, check: Check) {
     success: (queued) => `Queued ${queued.jobs.length} run${queued.jobs.length === 1 ? "" : "s"}`,
   });
   const toggle = useAction(
-    () =>
-      unwrap(
-        api.PUT("/api/v1/orgs/{org}/checks/{id}", {
-          params,
-          body: { ...inputOf(check), enabled: !check.enabled },
-        }),
-      ),
+    () => unwrap(api.PATCH("/api/v1/orgs/{org}/checks/{id}", { params, body: { enabled: !check.enabled } })),
     { success: check.enabled ? "Paused" : "Resumed", invalidates },
   );
+  const duplicate = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/duplicate", { params })), {
+    success: (copy) => `Created ${copy.name}, paused`,
+    invalidates,
+  });
   const mute = useAction(
     (until: string | null) => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/mute", { params, body: { until } })),
     { success: "Alert settings saved", invalidates },
@@ -78,12 +56,12 @@ export function useCheckActions(org: string, check: Check) {
     success: "Check deleted",
     invalidates,
   });
-  return { runNow, toggle, mute, remove };
+  return { runNow, toggle, mute, remove, duplicate };
 }
 
 export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check; onDeleted?: () => void }) {
   const navigate = useNavigate();
-  const { runNow, toggle, mute, remove } = useCheckActions(org, check);
+  const { runNow, toggle, mute, remove, duplicate } = useCheckActions(org, check);
   const [confirm, setConfirm] = useState(false);
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   return (
@@ -104,6 +82,16 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
             onSelect={() => navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: check.id } })}
           >
             <Pencil /> Edit
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() =>
+              duplicate.mutate(undefined, {
+                onSuccess: (copy) =>
+                  void navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: copy.id } }),
+              })
+            }
+          >
+            <Copy /> Duplicate
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => toggle.mutate(undefined)}>
             {check.enabled ? <Pause /> : <Play />} {check.enabled ? "Pause" : "Resume"}

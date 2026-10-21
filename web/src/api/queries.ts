@@ -72,6 +72,12 @@ export const checkQuery = (org: string, id: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/checks/{id}", { params: { path: { org, id } } })),
   });
 
+export const checkVersionsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "versions"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/checks/{id}/versions", { params: { path: { org, id } } })),
+  });
+
 export const checkStatsQuery = (org: string, id: string, window: Window) =>
   queryOptions({
     queryKey: [...keys.check(org, id), "stats", window],

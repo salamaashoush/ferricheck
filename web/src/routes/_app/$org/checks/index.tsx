@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ListChecks, Plus, Sparkles, X } from "lucide-react";
 import { z } from "zod";
 import { checksQuery, locationsQuery, projectsQuery } from "#/api/queries";
+import { CheckBulkBar } from "#/components/app/check-bulk";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -50,6 +51,7 @@ function Checks() {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const [query, setQuery] = useState(filters.q ?? "");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const locationName = useMemo(() => new Map(locations.map((l) => [l.id, l.name])), [locations]);
 
   const set = (patch: Partial<Filters>) => navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
@@ -64,6 +66,9 @@ function Checks() {
       .filter((check) => !q || check.name.toLowerCase().includes(q) || check.tags.some((tag) => tag.includes(q)));
     return sortChecks(matching, filters.sort && { id: filters.sort, desc: filters.desc ?? false });
   }, [checks, filters]);
+
+  // Only what is on screen stays selected, so a filter never hides a target.
+  const chosen = useMemo(() => visible.map((check) => check.id).filter((id) => selected.has(id)), [visible, selected]);
 
   const counts = useMemo(() => {
     const result: Record<string, number> = { all: checks.length };
@@ -166,8 +171,11 @@ function Checks() {
         </Toolbar>
       )}
 
+      {chosen.length > 0 && <CheckBulkBar org={org} ids={chosen} onClear={() => setSelected(new Set())} />}
+
       <DataTable
         label="Checks"
+        selection={{ selected, onChange: setSelected }}
         rows={visible}
         rowKey={(check) => check.id}
         columns={checkColumns({ org, locationName, onTag: (tag) => set({ tag }) })}
