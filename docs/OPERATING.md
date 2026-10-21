@@ -55,8 +55,8 @@ and `FERRICHECK_ALLOW_PRIVATE_TARGETS`.
 ## Monitoring as code
 
 `ferricheck deploy` syncs a project to a TOML declaration in the API's own
-shape. Checks are matched by `key`; checks made in the web app are never
-touched.
+shape. Checks are matched by `key`; checks made in the web app have no key
+and are never touched.
 
 ```toml
 project = "default"
@@ -86,10 +86,65 @@ FERRICHECK_URL=https://ferricheck.example.com FERRICHECK_ORG=acme \
 FERRICHECK_API_KEY=fck_... ferricheck deploy --dry-run
 ```
 
+To start from checks that already exist, `ferricheck export --project
+default > ferricheck.toml` writes the project in that format. Exporting hands
+the project to code: a check without a key gets one made from its name, and
+from then on a deploy that leaves it out deletes it. Deploying the exported
+file straight back changes nothing.
+
+## Running checks from CI
+
+`ferricheck trigger` runs checks now. `--tag` picks the checks carrying a tag
+(repeat it to require several), `--check` adds one by id, and `--project` and
+`--location` narrow the set. With `--wait` it prints each run as it finishes
+and exits non-zero if any failed, or if they are still running after
+`--timeout` seconds (600 by default). These runs are not retried and show as
+triggered by the API, not by hand.
+
+A deploy job that syncs the checks and then smoke-tests the release, using
+the image built from this repository's `Dockerfile`:
+
+```yaml
+smoke:
+  needs: deploy
+  runs-on: ubuntu-latest
+  env:
+    FERRICHECK_URL: https://ferricheck.example.com
+    FERRICHECK_ORG: acme
+    FERRICHECK_API_KEY: ${{ secrets.FERRICHECK_API_KEY }}
+  steps:
+    - uses: actions/checkout@v4
+    - name: Sync checks
+      run: >
+        docker run --rm -v "$PWD:/work" -w /work
+        -e FERRICHECK_URL -e FERRICHECK_ORG -e FERRICHECK_API_KEY
+        registry.example.com/ferricheck:latest deploy
+    - name: Smoke test
+      run: >
+        docker run --rm
+        -e FERRICHECK_URL -e FERRICHECK_ORG -e FERRICHECK_API_KEY
+        registry.example.com/ferricheck:latest trigger --tag smoke --wait --timeout 300
+```
+
+The key needs the member role. A failing run prints its error and run id:
+
+```
+batch 01a1609a-8f22-735b-a23b-281852ebd8d4: 2 runs queued
+passed    Health (eu-west) 84 ms
+failed    Checkout (eu-west) 2310 ms: Expected status code is less than 400, got 503 (run 01a1609a-8f30-74ca-889a-50e41c2a212e)
+Error: 1 of 2 runs failed
+```
+
+The same batch is `POST /api/v1/orgs/{org}/batches` with `tags`, `checks`,
+`project` and `locations`, and `GET /api/v1/orgs/{org}/batches/{id}` reports
+`pending`, `passed` or `failed` with every run's status and error.
+
 ## Agents
 
 Coding agents connect to `/mcp` with an API key as a bearer token, and can do
-what the key's role allows:
+what the key's role allows: list projects and locations, try a definition
+with `test_check` before saving it, create and update checks, pause, mute,
+resolve incidents and run checks in batches.
 
 ```bash
 claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
