@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE maintenance_windows SET name = $3, starts_at = $4, ends_at = $5, check_ids = $6\n       WHERE id = $1 AND org_id = $2\n       RETURNING id, name, starts_at, ends_at, check_ids, (starts_at <= now() AND ends_at > now()) AS \"active!\"",
+  "query": "SELECT id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,\n              maintenance_active(w, now()) AS \"active!\"\n       FROM maintenance_windows w\n       WHERE org_id = $1 AND (recurrence <> 'none' OR ends_at > now() - interval '30 days')\n       ORDER BY starts_at DESC",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,39 @@
       },
       {
         "ordinal": 5,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "recurrence",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "recurrence"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "active!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -67,12 +100,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Timestamptz",
-        "Timestamptz",
-        "UuidArray"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -81,8 +109,11 @@
       false,
       false,
       false,
+      false,
+      false,
+      false,
       null
     ]
   },
-  "hash": "8ebcac2f83e8ae12437ce93619b1491247462225bf75551ae2e6dcf88d0bd149"
+  "hash": "f97a1c3b657e49986800a0205f12905b064e89efcc2be7beeaec21d667520d40"
 }

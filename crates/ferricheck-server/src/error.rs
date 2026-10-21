@@ -118,6 +118,7 @@ fn conflict_message(constraint: Option<&str>) -> String {
     Some("organizations_slug_key") => "that organization slug is taken".to_owned(),
     Some("projects_org_id_slug_key") => "a project with that slug already exists".to_owned(),
     Some("status_pages_slug_key") => "that status page slug is taken".to_owned(),
+    Some("status_pages_custom_domain_key") => "another status page already uses that domain".to_owned(),
     Some("secrets_name") => "a secret with that name already exists".to_owned(),
     Some("locations_slug") => "a location with that slug already exists".to_owned(),
     Some(other) => format!("already exists ({other})"),

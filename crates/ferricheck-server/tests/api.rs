@@ -1323,3 +1323,304 @@ async fn weekly_digests_go_out_once(pool: PgPool) {
     "opted out"
   );
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn channels_edit_without_revealing_credentials(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Deploy hook", "routeAll": true,
+              "config": { "kind": "webhook", "url": "https://example.com/hook?token=t0k3n", "secret": "s3cret" } }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let channel = format!("/api/v1/orgs/{org}/channels/{}", created.body["id"].as_str().unwrap());
+
+  let detail = app.get(&channel, &cookie).await;
+  assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+  assert_eq!(detail.body["settings"], json!({ "kind": "webhook", "signed": true }));
+  let text = detail.body.to_string();
+  assert!(
+    !text.contains("t0k3n") && !text.contains("s3cret"),
+    "credentials stay on the server: {text}"
+  );
+
+  let patch = |body: serde_json::Value| app.request(Method::PATCH, &channel, Some(&cookie), Some(body));
+  let renamed = patch(json!({ "name": "Release hook", "config": { "kind": "webhook" } })).await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  assert_eq!(renamed.body["name"], "Release hook");
+  assert_eq!(
+    renamed.body["summary"], "example.com, signed",
+    "leaving the URL and secret out keeps them"
+  );
+  let unsigned = patch(json!({ "config": { "kind": "webhook", "secret": null } })).await;
+  assert_eq!(unsigned.body["summary"], "example.com");
+
+  let insecure = patch(json!({ "config": { "kind": "webhook", "url": "http://example.com/hook" } })).await;
+  assert_eq!(insecure.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(insecure.body["error"]["field"], "config.url");
+  let switched = patch(json!({ "config": { "kind": "slack" } })).await;
+  assert_eq!(switched.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(
+    switched.body["error"]["field"], "config.webhookUrl",
+    "a new kind needs its own credential"
+  );
+  let emailed = patch(json!({ "config": { "kind": "email", "to": ["salama@example.com"] } })).await;
+  assert_eq!(emailed.status, StatusCode::OK, "{}", emailed.body);
+  assert_eq!(emailed.body["kind"], "email");
+  assert_eq!(
+    app.get(&channel, &cookie).await.body["settings"],
+    json!({ "kind": "email", "to": ["salama@example.com"] }),
+    "recipients are not secret"
+  );
+
+  let routes = app.get(&format!("/api/v1/orgs/{org}/alert-routes"), &cookie).await;
+  let route = format!(
+    "/api/v1/orgs/{org}/alert-routes/{}",
+    routes.body[0]["id"].as_str().unwrap()
+  );
+  let project = app.project(&cookie, &org).await;
+  let moved = app
+    .request(
+      Method::PUT,
+      &route,
+      Some(&cookie),
+      Some(json!({ "channelId": created.body["id"], "projectId": project, "events": ["opened", "acknowledged"] })),
+    )
+    .await;
+  assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+  assert_eq!(moved.body["projectId"], project.as_str());
+  assert_eq!(moved.body["events"], json!(["opened", "acknowledged"]));
+  let no_events = app
+    .request(
+      Method::PUT,
+      &route,
+      Some(&cookie),
+      Some(json!({ "channelId": created.body["id"], "events": [] })),
+    )
+    .await;
+  assert_eq!(no_events.body["error"]["field"], "events");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn maintenance_windows_edit_and_scope_by_tag(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let windows = format!("/api/v1/orgs/{org}/maintenance");
+  let start = chrono::Utc::now() - chrono::Duration::minutes(5);
+  let hour = chrono::Duration::hours(1);
+  let created = app
+    .post(
+      &windows,
+      &cookie,
+      json!({ "name": "Database upgrade", "startsAt": start, "endsAt": start + hour, "tags": [" DB ", "db"] }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["tags"], json!(["db"]));
+  assert_eq!(created.body["timezone"], "UTC");
+  assert_eq!(created.body["active"], true);
+  let window = format!("{windows}/{}", created.body["id"].as_str().unwrap());
+
+  let put = |body: serde_json::Value| app.request(Method::PUT, &window, Some(&cookie), Some(body));
+  let first = start - chrono::Duration::days(3);
+  let nightly = put(
+    json!({ "name": "Nightly backup", "startsAt": first, "endsAt": first + hour, "tags": ["db"],
+            "recurrence": "daily", "timezone": "Asia/Tokyo" }),
+  )
+  .await;
+  assert_eq!(nightly.status, StatusCode::OK, "{}", nightly.body);
+  assert_eq!(nightly.body["recurrence"], "daily");
+  assert_eq!(nightly.body["active"], true, "today's occurrence is under way");
+  let listed = app.get(&windows, &cookie).await;
+  assert_eq!(
+    listed.body[0]["name"], "Nightly backup",
+    "a recurring window never ages out"
+  );
+  let fetched = app.get(&window, &cookie).await;
+  assert_eq!(fetched.body["timezone"], "Asia/Tokyo");
+
+  let too_long = put(
+    json!({ "name": "x", "startsAt": start, "endsAt": start + chrono::Duration::hours(25), "recurrence": "daily" }),
+  )
+  .await;
+  assert_eq!(too_long.body["error"]["field"], "endsAt");
+  let nowhere =
+    put(json!({ "name": "x", "startsAt": start, "endsAt": start + hour, "timezone": "Mars/Olympus" })).await;
+  assert_eq!(nowhere.body["error"]["field"], "timezone");
+  let unnamed = put(json!({ "name": " ", "startsAt": start, "endsAt": start + hour })).await;
+  assert_eq!(unnamed.body["error"]["field"], "name");
+
+  let removed = app.request(Method::DELETE, &window, Some(&cookie), None).await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT);
+  let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &cookie).await;
+  let actions: Vec<&str> = audit.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|e| e["action"].as_str().unwrap())
+    .collect();
+  assert!(
+    actions.contains(&"maintenance.updated") && actions.contains(&"maintenance.deleted"),
+    "{actions:?}"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn api_keys_expire(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let keys = format!("/api/v1/orgs/{org}/api-keys");
+  let past = app
+    .post(
+      &keys,
+      &cookie,
+      json!({ "name": "ci", "role": "viewer", "expiresAt": chrono::Utc::now() - chrono::Duration::days(1) }),
+    )
+    .await;
+  assert_eq!(past.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(past.body["error"]["field"], "expiresAt");
+
+  let expires = chrono::Utc::now() + chrono::Duration::days(30);
+  let key = app
+    .post(
+      &keys,
+      &cookie,
+      json!({ "name": "ci", "role": "viewer", "expiresAt": expires }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let listed = app.get(&keys, &cookie).await;
+  assert!(listed.body[0]["expiresAt"].is_string(), "{}", listed.body);
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  assert_eq!(app.get(&checks, &token).await.status, StatusCode::OK);
+
+  sqlx::query("UPDATE api_keys SET expires_at = now() - interval '1 second'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(
+    app.get(&checks, &token).await.status,
+    StatusCode::UNAUTHORIZED,
+    "an expired key opens nothing"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn status_pages_take_a_domain_and_can_be_deleted(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let pages = format!("/api/v1/orgs/{org}/status-pages");
+  let first = app
+    .post(&pages, &cookie, json!({ "title": "Acme Status", "published": true }))
+    .await;
+  assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+  let page = format!("{pages}/{}", first.body["id"].as_str().unwrap());
+  let slug = first.body["slug"].as_str().unwrap().to_owned();
+  let put = |body: serde_json::Value| app.request(Method::PUT, &page, Some(&cookie), Some(body));
+
+  let domain = put(json!({ "title": "Acme Status", "published": true, "customDomain": " Status.Example.com. " })).await;
+  assert_eq!(domain.status, StatusCode::OK, "{}", domain.body);
+  assert_eq!(domain.body["customDomain"], "status.example.com");
+  let detail = app.get(&page, &cookie).await;
+  assert_eq!(detail.body["dnsTarget"], "localhost", "the CNAME points at this server");
+
+  for bad in [
+    "https://status.example.com/",
+    "localhost",
+    "10.0.0.1",
+    "-bad.example.com",
+  ] {
+    let rejected = put(json!({ "title": "Acme Status", "customDomain": bad })).await;
+    assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    assert_eq!(rejected.body["error"]["field"], "customDomain", "{bad}");
+  }
+  let second = app
+    .post(
+      &pages,
+      &cookie,
+      json!({ "title": "Other", "customDomain": "status.example.com" }),
+    )
+    .await;
+  assert_eq!(second.body["error"]["field"], "customDomain", "one page per domain");
+  let cleared = put(json!({ "title": "Acme Status", "published": true, "customDomain": "" })).await;
+  assert!(cleared.body["customDomain"].is_null());
+
+  let deleted = app.request(Method::DELETE, &page, Some(&cookie), None).await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+  assert_eq!(app.get(&page, &cookie).await.status, StatusCode::NOT_FOUND);
+  let public = app
+    .request(Method::GET, &format!("/api/v1/public/status/{slug}"), None, None)
+    .await;
+  assert_eq!(public.status, StatusCode::NOT_FOUND);
+  assert_eq!(
+    app.request(Method::DELETE, &page, Some(&cookie), None).await.status,
+    StatusCode::NOT_FOUND
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn failed_drafts_retry_from_the_page(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.anthropic_api_key = Some("test-key".to_owned()));
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let draft = app
+    .post(
+      &format!("/api/v1/orgs/{org}/drafts"),
+      &cookie,
+      json!({ "projectId": project, "goal": "The home page welcomes visitors", "url": "https://example.com/",
+              "locationId": location, "browser": "firefox" }),
+    )
+    .await;
+  assert_eq!(draft.status, StatusCode::ACCEPTED, "{}", draft.body);
+  let id = draft.body["id"].as_str().unwrap();
+  let retry = format!("/api/v1/orgs/{org}/drafts/{id}/retry");
+
+  let early = app.post(&retry, &cookie, json!({})).await;
+  assert_eq!(
+    early.status,
+    StatusCode::CONFLICT,
+    "a draft still exploring is not retried"
+  );
+
+  sqlx::query(
+    "UPDATE check_drafts SET status = 'failed', attempts = 3, script = 'test()', error = 'no passing script'",
+  )
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let retried = app.post(&retry, &cookie, json!({})).await;
+  assert_eq!(retried.status, StatusCode::ACCEPTED, "{}", retried.body);
+  assert_eq!(retried.body["status"], "exploring");
+  assert_eq!(retried.body["attempts"], 0);
+  assert!(retried.body["error"].is_null() && retried.body["script"].is_null());
+  let steps: Vec<&str> = retried.body["transcript"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|s| s["step"].as_str().unwrap())
+    .collect();
+  assert_eq!(steps, ["explore", "explore"]);
+
+  let jobs: Vec<(String, serde_json::Value)> = sqlx::query_as(
+    "SELECT location_id::text, payload FROM jobs WHERE draft_id = $1::uuid AND kind = 'explore' ORDER BY id",
+  )
+  .bind(id)
+  .fetch_all(&app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(jobs.len(), 2, "the retry explores again");
+  assert_eq!(jobs[1].0, location, "at the same location");
+  assert_eq!(jobs[1].1["browser"], "firefox", "in the same browser");
+
+  assert_eq!(
+    app.post(&retry, &cookie, json!({})).await.status,
+    StatusCode::CONFLICT,
+    "twice in a row starts it once"
+  );
+}

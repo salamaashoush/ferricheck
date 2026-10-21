@@ -69,6 +69,12 @@ pub fn non_empty(field: &'static str, value: &str, max: usize) -> Result<String,
   Ok(value.to_owned())
 }
 
+/// `non_empty` for a value a form edits: the error names `field`, so the
+/// form can put it on the input.
+pub fn required(field: &'static str, value: &str, max: usize) -> Result<String, ApiError> {
+  non_empty(field, value, max).map_err(|error| ApiError::invalid(field, error.to_string()))
+}
+
 /// Lowercase, ASCII, hyphen-separated; derived from a name when not given.
 #[must_use]
 pub fn slugify(text: &str) -> String {

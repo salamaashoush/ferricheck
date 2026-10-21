@@ -10,7 +10,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::api::types::non_empty;
+use crate::api::types::required;
 use crate::auth::{API_KEY_PREFIX, ClientIp, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
@@ -82,9 +82,9 @@ async fn create(
     return Err(ApiError::Forbidden("a key cannot outrank its creator"));
   }
   if input.expires_at.is_some_and(|at| at <= Utc::now()) {
-    return Err(ApiError::Unprocessable("the expiry is in the past".to_owned()));
+    return Err(ApiError::invalid("expiresAt", "the expiry is in the past"));
   }
-  let name = non_empty("name", &input.name, 80)?;
+  let name = required("name", &input.name, 80)?;
   let token = new_token(API_KEY_PREFIX);
   let prefix: String = token.chars().take(10).collect();
   let mut tx = state.db.begin().await?;

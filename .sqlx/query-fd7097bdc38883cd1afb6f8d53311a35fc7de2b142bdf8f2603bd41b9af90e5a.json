@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, starts_at, ends_at, check_ids, (starts_at <= now() AND ends_at > now()) AS \"active!\"\n       FROM maintenance_windows WHERE org_id = $1 AND ends_at > now() - interval '30 days' ORDER BY starts_at DESC",
+  "query": "SELECT id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,\n              maintenance_active(w, now()) AS \"active!\"\n       FROM maintenance_windows w WHERE id = $1 AND org_id = $2",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,39 @@
       },
       {
         "ordinal": 5,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "recurrence",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "recurrence"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "active!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -67,6 +100,7 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
@@ -76,8 +110,11 @@
       false,
       false,
       false,
+      false,
+      false,
+      false,
       null
     ]
   },
-  "hash": "b28916e0e92ba4be008d8dba784032af7a1be8b06695d683069f0476acf4a555"
+  "hash": "fd7097bdc38883cd1afb6f8d53311a35fc7de2b142bdf8f2603bd41b9af90e5a"
 }

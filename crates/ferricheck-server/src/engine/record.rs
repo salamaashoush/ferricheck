@@ -195,9 +195,10 @@ async fn insert_run(
 ) -> anyhow::Result<bool> {
   let in_maintenance = sqlx::query_scalar!(
     r#"SELECT EXISTS (
-         SELECT 1 FROM maintenance_windows
-         WHERE org_id = $1 AND starts_at <= now() AND ends_at > now()
-           AND (cardinality(check_ids) = 0 OR $2 = ANY(check_ids))
+         SELECT 1 FROM maintenance_windows w JOIN checks c ON c.id = $2
+         WHERE w.org_id = $1 AND w.starts_at <= now() AND maintenance_active(w, now())
+           AND ((cardinality(w.check_ids) = 0 AND cardinality(w.tags) = 0)
+                OR c.id = ANY(w.check_ids) OR w.tags && c.tags)
        ) AS "exists!""#,
     input.org_id,
     input.check_id,

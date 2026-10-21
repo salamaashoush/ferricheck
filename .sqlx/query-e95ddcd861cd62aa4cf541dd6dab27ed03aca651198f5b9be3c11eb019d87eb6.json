@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO maintenance_windows (org_id, name, starts_at, ends_at, check_ids) VALUES ($1, $2, $3, $4, $5)\n       RETURNING id, name, starts_at, ends_at, check_ids, (starts_at <= now() AND ends_at > now()) AS \"active!\"",
+  "query": "UPDATE maintenance_windows w SET name = $3, starts_at = $4, ends_at = $5, check_ids = $6, tags = $7,\n              recurrence = $8, timezone = $9\n       WHERE id = $1 AND org_id = $2\n       RETURNING id, name, starts_at, ends_at, check_ids, tags, recurrence, timezone,\n                 maintenance_active(w, now()) AS \"active!\"",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,39 @@
       },
       {
         "ordinal": 5,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "recurrence",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "recurrence"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "active!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -68,10 +101,14 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "Text",
         "Timestamptz",
         "Timestamptz",
-        "UuidArray"
+        "UuidArray",
+        "TextArray",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -80,8 +117,11 @@
       false,
       false,
       false,
+      false,
+      false,
+      false,
       null
     ]
   },
-  "hash": "d78cb710f82002ce1decabcc11ce05f25f3053f4df9b0cd989997c2bfefcab0e"
+  "hash": "e95ddcd861cd62aa4cf541dd6dab27ed03aca651198f5b9be3c11eb019d87eb6"
 }

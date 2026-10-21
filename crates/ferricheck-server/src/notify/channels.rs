@@ -91,6 +91,17 @@ impl ChannelConfig {
     }
   }
 
+  /// The input `validate` judges, as the API names it under `config`.
+  #[must_use]
+  pub const fn field(&self) -> &'static str {
+    match self {
+      Self::Email { .. } => "to",
+      Self::Slack { .. } | Self::Discord { .. } | Self::Teams { .. } => "webhookUrl",
+      Self::Webhook { .. } => "url",
+      Self::Pagerduty { .. } => "routingKey",
+    }
+  }
+
   /// What the UI shows instead of the secret.
   #[must_use]
   pub fn summary(&self) -> String {
@@ -112,6 +123,147 @@ impl ChannelConfig {
         format!("routing key …{}", &routing_key[routing_key.len().saturating_sub(4)..])
       },
     }
+  }
+}
+
+/// The part of a stored configuration the browser may see. Webhook URLs
+/// carry their credential in the path or query, so like keys and signing
+/// secrets they are write-only once stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelSettings {
+  Email { to: Vec<String> },
+  Slack {},
+  Discord {},
+  Teams {},
+  Webhook { signed: bool },
+  Pagerduty {},
+}
+
+impl From<&ChannelConfig> for ChannelSettings {
+  fn from(config: &ChannelConfig) -> Self {
+    match config {
+      ChannelConfig::Email { to } => Self::Email { to: to.clone() },
+      ChannelConfig::Slack { .. } => Self::Slack {},
+      ChannelConfig::Discord { .. } => Self::Discord {},
+      ChannelConfig::Teams { .. } => Self::Teams {},
+      ChannelConfig::Webhook { secret, .. } => Self::Webhook {
+        signed: secret.is_some(),
+      },
+      ChannelConfig::Pagerduty { .. } => Self::Pagerduty {},
+    }
+  }
+}
+
+/// A webhook secret in a patch: absent keeps it, `null` removes it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum SecretPatch {
+  #[default]
+  Keep,
+  Clear,
+  Set(String),
+}
+
+impl<'de> Deserialize<'de> for SecretPatch {
+  fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.map_or(Self::Clear, Self::Set))
+  }
+}
+
+/// A new configuration for a stored channel. A credential left out keeps
+/// the stored one, so editing a channel never needs the browser to know it.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelPatch {
+  Email {
+    to: Vec<String>,
+  },
+  Slack {
+    #[serde(rename = "webhookUrl", default)]
+    webhook_url: Option<String>,
+  },
+  Discord {
+    #[serde(rename = "webhookUrl", default)]
+    webhook_url: Option<String>,
+  },
+  Teams {
+    #[serde(rename = "webhookUrl", default)]
+    webhook_url: Option<String>,
+  },
+  Webhook {
+    #[serde(default)]
+    url: Option<String>,
+    /// Omit to keep the stored secret; `null` stops signing.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    secret: SecretPatch,
+  },
+  Pagerduty {
+    #[serde(rename = "routingKey", default)]
+    routing_key: Option<String>,
+  },
+}
+
+impl ChannelPatch {
+  /// The configuration after the patch, or the field it leaves without a
+  /// value: a channel that changes kind has nothing stored to keep.
+  pub fn apply(self, stored: ChannelConfig) -> Result<ChannelConfig, (&'static str, String)> {
+    type Fault = (&'static str, String);
+    fn keep(field: &'static str, given: Option<String>, stored: Option<String>) -> Result<String, Fault> {
+      let what = if field == "routingKey" { "routing key" } else { "URL" };
+      given
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .or(stored)
+        .ok_or_else(|| (field, format!("enter the {what}")))
+    }
+    let stored_url = |stored: &ChannelConfig, kind: ChannelKind| match stored {
+      ChannelConfig::Slack { webhook_url }
+      | ChannelConfig::Discord { webhook_url }
+      | ChannelConfig::Teams { webhook_url }
+        if stored.kind() == kind =>
+      {
+        Some(webhook_url.clone())
+      },
+      _ => None,
+    };
+    Ok(match self {
+      Self::Email { to } => ChannelConfig::Email {
+        to: to.into_iter().map(|address| address.trim().to_owned()).collect(),
+      },
+      Self::Slack { webhook_url } => ChannelConfig::Slack {
+        webhook_url: keep("webhookUrl", webhook_url, stored_url(&stored, ChannelKind::Slack))?,
+      },
+      Self::Discord { webhook_url } => ChannelConfig::Discord {
+        webhook_url: keep("webhookUrl", webhook_url, stored_url(&stored, ChannelKind::Discord))?,
+      },
+      Self::Teams { webhook_url } => ChannelConfig::Teams {
+        webhook_url: keep("webhookUrl", webhook_url, stored_url(&stored, ChannelKind::Teams))?,
+      },
+      Self::Webhook { url, secret } => {
+        let (stored_url, stored_secret) = match stored {
+          ChannelConfig::Webhook { url, secret } => (Some(url), secret),
+          _ => (None, None),
+        };
+        ChannelConfig::Webhook {
+          url: keep("url", url, stored_url)?,
+          secret: match secret {
+            SecretPatch::Keep => stored_secret,
+            SecretPatch::Clear => None,
+            SecretPatch::Set(secret) => Some(secret.trim().to_owned()).filter(|s| !s.is_empty()),
+          },
+        }
+      },
+      Self::Pagerduty { routing_key } => {
+        let stored = match stored {
+          ChannelConfig::Pagerduty { routing_key } => Some(routing_key),
+          _ => None,
+        };
+        ChannelConfig::Pagerduty {
+          routing_key: keep("routingKey", routing_key, stored)?,
+        }
+      },
+    })
   }
 }
 
@@ -335,6 +487,50 @@ mod tests {
       routing_key: "a".repeat(28) + "wxyz",
     };
     assert_eq!(pd.summary(), "routing key …wxyz");
+  }
+
+  #[test]
+  fn patches_keep_credentials_they_leave_out() {
+    let stored = ChannelConfig::Webhook {
+      url: "https://example.com/hook?token=abc".into(),
+      secret: Some("s3cret".into()),
+    };
+    assert_eq!(
+      ChannelSettings::from(&stored),
+      ChannelSettings::Webhook { signed: true },
+      "the browser learns a secret is set, not what it is"
+    );
+    let patch = |json: serde_json::Value| serde_json::from_value::<ChannelPatch>(json).unwrap();
+
+    let kept = patch(json!({ "kind": "webhook" })).apply(stored.clone()).unwrap();
+    assert!(
+      matches!(&kept, ChannelConfig::Webhook { url, secret: Some(s) } if url.ends_with("token=abc") && s == "s3cret")
+    );
+    let unsigned = patch(json!({ "kind": "webhook", "secret": null }))
+      .apply(stored.clone())
+      .unwrap();
+    assert!(matches!(unsigned, ChannelConfig::Webhook { secret: None, .. }));
+    let moved = patch(json!({ "kind": "webhook", "url": "https://example.com/v2" }))
+      .apply(stored.clone())
+      .unwrap();
+    assert!(
+      matches!(&moved, ChannelConfig::Webhook { url, secret: Some(_) } if url == "https://example.com/v2"),
+      "a new URL keeps the secret"
+    );
+
+    assert_eq!(
+      patch(json!({ "kind": "slack" })).apply(stored).unwrap_err().0,
+      "webhookUrl",
+      "a channel changing kind has no stored URL to keep"
+    );
+    let slack = ChannelConfig::Slack {
+      webhook_url: "https://hooks.example.com/a".into(),
+    };
+    assert_eq!(
+      patch(json!({ "kind": "discord" })).apply(slack).unwrap_err().0,
+      "webhookUrl",
+      "nor does a Slack URL become a Discord one"
+    );
   }
 
   #[test]

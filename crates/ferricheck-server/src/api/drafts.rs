@@ -31,6 +31,7 @@ pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
     .routes(routes!(get_draft))
+    .routes(routes!(retry))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -162,6 +163,88 @@ async fn create(
   .execute(&mut *tx)
   .await?;
   wake_location(&mut *tx, input.location_id).await?;
+  tx.commit().await?;
+  Ok((StatusCode::ACCEPTED, Json(draft)))
+}
+
+/// Starts a failed draft again from its page, with a fresh set of attempts,
+/// at the location and in the browser it first ran in.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/drafts/{id}/retry", tag = "drafts",
+  params(("org" = String, Path), ("id" = Uuid, Path)),
+  responses((status = 202, body = Draft), (status = 409, description = "The draft has not failed")))]
+async fn retry(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<(StatusCode, Json<Draft>)> {
+  let (_, id) = path;
+  access.write()?;
+  if state.ai.is_none() {
+    return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
+  }
+  let mut tx = state.db.begin().await?;
+  let row = sqlx::query!(
+    "SELECT status, url, transcript FROM check_drafts WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    id,
+    access.org_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("draft"))?;
+  if row.status != "failed" {
+    return Err(ApiError::Conflict(format!(
+      "only a failed draft can be retried; this one is {}",
+      row.status
+    )));
+  }
+  let mut transcript = row.transcript.as_array().cloned().unwrap_or_default();
+  let first = transcript.first().cloned().unwrap_or_default();
+  let browser: BrowserName = serde_json::from_value(first["browser"].clone()).unwrap_or_default();
+  let location = serde_json::from_value::<Uuid>(first["locationId"].clone()).ok();
+  let usable = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "ok!""#,
+    location,
+    access.org_id,
+    CONTROL_PLANE_LOCATION,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  let Some(location) = location.filter(|_| usable) else {
+    return Err(ApiError::Unprocessable(
+      "the location this draft ran at is gone; start a new draft".to_owned(),
+    ));
+  };
+  transcript.push(json!({ "step": "explore", "at": Utc::now(), "locationId": location, "browser": browser }));
+  let draft = sqlx::query_as!(
+    Draft,
+    "UPDATE check_drafts SET status = 'exploring', script = NULL, error = NULL, attempts = 0, transcript = $2,
+            updated_at = now()
+     WHERE id = $1
+     RETURNING id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at",
+    id,
+    serde_json::Value::Array(transcript),
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)
+     VALUES ($1, $2, 'explore', 'draft', $3, $4, $5)",
+    access.org_id,
+    location,
+    json!({ "url": row.url, "browser": browser }),
+    id,
+    access.actor.user_id(),
+  )
+  .execute(&mut *tx)
+  .await?;
+  wake_location(&mut *tx, location).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "draft.updated",
+    json!({ "draftId": id, "status": draft.status }),
+  )
+  .await?;
   tx.commit().await?;
   Ok((StatusCode::ACCEPTED, Json(draft)))
 }
@@ -323,8 +406,10 @@ async fn judge(
     .await?;
     return Ok(None);
   }
+  // A retried draft explores again; its latest look at the page counts.
   let snapshot = transcript
     .iter()
+    .rev()
     .find(|entry| entry["step"] == "explored")
     .and_then(|entry| entry["snapshot"].as_str())
     .unwrap_or("")
@@ -389,14 +474,14 @@ async fn update(
 }
 
 pub(crate) async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
   let org = sqlx::query_scalar!(
     "UPDATE check_drafts SET status = 'failed', error = $2, updated_at = now() WHERE id = $1 RETURNING org_id",
     id,
     error
   )
-  .fetch_one(&state.db)
+  .fetch_one(&mut *tx)
   .await?;
-  let mut tx = state.db.begin().await?;
   publish(
     &mut *tx,
     org,

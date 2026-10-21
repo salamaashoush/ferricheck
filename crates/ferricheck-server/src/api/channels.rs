@@ -10,20 +10,20 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::api::types::{Cursor, Page, non_empty};
+use crate::api::types::{Cursor, Page, required};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::error::{ApiError, ApiResult};
-use crate::notify::channels::{ChannelConfig, Message};
+use crate::notify::channels::{ChannelConfig, ChannelPatch, ChannelSettings, Message};
 use crate::notify::send_checked;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
-    .routes(routes!(update, delete))
+    .routes(routes!(get_channel, update, delete))
     .routes(routes!(test))
     .routes(routes!(list_routes, create_route))
-    .routes(routes!(delete_route))
+    .routes(routes!(update_route, delete_route))
     .routes(routes!(deliveries))
 }
 
@@ -77,8 +77,8 @@ async fn create(
   Json(input): Json<ChannelInput>,
 ) -> ApiResult<(StatusCode, Json<Channel>)> {
   access.require(Role::Admin)?;
-  let name = non_empty("name", &input.name, 80)?;
-  input.config.validate().map_err(ApiError::Unprocessable)?;
+  let name = required("name", &input.name, 80)?;
+  validate(&input.config)?;
   let sealed = state.crypto.seal_json(&input.config)?;
   let mut tx = state.db.begin().await?;
   let channel = sqlx::query_as!(
@@ -116,11 +116,58 @@ async fn create(
   Ok((StatusCode::CREATED, Json(channel)))
 }
 
+fn validate(config: &ChannelConfig) -> ApiResult<()> {
+  config
+    .validate()
+    .map_err(|message| ApiError::invalid(format!("config.{}", config.field()), message))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelDetail {
+  #[serde(flatten)]
+  pub channel: Channel,
+  /// The configuration without its credentials.
+  pub settings: ChannelSettings,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = ChannelDetail)))]
+async fn get_channel(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<ChannelDetail>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let row = sqlx::query!(
+    "SELECT id, kind, name, summary, enabled, created_at, config FROM alert_channels WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("channel"))?;
+  let config: ChannelConfig = state.crypto.open_json(&row.config)?;
+  Ok(Json(ChannelDetail {
+    channel: Channel {
+      id: row.id,
+      kind: row.kind,
+      name: row.name,
+      summary: row.summary,
+      enabled: row.enabled,
+      created_at: row.created_at,
+    },
+    settings: ChannelSettings::from(&config),
+  }))
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ChannelUpdate {
   pub name: Option<String>,
-  /// Replaces the stored configuration; omit to keep it.
-  pub config: Option<ChannelConfig>,
+  /// The new configuration; credentials left out keep their stored value.
+  /// Omit to keep the configuration as it is.
+  pub config: Option<ChannelPatch>,
   pub enabled: Option<bool>,
 }
 
@@ -138,20 +185,31 @@ async fn update(
   let name = input
     .name
     .as_deref()
-    .map(|name| non_empty("name", name, 80))
+    .map(|name| required("name", name, 80))
     .transpose()?;
-  let (sealed, summary, kind) = match &input.config {
-    Some(config) => {
-      config.validate().map_err(ApiError::Unprocessable)?;
+  let mut tx = state.db.begin().await?;
+  let (sealed, summary, kind) = match input.config {
+    Some(change) => {
+      let stored = sqlx::query_scalar!(
+        "SELECT config FROM alert_channels WHERE id = $1 AND org_id = $2 FOR UPDATE",
+        id,
+        access.org_id
+      )
+      .fetch_optional(&mut *tx)
+      .await?
+      .ok_or(ApiError::NotFound("channel"))?;
+      let config = change
+        .apply(state.crypto.open_json(&stored)?)
+        .map_err(|(field, message)| ApiError::invalid(format!("config.{field}"), message))?;
+      validate(&config)?;
       (
-        Some(state.crypto.seal_json(config)?),
+        Some(state.crypto.seal_json(&config)?),
         Some(config.summary()),
         Some(config.kind().as_str()),
       )
     },
     None => (None, None, None),
   };
-  let mut tx = state.db.begin().await?;
   let channel = sqlx::query_as!(
     Channel,
     "UPDATE alert_channels SET name = coalesce($3, name), config = coalesce($4, config), summary = coalesce($5, summary),
@@ -281,6 +339,45 @@ pub struct RouteInput {
   pub events: Option<Vec<String>>,
 }
 
+/// The route's events, once the route is known to name only rows that
+/// belong to the organization.
+async fn check_route(state: &AppState, org: Uuid, input: &RouteInput) -> ApiResult<Vec<String>> {
+  if input.project_id.is_some() && input.check_id.is_some() {
+    return Err(ApiError::Unprocessable(
+      "route a project or a check, not both".to_owned(),
+    ));
+  }
+  let events = input
+    .events
+    .clone()
+    .unwrap_or_else(|| vec!["opened".to_owned(), "resolved".to_owned()]);
+  if events.is_empty()
+    || events
+      .iter()
+      .any(|e| !matches!(e.as_str(), "opened" | "acknowledged" | "resolved"))
+  {
+    return Err(ApiError::invalid(
+      "events",
+      "events are opened, acknowledged and resolved",
+    ));
+  }
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM alert_channels WHERE id = $1 AND org_id = $4)
+          AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = $2 AND org_id = $4))
+          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM checks WHERE id = $3 AND org_id = $4)) AS "ok!""#,
+    input.channel_id,
+    input.project_id,
+    input.check_id,
+    org,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::Unprocessable("unknown channel, project or check".to_owned()));
+  }
+  Ok(events)
+}
+
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path)),
   request_body = RouteInput, responses((status = 201, body = Route)))]
 async fn create_route(
@@ -289,38 +386,7 @@ async fn create_route(
   Json(input): Json<RouteInput>,
 ) -> ApiResult<(StatusCode, Json<Route>)> {
   access.write()?;
-  if input.project_id.is_some() && input.check_id.is_some() {
-    return Err(ApiError::Unprocessable(
-      "route a project or a check, not both".to_owned(),
-    ));
-  }
-  let events = input
-    .events
-    .unwrap_or_else(|| vec!["opened".to_owned(), "resolved".to_owned()]);
-  if events.is_empty()
-    || events
-      .iter()
-      .any(|e| !matches!(e.as_str(), "opened" | "acknowledged" | "resolved"))
-  {
-    return Err(ApiError::Unprocessable(
-      "events are opened, acknowledged and resolved".to_owned(),
-    ));
-  }
-  // Every referenced row must belong to this organization.
-  let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM alert_channels WHERE id = $1 AND org_id = $4)
-          AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = $2 AND org_id = $4))
-          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM checks WHERE id = $3 AND org_id = $4)) AS "ok!""#,
-    input.channel_id,
-    input.project_id,
-    input.check_id,
-    access.org_id,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if !owned {
-    return Err(ApiError::Unprocessable("unknown channel, project or check".to_owned()));
-  }
+  let events = check_route(&state, access.org_id, &input).await?;
   let route = sqlx::query_as!(
     Route,
     "INSERT INTO alert_routes (org_id, channel_id, project_id, check_id, events) VALUES ($1, $2, $3, $4, $5)
@@ -334,6 +400,35 @@ async fn create_route(
   .fetch_one(&state.db)
   .await?;
   Ok((StatusCode::CREATED, Json(route)))
+}
+
+/// Replaces where a route sends and what it covers.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/alert-routes/{id}", tag = "alerting",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RouteInput, responses((status = 200, body = Route)))]
+async fn update_route(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(input): Json<RouteInput>,
+) -> ApiResult<Json<Route>> {
+  let (_, id) = path;
+  access.write()?;
+  let events = check_route(&state, access.org_id, &input).await?;
+  let route = sqlx::query_as!(
+    Route,
+    "UPDATE alert_routes SET channel_id = $3, project_id = $4, check_id = $5, events = $6
+     WHERE id = $1 AND org_id = $2 RETURNING id, channel_id, project_id, check_id, events",
+    id,
+    access.org_id,
+    input.channel_id,
+    input.project_id,
+    input.check_id,
+    &events,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("route"))?;
+  Ok(Json(route))
 }
 
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/alert-routes/{id}", tag = "alerting",

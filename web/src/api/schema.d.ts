@@ -391,7 +391,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /** Replaces where a route sends and what it covers. */
+        put: operations["alerting_update_route"];
         post?: never;
         delete: operations["alerting_delete_route"];
         options?: never;
@@ -540,7 +541,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["alerting_get_channel"];
         put?: never;
         post?: never;
         delete: operations["alerting_delete"];
@@ -791,6 +792,26 @@ export interface paths {
         get: operations["drafts_get_draft"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/drafts/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a failed draft again from its page, with a fresh set of attempts,
+         *     at the location and in the browser it first ran in.
+         */
+        post: operations["drafts_retry"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1095,7 +1116,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["maintenance_get_window"];
         put: operations["maintenance_update"];
         post?: never;
         delete: operations["maintenance_delete"];
@@ -1417,6 +1438,10 @@ export interface paths {
         get: operations["status_pages_get_page"];
         put: operations["status_pages_update"];
         post?: never;
+        /**
+         * Deletes the page with its components and notices; its address stops
+         *     answering at once.
+         */
         delete: operations["status_pages_delete"];
         options?: never;
         head?: never;
@@ -1791,6 +1816,10 @@ export interface components {
             /** @enum {string} */
             kind: "pagerduty";
         };
+        ChannelDetail: components["schemas"]["Channel"] & {
+            /** @description The configuration without its credentials. */
+            settings: components["schemas"]["ChannelSettings"];
+        };
         ChannelInput: {
             name: string;
             config: components["schemas"]["ChannelConfig"];
@@ -1798,9 +1827,66 @@ export interface components {
             /** @description Route every check in the organization here on creation. */
             routeAll?: boolean;
         };
+        /**
+         * @description A new configuration for a stored channel. A credential left out keeps
+         *     the stored one, so editing a channel never needs the browser to know it.
+         */
+        ChannelPatch: {
+            to: string[];
+            /** @enum {string} */
+            kind: "email";
+        } | {
+            webhookUrl?: string | null;
+            /** @enum {string} */
+            kind: "slack";
+        } | {
+            webhookUrl?: string | null;
+            /** @enum {string} */
+            kind: "discord";
+        } | {
+            webhookUrl?: string | null;
+            /** @enum {string} */
+            kind: "teams";
+        } | {
+            url?: string | null;
+            /** @description Omit to keep the stored secret; `null` stops signing. */
+            secret?: string | null;
+            /** @enum {string} */
+            kind: "webhook";
+        } | {
+            routingKey?: string | null;
+            /** @enum {string} */
+            kind: "pagerduty";
+        };
+        /**
+         * @description The part of a stored configuration the browser may see. Webhook URLs
+         *     carry their credential in the path or query, so like keys and signing
+         *     secrets they are write-only once stored.
+         */
+        ChannelSettings: {
+            to: string[];
+            /** @enum {string} */
+            kind: "email";
+        } | {
+            /** @enum {string} */
+            kind: "slack";
+        } | {
+            /** @enum {string} */
+            kind: "discord";
+        } | {
+            /** @enum {string} */
+            kind: "teams";
+        } | {
+            signed: boolean;
+            /** @enum {string} */
+            kind: "webhook";
+        } | {
+            /** @enum {string} */
+            kind: "pagerduty";
+        };
         ChannelUpdate: {
             name?: string | null;
-            config?: components["schemas"]["ChannelConfig"] | null;
+            config?: components["schemas"]["ChannelPatch"] | null;
             enabled?: boolean | null;
         };
         Check: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
@@ -2832,6 +2918,8 @@ export interface components {
         };
         /** @enum {string} */
         RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "CAA" | "SOA" | "SRV";
+        /** @enum {string} */
+        Recurrence: "none" | "daily" | "weekly";
         Redirect: {
             /** @description Where to send the browser. */
             url: string;
@@ -3188,6 +3276,8 @@ export interface components {
         StatusPageDetail: components["schemas"]["StatusPage"] & {
             components: components["schemas"]["Component"][];
             url: string;
+            /** @description The host a custom domain's CNAME record points at. */
+            dnsTarget: string;
         };
         /** @description A step of a browser run, or an action inside one. */
         Step: {
@@ -3410,12 +3500,20 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The first occurrence.
+             */
             startsAt: string;
             /** Format: date-time */
             endsAt: string;
-            /** @description Empty: every check. */
+            /** @description With `tags` empty too: every check. */
             checkIds: string[];
+            /** @description Covers every check carrying any of these. */
+            tags: string[];
+            recurrence: components["schemas"]["Recurrence"];
+            /** @description IANA name; recurring windows repeat at the same local time in it. */
+            timezone: string;
             active: boolean;
         };
         WindowInput: {
@@ -3425,6 +3523,10 @@ export interface components {
             /** Format: date-time */
             endsAt: string;
             checkIds?: string[];
+            tags?: string[];
+            recurrence?: components["schemas"]["Recurrence"];
+            /** @description Defaults to UTC. */
+            timezone?: string | null;
         };
     };
     responses: never;
@@ -4037,6 +4139,32 @@ export interface operations {
             };
         };
     };
+    alerting_update_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Route"];
+                };
+            };
+        };
+    };
     alerting_delete_route: {
         parameters: {
             query?: never;
@@ -4278,6 +4406,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Channel"];
+                };
+            };
+        };
+    };
+    alerting_get_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelDetail"];
                 };
             };
         };
@@ -4821,6 +4971,35 @@ export interface operations {
             };
         };
     };
+    drafts_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            /** @description The draft has not failed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     checks_export: {
         parameters: {
             query?: never;
@@ -5311,6 +5490,28 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Window"];
+                };
+            };
+        };
+    };
+    maintenance_get_window: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

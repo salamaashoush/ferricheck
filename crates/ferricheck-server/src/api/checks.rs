@@ -413,7 +413,7 @@ fn validate_policy(policy: RunPolicy, kind: CheckKind, locations: usize) -> ApiR
 }
 
 /// Lowercase, trimmed, sorted and unique.
-fn normalize_tags(tags: &[String]) -> ApiResult<Vec<String>> {
+pub(crate) fn normalize_tags(tags: &[String]) -> ApiResult<Vec<String>> {
   let mut tags: Vec<String> = tags
     .iter()
     .map(|t| t.trim().to_lowercase())

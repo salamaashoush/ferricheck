@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n         SELECT 1 FROM maintenance_windows w JOIN checks c ON c.id = $2\n         WHERE w.org_id = $1 AND w.starts_at <= now() AND maintenance_active(w, now())\n           AND ((cardinality(w.check_ids) = 0 AND cardinality(w.tags) = 0)\n                OR c.id = ANY(w.check_ids) OR w.tags && c.tags)\n       ) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d214ca91aa605f44cbf6fab805d729ff80db7cd694fedbebd7aea730eb6596d9"
+}

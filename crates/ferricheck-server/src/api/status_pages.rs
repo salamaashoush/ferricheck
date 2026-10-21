@@ -19,7 +19,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::api::types::{non_empty, slugify};
+use crate::api::types::{non_empty, required, slugify};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -62,6 +62,8 @@ pub struct StatusPageDetail {
   pub page: StatusPage,
   pub components: Vec<Component>,
   pub url: String,
+  /// The host a custom domain's CNAME record points at.
+  pub dns_target: String,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path)),
@@ -89,6 +91,64 @@ pub struct PageInput {
   pub published: bool,
 }
 
+fn page_slug(slug: &str) -> ApiResult<String> {
+  let slug = slugify(slug);
+  if slug.len() < 2 {
+    return Err(ApiError::invalid(
+      "slug",
+      "the slug needs at least two letters or digits",
+    ));
+  }
+  Ok(slug)
+}
+
+/// The page's custom domain as a lowercase hostname, or `None` to clear it.
+/// Nothing here serves the domain: it is stored for the proxy that does.
+async fn custom_domain(state: &AppState, page: Option<Uuid>, given: Option<&str>) -> ApiResult<Option<String>> {
+  let Some(domain) = given
+    .map(|domain| domain.trim().trim_end_matches('.').to_ascii_lowercase())
+    .filter(|domain| !domain.is_empty())
+  else {
+    return Ok(None);
+  };
+  let label_ok = |label: &str| {
+    (1..=63).contains(&label.len())
+      && !label.starts_with('-')
+      && !label.ends_with('-')
+      && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+  };
+  if domain.len() > 253
+    || domain.parse::<std::net::IpAddr>().is_ok()
+    || domain.split('.').count() < 2
+    || !domain.split('.').all(label_ok)
+  {
+    return Err(ApiError::invalid(
+      "customDomain",
+      "enter a hostname such as status.example.com, without https:// or a path",
+    ));
+  }
+  if state.config.public_url.host_str() == Some(domain.as_str()) {
+    return Err(ApiError::invalid(
+      "customDomain",
+      "that is this server's own address; use a domain of yours",
+    ));
+  }
+  let taken = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM status_pages WHERE custom_domain = $1 AND id IS DISTINCT FROM $2) AS "taken!""#,
+    domain,
+    page,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if taken {
+    return Err(ApiError::invalid(
+      "customDomain",
+      "another status page already uses that domain",
+    ));
+  }
+  Ok(Some(domain))
+}
+
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path)),
   request_body = PageInput, responses((status = 201, body = StatusPage)))]
 async fn create(
@@ -98,13 +158,9 @@ async fn create(
   Json(input): Json<PageInput>,
 ) -> ApiResult<(StatusCode, Json<StatusPage>)> {
   access.require(Role::Admin)?;
-  let title = non_empty("title", &input.title, 100)?;
-  let slug = slugify(input.slug.as_deref().unwrap_or(&title));
-  if slug.len() < 2 {
-    return Err(ApiError::Unprocessable(
-      "the slug needs at least two letters or digits".to_owned(),
-    ));
-  }
+  let title = required("title", &input.title, 100)?;
+  let slug = page_slug(input.slug.as_deref().unwrap_or(&title))?;
+  let domain = custom_domain(&state, None, input.custom_domain.as_deref()).await?;
   let mut tx = state.db.begin().await?;
   let page = sqlx::query_as!(
     StatusPage,
@@ -114,7 +170,7 @@ async fn create(
     slug,
     title,
     input.description.trim(),
-    input.custom_domain.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+    domain,
     input.published,
   )
   .fetch_one(&mut *tx)
@@ -157,7 +213,13 @@ async fn get_page(
   .fetch_all(&state.db)
   .await?;
   let url = state.config.link(&format!("/status/{}", page.slug));
-  Ok(Json(StatusPageDetail { page, components, url }))
+  let dns_target = state.config.public_url.host_str().unwrap_or_default().to_owned();
+  Ok(Json(StatusPageDetail {
+    page,
+    components,
+    url,
+    dns_target,
+  }))
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
@@ -165,13 +227,16 @@ async fn get_page(
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
+  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<PageInput>,
 ) -> ApiResult<Json<StatusPage>> {
   let (_, id) = path;
   access.require(Role::Admin)?;
-  let title = non_empty("title", &input.title, 100)?;
-  let slug = input.slug.as_deref().map(slugify);
+  let title = required("title", &input.title, 100)?;
+  let slug = input.slug.as_deref().map(page_slug).transpose()?;
+  let domain = custom_domain(&state, Some(id), input.custom_domain.as_deref()).await?;
+  let mut tx = state.db.begin().await?;
   let page = sqlx::query_as!(
     StatusPage,
     "UPDATE status_pages SET title = $3, slug = coalesce($4, slug), description = $5, custom_domain = $6, published = $7
@@ -182,32 +247,57 @@ async fn update(
     title,
     slug,
     input.description.trim(),
-    input.custom_domain.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+    domain,
     input.published,
   )
-  .fetch_optional(&state.db)
+  .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("status page"))?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "status_page.updated",
+    page.id,
+    json!({ "slug": page.slug, "customDomain": page.custom_domain }),
+  )
+  .await?;
+  tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(Json(page))
 }
 
+/// Deletes the page with its components and notices; its address stops
+/// answering at once.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
+  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
   access.require(Role::Admin)?;
-  sqlx::query!(
-    "DELETE FROM status_pages WHERE id = $1 AND org_id = $2",
+  let mut tx = state.db.begin().await?;
+  let slug = sqlx::query_scalar!(
+    "DELETE FROM status_pages WHERE id = $1 AND org_id = $2 RETURNING slug",
     id,
     access.org_id
   )
-  .execute(&state.db)
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("status page"))?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "status_page.deleted",
+    id,
+    json!({ "slug": slug }),
+  )
   .await?;
+  tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(StatusCode::NO_CONTENT)
 }

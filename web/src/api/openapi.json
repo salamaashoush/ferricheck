@@ -729,6 +729,53 @@
       }
     },
     "/api/v1/orgs/{org}/alert-routes/{id}": {
+      "put": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Replaces where a route sends and what it covers.",
+        "operationId": "alerting_update_route",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "alerting"
@@ -1113,6 +1160,42 @@
       }
     },
     "/api/v1/orgs/{org}/channels/{id}": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_get_channel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelDetail"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "alerting"
@@ -2078,6 +2161,48 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/drafts/{id}/retry": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Starts a failed draft again from its page, with a fresh set of attempts,\nat the location and in the browser it first ran in.",
+        "operationId": "drafts_retry",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The draft has not failed"
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/export": {
       "post": {
         "tags": [
@@ -2922,6 +3047,42 @@
       }
     },
     "/api/v1/orgs/{org}/maintenance/{id}": {
+      "get": {
+        "tags": [
+          "maintenance"
+        ],
+        "operationId": "maintenance_get_window",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Window"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "maintenance"
@@ -4034,6 +4195,7 @@
         "tags": [
           "status-pages"
         ],
+        "summary": "Deletes the page with its components and notices; its address stops\nanswering at once.",
         "operationId": "status_pages_delete",
         "parameters": [
           {
@@ -5174,6 +5336,25 @@
         ],
         "description": "The secret half of a channel, stored encrypted."
       },
+      "ChannelDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Channel"
+          },
+          {
+            "type": "object",
+            "required": [
+              "settings"
+            ],
+            "properties": {
+              "settings": {
+                "$ref": "#/components/schemas/ChannelSettings",
+                "description": "The configuration without its credentials."
+              }
+            }
+          }
+        ]
+      },
       "ChannelInput": {
         "type": "object",
         "required": [
@@ -5196,6 +5377,239 @@
           }
         }
       },
+      "ChannelPatch": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "webhookUrl": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "slack"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "webhookUrl": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "discord"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "webhookUrl": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "teams"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Omit to keep the stored secret; `null` stops signing."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "webhook"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "routingKey": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pagerduty"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A new configuration for a stored channel. A credential left out keeps\nthe stored one, so editing a channel never needs the browser to know it."
+      },
+      "ChannelSettings": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "slack"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "discord"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "teams"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "signed",
+              "kind"
+            ],
+            "properties": {
+              "signed": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "webhook"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pagerduty"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The part of a stored configuration the browser may see. Webhook URLs\ncarry their credential in the path or query, so like keys and signing\nsecrets they are write-only once stored."
+      },
       "ChannelUpdate": {
         "type": "object",
         "properties": {
@@ -5208,8 +5622,8 @@
           "config": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ChannelConfig",
-                "description": "Replaces the stored configuration; omit to keep it."
+                "$ref": "#/components/schemas/ChannelPatch",
+                "description": "The new configuration; credentials left out keep their stored value.\nOmit to keep the configuration as it is."
               },
               {
                 "type": "null"
@@ -8702,6 +9116,14 @@
           "SRV"
         ]
       },
+      "Recurrence": {
+        "type": "string",
+        "enum": [
+          "none",
+          "daily",
+          "weekly"
+        ]
+      },
       "Redirect": {
         "type": "object",
         "required": [
@@ -9878,7 +10300,8 @@
             "type": "object",
             "required": [
               "components",
-              "url"
+              "url",
+              "dnsTarget"
             ],
             "properties": {
               "components": {
@@ -9889,6 +10312,10 @@
               },
               "url": {
                 "type": "string"
+              },
+              "dnsTarget": {
+                "type": "string",
+                "description": "The host a custom domain's CNAME record points at."
               }
             }
           }
@@ -10635,6 +11062,9 @@
           "startsAt",
           "endsAt",
           "checkIds",
+          "tags",
+          "recurrence",
+          "timezone",
           "active"
         ],
         "properties": {
@@ -10647,7 +11077,8 @@
           },
           "startsAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "The first occurrence."
           },
           "endsAt": {
             "type": "string",
@@ -10659,7 +11090,21 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Empty: every check."
+            "description": "With `tags` empty too: every check."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Covers every check carrying any of these."
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA name; recurring windows repeat at the same local time in it."
           },
           "active": {
             "type": "boolean"
@@ -10691,6 +11136,22 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Defaults to UTC."
           }
         }
       }
