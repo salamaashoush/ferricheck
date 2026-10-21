@@ -65,19 +65,38 @@ into the job a runner has claimed.
 
 - `http`: request plus assertions on status, latency, headers, body and JSON
   paths; TLS certificate expiry.
+- `multistep`: HTTP requests in order. Values taken from one response
+  (a JSON path, a header) fill `{{NAME}}` in later requests and are redacted
+  like secrets; the run stops at the first step that fails.
 - `tcp`: connect latency.
+- `dns`: one record type, from the runner's resolver or a named server,
+  judged on the answers.
+- `ssl`: the certificate a server presents, read whatever its state and then
+  verified for the name, so an expired one fails with its details shown.
 - `browser`: a ferridriver test file, run by the runner on Chromium, Firefox
-  or WebKit. The trace is always recorded and read into steps, a verdict and
-  a network log; the trace itself and video are kept per the check's capture
-  policy, with an outage cap and an hourly passing baseline decided by the
-  control plane when it hands out the job. See `design/run-detail.md`.
+  or WebKit in the browser context the check sets (device, locale, time zone,
+  geolocation, base URL, headers, HTTP credentials). The trace is always
+  recorded and read into steps, a verdict and a network log; the trace itself
+  and video are kept per the check's capture policy, with an outage cap and
+  an hourly passing baseline decided by the control plane when it hands out
+  the job. See `design/run-detail.md`.
+- `performance`: one page load under a Chromium trace, judged on Web Vitals
+  budgets.
 - `heartbeat`: the monitored job pings `/ping/{token}`; a missed deadline is a
   failed run produced by the control plane, no runner involved.
 
-A check runs from each of its locations. `failureThreshold` consecutive
-failures at any location open an incident; `recoveryThreshold` consecutive
-passes at every failing location resolve it. Maintenance windows and mutes
-suppress notifications, not runs.
+A check runs from each of its locations every interval, or from one location
+in turn (round robin). A failure with retries left is retried after its
+backoff. `failureThreshold` consecutive failures at `locationQuorum`
+locations open an incident; `recoveryThreshold` consecutive passes at every
+failing location resolve it. Maintenance windows and mutes suppress
+notifications, not runs.
+
+Every save records the definition in `check_versions`, so an edit can be
+compared and restored. A test of an unsaved definition is a `trial` job: its
+report and artifacts live on the job, it keeps its trace whatever the
+capture policy, and it is called off with a reason if no runner takes it
+within two minutes.
 
 ## Crates
 
