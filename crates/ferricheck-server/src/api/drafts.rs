@@ -256,6 +256,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
     script,
     browser,
     capture: ferricheck_core::capture::CapturePolicy::default(),
+    context: ferricheck_core::BrowserContext::default(),
   });
   enqueue_trial(
     state,
@@ -379,7 +380,7 @@ async fn update(
   Ok(())
 }
 
-async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Result<()> {
+pub(crate) async fn fail(state: &AppState, id: Uuid, error: &str) -> anyhow::Result<()> {
   let org = sqlx::query_scalar!(
     "UPDATE check_drafts SET status = 'failed', error = $2, updated_at = now() WHERE id = $1 RETURNING org_id",
     id,

@@ -76,7 +76,7 @@ pub struct Size {
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Device {
+pub struct DeviceDescriptor {
   pub name: String,
   pub viewport: Size,
   pub is_mobile: bool,
@@ -93,12 +93,12 @@ struct Descriptor {
   default_browser_type: String,
 }
 
-static DEVICES: LazyLock<Vec<Device>> = LazyLock::new(|| {
+static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
   let registry: BTreeMap<String, Descriptor> =
     serde_json::from_str(ferridriver_types::DEVICES_JSON).unwrap_or_default();
   registry
     .into_iter()
-    .map(|(name, d)| Device {
+    .map(|(name, d)| DeviceDescriptor {
       name,
       viewport: d.viewport,
       is_mobile: d.is_mobile,
@@ -117,7 +117,7 @@ pub fn is_device(name: &str) -> bool {
   get,
   path = "/api/v1/editor/devices",
   tag = "editor",
-  responses((status = 200, body = Vec<Device>)),
+  responses((status = 200, body = Vec<DeviceDescriptor>)),
 )]
 async fn devices() -> impl IntoResponse {
   (

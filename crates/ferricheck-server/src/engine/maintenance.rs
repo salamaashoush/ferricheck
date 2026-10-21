@@ -20,9 +20,19 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   ensure_partitions(state).await?;
   drop_expired_partitions(state).await?;
   delete_expired_artifacts(state).await?;
-  sqlx::query!("DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'")
-    .execute(&state.db)
-    .await?;
+  let trials = sqlx::query!(
+    "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'
+     RETURNING id, org_id, check_id"
+  )
+  .fetch_all(&state.db)
+  .await?;
+  // A test's evidence belongs to its job, so it goes with it.
+  for job in trials.into_iter().filter(|job| job.check_id.is_none()) {
+    let prefix = crate::storage::Storage::artifact_key(job.org_id, None, job.id, "");
+    if let Err(error) = state.storage.delete_prefix(&prefix).await {
+      tracing::warn!(%error, prefix, "deleting a test's artifacts failed");
+    }
+  }
   sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
     .execute(&state.db)
     .await?;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.tags, c.muted_until, c.ping_token, c.version,\n              c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h\n       FROM checks c\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n       ORDER BY c.name, c.id",
+  "query": "SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.tags, c.muted_until, c.ping_token, c.version,\n              c.key, c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h\n       FROM checks c\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n       ORDER BY c.name, c.id",
   "describe": {
     "columns": [
       {
@@ -181,6 +181,17 @@
       },
       {
         "ordinal": 16,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -191,7 +202,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -202,25 +213,25 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "locations!",
         "type_info": "UuidArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "states!",
         "type_info": "Jsonb",
         "origin": "Expression"
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "open_incident",
         "type_info": "Uuid",
         "origin": "Expression"
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "uptime_24h",
         "type_info": "Float8",
         "origin": "Expression"
@@ -253,6 +264,7 @@
       true,
       true,
       false,
+      true,
       false,
       false,
       null,
@@ -261,5 +273,5 @@
       null
     ]
   },
-  "hash": "7296aaad5299ef2cf6b280c785c4cb92ee31006cb64b8b23d511cdf02865cb91"
+  "hash": "6a964c3181beb5dc57b6e892939876ae9964318c61e4c181e4818dba57de5f95"
 }

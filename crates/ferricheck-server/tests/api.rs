@@ -244,6 +244,152 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn check_errors_name_their_field_and_edits_do_not_collide(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  let check = |config: serde_json::Value| json!({ "projectId": project, "name": "API", "intervalSeconds": 120, "locations": [location], "kind": "http", "config": config });
+
+  let unknown = app
+    .post(
+      &checks,
+      &cookie,
+      check(json!({ "url": "https://example.com/{{API_TOKN}}" })),
+    )
+    .await;
+  assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(unknown.body["error"]["field"], "config.url");
+  assert!(
+    unknown.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("`API_TOKN`")
+  );
+
+  let secret = app
+    .post(
+      &format!("/api/v1/orgs/{org}/secrets"),
+      &cookie,
+      json!({ "name": "API_TOKEN", "value": "s3cr3t-value" }),
+    )
+    .await;
+  assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+
+  let browser = app
+    .post(&checks, &cookie, json!({ "projectId": project, "name": "Journey", "intervalSeconds": 600, "locations": [location],
+      "kind": "browser", "config": { "script": "const t = process.env.MISSING;", "context": { "device": "iPhone 15" } } }))
+    .await;
+  assert_eq!(browser.body["error"]["field"], "config.script", "{}", browser.body);
+  let device = app
+    .post(&checks, &cookie, json!({ "projectId": project, "name": "Journey", "intervalSeconds": 600, "locations": [location],
+      "kind": "browser", "config": { "script": "const t = process.env.API_TOKEN;", "context": { "device": "iPhone 99" } } }))
+    .await;
+  assert_eq!(
+    device.body["error"]["field"], "config.context.device",
+    "{}",
+    device.body
+  );
+
+  let interval = app
+    .post(
+      &checks,
+      &cookie,
+      json!({ "projectId": project, "name": "API", "intervalSeconds": 10, "locations": [location],
+      "kind": "http", "config": { "url": "https://example.com" } }),
+    )
+    .await;
+  assert_eq!(interval.body["error"]["field"], "intervalSeconds");
+
+  let created = app
+    .post(
+      &checks,
+      &cookie,
+      check(json!({ "url": "https://example.com/{{API_TOKEN}}", "method": "GET", "body": "left over from POST" })),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert!(created.body["config"].get("body").is_none(), "a GET carries no body");
+  assert!(created.body["deployKey"].is_null());
+
+  let id = created.body["id"].as_str().unwrap();
+  let path = format!("/api/v1/orgs/{org}/checks/{id}");
+  let mut edit = check(json!({ "url": "https://example.com/{{API_TOKEN}}/v2" }));
+  edit["version"] = json!(1);
+  let first = app.request(Method::PUT, &path, Some(&cookie), Some(edit.clone())).await;
+  assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+  assert_eq!(first.body["version"], 2);
+  let stale = app.request(Method::PUT, &path, Some(&cookie), Some(edit)).await;
+  assert_eq!(
+    stale.status,
+    StatusCode::CONFLICT,
+    "an edit from version 1 must not overwrite version 2"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let trial = |url: &str| json!({ "kind": "http", "config": { "url": url }, "locationId": location });
+
+  let first = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks/test"),
+      &cookie,
+      trial("https://example.com/a"),
+    )
+    .await;
+  assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+  let job = first.body["id"].as_str().unwrap().to_owned();
+  let cancelled = app
+    .request(
+      Method::POST,
+      &format!("/api/v1/orgs/{org}/jobs/{job}/cancel"),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  assert_eq!(cancelled.status, StatusCode::NO_CONTENT);
+  let view = app.get(&format!("/api/v1/orgs/{org}/jobs/{job}"), &cookie).await;
+  assert_eq!(view.body["status"], "cancelled");
+  assert_eq!(view.body["result"]["status"], "error");
+  let again = app
+    .request(
+      Method::POST,
+      &format!("/api/v1/orgs/{org}/jobs/{job}/cancel"),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  assert_eq!(again.status, StatusCode::CONFLICT);
+
+  let second = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks/test"),
+      &cookie,
+      trial("https://example.com/b"),
+    )
+    .await;
+  let job = second.body["id"].as_str().unwrap().to_owned();
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '10 minutes' WHERE id = $1::uuid")
+    .bind(&job)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::scheduler::reap(&app.state).await.unwrap();
+  let view = app.get(&format!("/api/v1/orgs/{org}/jobs/{job}"), &cookie).await;
+  assert_eq!(view.body["status"], "cancelled");
+  assert!(
+    view.body["result"]["error"].as_str().unwrap().contains("No runner"),
+    "{}",
+    view.body
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn public_status_page_shows_only_published(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;

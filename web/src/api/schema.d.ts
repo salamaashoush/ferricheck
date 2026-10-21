@@ -833,7 +833,78 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["checks_get_job"];
+        get: operations["jobs_get_job"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An artifact a test recorded. Answers byte ranges, so a video seeks. */
+        get: operations["jobs_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}/entries/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One file inside a test's trace: a film-strip frame or a response body. */
+        get: operations["jobs_artifact_entry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraws a test no runner has picked up yet. One already running
+         *     finishes; its result is still recorded.
+         */
+        post: operations["jobs_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/jobs/{id}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A test's requests, console and film strip. */
+        get: operations["jobs_network"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1419,6 +1490,34 @@ export interface components {
             script: string;
             browser?: components["schemas"]["BrowserName"];
             capture?: components["schemas"]["CapturePolicy"];
+            context?: components["schemas"]["BrowserContext"];
+        };
+        /**
+         * @description The browser context a browser check's page opens in: Playwright's `use`
+         *     options. Text fields may reference secrets as `{{NAME}}`.
+         */
+        BrowserContext: {
+            /**
+             * @description A name from Playwright's device registry (`GET /api/v1/editor/devices`):
+             *     viewport, user agent, touch and scale factor together.
+             */
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            /** @description A BCP 47 tag such as `en-GB`. */
+            locale?: string | null;
+            /** @description An IANA zone such as `Europe/Berlin`. */
+            timezone?: string | null;
+            geolocation?: components["schemas"]["Geolocation"] | null;
+            colorScheme?: components["schemas"]["ColorScheme"] | null;
+            /**
+             * @description Where `page.goto('/path')` resolves, so one script can watch staging
+             *     and production.
+             */
+            baseUrl?: string | null;
+            /** @description Sent with every request the page makes. */
+            extraHeaders?: components["schemas"]["Header"][];
+            httpCredentials?: components["schemas"]["Credentials"] | null;
+            ignoreHttpsErrors?: boolean;
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -1541,6 +1640,11 @@ export interface components {
             uptime24h?: number | null;
             /** Format: int32 */
             version: number;
+            /**
+             * @description Set when `deploy` manages the check: the next deploy replaces edits
+             *     made anywhere else.
+             */
+            deployKey?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -1587,6 +1691,13 @@ export interface components {
             tags?: string[];
             /** @description Where it runs; ignored for heartbeats. */
             locations?: string[];
+            /**
+             * Format: int32
+             * @description Updates: the version the edit started from. When the check has moved
+             *     on since, the update fails with 409 rather than overwriting the newer
+             *     edit.
+             */
+            version?: number | null;
         };
         /** @enum {string} */
         CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat";
@@ -1606,6 +1717,8 @@ export interface components {
             locations: components["schemas"]["LocationStats"][];
             series: components["schemas"]["Point"][];
         };
+        /** @enum {string} */
+        ColorScheme: "light" | "dark";
         CommentRequest: {
             body: string;
         };
@@ -1648,6 +1761,11 @@ export interface components {
         Created: {
             /** Format: uuid */
             id: string;
+        };
+        Credentials: {
+            username: string;
+            /** @description Usually `{{SECRET_NAME}}`. */
+            password: string;
         };
         DayUptime: {
             /** Format: date */
@@ -1715,6 +1833,13 @@ export interface components {
          * @enum {string}
          */
         Device: "desktop" | "mobile";
+        DeviceDescriptor: {
+            name: string;
+            viewport: components["schemas"]["Size"];
+            isMobile: boolean;
+            /** @description The engine the real device uses: `chromium`, `firefox` or `webkit`. */
+            defaultBrowserType: string;
+        };
         Diagnosis: {
             category: components["schemas"]["FailureCategory"];
             /** @description One or two sentences a person on call can act on. */
@@ -1788,6 +1913,17 @@ export interface components {
             width: number;
             /** Format: int32 */
             height: number;
+        };
+        Geolocation: {
+            /** Format: double */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            /**
+             * Format: double
+             * @description Metres.
+             */
+            accuracy?: number | null;
         };
         Header: {
             name: string;
@@ -2856,6 +2992,12 @@ export interface components {
             /** @description What the page showed instead: its first heading when the step failed. */
             observed?: string | null;
         };
+        Viewport: {
+            /** Format: int32 */
+            width: number;
+            /** Format: int32 */
+            height: number;
+        };
         VitalsPoint: {
             /** Format: uuid */
             runId: string;
@@ -3205,7 +3347,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Device"][];
+                    "application/json": components["schemas"]["DeviceDescriptor"][];
                 };
             };
         };
@@ -4354,7 +4496,7 @@ export interface operations {
             };
         };
     };
-    checks_get_job: {
+    jobs_get_job: {
         parameters: {
             query?: never;
             header?: never;
@@ -4372,6 +4514,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobView"];
+                };
+            };
+        };
+    };
+    jobs_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    jobs_artifact_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                name: string;
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    jobs_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    jobs_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkLog"];
                 };
             };
         };

@@ -202,7 +202,10 @@ async fn artifact_row(state: &AppState, org: Uuid, run: Uuid, name: &str) -> Api
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("artifact"))?;
-  let artifact: Artifact = serde_json::from_value(value).map_err(anyhow::Error::from)?;
+  live(serde_json::from_value(value).map_err(anyhow::Error::from)?)
+}
+
+pub(crate) fn live(artifact: Artifact) -> ApiResult<Artifact> {
   if artifact.expires_at.is_some_and(|at| at <= chrono::Utc::now()) {
     return Err(ApiError::Gone("this artifact has expired".to_owned()));
   }
@@ -237,12 +240,18 @@ async fn artifact(
 ) -> ApiResult<Response> {
   let (_, id, name) = path;
   let artifact = artifact_row(&state, access.org_id, id, &name).await?;
+  serve_artifact(&state, artifact, &headers).await
+}
+
+/// The artifact's bytes, or the byte range the request asks for.
+pub(crate) async fn serve_artifact(state: &AppState, artifact: Artifact, headers: &HeaderMap) -> ApiResult<Response> {
+  let name = artifact.name.clone();
   let size = state
     .storage
     .size(&artifact.key)
     .await
     .map_err(|_| ApiError::NotFound("artifact"))?;
-  let range = byte_range(&headers, size);
+  let range = byte_range(headers, size);
   let object = state
     .storage
     .get_opts(&artifact.key, range.clone())
@@ -280,15 +289,20 @@ async fn artifact_entry(
 ) -> ApiResult<Response> {
   let (_, id, name, entry) = path;
   let artifact = artifact_row(&state, access.org_id, id, &name).await?;
+  serve_entry(&state, &artifact, &entry).await
+}
+
+/// One file inside a trace artifact.
+pub(crate) async fn serve_entry(state: &AppState, artifact: &Artifact, entry: &str) -> ApiResult<Response> {
   if artifact.kind() != ArtifactKind::Trace {
     return Err(ApiError::NotFound("entry"));
   }
   let bytes = state
     .storage
-    .zip_entry(&artifact.key, &entry)
+    .zip_entry(&artifact.key, entry)
     .await?
     .ok_or(ApiError::NotFound("entry"))?;
-  let content_type = match std::path::Path::new(&entry).extension().and_then(|e| e.to_str()) {
+  let content_type = match std::path::Path::new(entry).extension().and_then(|e| e.to_str()) {
     Some("jpeg" | "jpg") => "image/jpeg",
     Some("png") => "image/png",
     _ => "application/octet-stream",
@@ -315,7 +329,11 @@ async fn network(
 }
 
 async fn read_network(state: &AppState, org: Uuid, run: Uuid) -> ApiResult<NetworkLog> {
-  let artifact = artifact_row(state, org, run, NETWORK_LOG).await?;
+  read_network_log(state, &artifact_row(state, org, run, NETWORK_LOG).await?).await
+}
+
+/// A gzipped network log artifact, parsed.
+pub(crate) async fn read_network_log(state: &AppState, artifact: &Artifact) -> ApiResult<NetworkLog> {
   let bytes = state
     .storage
     .get(&artifact.key)

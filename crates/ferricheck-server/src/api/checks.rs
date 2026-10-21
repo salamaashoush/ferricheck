@@ -27,7 +27,6 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(run_now))
     .routes(routes!(mute))
     .routes(routes!(test_config))
-    .routes(routes!(get_job))
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -67,6 +66,9 @@ pub struct Check {
   pub open_incident: Option<Uuid>,
   pub uptime_24h: Option<f64>,
   pub version: i32,
+  /// Set when `deploy` manages the check: the next deploy replaces edits
+  /// made anywhere else.
+  pub deploy_key: Option<String>,
   pub created_at: DateTime<Utc>,
   pub updated_at: DateTime<Utc>,
 }
@@ -101,6 +103,7 @@ struct CheckRow {
   muted_until: Option<DateTime<Utc>>,
   ping_token: Option<String>,
   version: i32,
+  key: Option<String>,
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
   locations: Vec<Uuid>,
@@ -116,7 +119,7 @@ async fn fetch(state: &AppState, org: Uuid, id: Option<Uuid>, filter: &CheckFilt
     CheckRow,
     r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.tags, c.muted_until, c.ping_token, c.version,
-              c.created_at, c.updated_at,
+              c.key, c.created_at, c.updated_at,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
                   'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,
@@ -194,6 +197,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     open_incident: row.open_incident,
     uptime_24h: row.uptime_24h,
     version: row.version,
+    deploy_key: row.key,
     created_at: row.created_at,
     updated_at: row.updated_at,
   })
@@ -249,6 +253,11 @@ pub struct CheckInput {
   /// Where it runs; ignored for heartbeats.
   #[serde(default)]
   pub locations: Vec<Uuid>,
+  /// Updates: the version the edit started from. When the check has moved
+  /// on since, the update fails with 409 rather than overwriting the newer
+  /// edit.
+  #[serde(default)]
+  pub version: Option<i32>,
 }
 
 const fn yes() -> bool {
@@ -269,6 +278,7 @@ pub(crate) struct Validated {
   recovery_threshold: i16,
   tags: Vec<String>,
   locations: Vec<Uuid>,
+  version: Option<i32>,
 }
 
 impl Validated {
@@ -283,9 +293,10 @@ pub(crate) async fn validate(
   input: CheckInput,
   existing: Option<Uuid>,
 ) -> ApiResult<Validated> {
-  let name = non_empty("name", &input.name, 120)?;
+  let name = non_empty("name", &input.name, 120).map_err(|error| ApiError::invalid("name", error.to_string()))?;
   let mut config = input.config;
   config.validate()?;
+  check_references(state, org, Some(input.project_id), &config).await?;
   let kind = config.kind();
   let plan = sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1", org)
     .fetch_one(&state.db)
@@ -295,26 +306,30 @@ pub(crate) async fn validate(
   if kind == CheckKind::Heartbeat {
     // A heartbeat's schedule is its period; the interval only bounds the sweep.
   } else if input.interval_seconds < limits.min_interval(kind) {
-    return Err(ApiError::Unprocessable(format!(
-      "your plan runs {kind} checks at most every {} seconds",
-      limits.min_interval(kind)
-    )));
+    return Err(ApiError::invalid(
+      "intervalSeconds",
+      format!(
+        "your plan runs {kind} checks at most every {} seconds",
+        limits.min_interval(kind)
+      ),
+    ));
   }
   if input.interval_seconds > 24 * 3600 {
-    return Err(ApiError::Unprocessable("the interval is at most a day".to_owned()));
+    return Err(ApiError::invalid("intervalSeconds", "the interval is at most a day"));
   }
   let default_timeout = if kind.uses_browser() { 60_000 } else { 10_000 };
   let timeout = input.timeout_ms.unwrap_or(default_timeout);
   if !(1_000..=300_000).contains(&timeout) {
-    return Err(ApiError::Unprocessable(
-      "the timeout is between 1 and 300 seconds".to_owned(),
+    return Err(ApiError::invalid(
+      "timeoutMs",
+      "the timeout is between 1 and 300 seconds",
     ));
   }
   if input.retries > 3 {
-    return Err(ApiError::Unprocessable("at most 3 retries".to_owned()));
+    return Err(ApiError::invalid("retries", "at most 3 retries"));
   }
   if let Some(refusal) = config.capture().and_then(|policy| limits.capture_refusal(policy)) {
-    return Err(ApiError::Unprocessable(refusal.to_owned()));
+    return Err(ApiError::invalid("config.capture", refusal));
   }
 
   let counts = sqlx::query!(
@@ -349,7 +364,7 @@ pub(crate) async fn validate(
   tags.sort_unstable();
   tags.dedup();
   if tags.len() > 20 || tags.iter().any(|t| t.len() > 40) {
-    return Err(ApiError::Unprocessable("at most 20 tags of 40 characters".to_owned()));
+    return Err(ApiError::invalid("tags", "at most 20 tags of 40 characters"));
   }
   Ok(Validated {
     project: input.project_id,
@@ -364,6 +379,7 @@ pub(crate) async fn validate(
     degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
     tags,
     locations,
+    version: input.version,
   })
 }
 
@@ -382,13 +398,16 @@ async fn valid_locations(
     locations = vec![CONTROL_PLANE_LOCATION];
   } else {
     if locations.is_empty() {
-      return Err(ApiError::Unprocessable("pick at least one location".to_owned()));
+      return Err(ApiError::invalid("locations", "pick at least one location"));
     }
     if locations.len() > limits.max_locations_per_check {
-      return Err(ApiError::Unprocessable(format!(
-        "your plan runs a check from at most {} locations",
-        limits.max_locations_per_check
-      )));
+      return Err(ApiError::invalid(
+        "locations",
+        format!(
+          "your plan runs a check from at most {} locations",
+          limits.max_locations_per_check
+        ),
+      ));
     }
     let usable = sqlx::query_scalar!(
       r#"SELECT count(*) AS "n!" FROM locations
@@ -400,11 +419,84 @@ async fn valid_locations(
     .fetch_one(&state.db)
     .await?;
     if usize::try_from(usable).unwrap_or(0) != locations.len() {
-      return Err(ApiError::Unprocessable("unknown location".to_owned()));
+      return Err(ApiError::invalid("locations", "unknown location"));
     }
   }
 
   Ok(locations)
+}
+
+/// Refuses secrets the definition names but the project cannot see, and
+/// devices ferridriver does not know: either would otherwise reach the run
+/// as a literal `{{NAME}}`, an undefined variable or a failed launch.
+pub(crate) async fn check_references(
+  state: &AppState,
+  org: Uuid,
+  project: Option<Uuid>,
+  config: &CheckConfig,
+) -> ApiResult<()> {
+  if let CheckConfig::Browser(browser) = config
+    && let Some(device) = &browser.context.device
+    && !crate::api::editor::is_device(device)
+  {
+    return Err(ApiError::invalid(
+      "config.context.device",
+      format!("`{device}` is not a device ferridriver can emulate"),
+    ));
+  }
+  let wanted = config.secret_references();
+  if wanted.is_empty() {
+    return Ok(());
+  }
+  let known = sqlx::query_scalar!(
+    "SELECT name FROM secrets WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)",
+    org,
+    project,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let unknown: Vec<&String> = wanted.iter().filter(|name| !known.contains(name)).collect();
+  let Some(first) = unknown.first() else {
+    return Ok(());
+  };
+  let list = unknown
+    .iter()
+    .map(|name| format!("`{name}`"))
+    .collect::<Vec<_>>()
+    .join(", ");
+  let message = if unknown.len() == 1 {
+    format!("there is no secret named {list}; add it under Settings, Secrets")
+  } else {
+    format!("there are no secrets named {list}; add them under Settings, Secrets")
+  };
+  Err(ApiError::invalid(secret_field(config, first), message))
+}
+
+/// The input field a secret reference was found in.
+fn secret_field(config: &CheckConfig, name: &str) -> &'static str {
+  let placeholder = |text: &str| {
+    text
+      .split("{{")
+      .skip(1)
+      .any(|rest| rest.split("}}").next().is_some_and(|inner| inner.trim() == name))
+  };
+  match config {
+    CheckConfig::Http(http) if placeholder(&http.url) => "config.url",
+    CheckConfig::Http(http)
+      if http
+        .headers
+        .iter()
+        .any(|h| placeholder(&h.value) || placeholder(&h.name)) =>
+    {
+      "config.headers"
+    },
+    CheckConfig::Http(_) => "config.body",
+    CheckConfig::Browser(browser) if browser.script.contains(name) => "config.script",
+    CheckConfig::Browser(_) => "config.context",
+    CheckConfig::Performance(_) => "config.url",
+    CheckConfig::Tcp(_) => "config.host",
+    CheckConfig::Heartbeat(_) => "config",
+  }
 }
 
 /// When a newly scheduled location first runs.
@@ -555,7 +647,7 @@ pub(crate) async fn store(
   };
 
   let previous = sqlx::query!(
-    r#"SELECT kind, enabled,
+    r#"SELECT kind, enabled, version,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS "locations!"
        FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE"#,
     id,
@@ -564,6 +656,14 @@ pub(crate) async fn store(
   .fetch_optional(&mut **tx)
   .await?
   .ok_or(ApiError::NotFound("check"))?;
+  if let Some(expected) = valid.version
+    && expected != previous.version
+  {
+    return Err(ApiError::Conflict(format!(
+      "this check changed since you opened it (version {expected}, now {}); reload it to see the newer edit",
+      previous.version
+    )));
+  }
   if previous.kind != kind.as_str() {
     return Err(ApiError::Unprocessable(
       "a check cannot change kind; create a new one".to_owned(),
@@ -844,6 +944,7 @@ async fn test_config(
 ) -> ApiResult<(StatusCode, Json<crate::api::types::Created>)> {
   access.write()?;
   body.config.validate()?;
+  check_references(&state, access.org_id, body.project_id, &body.config).await?;
   if body.config.kind() == CheckKind::Heartbeat {
     return Err(ApiError::Unprocessable(
       "heartbeat checks cannot be tested this way; ping their URL".to_owned(),
@@ -917,52 +1018,4 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   wake_location(&mut *tx, location).await?;
   tx.commit().await?;
   Ok(id)
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct JobView {
-  pub id: Uuid,
-  pub kind: String,
-  /// `queued`, `leased`, `done`, `cancelled`.
-  pub status: String,
-  pub location_id: Uuid,
-  pub scheduled_at: DateTime<Utc>,
-  pub leased_at: Option<DateTime<Utc>>,
-  /// Trial and explore jobs: the runner's report.
-  pub result: Option<ferricheck_core::protocol::RunReport>,
-  /// Run jobs: the run they produced.
-  pub run_id: Option<Uuid>,
-}
-
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}", tag = "checks",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = JobView)))]
-async fn get_job(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<JobView>> {
-  let (_, id) = path;
-  let row = sqlx::query!(
-    r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result,
-              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
-               ORDER BY r.id LIMIT 1) AS run_id
-       FROM jobs j WHERE j.id = $1 AND j.org_id = $2"#,
-    id,
-    access.org_id,
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("job"))?;
-  Ok(Json(JobView {
-    id: row.id,
-    kind: row.kind,
-    status: row.status,
-    location_id: row.location_id,
-    scheduled_at: row.scheduled_at,
-    leased_at: row.leased_at,
-    // Unrunnable jobs record `{ error }` instead of a report.
-    result: row.result.and_then(|value| serde_json::from_value(value).ok()),
-    run_id: row.run_id,
-  }))
 }

@@ -13,6 +13,7 @@ pub mod editor;
 pub mod events;
 pub mod health;
 pub mod incidents;
+pub mod jobs;
 pub mod keys;
 pub mod locations;
 pub mod maintenance;
@@ -92,6 +93,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(checks::router())
     .merge(deploy::router())
     .merge(runs::router())
+    .merge(jobs::router())
     .merge(stats::router())
     .merge(incidents::router())
     .merge(channels::router())

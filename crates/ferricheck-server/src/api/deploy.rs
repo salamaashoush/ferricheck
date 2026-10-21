@@ -164,6 +164,7 @@ async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployC
         .iter()
         .filter_map(|slug| locations.get(slug).copied())
         .collect(),
+      version: None,
     };
     let valid = validate(state, org, input, current)
       .await

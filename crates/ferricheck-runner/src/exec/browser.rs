@@ -17,10 +17,11 @@ use std::time::{Duration, Instant};
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, RunDetail, TestOutcome};
-use ferricheck_core::{BrowserConfig, BrowserName, RunStatus};
+use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, RunStatus};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
 use serde::Deserialize;
+use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use uuid::Uuid;
@@ -45,48 +46,98 @@ pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
 /// The run's ferridriver config. The script's realm reads only its own
 /// directory, writes only its output, and sees exactly the secrets the job
 /// carries in `process.env`; ferridriver also redacts those from the trace,
-/// the report and the error context it writes.
-fn config_toml(browser: BrowserName, timeout: Duration, secrets: &Secrets, video: bool) -> String {
-  let names = secrets
-    .vars()
-    .iter()
-    .map(|var| format!("{:?}", var.name))
-    .collect::<Vec<_>>()
-    .join(", ");
-  let video = if video {
-    "\n[test.video]\nmode = \"on\"\nwidth = 1280\nheight = 720\n"
-  } else {
-    ""
+/// the report and the error context it writes. Written as JSON so values a
+/// check's owner typed (headers, a base URL) arrive escaped.
+fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, video: bool) -> serde_json::Value {
+  let names: Vec<&str> = secrets.vars().iter().map(|var| var.name.as_str()).collect();
+  let mut browser = json!({
+    "headless": true,
+    "browser": config.browser.as_str(),
+  });
+  let context = context_options(&config.context, secrets);
+  if !context.is_empty() {
+    browser["use"] = serde_json::Value::Object(context);
+  }
+  let mut test = json!({
+    "testMatch": ["check.test.ts"],
+    "outputDir": "out",
+    "trace": "on",
+    "screenshot": "off",
+    "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+    "workers": 1,
+    "retries": 0,
+    "browser": browser,
+  });
+  if video {
+    test["video"] = json!({ "mode": "on", "width": 1280, "height": 720 });
+  }
+  json!({
+    "test": test,
+    "scripting": {
+      "allowEnv": names,
+      "permissions": { "read": ["."], "write": ["./out"], "net": true, "sys": false },
+    },
+    "secrets": { "env": names },
+  })
+}
+
+/// Playwright's `use` options for the check's browser context, with
+/// `{{NAME}}` placeholders filled from the job's secrets.
+fn context_options(context: &BrowserContext, secrets: &Secrets) -> serde_json::Map<String, serde_json::Value> {
+  let mut options = serde_json::Map::new();
+  let mut set = |key: &str, value: serde_json::Value| {
+    options.insert(key.to_owned(), value);
   };
-  format!(
-    r#"[test]
-testMatch = ["check.test.ts"]
-outputDir = "out"
-trace = "on"
-screenshot = "off"
-timeout = {timeout}
-workers = 1
-retries = 0
-
-[test.browser]
-headless = true
-browser = "{browser}"
-{video}
-[scripting]
-allowEnv = [{names}]
-
-[scripting.permissions]
-read = ["."]
-write = ["./out"]
-net = true
-sys = false
-
-[secrets]
-env = [{names}]
-"#,
-    timeout = timeout.as_millis(),
-    browser = browser.as_str(),
-  )
+  if let Some(device) = &context.device {
+    set("device", json!(device));
+  }
+  if let Some(viewport) = context.viewport {
+    set(
+      "viewport",
+      json!({ "width": viewport.width, "height": viewport.height }),
+    );
+  }
+  if let Some(locale) = &context.locale {
+    set("locale", json!(locale));
+  }
+  if let Some(zone) = &context.timezone {
+    set("timezoneId", json!(zone));
+  }
+  if let Some(geo) = context.geolocation {
+    let mut position = json!({ "latitude": geo.latitude, "longitude": geo.longitude });
+    if let Some(accuracy) = geo.accuracy {
+      position["accuracy"] = json!(accuracy);
+    }
+    set("geolocation", position);
+    set("permissions", json!(["geolocation"]));
+  }
+  if let Some(scheme) = context.color_scheme {
+    set("colorScheme", json!(scheme.as_str()));
+  }
+  if let Some(base) = &context.base_url {
+    set("baseURL", json!(secrets.render(base)));
+  }
+  if !context.extra_headers.is_empty() {
+    let headers: serde_json::Map<String, serde_json::Value> = context
+      .extra_headers
+      .iter()
+      .map(|header| (header.name.trim().to_owned(), json!(secrets.render(&header.value))))
+      .collect();
+    set("extraHttpHeaders", serde_json::Value::Object(headers));
+  }
+  if let Some(credentials) = &context.http_credentials {
+    set(
+      "httpCredentials",
+      json!({
+        "username": secrets.render(&credentials.username),
+        "password": secrets.render(&credentials.password),
+      }),
+    );
+  }
+  if context.ignore_https_errors {
+    set("ignoreHttpsErrors", json!(true));
+  }
+  options
 }
 
 pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
@@ -166,8 +217,8 @@ pub async fn run(
 ) -> Outcome {
   let started = Instant::now();
   let dir = job_dir(ctx, job);
-  let toml = config_toml(config.browser, timeout, secrets, capture.video != Keep::Never);
-  if let Err(error) = prepare(&dir, &config.script, &toml).await {
+  let settings = config_json(config, timeout, secrets, capture.video != Keep::Never);
+  if let Err(error) = prepare(&dir, &config.script, &settings.to_string()).await {
     return Outcome::error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let mut command = command(ctx, &dir, secrets);
@@ -175,7 +226,7 @@ pub async fn run(
     "test",
     "--no-inherit",
     "-c",
-    "ferridriver.toml",
+    "ferridriver.json",
     "--reporter",
     "json",
     "--headless",
@@ -383,7 +434,7 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
 async fn prepare(dir: &Path, script: &str, config: &str) -> std::io::Result<()> {
   tokio::fs::create_dir_all(dir).await?;
   tokio::fs::write(dir.join("check.test.ts"), script).await?;
-  tokio::fs::write(dir.join("ferridriver.toml"), config).await
+  tokio::fs::write(dir.join("ferridriver.json"), config).await
 }
 
 async fn load_traces(tests: &[Collected]) -> Vec<(PathBuf, Option<TraceModel>)> {
@@ -758,14 +809,46 @@ mod tests {
     assert!(tests[0].started_at.is_some());
   }
 
+  fn browser(context: &serde_json::Value) -> BrowserConfig {
+    serde_json::from_value(json!({ "script": "x", "context": context })).unwrap()
+  }
+
   #[test]
   fn video_is_recorded_only_when_it_may_be_kept() {
     let secrets = Secrets::default();
-    let with = config_toml(BrowserName::Chromium, Duration::from_secs(30), &secrets, true);
-    let without = config_toml(BrowserName::Chromium, Duration::from_secs(30), &secrets, false);
-    assert!(with.contains("[test.video]\nmode = \"on\""));
-    assert!(!without.contains("[test.video]"));
-    assert!(with.contains("trace = \"on\""));
+    let config = browser(&json!({}));
+    let with = config_json(&config, Duration::from_secs(30), &secrets, true);
+    let without = config_json(&config, Duration::from_secs(30), &secrets, false);
+    assert_eq!(with["test"]["video"]["mode"], "on");
+    assert!(without["test"].get("video").is_none());
+    assert_eq!(with["test"]["trace"], "on");
+    assert!(with["test"]["browser"].get("use").is_none());
+  }
+
+  #[test]
+  fn the_browser_context_becomes_use_options() {
+    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
+      name: "BASIC_PASSWORD".into(),
+      value: "hunter2-long".into(),
+    }]);
+    let config = browser(&json!({
+      "device": "iPhone 15",
+      "locale": "en-GB",
+      "timezone": "Europe/Berlin",
+      "geolocation": { "latitude": 52.52, "longitude": 13.4 },
+      "colorScheme": "dark",
+      "baseUrl": "https://staging.example.com",
+      "extraHeaders": [{ "name": "X-Synthetic", "value": "ferricheck \"quoted\"" }],
+      "httpCredentials": { "username": "salama", "password": "{{BASIC_PASSWORD}}" },
+    }));
+    let options = &config_json(&config, Duration::from_secs(30), &secrets, false)["test"]["browser"]["use"];
+    assert_eq!(options["device"], "iPhone 15");
+    assert_eq!(options["timezoneId"], "Europe/Berlin");
+    assert_eq!(options["permissions"], json!(["geolocation"]));
+    assert_eq!(options["colorScheme"], "dark");
+    assert_eq!(options["baseURL"], "https://staging.example.com");
+    assert_eq!(options["extraHttpHeaders"]["X-Synthetic"], "ferricheck \"quoted\"");
+    assert_eq!(options["httpCredentials"]["password"], "hunter2-long");
   }
 
   #[test]

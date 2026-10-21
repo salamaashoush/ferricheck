@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id AS \"check_id!\", location_id, trigger, attempt",
+  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id AS \"check_id!\", location_id, trigger, attempt",
   "describe": {
     "columns": [
       {
@@ -84,5 +84,5 @@
       false
     ]
   },
-  "hash": "a70a234e9e549c3b06cf2a1e31f4f9693ce8a04a33052b0db99f2cf3401ce035"
+  "hash": "d817d20f1e46586fcbd592bea2af61f9a1fcb1fa09077388fb7e493007bb046d"
 }

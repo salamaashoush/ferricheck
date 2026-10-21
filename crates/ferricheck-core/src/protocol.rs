@@ -66,7 +66,7 @@ pub struct Job {
 pub enum Task {
   Check {
     #[serde(flatten)]
-    spec: CheckSpec,
+    spec: Box<CheckSpec>,
   },
   /// Open a page and report what is on it, for the AI author.
   Explore { url: String, browser: BrowserName },
@@ -305,7 +305,7 @@ mod tests {
       kind: JobKind::Run,
       attempt: 0,
       task: Task::Check {
-        spec: CheckSpec {
+        spec: Box::new(CheckSpec {
           check_id: None,
           config: CheckConfig::Tcp(TcpConfig {
             host: "example.com".into(),
@@ -313,7 +313,7 @@ mod tests {
           }),
           timeout_ms: 5000,
           degraded_ms: None,
-        },
+        }),
       },
       env: vec![EnvVar {
         name: "TOKEN".into(),

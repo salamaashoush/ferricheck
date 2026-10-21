@@ -13,7 +13,7 @@ pub mod stats;
 
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
 pub use check::{
-  BrowserConfig, BrowserName, Budget, CheckConfig, ConfigError, Device, HeartbeatConfig, HttpConfig, Metric,
-  PerformanceConfig, TcpConfig,
+  BrowserConfig, BrowserContext, BrowserName, Budget, CheckConfig, ColorScheme, ConfigError, Credentials, Device,
+  Geolocation, HeartbeatConfig, HttpConfig, Metric, PerformanceConfig, TcpConfig, Viewport,
 };
 pub use model::{ChannelKind, CheckKind, IncidentStatus, JobKind, Role, RunStatus, Trigger};

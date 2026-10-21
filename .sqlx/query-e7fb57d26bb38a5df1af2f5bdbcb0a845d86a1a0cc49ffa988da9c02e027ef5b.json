@@ -176,21 +176,21 @@
       ]
     },
     "nullable": [
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
       true,
       false,
       true,
+      false,
       true,
-      true,
-      true
+      false,
+      false,
+      false
     ]
   },
   "hash": "e7fb57d26bb38a5df1af2f5bdbcb0a845d86a1a0cc49ffa988da9c02e027ef5b"

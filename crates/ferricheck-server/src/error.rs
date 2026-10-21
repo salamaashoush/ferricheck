@@ -17,6 +17,9 @@ pub enum ApiError {
   Conflict(String),
   #[error("{0}")]
   Unprocessable(String),
+  /// Unprocessable, and caused by one input field.
+  #[error("{message}")]
+  Invalid { field: String, message: String },
   #[error("{0}")]
   Gone(String),
   #[error("{0}")]
@@ -39,9 +42,19 @@ pub struct ErrorDetail {
   /// Stable machine-readable code.
   pub code: &'static str,
   pub message: String,
+  /// The input field at fault, as a dotted path (`config.assertions.2`).
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub field: Option<String>,
 }
 
 impl ApiError {
+  pub fn invalid(field: impl Into<String>, message: impl Into<String>) -> Self {
+    Self::Invalid {
+      field: field.into(),
+      message: message.into(),
+    }
+  }
+
   const fn parts(&self) -> (StatusCode, &'static str) {
     match self {
       Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
@@ -49,7 +62,7 @@ impl ApiError {
       Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
       Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
-      Self::Unprocessable(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+      Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
       Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
@@ -61,6 +74,10 @@ impl ApiError {
 impl IntoResponse for ApiError {
   fn into_response(self) -> Response {
     let (status, code) = self.parts();
+    let field = match &self {
+      Self::Invalid { field, .. } => Some(field.clone()),
+      _ => None,
+    };
     let message = match &self {
       Self::Internal(error) => {
         tracing::error!(error = ?error, "request failed");
@@ -71,7 +88,7 @@ impl IntoResponse for ApiError {
     (
       status,
       Json(ErrorBody {
-        error: ErrorDetail { code, message },
+        error: ErrorDetail { code, message, field },
       }),
     )
       .into_response()
@@ -110,7 +127,10 @@ fn conflict_message(constraint: Option<&str>) -> String {
 
 impl From<ferricheck_core::ConfigError> for ApiError {
   fn from(error: ferricheck_core::ConfigError) -> Self {
-    Self::Unprocessable(error.to_string())
+    match error.field() {
+      Some(field) => Self::invalid(field, error.to_string()),
+      None => Self::Unprocessable(error.to_string()),
+    }
   }
 }
 

@@ -8,7 +8,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{post, put};
 use axum::{Json, Router};
-use ferricheck_core::capture::CaptureState;
+use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
 use ferricheck_core::protocol::{Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, RunReport, Task};
 use ferricheck_core::{BrowserName, CheckConfig, CheckKind, JobKind, Trigger};
 use serde_json::json;
@@ -232,7 +232,7 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
         timeout_ms: u32::try_from(row.timeout_ms.unwrap_or(10_000)).unwrap_or(10_000),
         degraded_ms: row.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
       };
-      (Task::Check { spec }, row.project_id)
+      (Task::Check { spec: Box::new(spec) }, row.project_id)
     },
     JobKind::Trial => {
       let payload = row
@@ -250,7 +250,7 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
         degraded_ms: None,
       };
       let project = payload["projectId"].as_str().and_then(|p| p.parse().ok());
-      (Task::Check { spec }, project)
+      (Task::Check { spec: Box::new(spec) }, project)
     },
     JobKind::Explore => {
       let payload = row
@@ -268,6 +268,15 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
   let env = secrets_for(state, row.org_id, project, &task).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = match &task {
+    // Someone is authoring this check and wants to see every step, pass or fail.
+    Task::Check { spec } if kind == JobKind::Trial => spec.config.capture().map(|policy| CaptureDirective {
+      trace: Keep::Always,
+      video: if policy.video == CaptureMode::Never {
+        Keep::Never
+      } else {
+        Keep::Always
+      },
+    }),
     Task::Check { spec } => spec.config.capture().map(|policy| {
       let seconds = |value: Option<i64>| value.map(|s| u64::try_from(s).unwrap_or(0));
       policy.directive(CaptureState {

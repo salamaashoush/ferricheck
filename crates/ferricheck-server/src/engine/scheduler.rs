@@ -10,7 +10,7 @@ use ferricheck_core::{HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
-use crate::events::wake_location;
+use crate::events::{publish, wake_location};
 use crate::state::AppState;
 
 const BATCH: i64 = 1000;
@@ -151,6 +151,70 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
   Ok(overdue.len())
 }
 
+/// Someone is waiting on a test or a draft step, so one no runner can take
+/// ends quickly with the reason rather than spinning forever.
+async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
+  let lost = sqlx::query!(
+    r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2
+       WHERE id IN (
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind <> 'run'
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, org_id, draft_id"#,
+    MAX_LEASE_LOSSES,
+    crate::api::jobs::not_run(LOST_RUNNER),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let unclaimed = sqlx::query!(
+    r#"UPDATE jobs SET status = 'cancelled', result = $2
+       WHERE id IN (
+         SELECT id FROM jobs WHERE status = 'queued' AND kind <> 'run'
+           AND scheduled_at < now() - make_interval(secs => $1)
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, org_id, draft_id"#,
+    TRIAL_WAIT.as_secs_f64(),
+    crate::api::jobs::not_run(NO_RUNNER),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let ended: Vec<_> = lost
+    .into_iter()
+    .map(|job| (job.id, job.org_id, job.draft_id, LOST_RUNNER))
+    .chain(
+      unclaimed
+        .into_iter()
+        .map(|job| (job.id, job.org_id, job.draft_id, NO_RUNNER)),
+    )
+    .collect();
+  for (id, org, _, _) in &ended {
+    publish(
+      &mut *tx,
+      *org,
+      "job.completed",
+      serde_json::json!({ "jobId": id, "status": "cancelled" }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+
+  for (_, _, draft, reason) in ended {
+    if let Some(draft) = draft {
+      crate::api::drafts::fail(state, draft, reason).await?;
+    }
+  }
+
+  Ok(())
+}
+
+/// How long a test or draft step waits for a runner before it is called off.
+const TRIAL_WAIT: Duration = Duration::from_secs(120);
+const NO_RUNNER: &str =
+  "No runner at this location picked the test up within two minutes. Check that the location has a runner online.";
+const LOST_RUNNER: &str = "The runner stopped responding while running this test.";
+
 pub async fn run_reaper(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(10));
   loop {
@@ -183,7 +247,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   let abandoned = sqlx::query!(
     r#"UPDATE jobs SET status = 'done', lease_until = NULL
        WHERE id IN (
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt"#,
@@ -202,6 +266,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   .execute(&mut *tx)
   .await?;
   tx.commit().await?;
+  call_off_trials(state).await?;
 
   for job in abandoned {
     record_run(

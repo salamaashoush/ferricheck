@@ -342,7 +342,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Device"
+                    "$ref": "#/components/schemas/DeviceDescriptor"
                   }
                 }
               }
@@ -2174,9 +2174,9 @@
     "/api/v1/orgs/{org}/jobs/{id}": {
       "get": {
         "tags": [
-          "checks"
+          "jobs"
         ],
-        "operationId": "checks_get_job",
+        "operationId": "jobs_get_job",
         "parameters": [
           {
             "name": "org",
@@ -2202,6 +2202,176 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "An artifact a test recorded. Answers byte ranges, so a video seeks.",
+        "operationId": "jobs_artifact",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/jobs/{id}/artifacts/{name}/entries/{entry}": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "One file inside a test's trace: a film-strip frame or a response body.",
+        "operationId": "jobs_artifact_entry",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/jobs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Withdraws a test no runner has picked up yet. One already running\nfinishes; its result is still recorded.",
+        "operationId": "jobs_cancel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/jobs/{id}/network": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "A test's requests, console and film strip.",
+        "operationId": "jobs_network",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkLog"
                 }
               }
             }
@@ -4098,6 +4268,96 @@
           },
           "capture": {
             "$ref": "#/components/schemas/CapturePolicy"
+          },
+          "context": {
+            "$ref": "#/components/schemas/BrowserContext"
+          }
+        }
+      },
+      "BrowserContext": {
+        "type": "object",
+        "description": "The browser context a browser check's page opens in: Playwright's `use`\noptions. Text fields may reference secrets as `{{NAME}}`.",
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name from Playwright's device registry (`GET /api/v1/editor/devices`):\nviewport, user agent, touch and scale factor together."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "Overrides the device's viewport."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A BCP 47 tag such as `en-GB`."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An IANA zone such as `Europe/Berlin`."
+          },
+          "geolocation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Geolocation",
+                "description": "Also grants the page the geolocation permission."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorScheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ColorScheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where `page.goto('/path')` resolves, so one script can watch staging\nand production."
+          },
+          "extraHeaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            },
+            "description": "Sent with every request the page makes."
+          },
+          "httpCredentials": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Credentials",
+                "description": "HTTP authentication the browser answers with."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ignoreHttpsErrors": {
+            "type": "boolean"
           }
         }
       },
@@ -4515,6 +4775,13 @@
                 "type": "integer",
                 "format": "int32"
               },
+              "deployKey": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Set when `deploy` manages the check: the next deploy replaces edits\nmade anywhere else."
+              },
               "createdAt": {
                 "type": "string",
                 "format": "date-time"
@@ -4699,6 +4966,14 @@
                   "format": "uuid"
                 },
                 "description": "Where it runs; ignored for heartbeats."
+              },
+              "version": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Updates: the version the edit started from. When the check has moved\non since, the update fails with 409 rather than overwriting the newer\nedit."
               }
             }
           }
@@ -4769,6 +5044,13 @@
             }
           }
         }
+      },
+      "ColorScheme": {
+        "type": "string",
+        "enum": [
+          "light",
+          "dark"
+        ]
       },
       "CommentRequest": {
         "type": "object",
@@ -4912,6 +5194,22 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "Credentials": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "Usually `{{SECRET_NAME}}`."
           }
         }
       },
@@ -5149,6 +5447,30 @@
           "mobile"
         ]
       },
+      "DeviceDescriptor": {
+        "type": "object",
+        "required": [
+          "name",
+          "viewport",
+          "isMobile",
+          "defaultBrowserType"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "viewport": {
+            "$ref": "#/components/schemas/Size"
+          },
+          "isMobile": {
+            "type": "boolean"
+          },
+          "defaultBrowserType": {
+            "type": "string",
+            "description": "The engine the real device uses: `chromium`, `firefox` or `webkit`."
+          }
+        }
+      },
       "Diagnosis": {
         "type": "object",
         "required": [
@@ -5363,6 +5685,31 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "Geolocation": {
+        "type": "object",
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "accuracy": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Metres."
           }
         }
       },
@@ -5983,7 +6330,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RunReport",
-                "description": "Trial and explore jobs: the runner's report."
+                "description": "Trial and explore jobs: the runner's report, or why the job never ran."
               },
               {
                 "type": "null"
@@ -9011,6 +9358,25 @@
               "null"
             ],
             "description": "What the page showed instead: its first heading when the step failed."
+          }
+        }
+      },
+      "Viewport": {
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "properties": {
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
