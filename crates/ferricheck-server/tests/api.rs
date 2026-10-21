@@ -1043,6 +1043,200 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   )
   .await;
   assert!(denied.to_string().contains("viewers cannot make changes"), "{denied}");
+
+  for name in [
+    "list_projects",
+    "list_locations",
+    "get_job",
+    "test_check",
+    "update_check",
+    "pause_check",
+    "resume_check",
+    "mute_check",
+    "resolve_incident",
+    "trigger_checks",
+    "get_batch",
+  ] {
+    assert!(names.contains(&name), "{name} missing from {names:?}");
+  }
+  let schema = &tools["result"]["tools"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|t| t["name"] == "create_check")
+    .unwrap()["inputSchema"];
+  assert_eq!(schema["properties"]["check"]["$ref"], "#/$defs/CheckInput", "{schema}");
+  for definition in ["CheckInput", "CheckConfig", "HttpConfig", "BrowserConfig"] {
+    assert!(schema["$defs"][definition].is_object(), "{definition} not embedded");
+  }
+  assert!(
+    !schema.to_string().contains("#/components/"),
+    "every reference resolves"
+  );
+
+  // A member's agent can write a check, try it, change it and run it.
+  let (location, runner) = app.location(&cookie, &org).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "role": "member" }),
+    )
+    .await;
+  let agent = Agent::open(&app, key.body["token"].as_str().unwrap()).await;
+  let projects = agent.call("list_projects", json!({})).await.unwrap();
+  assert_eq!(projects[0]["id"], project.as_str());
+  let locations = agent.call("list_locations", json!({})).await.unwrap();
+  assert!(
+    locations
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|l| l["id"] == location.as_str()),
+    "{locations}"
+  );
+
+  let check = agent
+    .call(
+      "create_check",
+      json!({ "check": { "projectId": project, "name": "Home", "kind": "http", "intervalSeconds": 300,
+              "locations": [location], "tags": ["smoke"], "config": { "url": "https://example.com/", "method": "HEAD" } } }),
+    )
+    .await
+    .unwrap();
+  let id = check["id"].as_str().unwrap().to_owned();
+  let updated = agent
+    .call(
+      "update_check",
+      json!({ "id": id, "version": 1, "name": "Home page", "config": { "url": "https://example.com/v2" } }),
+    )
+    .await
+    .unwrap();
+  assert_eq!(updated["name"], "Home page");
+  assert_eq!(updated["config"]["url"], "https://example.com/v2");
+  assert_eq!(updated["config"]["method"], "HEAD", "config keys merge");
+  assert_eq!(updated["tags"], json!(["smoke"]));
+  assert_eq!(updated["version"], 2);
+  let stale = agent
+    .call("update_check", json!({ "id": id, "version": 1, "name": "Stale" }))
+    .await
+    .unwrap_err();
+  assert!(stale.contains("changed since"), "{stale}");
+
+  let paused = agent.call("pause_check", json!({ "id": id })).await.unwrap();
+  assert_eq!(paused["status"], "paused");
+  let resumed = agent.call("resume_check", json!({ "id": id })).await.unwrap();
+  assert_eq!(resumed["enabled"], true);
+  let muted = agent
+    .call("mute_check", json!({ "id": id, "minutes": 30 }))
+    .await
+    .unwrap();
+  assert!(muted["mutedUntil"].is_string());
+  let stored = app.get(&format!("/api/v1/orgs/{org}/checks/{id}"), &cookie).await;
+  assert!(stored.body["mutedUntil"].is_string());
+
+  let trial = agent
+    .call(
+      "test_check",
+      json!({ "definition": { "kind": "http", "config": { "url": "https://example.com/" } }, "location_id": location }),
+    )
+    .await
+    .unwrap();
+  let job = agent.call("get_job", json!({ "id": trial["jobId"] })).await.unwrap();
+  assert_eq!(
+    (job["kind"].clone(), job["status"].clone()),
+    (json!("trial"), json!("queued"))
+  );
+
+  let batch = agent
+    .call("trigger_checks", json!({ "tags": ["smoke"] }))
+    .await
+    .unwrap();
+  assert_eq!(batch["status"], "pending");
+  let batch_job = batch["runs"][0]["jobId"].as_str().unwrap().to_owned();
+  app
+    .post(
+      "/runner/v1/claim",
+      &runner,
+      json!({ "capacity": 8, "waitMs": 0, "version": "test" }),
+    )
+    .await;
+  let reported = app
+    .post(
+      &format!("/runner/v1/jobs/{batch_job}/report"),
+      &runner,
+      json!({ "status": "failed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 90, "error": "expected 200, got 500" }),
+    )
+    .await;
+  assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
+  let settled = agent.call("get_batch", json!({ "id": batch["id"] })).await.unwrap();
+  assert_eq!(settled["status"], "failed");
+
+  let open = agent.call("list_incidents", json!({ "status": "open" })).await.unwrap();
+  let resolved = agent
+    .call(
+      "resolve_incident",
+      json!({ "id": open[0]["id"], "note": "Rolled back the release" }),
+    )
+    .await
+    .unwrap();
+  assert_eq!(resolved["status"], "resolved", "{resolved}");
+}
+
+/// An initialized MCP session.
+struct Agent<'a> {
+  app: &'a TestApp,
+  token: String,
+  session: Option<String>,
+  next: std::cell::Cell<u64>,
+}
+
+impl<'a> Agent<'a> {
+  async fn open(app: &'a TestApp, token: &str) -> Self {
+    let (session, _) = mcp(
+      app,
+      token,
+      None,
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
+    )
+    .await;
+    mcp(
+      app,
+      token,
+      session.as_deref(),
+      json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    Self {
+      app,
+      token: token.to_owned(),
+      session,
+      next: std::cell::Cell::new(2),
+    }
+  }
+
+  /// The tool's JSON answer, or the error it reported.
+  async fn call(&self, name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
+    let id = self.next.replace(self.next.get() + 1);
+    let (_, answer) = mcp(
+      self.app,
+      &self.token,
+      self.session.as_deref(),
+      json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } }),
+    )
+    .await;
+    if let Some(error) = answer["error"]["message"].as_str() {
+      return Err(error.to_owned());
+    }
+    let text = answer["result"]["content"][0]["text"]
+      .as_str()
+      .ok_or_else(|| answer.to_string())?;
+    if answer["result"]["isError"] == true {
+      return Err(text.to_owned());
+    }
+    serde_json::from_str(text).map_err(|e| format!("{e}: {text}"))
+  }
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
