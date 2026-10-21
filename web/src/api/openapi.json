@@ -328,6 +328,49 @@
         }
       }
     },
+    "/api/v1/editor/devices": {
+      "get": {
+        "tags": [
+          "editor"
+        ],
+        "summary": "Playwright's device registry, as `context.device` accepts it.",
+        "operationId": "editor_devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/editor/types": {
+      "get": {
+        "tags": [
+          "editor"
+        ],
+        "summary": "Declarations for `@ferridriver/test`, which scripts import.",
+        "operationId": "editor_types",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorTypes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/invitations/accept": {
       "post": {
         "tags": [
@@ -3831,6 +3874,15 @@
           }
         }
       },
+      "Allowance": {
+        "type": "string",
+        "description": "How far a plan lets a check keep an artifact.",
+        "enum": [
+          "never",
+          "on_failure",
+          "always"
+        ]
+      },
       "ApiKey": {
         "type": "object",
         "required": [
@@ -5220,6 +5272,25 @@
           }
         }
       },
+      "EditorTypes": {
+        "type": "object",
+        "required": [
+          "version",
+          "files"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The ferridriver version the declarations describe."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypesFile"
+            }
+          }
+        }
+      },
       "FailureCategory": {
         "type": "string",
         "enum": [
@@ -5978,9 +6049,8 @@
           "maxMembers",
           "retentionDays",
           "artifactDays",
-          "traceAlways",
+          "trace",
           "video",
-          "videoAlways",
           "ai"
         ],
         "properties": {
@@ -6021,15 +6091,11 @@
             "description": "Days a run's trace, video and screenshots are kept; its summary stays\nas long as the run.",
             "minimum": 0
           },
-          "traceAlways": {
-            "type": "boolean",
-            "description": "Whether a check may keep its trace on every run, not only on failure."
+          "trace": {
+            "$ref": "#/components/schemas/Allowance"
           },
           "video": {
-            "type": "boolean"
-          },
-          "videoAlways": {
-            "type": "boolean"
+            "$ref": "#/components/schemas/Allowance"
           },
           "ai": {
             "type": "boolean"
@@ -7042,7 +7108,7 @@
           },
           "capture": {
             "$ref": "#/components/schemas/CapturePolicy",
-            "description": "Only `trace` applies: whether the DevTools performance trace is kept."
+            "description": "Only `trace` applies: whether the `DevTools` performance trace is kept."
           }
         }
       },
@@ -8215,6 +8281,25 @@
           }
         }
       },
+      "Size": {
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "properties": {
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Source": {
         "type": "string",
         "enum": [
@@ -8676,6 +8761,22 @@
         ],
         "properties": {
           "token": {
+            "type": "string"
+          }
+        }
+      },
+      "TypesFile": {
+        "type": "object",
+        "required": [
+          "path",
+          "content"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Where the file sits for module resolution, e.g.\n`node_modules/@ferridriver/test/index.d.ts`."
+          },
+          "content": {
             "type": "string"
           }
         }

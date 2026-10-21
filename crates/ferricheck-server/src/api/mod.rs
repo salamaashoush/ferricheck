@@ -9,6 +9,7 @@ pub mod channels;
 pub mod checks;
 pub mod deploy;
 pub mod drafts;
+pub mod editor;
 pub mod events;
 pub mod health;
 pub mod incidents;
@@ -100,6 +101,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(keys::router())
     .merge(status_pages::router())
     .merge(drafts::router())
+    .merge(editor::router())
     .merge(audit::router())
     .merge(billing::router())
     .merge(admin::router())

@@ -202,6 +202,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/editor/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Playwright's device registry, as `context.device` accepts it. */
+        get: operations["editor_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/editor/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Declarations for `@ferridriver/test`, which scripts import. */
+        get: operations["editor_types"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invitations/accept": {
         parameters: {
             query?: never;
@@ -1322,6 +1356,11 @@ export interface components {
             /** Format: double */
             p99Ms?: number | null;
         };
+        /**
+         * @description How far a plan lets a check keep an artifact.
+         * @enum {string}
+         */
+        Allowance: "never" | "on_failure" | "always";
         ApiKey: {
             /** Format: uuid */
             id: string;
@@ -1722,6 +1761,11 @@ export interface components {
             locationId: string;
             browser?: components["schemas"]["BrowserName"];
         };
+        EditorTypes: {
+            /** @description The ferridriver version the declarations describe. */
+            version: string;
+            files: components["schemas"]["TypesFile"][];
+        };
         /** @enum {string} */
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
         /** @enum {string} */
@@ -1955,10 +1999,8 @@ export interface components {
              *     as long as the run.
              */
             artifactDays: number;
-            /** @description Whether a check may keep its trace on every run, not only on failure. */
-            traceAlways: boolean;
-            video: boolean;
-            videoAlways: boolean;
+            trace: components["schemas"]["Allowance"];
+            video: components["schemas"]["Allowance"];
             ai: boolean;
         };
         Location: {
@@ -2263,7 +2305,7 @@ export interface components {
             device?: components["schemas"]["Device"];
             /** @description Defaults to Google's "good" thresholds: LCP 2.5 s, CLS 0.1. */
             budgets?: components["schemas"]["Budget"][];
-            /** @description Only `trace` applies: whether the DevTools performance trace is kept. */
+            /** @description Only `trace` applies: whether the `DevTools` performance trace is kept. */
             capture?: components["schemas"]["CapturePolicy"];
         };
         /** @description Who sent a heartbeat ping. */
@@ -2602,6 +2644,12 @@ export interface components {
             /** @description Joins through an invitation instead. */
             invitation?: string | null;
         };
+        Size: {
+            /** Format: int32 */
+            width: number;
+            /** Format: int32 */
+            height: number;
+        };
         /** @enum {string} */
         Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days";
         StatusCounts: {
@@ -2725,6 +2773,14 @@ export interface components {
         };
         TokenRequest: {
             token: string;
+        };
+        TypesFile: {
+            /**
+             * @description Where the file sits for module resolution, e.g.
+             *     `node_modules/@ferridriver/test/index.d.ts`.
+             */
+            path: string;
+            content: string;
         };
         UpdateMe: {
             name?: string | null;
@@ -3132,6 +3188,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    editor_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"][];
+                };
+            };
+        };
+    };
+    editor_types: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditorTypes"];
+                };
             };
         };
     };
