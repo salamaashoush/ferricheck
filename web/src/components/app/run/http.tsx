@@ -113,6 +113,7 @@ export function Headers({ headers }: { headers: string[][] }) {
 
 /** The body, highlighted for its content type, with the line a JSON assertion read marked. */
 export function Body({ body, contentType, highlight }: { body: string; contentType?: string; highlight?: string }) {
+  if (body === "") return <p className="type-meta text-faint">Empty body</p>;
   const key = highlight?.replace(/^\$\./, "");
   const language = languageOf(contentType, body);
   const text = language === "json" ? prettyJson(body) : body;

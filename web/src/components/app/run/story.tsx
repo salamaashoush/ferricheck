@@ -6,6 +6,7 @@ import { clock, ms } from "#/lib/format";
 
 /** The streak and the last pass, as the verdict's second line. */
 export function streakLine(context: RunContext, location: string): ReactNode {
+  if (context.recent.length <= 1 && !context.lastPass) return `This was its first run at ${location}.`;
   const parts: string[] = [];
   if (context.consecutiveFailures > 1 && context.failingSince) {
     parts.push(
@@ -17,7 +18,7 @@ export function streakLine(context: RunContext, location: string): ReactNode {
   if (context.lastPass) {
     parts.push(`Last passed at ${clock(context.lastPass.startedAt)}, in ${ms(context.lastPass.durationMs)}.`);
   } else {
-    parts.push(`It has not passed at ${location} in the last 60 runs.`);
+    parts.push(`It has never passed at ${location}.`);
   }
   return parts.join(" ");
 }

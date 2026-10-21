@@ -401,7 +401,7 @@ function CheckDetail() {
         </Panel>
       </Section>
 
-      <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         {check.kind !== "heartbeat" && (
           <Section id="locations" title="Locations">
             <DataTable
