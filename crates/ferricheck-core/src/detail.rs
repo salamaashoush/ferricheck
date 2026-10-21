@@ -349,9 +349,14 @@ pub struct NetworkEntry {
 }
 
 impl NetworkEntry {
+  /// A request that did not succeed. A missing `/favicon.ico` is not one:
+  /// browsers ask for it unprompted, so on a site without one it would
+  /// fail every run without the page ever requesting it.
   #[must_use]
   pub fn failed(&self) -> bool {
-    self.status == 0 || self.status >= 400
+    let unprompted_favicon =
+      self.status == 404 && url::Url::parse(&self.url).is_ok_and(|url| url.path() == "/favicon.ico");
+    (self.status == 0 || self.status >= 400) && !unprompted_favicon
   }
 }
 
@@ -376,6 +381,20 @@ pub const NETWORK_LOG: &str = "detail.json.gz";
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_missing_favicon_is_not_a_failed_request() {
+    let entry = |url: &str, status: u16| -> NetworkEntry {
+      serde_json::from_value(serde_json::json!({
+        "id": "1", "method": "GET", "url": url, "status": status, "mimeType": "", "startMs": 0, "durationMs": 1.0
+      }))
+      .unwrap()
+    };
+    assert!(!entry("https://example.com/favicon.ico", 404).failed());
+    assert!(entry("https://example.com/favicon.ico", 500).failed());
+    assert!(entry("https://example.com/api/cart", 404).failed());
+    assert!(entry("https://example.com/", 0).failed());
+  }
 
   #[test]
   fn console_reads_old_bare_strings() {

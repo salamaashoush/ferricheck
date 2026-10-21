@@ -13,6 +13,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 import { ms } from "#/lib/format";
 
 /** The last frame painted by `atMs`, else the first one. */
+/**
+ * Whether a request failed, by the rule the runner counts with: a missing
+ * `/favicon.ico` is not a failure, since browsers ask for it unprompted.
+ */
+export function requestFailed(entry: NetworkEntry): boolean {
+  if (entry.status === 404 && URL.canParse(entry.url) && new URL(entry.url).pathname === "/favicon.ico") return false;
+  return entry.status === 0 || entry.status >= 400;
+}
+
 export function frameAt(frames: Frame[], atMs: number): Frame | undefined {
   let found: Frame | undefined = frames[0];
   for (const frame of frames) {
@@ -245,7 +254,7 @@ export function StepList({
         {steps.map((step, index) => {
           const open = step.id === selected;
           const requests = network?.filter((entry) => entry.stepId === step.id);
-          const failedRequests = requests?.filter((entry) => entry.status === 0 || entry.status >= 400).length ?? 0;
+          const failedRequests = requests?.filter((entry) => requestFailed(entry)).length ?? 0;
           const thumb = step.frameAfter;
           const failed = step.status !== "passed";
           return (
@@ -420,7 +429,7 @@ function PhaseBar({ entry, from, total }: { entry: NetworkEntry; from: number; t
   const known = parts.reduce((sum, p) => sum + p.value, 0);
   const left = ((entry.startMs - from) / total) * 100;
   const width = Math.max(((known || entry.durationMs) / total) * 100, 0.4);
-  const failed = entry.status === 0 || entry.status >= 400;
+  const failed = requestFailed(entry);
   return (
     <span aria-hidden className="relative block h-3">
       <span
@@ -463,11 +472,7 @@ export function NetworkWaterfall({
   const rows = useMemo(
     () =>
       entries.filter((entry) =>
-        filter === "failed"
-          ? entry.status === 0 || entry.status >= 400
-          : filter === "step"
-            ? entry.stepId === stepId
-            : true,
+        filter === "failed" ? requestFailed(entry) : filter === "step" ? entry.stepId === stepId : true,
       ),
     [entries, filter, stepId],
   );
@@ -496,7 +501,7 @@ export function NetworkWaterfall({
       header: "Status",
       width: "w-16",
       cell: (entry) => {
-        const failed = entry.status === 0 || entry.status >= 400;
+        const failed = requestFailed(entry);
         return (
           <span className={cn("font-mono type-meta", failed && "font-medium text-bad-foreground")}>
             {entry.status === 0 ? "Failed" : entry.status}
