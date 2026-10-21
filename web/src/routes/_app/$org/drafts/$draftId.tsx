@@ -76,7 +76,7 @@ function DraftDetail() {
         <DetailMain>
           <Section id="script" title="Script">
             {draft.script ? (
-              <CodeBlock code={draft.script} label="Copy script" />
+              <CodeBlock code={draft.script} language="typescript" label="Copy script" />
             ) : (
               <Panel>
                 <EmptyState

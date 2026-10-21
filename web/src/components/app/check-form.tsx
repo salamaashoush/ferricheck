@@ -1,9 +1,12 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useStore } from "@tanstack/react-form";
 import { FlaskConical, Plus, Trash2 } from "lucide-react";
 import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { jobQuery, locationsQuery, projectsQuery, usageQuery } from "#/api/queries";
+import { jobQuery, locationsQuery, projectsQuery, secretsQuery, usageQuery } from "#/api/queries";
+import { CodeEditor } from "#/components/app/code/code-editor";
+import { languageOf } from "#/components/app/code/languages";
 import { ActionBar, FormSection, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { RunResult } from "#/components/app/run-result";
@@ -17,7 +20,6 @@ import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
-import { Textarea } from "#/components/ui/textarea";
 
 type Assertion = Schemas["Assertion"];
 type Header = Schemas["Header"];
@@ -324,6 +326,7 @@ export function CheckForm({
     kind === "browser" || kind === "performance"
       ? (limits?.minBrowserIntervalSeconds ?? 0)
       : (limits?.minIntervalSeconds ?? 0);
+  const secrets = useQuery(secretsQuery(org)).data;
   const [error, setError] = useState<string>();
   // Callers rebuild `initial` on every render, and the form resets whenever
   // its defaults change, so a live update or any parent render would wipe
@@ -342,6 +345,12 @@ export function CheckForm({
       }
     },
   });
+
+  const projectId = useStore(form.store, (state) => state.values.projectId);
+  const secretNames = useMemo(
+    () => (secrets ?? []).filter((s) => !s.projectId || s.projectId === projectId).map((s) => s.name),
+    [secrets, projectId],
+  );
 
   return (
     <form
@@ -417,7 +426,7 @@ export function CheckForm({
         <form.Subscribe selector={(state) => state.values.kind}>
           {(kind) => (
             <FormSection title={TARGET[kind].title} description={TARGET[kind].description}>
-              {kind === "http" && <HttpFields form={form} />}
+              {kind === "http" && <HttpFields form={form} secretNames={secretNames} />}
               {kind === "tcp" && (
                 <div className="grid gap-4 md:grid-cols-[1fr_140px]">
                   <form.AppField name="tcp.host">
@@ -451,15 +460,16 @@ export function CheckForm({
                     {(field) => (
                       <Field>
                         <FieldLabel htmlFor="script">Script</FieldLabel>
-                        <Textarea
+                        <CodeEditor
                           id="script"
+                          language="typescript"
                           value={field.state.value}
-                          onChange={(event) => field.handleChange(event.target.value)}
-                          spellCheck={false}
-                          className="min-h-80 font-mono text-xs leading-relaxed"
+                          onChange={field.handleChange}
+                          variables={secretNames}
+                          className="h-[28rem]"
                         />
                         <FieldDescription>
-                          Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>.
+                          Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>; type <code>process.env.</code> to list them.
                         </FieldDescription>
                       </Field>
                     )}
@@ -625,7 +635,8 @@ export function CheckForm({
 
 const HttpFields = withForm({
   defaultValues: defaults("", []),
-  render: function HttpFields({ form }) {
+  props: { secretNames: [] as readonly string[] },
+  render: function HttpFields({ form, secretNames }) {
     return (
       <FieldGroup>
         <div className="grid gap-2 md:grid-cols-[120px_1fr]">
@@ -712,9 +723,32 @@ const HttpFields = withForm({
         <form.Subscribe selector={(state) => state.values.http.method}>
           {(method) =>
             !["GET", "HEAD"].includes(method) && (
-              <form.AppField name="http.body">
-                {(field) => <field.TextareaField label="Body" className="font-mono text-xs" rows={5} />}
-              </form.AppField>
+              <form.Field name="http.body">
+                {(field) => (
+                  <form.Subscribe selector={(state) => state.values.http.headers}>
+                    {(headers) => (
+                      <Field>
+                        <FieldLabel htmlFor="http-body">Body</FieldLabel>
+                        <CodeEditor
+                          id="http-body"
+                          language={languageOf(
+                            headers.find((h) => h.name.trim().toLowerCase() === "content-type")?.value,
+                            field.state.value,
+                          )}
+                          value={field.state.value}
+                          onChange={field.handleChange}
+                          variables={secretNames}
+                          lineNumbers={false}
+                          className="h-40"
+                        />
+                        <FieldDescription>
+                          Type <code>{"{{"}</code> to insert a secret.
+                        </FieldDescription>
+                      </Field>
+                    )}
+                  </form.Subscribe>
+                )}
+              </form.Field>
             )
           }
         </form.Subscribe>

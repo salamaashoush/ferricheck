@@ -1,6 +1,8 @@
 import { Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { cn } from "cn";
+import { highlight } from "#/components/app/code/highlight";
+import type { CodeLanguage } from "#/components/app/code/languages";
 import { Button } from "#/components/ui/button";
 
 /** Code or a command, with a copy button; scrolls sideways rather than wrapping. */
@@ -9,14 +11,17 @@ export function CodeBlock({
   label = "Copy",
   className,
   wrap = false,
+  language = "text",
 }: {
   code: string;
   label?: string;
   className?: string;
   /** Break long single values (keys, URLs) instead of scrolling. */
   wrap?: boolean;
+  language?: CodeLanguage;
 }) {
   const [copied, setCopied] = useState(false);
+  const content = useMemo(() => highlight(code, language), [code, language]);
   return (
     <div className={cn("group relative min-w-0 rounded-md border bg-sunken", className)}>
       <pre
@@ -25,7 +30,7 @@ export function CodeBlock({
           wrap ? "break-all whitespace-pre-wrap" : "whitespace-pre",
         )}
       >
-        {code}
+        {content}
       </pre>
       <Button
         variant="ghost"

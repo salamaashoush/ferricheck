@@ -22,7 +22,7 @@ import {
   Redacted,
   Verdict,
 } from "#/components/app/run/common";
-import { AssertionTable, Exchange, HopChain, TlsDetails } from "#/components/app/run/http";
+import { AssertionTable, Body, Exchange, Headers, HopChain, TlsDetails, contentTypeOf } from "#/components/app/run/http";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -586,8 +586,10 @@ function HttpEvidence({ run, context }: { run: Run; context: RunContext }) {
               <Timings timings={detail.timings} />
             </Panel>
           )}
-          <CodeBlock code={detail.response.headers.map(([name, value]) => `${name}: ${value}`).join("\n")} />
-          <CodeBlock code={detail.response.bodyPreview} wrap label="Copy body" />
+          <Panel className="p-4">
+            <Headers headers={detail.response.headers} />
+          </Panel>
+          <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
         </div>
       </Section>
     ) : null;

@@ -3,6 +3,8 @@ import { cn } from "cn";
 import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { KeyValue } from "#/components/app/key-value";
+import { highlightLines } from "#/components/app/code/highlight";
+import { languageOf, prettyJson } from "#/components/app/code/languages";
 import { Panel } from "#/components/app/page";
 import { Redacted, size } from "#/components/app/run/common";
 import type { Assertion, Detail, HttpExchange, HttpHop } from "#/components/app/run/types";
@@ -94,7 +96,7 @@ export function AssertionTable({ assertions }: { assertions: Assertion[] }) {
   );
 }
 
-function Headers({ headers }: { headers: string[][] }) {
+export function Headers({ headers }: { headers: string[][] }) {
   return (
     <dl className="grid grid-cols-[minmax(6rem,40%)_minmax(0,1fr)] gap-x-4 gap-y-0.5 font-mono type-meta">
       {headers.map(([name, value], i) => (
@@ -109,18 +111,13 @@ function Headers({ headers }: { headers: string[][] }) {
   );
 }
 
-function pretty(body: string): string {
-  try {
-    return JSON.stringify(JSON.parse(body), null, 2);
-  } catch {
-    return body;
-  }
-}
-
-/** The JSON body, the line an assertion read marked. */
-function Body({ body, highlight }: { body: string; highlight?: string }) {
+/** The body, highlighted for its content type, with the line a JSON assertion read marked. */
+export function Body({ body, contentType, highlight }: { body: string; contentType?: string; highlight?: string }) {
   const key = highlight?.replace(/^\$\./, "");
-  const lines = pretty(body).split("\n");
+  const language = languageOf(contentType, body);
+  const text = language === "json" ? prettyJson(body) : body;
+  const lines = text.split("\n");
+  const rendered = highlightLines(text, language);
   return (
     <pre className="max-h-80 overflow-auto rounded-md border bg-sunken py-2 font-mono type-meta leading-5">
       {lines.map((line, i) => (
@@ -128,11 +125,15 @@ function Body({ body, highlight }: { body: string; highlight?: string }) {
           key={i}
           className={cn("px-3 whitespace-pre", key && line.trimStart().startsWith(`"${key}":`) && "bg-info-subtle")}
         >
-          {line}
+          {rendered[i]}
         </div>
       ))}
     </pre>
   );
+}
+
+export function contentTypeOf(headers: string[][]): string | undefined {
+  return headers.find(([name]) => name.toLowerCase() === "content-type")?.[1];
 }
 
 /** What was sent and what came back, side by side where there is room. */
@@ -158,7 +159,7 @@ export function Exchange({
         </p>
         <Headers headers={exchange.request.headers} />
         {exchange.request.body ? (
-          <Body body={exchange.request.body} />
+          <Body body={exchange.request.body} contentType={contentTypeOf(exchange.request.headers)} />
         ) : (
           <p className="type-meta text-faint">No body</p>
         )}
@@ -177,7 +178,9 @@ export function Exchange({
                   .join(", ")}
               </span>
             </p>
-            {response && <Body body={response.bodyPreview} highlight={asserted} />}
+            {response && (
+              <Body body={response.bodyPreview} contentType={contentTypeOf(headers)} highlight={asserted} />
+            )}
             <details className="group">
               <summary className="cursor-pointer text-muted-foreground">{headers.length} headers</summary>
               <div className="mt-2">

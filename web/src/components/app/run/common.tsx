@@ -13,6 +13,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { highlightLines } from "#/components/app/code/highlight";
 import { Panel } from "#/components/app/page";
 import { DOT, StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -263,6 +264,7 @@ export function SourceFrame({ source, line, context = 3 }: { source: string; lin
   const from = Math.max(1, line - context);
   const to = Math.min(lines.length, line + context);
   const width = String(to).length;
+  const rendered = highlightLines(source, "typescript");
   return (
     <pre className="overflow-x-auto rounded-md border bg-sunken py-2 font-mono type-meta leading-5">
       {lines.slice(from - 1, to).map((text, i) => {
@@ -273,7 +275,7 @@ export function SourceFrame({ source, line, context = 3 }: { source: string; lin
             <span className={cn("mr-3 shrink-0 text-right text-faint select-none", current && "text-bad-foreground")}>
               {current ? ">" : " "} {String(number).padStart(width)}
             </span>
-            <span className="whitespace-pre">{text}</span>
+            <span className="whitespace-pre">{rendered[number - 1] ?? text}</span>
           </div>
         );
       })}

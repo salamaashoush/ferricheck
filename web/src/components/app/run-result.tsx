@@ -1,6 +1,7 @@
 import { Check, X } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import { CodeBlock } from "#/components/app/code-block";
+import { Body, contentTypeOf } from "#/components/app/run/http";
 import { StatStrip } from "#/components/app/stat";
 import type { StatItem } from "#/components/app/stat";
 import { StatusBadge } from "#/components/app/status";
@@ -129,7 +130,9 @@ export function RunResult({
       {detail?.response && (
         <details>
           <summary className="cursor-pointer text-muted-foreground">Response {detail.response.status}</summary>
-          <CodeBlock className="mt-2" code={detail.response.bodyPreview} wrap label="Copy body" />
+          <div className="mt-2">
+            <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
+          </div>
         </details>
       )}
     </div>

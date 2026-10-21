@@ -87,6 +87,20 @@ const PAIRS: [string, string, number, number?][] = [
   ["chart-3", "card", MARK],
   ["chart-4", "card", MARK],
   ["chart-5", "card", MARK],
+  ["code-keyword", "sunken", TEXT],
+  ["code-keyword", "card", TEXT],
+  ["code-string", "sunken", TEXT],
+  ["code-string", "card", TEXT],
+  ["code-number", "sunken", TEXT],
+  ["code-number", "card", TEXT],
+  ["code-function", "sunken", TEXT],
+  ["code-function", "card", TEXT],
+  ["code-property", "sunken", TEXT],
+  ["code-property", "card", TEXT],
+  ["code-type", "sunken", TEXT],
+  ["code-type", "card", TEXT],
+  ["code-tag", "sunken", TEXT],
+  ["code-tag", "card", TEXT],
 ];
 
 // Kept below 3:1 on purpose; DESIGN.md says why. Printed, never failed.

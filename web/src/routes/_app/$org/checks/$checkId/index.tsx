@@ -101,7 +101,7 @@ function Definition({ check }: { check: Check }) {
         />
       );
     case "browser":
-      return <CodeBlock code={check.config.script} label="Copy script" />;
+      return <CodeBlock code={check.config.script} language="typescript" label="Copy script" />;
     case "performance":
       return (
         <KeyValue
