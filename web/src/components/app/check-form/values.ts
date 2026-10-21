@@ -32,9 +32,13 @@ export type CheckValues = {
   intervalSeconds: number;
   timeoutMs: number;
   retries: number;
+  retryDelaySeconds: number;
+  retryBackoff: Schemas["RetryBackoff"];
   degradedMs: number | undefined;
   failureThreshold: number;
   recoveryThreshold: number;
+  locationQuorum: number;
+  runStrategy: Schemas["RunStrategy"];
   tags: string;
   locations: string[];
   http: {
@@ -94,9 +98,13 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     intervalSeconds: 300,
     timeoutMs: 10_000,
     retries: 0,
+    retryDelaySeconds: 0,
+    retryBackoff: "fixed",
     degradedMs: undefined,
     failureThreshold: 1,
     recoveryThreshold: 1,
+    locationQuorum: 1,
+    runStrategy: "parallel",
     tags: "",
     locations,
     http: {
@@ -162,9 +170,13 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     intervalSeconds: check.intervalSeconds,
     timeoutMs: check.timeoutMs,
     retries: check.retries,
+    retryDelaySeconds: check.retryDelaySeconds ?? 0,
+    retryBackoff: check.retryBackoff ?? "fixed",
     degradedMs: check.degradedMs ?? undefined,
     failureThreshold: check.failureThreshold,
     recoveryThreshold: check.recoveryThreshold,
+    locationQuorum: check.locationQuorum ?? 1,
+    runStrategy: check.runStrategy ?? "parallel",
     tags: check.tags.join(", "),
   };
   if (check.kind === "http")
@@ -263,9 +275,13 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
     intervalSeconds: values.intervalSeconds,
     timeoutMs: values.timeoutMs,
     retries: values.retries,
+    retryDelaySeconds: values.retries > 0 ? values.retryDelaySeconds : 0,
+    retryBackoff: values.retryBackoff,
     degradedMs: values.degradedMs ?? null,
     failureThreshold: values.failureThreshold,
     recoveryThreshold: values.recoveryThreshold,
+    locationQuorum: Math.min(values.locationQuorum, Math.max(values.locations.length, 1)),
+    runStrategy: values.runStrategy,
     tags: values.tags
       .split(",")
       .map((tag) => tag.trim())

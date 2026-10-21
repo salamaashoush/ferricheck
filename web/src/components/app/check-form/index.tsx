@@ -18,6 +18,7 @@ import type { CheckValues } from "#/components/app/check-form/values";
 import { ActionBar, FormSection, useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KindIcon, kindLabel } from "#/components/app/status";
+import { SegmentedControl } from "#/components/app/toolbar";
 import type { CheckKind } from "#/components/app/status";
 import {
   AlertDialog,
@@ -39,7 +40,7 @@ import {
   DialogTitle,
 } from "#/components/ui/dialog";
 import { Checkbox } from "#/components/ui/checkbox";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
@@ -385,6 +386,33 @@ export function CheckForm({
                       </FieldSet>
                     )}
                   </form.Field>
+                  <form.Subscribe selector={(state) => state.values.locations.length}>
+                    {(count) =>
+                      count > 1 && (
+                        <form.Field name="runStrategy">
+                          {(field) => (
+                            <Field>
+                              <FieldLabel>Each interval</FieldLabel>
+                              <SegmentedControl
+                                label="Each interval"
+                                value={field.state.value}
+                                onChange={field.handleChange}
+                                items={[
+                                  { value: "parallel", label: "Run from every location" },
+                                  { value: "round_robin", label: "Run from one location, in turn" },
+                                ]}
+                              />
+                              <FieldDescription>
+                                {field.state.value === "round_robin"
+                                  ? `Each location runs every ${count} intervals, so the check costs one run per interval.`
+                                  : `${count} runs per interval, one from each location.`}
+                              </FieldDescription>
+                            </Field>
+                          )}
+                        </form.Field>
+                      )
+                    }
+                  </form.Subscribe>
                   <div className="grid gap-4 md:grid-cols-3">
                     <form.Field name="intervalSeconds">
                       {(field) => (
@@ -437,11 +465,68 @@ export function CheckForm({
                   <field.NumberField label="Retries" min={0} max={3} description="Before a failure counts." />
                 )}
               </form.AppField>
+              <form.Subscribe selector={(state) => state.values.retries}>
+                {(retries) => (
+                  <>
+                    <form.AppField name="retryDelaySeconds">
+                      {(field) => (
+                        <field.NumberField
+                          label="Wait before retrying (s)"
+                          min={0}
+                          max={600}
+                          disabled={retries === 0}
+                          description="Time for a blip to clear."
+                        />
+                      )}
+                    </form.AppField>
+                    <form.Field name="retryBackoff">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>Each retry waits</FieldLabel>
+                          <Select
+                            value={field.state.value}
+                            onValueChange={(v) => field.handleChange(v as CheckValues["retryBackoff"])}
+                            disabled={retries < 2}
+                          >
+                            <SelectTrigger aria-label="Each retry waits">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="fixed">The same</SelectItem>
+                              <SelectItem value="linear">Longer each time</SelectItem>
+                              <SelectItem value="exponential">Twice as long</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                      )}
+                    </form.Field>
+                  </>
+                )}
+              </form.Subscribe>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
               <form.AppField name="failureThreshold">
                 {(field) => (
                   <field.NumberField label="Open incident after" min={1} max={10} description="Failures in a row." />
                 )}
               </form.AppField>
+              <form.Subscribe selector={(state) => [state.values.kind, state.values.locations.length] as const}>
+                {([kind, count]) =>
+                  kind !== "heartbeat" &&
+                  count > 1 && (
+                    <form.AppField name="locationQuorum">
+                      {(field) => (
+                        <field.NumberField
+                          label="Failing at"
+                          min={1}
+                          max={count}
+                          description={`Of ${count} locations, before an incident opens.`}
+                        />
+                      )}
+                    </form.AppField>
+                  )
+                }
+              </form.Subscribe>
               <form.AppField name="recoveryThreshold">
                 {(field) => <field.NumberField label="Resolve after" min={1} max={10} description="Passes in a row." />}
               </form.AppField>

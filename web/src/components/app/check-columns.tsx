@@ -34,7 +34,10 @@ export function checkTarget(check: Check): string {
 }
 
 export function schedule(check: Check): string {
-  return check.kind === "heartbeat" ? interval(check.config.periodSeconds) : interval(check.intervalSeconds);
+  if (check.kind === "heartbeat") return interval(check.config.periodSeconds);
+  return check.runStrategy === "round_robin" && check.locations.length > 1
+    ? `${interval(check.intervalSeconds)}, one location at a time`
+    : interval(check.intervalSeconds);
 }
 
 /** Worst first: what needs a human sorts to the top. */
