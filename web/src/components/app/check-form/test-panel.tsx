@@ -1,10 +1,11 @@
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { FlaskConical, Play, Square } from "lucide-react";
+import { Check, FlaskConical, Play, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { cn } from "cn";
 import { api, errorMessage, unwrap } from "#/api/client";
 import { locationsQuery, watchedJobQuery } from "#/api/queries";
+import type { Job } from "#/api/queries";
 import { TrialResult } from "#/components/app/check-form/trial-result";
 import { configOf } from "#/components/app/check-form/values";
 import type { Assertion, CheckValues } from "#/components/app/check-form/values";
@@ -248,6 +249,7 @@ function TrialView({
         </span>
       </div>
       {trial.error && <p className="text-bad-foreground">{trial.error}</p>}
+      {!report && job?.progress && job.progress.length > 0 && <LiveSteps steps={job.progress} />}
       {report && trial.id && (
         <TrialResult
           org={org}
@@ -261,5 +263,36 @@ function TrialView({
         />
       )}
     </div>
+  );
+}
+
+type Live = NonNullable<Job["progress"]>[number];
+
+/** The steps of a browser test as the runner reports them, newest last. */
+function LiveSteps({ steps }: { steps: Live[] }) {
+  return (
+    <ol aria-label="Steps so far" aria-live="polite" className="flex flex-col rounded-lg border bg-card py-1.5">
+      {steps.map((step, index) => (
+        <li
+          key={index}
+          className="flex items-center gap-2 py-1 pr-3 type-meta"
+          style={{ paddingLeft: `${0.75 + step.depth * 1}rem` }}
+        >
+          {step.status === "running" ? (
+            <Spinner className="size-3.5 shrink-0" />
+          ) : step.status === "failed" ? (
+            <X aria-label="Failed" className="size-3.5 shrink-0 text-bad-foreground" />
+          ) : (
+            <Check aria-label="Passed" className="size-3.5 shrink-0 text-ok-foreground" />
+          )}
+          <span className={cn("min-w-0 flex-1 truncate", step.category === "test.step" && "font-medium")}>
+            {step.title}
+          </span>
+          {step.durationMs !== undefined && step.durationMs !== null && (
+            <span className="text-faint tabular-nums">{ms(step.durationMs)}</span>
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }
