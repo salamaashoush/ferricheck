@@ -2,7 +2,7 @@
 //! synced by `ferricheck deploy`. Each declared check has a key; the sync
 //! creates, updates or (with `prune`) deletes key-managed checks so the
 //! project matches the declaration. Checks made in the web app have no key
-//! and are never touched.
+//! and are never touched, until an export hands them to code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::check_edits::record_version;
-use crate::api::checks::{CheckInput, FirstRun, Validated, store, validate};
+use crate::api::checks::{CheckFilter, CheckInput, FirstRun, Validated, fetch, store, validate};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
@@ -26,10 +26,10 @@ use crate::plans;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
-  OpenApiRouter::new().routes(routes!(deploy))
+  OpenApiRouter::new().routes(routes!(deploy)).routes(routes!(export))
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployCheck {
   /// Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`.
@@ -40,11 +40,15 @@ pub struct DeployCheck {
   #[serde(default = "yes")]
   pub enabled: bool,
   pub interval_seconds: u32,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub timeout_ms: Option<u32>,
   #[serde(default)]
   pub retries: u8,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub degraded_ms: Option<u32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub failure_threshold: Option<u8>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub recovery_threshold: Option<u8>,
   #[serde(flatten)]
   pub policy: RunPolicy,
@@ -92,7 +96,11 @@ fn valid_key(key: &str) -> bool {
     && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-async fn location_ids(state: &AppState, org: Uuid, slugs: &BTreeSet<&str>) -> ApiResult<BTreeMap<String, Uuid>> {
+pub(crate) async fn location_ids(
+  state: &AppState,
+  org: Uuid,
+  slugs: &BTreeSet<&str>,
+) -> ApiResult<BTreeMap<String, Uuid>> {
   let names: Vec<String> = slugs.iter().map(|s| (*s).to_owned()).collect();
   let rows = sqlx::query!(
     // A private location shadows a public one of the same slug.
@@ -110,6 +118,13 @@ async fn location_ids(state: &AppState, org: Uuid, slugs: &BTreeSet<&str>) -> Ap
     return Err(ApiError::Unprocessable(format!("unknown location `{missing}`")));
   }
   Ok(found)
+}
+
+async fn project_id(state: &AppState, org: Uuid, slug: &str) -> ApiResult<Uuid> {
+  sqlx::query_scalar!("SELECT id FROM projects WHERE org_id = $1 AND slug = $2", org, slug)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError::Unprocessable(format!("no project `{slug}`")))
 }
 
 struct Prepared {
@@ -212,14 +227,7 @@ async fn deploy(
   Json(request): Json<DeployRequest>,
 ) -> ApiResult<Json<DeployResult>> {
   access.write()?;
-  let project = sqlx::query_scalar!(
-    "SELECT id FROM projects WHERE org_id = $1 AND slug = $2",
-    access.org_id,
-    request.project
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or_else(|| ApiError::Unprocessable(format!("no project `{}`", request.project)))?;
+  let project = project_id(&state, access.org_id, &request.project).await?;
 
   let Prepared {
     keys,
@@ -294,9 +302,145 @@ async fn deploy(
   Ok(Json(result))
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ExportRequest {
+  /// The project's slug.
+  pub project: String,
+}
+
+/// What `deploy` takes, without its options.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct Declaration {
+  pub project: String,
+  pub checks: Vec<DeployCheck>,
+}
+
+/// `Checkout API` becomes `checkout-api`, numbered when that is taken.
+fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
+  let mut base = String::new();
+  for c in name.chars() {
+    if c.is_ascii_alphanumeric() {
+      base.push(c.to_ascii_lowercase());
+    } else if !base.is_empty() && !base.ends_with('-') {
+      base.push('-');
+    }
+  }
+  // Leaves room for a `-NN` suffix inside the 63 characters a key may have.
+  base.truncate(58);
+  let base = match base.trim_end_matches('-') {
+    "" => "check",
+    trimmed => trimmed,
+  };
+  let mut key = base.to_owned();
+  let mut n = 2;
+  while taken.contains(&key) {
+    key = format!("{base}-{n}");
+    n += 1;
+  }
+  key
+}
+
+/// A project's checks exactly as `deploy` takes them, so what was built in
+/// the web app can move into a repository. Exporting hands the project to
+/// code: a check without a key gets one derived from its name, and from then
+/// on a deploy that leaves it out deletes it.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/export", tag = "checks", params(("org" = String, Path)),
+  request_body = ExportRequest, responses((status = 200, body = Declaration)))]
+async fn export(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Json(request): Json<ExportRequest>,
+) -> ApiResult<Json<Declaration>> {
+  access.write()?;
+  let project = project_id(&state, access.org_id, &request.project).await?;
+  let mut tx = state.db.begin().await?;
+  let rows = sqlx::query!(
+    "SELECT id, name, key FROM checks WHERE project_id = $1 ORDER BY name, id FOR UPDATE",
+    project
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let mut taken: BTreeSet<String> = rows.iter().filter_map(|row| row.key.clone()).collect();
+  let mut adopted = Vec::new();
+  for row in rows.iter().filter(|row| row.key.is_none()) {
+    let key = key_from_name(&row.name, &taken);
+    sqlx::query!("UPDATE checks SET key = $2 WHERE id = $1", row.id, key)
+      .execute(&mut *tx)
+      .await?;
+    publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": row.id })).await?;
+    taken.insert(key.clone());
+    adopted.push(key);
+  }
+  if !adopted.is_empty() {
+    audit::record(
+      &mut *tx,
+      &access,
+      ip,
+      "checks.exported",
+      &request.project,
+      json!({ "adopted": adopted }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+
+  let filter = CheckFilter {
+    project: Some(project),
+    ..CheckFilter::default()
+  };
+  let checks = fetch(&state, access.org_id, None, &filter).await?;
+  let ids: Vec<Uuid> = checks.iter().flat_map(|c| c.locations.iter().copied()).collect();
+  let slugs: BTreeMap<Uuid, String> = sqlx::query!("SELECT id, slug FROM locations WHERE id = ANY($1)", &ids)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|row| (row.id, row.slug))
+    .collect();
+  let number = |value: i32| u32::try_from(value).unwrap_or_default();
+  let small = |value: i16| u8::try_from(value).unwrap_or_default();
+  let checks = checks
+    .into_iter()
+    .map(|check| DeployCheck {
+      key: check.deploy_key.unwrap_or_default(),
+      name: check.name,
+      config: check.config,
+      enabled: check.enabled,
+      interval_seconds: number(check.interval_seconds),
+      timeout_ms: Some(number(check.timeout_ms)),
+      retries: small(check.retries),
+      degraded_ms: check.degraded_ms.map(number),
+      failure_threshold: Some(small(check.failure_threshold)),
+      recovery_threshold: Some(small(check.recovery_threshold)),
+      policy: check.policy,
+      tags: check.tags,
+      locations: check.locations.iter().filter_map(|id| slugs.get(id).cloned()).collect(),
+    })
+    .collect();
+  Ok(Json(Declaration {
+    project: request.project,
+    checks,
+  }))
+}
+
 #[cfg(test)]
 mod tests {
-  use super::valid_key;
+  use std::collections::BTreeSet;
+
+  use super::{key_from_name, valid_key};
+
+  #[test]
+  fn names_become_free_keys() {
+    let mut taken = BTreeSet::new();
+    assert_eq!(key_from_name("Checkout API (EU)", &taken), "checkout-api-eu");
+    assert_eq!(key_from_name("¿Qué?", &taken), "qu");
+    assert_eq!(key_from_name("--", &taken), "check");
+    taken.insert("home".to_owned());
+    taken.insert("home-2".to_owned());
+    assert_eq!(key_from_name("Home", &taken), "home-3");
+    let long = key_from_name(&"a".repeat(100), &taken);
+    assert!(valid_key(&long) && long.len() == 58);
+  }
 
   #[test]
   fn keys_are_slugs() {

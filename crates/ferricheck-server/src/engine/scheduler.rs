@@ -279,7 +279,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
         org_id: job.org_id,
         check_id: job.check_id,
         location_id: job.location_id,
-        job_id: None,
+        job_id: Some(job.id),
         trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
         attempt: u16::try_from(job.attempt).unwrap_or(0),
         retry_of: None,

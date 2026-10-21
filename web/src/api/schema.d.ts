@@ -447,6 +447,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queues one run per selected check and location; poll the batch for the
+         *     outcome.
+         */
+        post: operations["runs_create_batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/batches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs_get_batch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/billing/checkout": {
         parameters: {
             query?: never;
@@ -755,6 +791,28 @@ export interface paths {
         get: operations["drafts_get_draft"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A project's checks exactly as `deploy` takes them, so what was built in
+         *     the web app can move into a repository. Exporting hands the project to
+         *     code: a check without a key gets one derived from its name, and from then
+         *     on a deploy that leaves it out deletes it.
+         */
+        post: operations["checks_export"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1557,6 +1615,57 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        Batch: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description `pending` while any run is queued or running, then `failed` if any run
+             *     failed, errored or never ran, else `passed`. Degraded runs pass.
+             */
+            status: string;
+            passed: number;
+            failed: number;
+            pending: number;
+            runs: components["schemas"]["BatchRun"][];
+        };
+        /**
+         * @description Which checks to run. Tags and ids add up: a check runs when it carries
+         *     every listed tag or is listed by id. `project` and `locations` narrow
+         *     that down. Checks picked by tag or project skip paused ones; a check
+         *     listed by id runs even when paused.
+         */
+        BatchRequest: {
+            tags?: string[];
+            checks?: string[];
+            /** @description A project's slug. */
+            project?: string | null;
+            /**
+             * @description Location slugs; each check runs from those of its locations that are
+             *     listed. Defaults to all of them.
+             */
+            locations?: string[];
+        };
+        BatchRun: {
+            /** Format: uuid */
+            checkId: string;
+            checkName: string;
+            /** Format: uuid */
+            locationId: string;
+            /** @description The location's slug. */
+            location: string;
+            /** Format: uuid */
+            jobId: string;
+            /**
+             * @description `queued`, `running`, the run's own `passed`, `degraded`, `failed` or
+             *     `error`, or `cancelled` when no runner took it in time.
+             */
+            status: string;
+            /** Format: uuid */
+            runId?: string | null;
+            /** Format: int32 */
+            durationMs?: number | null;
+            error?: string | null;
+        };
         BrowserConfig: {
             /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
             script: string;
@@ -1923,6 +2032,11 @@ export interface components {
             /** Format: double */
             uptime?: number | null;
         };
+        /** @description What `deploy` takes, without its options. */
+        Declaration: {
+            project: string;
+            checks: components["schemas"]["DeployCheck"][];
+        };
         Delivery: {
             /** Format: uuid */
             id: string;
@@ -2063,6 +2177,10 @@ export interface components {
             /** @description The ferridriver version the declarations describe. */
             version: string;
             files: components["schemas"]["TypesFile"][];
+        };
+        ExportRequest: {
+            /** @description The project's slug. */
+            project: string;
         };
         /**
          * @description Takes a value from a step's response for later steps to use as
@@ -4010,6 +4128,53 @@ export interface operations {
             };
         };
     };
+    runs_create_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Batch"];
+                };
+            };
+        };
+    };
+    runs_get_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Batch"];
+                };
+            };
+        };
+    };
     organizations_checkout: {
         parameters: {
             query?: never;
@@ -4633,6 +4798,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Draft"];
+                };
+            };
+        };
+    };
+    checks_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Declaration"];
                 };
             };
         };

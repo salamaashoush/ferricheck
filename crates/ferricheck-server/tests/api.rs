@@ -654,6 +654,278 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   assert!(bad.body["error"]["message"].as_str().unwrap().contains("mars"));
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn export_round_trips_through_deploy(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "ci", "role": "member" }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let deployed = app
+    .post(
+      &format!("/api/v1/orgs/{org}/deploy"),
+      &token,
+      json!({ "project": "default", "checks": [{ "key": "home", "name": "Home", "kind": "http",
+              "config": { "url": "https://example.com/" }, "intervalSeconds": 300, "locations": ["office"] }] }),
+    )
+    .await;
+  assert_eq!(deployed.status, StatusCode::OK, "{}", deployed.body);
+  app
+    .post(
+      &format!("/api/v1/orgs/{org}/secrets"),
+      &cookie,
+      json!({ "name": "API_TOKEN", "value": "s3cr3t-value" }),
+    )
+    .await;
+  for check in [
+    json!({ "name": "Checkout API", "kind": "http", "intervalSeconds": 120, "locations": [location],
+            "tags": ["checkout", "smoke"], "retries": 2, "degradedMs": 800, "failureThreshold": 3, "recoveryThreshold": 2,
+            "config": { "url": "https://example.com/api/cart", "method": "POST", "body": "{\"sku\":1}",
+                        "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }],
+                        "assertions": [{ "source": "status_code", "comparison": "equals", "target": "200" }] } }),
+    json!({ "name": "Sign-up journey", "kind": "browser", "intervalSeconds": 900, "locations": [location], "enabled": false,
+            "config": { "script": "test('signs up', async ({ page }) => {\n  await page.goto('https://example.com/');\n});\n",
+                        "context": { "locale": "de-DE" } } }),
+    json!({ "name": "Backups", "kind": "heartbeat", "intervalSeconds": 60, "config": { "periodSeconds": 3600, "graceSeconds": 300 } }),
+    json!({ "name": "Home", "kind": "tcp", "intervalSeconds": 300, "locations": [location],
+            "config": { "host": "example.com", "port": 443 } }),
+  ] {
+    let mut check = check;
+    check["projectId"] = json!(project);
+    let created = app.post(&format!("/api/v1/orgs/{org}/checks"), &cookie, check).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  }
+  let versions = |body: &serde_json::Value| -> Vec<(String, i64)> {
+    body
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|c| (c["name"].as_str().unwrap().to_owned(), c["version"].as_i64().unwrap()))
+      .collect()
+  };
+  let before = versions(&app.get(&format!("/api/v1/orgs/{org}/checks"), &cookie).await.body);
+
+  let export_path = format!("/api/v1/orgs/{org}/export");
+  let export = || app.post(&export_path, &token, json!({ "project": "default" }));
+  let exported = export().await;
+  assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
+  assert_eq!(exported.body["project"], "default");
+  let mut keys: Vec<&str> = exported.body["checks"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|c| c["key"].as_str().unwrap())
+    .collect();
+  keys.sort_unstable();
+  assert_eq!(
+    keys,
+    ["backups", "checkout-api", "home", "home-2", "sign-up-journey"],
+    "a hand-made check named like a deployed one gets a free key"
+  );
+  let checkout = exported.body["checks"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|c| c["key"] == "checkout-api")
+    .unwrap();
+  assert_eq!(checkout["locations"], json!(["office"]));
+  assert_eq!(checkout["config"]["headers"][0]["value"], "Bearer {{API_TOKEN}}");
+
+  let mut declaration = exported.body.clone();
+  declaration["dryRun"] = json!(false);
+  let redeployed = app
+    .post(&format!("/api/v1/orgs/{org}/deploy"), &token, declaration)
+    .await;
+  assert_eq!(redeployed.status, StatusCode::OK, "{}", redeployed.body);
+  assert_eq!(redeployed.body["created"], json!([]), "{}", redeployed.body);
+  assert_eq!(redeployed.body["updated"], json!([]), "{}", redeployed.body);
+  assert_eq!(redeployed.body["deleted"], json!([]), "{}", redeployed.body);
+  assert_eq!(redeployed.body["unchanged"].as_array().unwrap().len(), 5);
+  let after = app.get(&format!("/api/v1/orgs/{org}/checks"), &cookie).await;
+  assert_eq!(versions(&after.body), before, "nothing was rewritten");
+  assert!(
+    after
+      .body
+      .as_array()
+      .unwrap()
+      .iter()
+      .all(|c| c["deployKey"].is_string())
+  );
+  assert_eq!(export().await.body, exported.body, "a second export is the same file");
+
+  let viewer = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "read", "role": "viewer" }),
+    )
+    .await;
+  let refused = app
+    .post(
+      &format!("/api/v1/orgs/{org}/export"),
+      viewer.body["token"].as_str().unwrap(),
+      json!({ "project": "default" }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "exporting adopts checks");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "ci", "role": "member" }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap().to_owned();
+  let mut ids = std::collections::HashMap::new();
+  for (name, tags, enabled) in [
+    ("Home", json!(["smoke"]), true),
+    ("Login", json!(["smoke", "auth"]), true),
+    ("Docs", json!(["docs"]), true),
+    ("Legacy", json!(["smoke"]), false),
+  ] {
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": name, "kind": "http", "config": { "url": "https://example.com" },
+                "intervalSeconds": 300, "locations": [location], "tags": tags, "enabled": enabled }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    ids.insert(name, created.body["id"].as_str().unwrap().to_owned());
+  }
+  let batches = format!("/api/v1/orgs/{org}/batches");
+
+  let queued = app.post(&batches, &token, json!({ "tags": ["Smoke"] })).await;
+  assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+  assert_eq!(queued.body["status"], "pending");
+  let names: Vec<&str> = queued.body["runs"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|r| r["checkName"].as_str().unwrap())
+    .collect();
+  assert_eq!(names, ["Home", "Login"], "paused and untagged checks stay out");
+  assert_eq!(queued.body["runs"][0]["location"], "office");
+  let batch = queued.body["id"].as_str().unwrap().to_owned();
+  let job_of = |name: &str| {
+    queued.body["runs"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|r| r["checkName"] == name)
+      .unwrap()["jobId"]
+      .as_str()
+      .unwrap()
+      .to_owned()
+  };
+
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      &runner,
+      json!({ "capacity": 8, "waitMs": 0, "version": "test" }),
+    )
+    .await;
+  assert_eq!(claimed.body["jobs"].as_array().unwrap().len(), 2, "{}", claimed.body);
+  let running = app.get(&format!("{batches}/{batch}"), &token).await;
+  assert_eq!(running.body["runs"][0]["status"], "running");
+
+  let report = |job: String, status: &str, error: Option<&str>| {
+    let body = json!({ "status": status, "startedAt": "2026-10-22T10:00:00Z", "durationMs": 120, "error": error });
+    let (app, runner) = (&app, runner.clone());
+    async move {
+      let reported = app.post(&format!("/runner/v1/jobs/{job}/report"), &runner, body).await;
+      assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
+    }
+  };
+  report(job_of("Home"), "passed", None).await;
+  let halfway = app.get(&format!("{batches}/{batch}"), &token).await;
+  assert_eq!(halfway.body["status"], "pending");
+  assert_eq!(halfway.body["passed"], 1);
+  report(job_of("Login"), "failed", Some("expected status 200, got 503")).await;
+
+  let settled = app.get(&format!("{batches}/{batch}"), &token).await;
+  assert_eq!(settled.status, StatusCode::OK);
+  assert_eq!(settled.body["status"], "failed", "{}", settled.body);
+  assert_eq!(
+    (settled.body["passed"].clone(), settled.body["failed"].clone()),
+    (json!(1), json!(1))
+  );
+  let login = &settled.body["runs"][1];
+  assert_eq!(login["status"], "failed");
+  assert_eq!(login["error"], "expected status 200, got 503");
+  let run = app
+    .get(
+      &format!("/api/v1/orgs/{org}/runs/{}", login["runId"].as_str().unwrap()),
+      &cookie,
+    )
+    .await;
+  assert_eq!(run.body["trigger"], "api", "told apart from a manual run");
+
+  // Listed by id, a paused check runs; a run no runner takes ends the batch.
+  let legacy = app
+    .post(
+      &batches,
+      &token,
+      json!({ "checks": [ids["Legacy"]], "locations": ["office"] }),
+    )
+    .await;
+  assert_eq!(legacy.status, StatusCode::ACCEPTED, "{}", legacy.body);
+  let legacy_id = legacy.body["id"].as_str().unwrap();
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '1 day' WHERE batch_id = $1::uuid")
+    .bind(legacy_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::scheduler::reap(&app.state).await.unwrap();
+  let abandoned = app.get(&format!("{batches}/{legacy_id}"), &token).await;
+  assert_eq!(abandoned.body["status"], "failed", "{}", abandoned.body);
+  assert_eq!(abandoned.body["runs"][0]["status"], "cancelled");
+  assert!(
+    abandoned.body["runs"][0]["error"]
+      .as_str()
+      .unwrap()
+      .contains("No runner")
+  );
+
+  for (body, field) in [
+    (json!({}), None),
+    (json!({ "tags": ["nothing-has-this"] }), None),
+    (json!({ "checks": [uuid::Uuid::now_v7()] }), Some("checks")),
+    (json!({ "tags": ["smoke"], "locations": ["mars"] }), Some("locations")),
+    (json!({ "project": "nope" }), Some("project")),
+  ] {
+    let refused = app.post(&batches, &token, body.clone()).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    if let Some(field) = field {
+      assert_eq!(refused.body["error"]["field"], field, "{}", refused.body);
+    }
+  }
+  assert_eq!(
+    app
+      .get(&format!("{batches}/{}", uuid::Uuid::now_v7()), &token)
+      .await
+      .status,
+    StatusCode::NOT_FOUND
+  );
+}
+
 /// One JSON-RPC exchange with the MCP endpoint; answers may come as JSON or
 /// as a single server-sent event.
 async fn mcp(

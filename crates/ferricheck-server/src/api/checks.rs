@@ -121,7 +121,12 @@ struct CheckRow {
 
 /// One query for everything a list or detail page shows: the check, its
 /// locations, per-location state, open incident and last-day uptime.
-async fn fetch(state: &AppState, org: Uuid, id: Option<Uuid>, filter: &CheckFilter) -> ApiResult<Vec<Check>> {
+pub(crate) async fn fetch(
+  state: &AppState,
+  org: Uuid,
+  id: Option<Uuid>,
+  filter: &CheckFilter,
+) -> ApiResult<Vec<Check>> {
   let rows = sqlx::query_as!(
     CheckRow,
     r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,

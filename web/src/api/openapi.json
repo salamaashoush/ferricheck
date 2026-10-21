@@ -905,6 +905,84 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/batches": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Queues one run per selected check and location; poll the batch for the\noutcome.",
+        "operationId": "runs_create_batch",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Batch"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/batches/{id}": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "operationId": "runs_get_batch",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Batch"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/billing/checkout": {
       "post": {
         "tags": [
@@ -1993,6 +2071,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Draft"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/export": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "A project's checks exactly as `deploy` takes them, so what was built in\nthe web app can move into a repository. Exporting hands the project to\ncode: a check without a key gets one derived from its name, and from then\non a deploy that leaves it out deletes it.",
+        "operationId": "checks_export",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Declaration"
                 }
               }
             }
@@ -4506,6 +4624,134 @@
           }
         }
       },
+      "Batch": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "passed",
+          "failed",
+          "pending",
+          "runs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending` while any run is queued or running, then `failed` if any run\nfailed, errored or never ran, else `passed`. Degraded runs pass."
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchRun"
+            }
+          }
+        }
+      },
+      "BatchRequest": {
+        "type": "object",
+        "description": "Which checks to run. Tags and ids add up: a check runs when it carries\nevery listed tag or is listed by id. `project` and `locations` narrow\nthat down. Checks picked by tag or project skip paused ones; a check\nlisted by id runs even when paused.",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A project's slug."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Location slugs; each check runs from those of its locations that are\nlisted. Defaults to all of them."
+          }
+        }
+      },
+      "BatchRun": {
+        "type": "object",
+        "required": [
+          "checkId",
+          "checkName",
+          "locationId",
+          "location",
+          "jobId",
+          "status"
+        ],
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "checkName": {
+            "type": "string"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "location": {
+            "type": "string",
+            "description": "The location's slug."
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `running`, the run's own `passed`, `degraded`, `failed` or\n`error`, or `cancelled` when no runner took it in time."
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "BrowserConfig": {
         "type": "object",
         "required": [
@@ -5797,6 +6043,25 @@
           }
         }
       },
+      "Declaration": {
+        "type": "object",
+        "description": "What `deploy` takes, without its options.",
+        "required": [
+          "project",
+          "checks"
+        ],
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeployCheck"
+            }
+          }
+        }
+      },
       "Delivery": {
         "type": "object",
         "required": [
@@ -6249,6 +6514,18 @@
             "items": {
               "$ref": "#/components/schemas/TypesFile"
             }
+          }
+        }
+      },
+      "ExportRequest": {
+        "type": "object",
+        "required": [
+          "project"
+        ],
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "The project's slug."
           }
         }
       },

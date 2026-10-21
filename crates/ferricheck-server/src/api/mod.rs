@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod audit;
 pub mod auth;
+pub mod batches;
 pub mod billing;
 pub mod channels;
 pub mod check_edits;
@@ -95,6 +96,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(check_edits::router())
     .merge(deploy::router())
     .merge(runs::router())
+    .merge(batches::router())
     .merge(jobs::router())
     .merge(stats::router())
     .merge(incidents::router())
