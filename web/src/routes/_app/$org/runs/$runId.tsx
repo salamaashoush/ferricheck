@@ -5,13 +5,19 @@ import type { ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Sparkles, Wrench } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import type { Schemas } from "#/api/client";
 import { checkQuery, keys, locationsQuery, runContextQuery, runNetworkQuery, runQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
-import { ConsoleList, FramePlayer, NetworkWaterfall, StepList, stepAt } from "#/components/app/run/browser";
+import {
+  ConsoleList,
+  FramePlayer,
+  NetworkWaterfall,
+  StepList,
+  requestFailed,
+  stepAt,
+} from "#/components/app/run/browser";
 import type { NetworkFilter } from "#/components/app/run/browser";
 import {
   Artifacts,
@@ -21,6 +27,7 @@ import {
   RecentRuns,
   Redacted,
   Verdict,
+  artifactKind,
 } from "#/components/app/run/common";
 import {
   AssertionTable,
@@ -74,14 +81,6 @@ const CATEGORY: Record<string, { label: string; tone: Tone }> = {
   flaky: { label: "Timing-dependent", tone: "neutral" },
   unknown: { label: "Unclear", tone: "neutral" },
 };
-
-function artifactKind(artifact: Schemas["Artifact"]): string {
-  if (artifact.kind) return artifact.kind;
-  if (artifact.contentType === "application/zip") return "trace";
-  if (artifact.contentType.startsWith("video/")) return "video";
-  if (artifact.contentType.startsWith("image/")) return "screenshot";
-  return "log";
-}
 
 function RunDetail() {
   const { org, runId } = Route.useParams();
@@ -553,7 +552,7 @@ function NetworkSection({
   browser: boolean;
 }) {
   const [filter, setFilter] = useState<NetworkFilter>("all");
-  const failures = useMemo(() => entries.filter((e) => e.status === 0 || e.status >= 400).length, [entries]);
+  const failures = useMemo(() => entries.filter(requestFailed).length, [entries]);
   return (
     <Section
       id="network"

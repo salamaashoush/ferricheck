@@ -12,6 +12,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The input field at fault (`config.url`), when the API names one. */
+    readonly field?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -45,8 +47,13 @@ type Result<T> = { data?: T; error?: unknown; response: Response };
 export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
   const { data, error, response } = await call;
   if (!response.ok) {
-    const body = error as { error?: { code?: string; message?: string } } | undefined;
-    throw new ApiError(response.status, body?.error?.code ?? "error", body?.error?.message ?? response.statusText);
+    const body = error as { error?: { code?: string; message?: string; field?: string } } | undefined;
+    throw new ApiError(
+      response.status,
+      body?.error?.code ?? "error",
+      body?.error?.message ?? response.statusText,
+      body?.error?.field,
+    );
   }
   return data as T;
 }

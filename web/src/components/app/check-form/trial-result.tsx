@@ -1,0 +1,282 @@
+import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, Plus } from "lucide-react";
+import { useCallback, useState } from "react";
+import { jobNetworkQuery } from "#/api/queries";
+import type { Job } from "#/api/queries";
+import type { Assertion } from "#/components/app/check-form/values";
+import { Panel } from "#/components/app/page";
+import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
+import { ConsoleList, FramePlayer, NetworkWaterfall, StepList, stepAt } from "#/components/app/run/browser";
+import { Verdict, artifactKind } from "#/components/app/run/common";
+import { AssertionTable, Body, Exchange, Headers, contentTypeOf } from "#/components/app/run/http";
+import type { Frame, Step } from "#/components/app/run/types";
+import type { CheckKind } from "#/components/app/status";
+import { Button } from "#/components/ui/button";
+import { ms } from "#/lib/format";
+
+type Report = NonNullable<Job["result"]>;
+/** A report with the parts the API may omit when empty filled in. */
+type Full = Report & { detail: NonNullable<Report["detail"]>; artifacts: NonNullable<Report["artifacts"]> };
+
+/** A few assertions the response would satisfy, for a person to adopt with one click. */
+function suggestions(report: Full, existing: Assertion[]): { label: string; assertion: Assertion }[] {
+  const response = report.detail.response;
+  if (!response) return [];
+  const found: { label: string; assertion: Assertion }[] = [
+    {
+      label: `Status is ${response.status}`,
+      assertion: { source: "status_code", comparison: "equals", target: String(response.status) },
+    },
+  ];
+  const budget = Math.max(500, Math.ceil((report.durationMs * 2) / 100) * 100);
+  found.push({
+    label: `Responds within ${budget} ms`,
+    assertion: { source: "response_time", comparison: "less_than", target: String(budget) },
+  });
+  const type = contentTypeOf(response.headers);
+  if (type) {
+    const essence = type.split(";")[0].trim();
+    found.push({
+      label: `Content-Type contains ${essence}`,
+      assertion: { source: "header", property: "content-type", comparison: "contains", target: essence },
+    });
+  }
+  try {
+    const body: unknown = JSON.parse(response.bodyPreview);
+    if (body && typeof body === "object" && !Array.isArray(body)) {
+      for (const [key, value] of Object.entries(body).slice(0, 8)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+          found.push({
+            label: `$.${key} equals ${JSON.stringify(value)}`,
+            assertion: { source: "json_body", property: `$.${key}`, comparison: "equals", target: String(value) },
+          });
+        }
+      }
+    }
+  } catch {
+    // Not JSON, or a truncated preview: nothing to suggest from the body.
+  }
+  const same = (a: Assertion, b: Assertion) =>
+    a.source === b.source &&
+    (a.property ?? "") === (b.property ?? "") &&
+    a.comparison === b.comparison &&
+    a.target === b.target;
+  return found.filter((s) => !existing.some((e) => same(e, s.assertion))).slice(0, 6);
+}
+
+function HttpResult({
+  report,
+  assertions,
+  onAddAssertion,
+}: {
+  report: Full;
+  assertions: Assertion[];
+  onAddAssertion?: (assertion: Assertion) => void;
+}) {
+  const detail = report.detail;
+  const offered = onAddAssertion ? suggestions(report, assertions) : [];
+  return (
+    <div className="flex flex-col gap-4">
+      {report.error && <FailureText>{report.error}</FailureText>}
+      {detail.assertions && detail.assertions.length > 0 && <AssertionTable assertions={detail.assertions} />}
+      {offered.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <h3 className="type-label text-faint">Add an assertion</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {offered.map((s) => (
+              <Button
+                key={s.label}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-w-full font-mono text-xs"
+                onClick={() => onAddAssertion?.(s.assertion)}
+              >
+                <Plus /> <span className="truncate">{s.label}</span>
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {detail.exchange ? (
+        <Exchange exchange={detail.exchange} response={detail.response} assertions={detail.assertions ?? []} />
+      ) : (
+        detail.response && (
+          <div className="flex flex-col gap-2">
+            <p className="font-mono type-meta font-medium">{detail.response.status}</p>
+            <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
+            <details>
+              <summary className="cursor-pointer text-muted-foreground">
+                {detail.response.headers.length} headers
+              </summary>
+              <div className="mt-2">
+                <Headers headers={detail.response.headers} />
+              </div>
+            </details>
+          </div>
+        )
+      )}
+      {detail.timings && (
+        <Panel className="p-4">
+          <Timings timings={detail.timings} />
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function BrowserResult({ org, job, report, script }: { org: string; job: string; report: Full; script: string }) {
+  const hasLog = report.artifacts.some((a) => a.name === "detail.json.gz");
+  const { data: network } = useQuery({ ...jobNetworkQuery(org, job), enabled: hasLog });
+  const steps = report.detail.steps ?? [];
+  const frames = network?.frames ?? [];
+  const failing = steps.find((s) => s.status !== "passed");
+  const [open, setOpen] = useState<string | undefined>(failing?.id);
+  const [at, setAt] = useState(failing ? failing.startMs + failing.durationMs : 0);
+  const artifactUrl = (name: string) => `/api/v1/orgs/${org}/jobs/${job}/artifacts/${name}`;
+  const frameUrl = (frame: Frame) => `${artifactUrl(frame.trace)}/entries/${encodeURIComponent(frame.entry)}`;
+  const trace = report.artifacts.find((a) => artifactKind(a) === "trace");
+  const video = report.artifacts.find((a) => artifactKind(a) === "video");
+  const screenshot = report.artifacts.find((a) => artifactKind(a) === "screenshot");
+  const onSelect = useCallback(
+    (step: Step) => {
+      setOpen(step.id === open ? undefined : step.id);
+      setAt(step.startMs + step.durationMs);
+    },
+    [open],
+  );
+  const onSeek = useCallback(
+    (value: number) => {
+      setAt(value);
+      setOpen(stepAt(steps, value)?.id);
+    },
+    [steps],
+  );
+  const failed = report.status === "failed" || report.status === "error";
+  const summary = report.detail.verdict?.summary ?? report.error;
+  const entries = network?.entries ?? [];
+  const consoleEntries = network?.console ?? report.detail.console ?? [];
+  return (
+    <div className="flex flex-col gap-4">
+      {failed && summary && <Verdict tone="bad" title={summary} />}
+      {steps.length > 0 ? (
+        <>
+          {frames.length > 0 ? (
+            <FramePlayer steps={steps} frames={frames} frameUrl={frameUrl} atMs={at} onSeek={onSeek} />
+          ) : (
+            screenshot && (
+              <img
+                src={artifactUrl(screenshot.name)}
+                alt="The page when the test ended"
+                className="rounded-lg border"
+              />
+            )
+          )}
+          <StepList
+            steps={steps}
+            network={entries}
+            script={script}
+            selected={open}
+            onSelect={onSelect}
+            frameUrl={frameUrl}
+          />
+        </>
+      ) : (
+        <>
+          {!summary && report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.tests && report.detail.tests.length > 0 && <Tests tests={report.detail.tests} />}
+        </>
+      )}
+      {(consoleEntries.length > 0 || (report.detail.pageErrors?.length ?? 0) > 0) && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">
+            Console, {consoleEntries.length} {consoleEntries.length === 1 ? "line" : "lines"}
+          </summary>
+          <div className="mt-2">
+            <ConsoleList console={consoleEntries} pageErrors={report.detail.pageErrors ?? []} />
+          </div>
+        </details>
+      )}
+      {entries.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">Network, {entries.length} requests</summary>
+          <div className="mt-2">
+            <NetworkWaterfall entries={entries} filter="all" />
+          </div>
+        </details>
+      )}
+      {video && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">Watch the recording</summary>
+          <video
+            src={artifactUrl(video.name)}
+            controls
+            preload="metadata"
+            className="mt-2 w-full rounded-lg border bg-sunken"
+          />
+        </details>
+      )}
+      {trace && (
+        <Button variant="outline" size="sm" className="w-fit" asChild>
+          <a
+            href={`/trace/index.html?trace=${encodeURIComponent(artifactUrl(trace.name))}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open the trace <ArrowUpRight />
+          </a>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Everything a test of an unsaved definition recorded, in the shape its run page will show. */
+export function TrialResult({
+  org,
+  job,
+  report: given,
+  kind,
+  script,
+  assertions,
+  onAddAssertion,
+}: {
+  org: string;
+  job: string;
+  report: Report;
+  kind: CheckKind;
+  script: string;
+  assertions: Assertion[];
+  onAddAssertion?: (assertion: Assertion) => void;
+}) {
+  const report: Full = { ...given, detail: given.detail ?? {}, artifacts: given.artifacts ?? [] };
+  const vitals = report.detail.webVitals;
+  const insights = report.detail.insights ?? [];
+  switch (kind) {
+    case "browser":
+      return <BrowserResult org={org} job={job} report={report} script={script} />;
+    case "http":
+      return <HttpResult report={report} assertions={assertions} onAddAssertion={onAddAssertion} />;
+    default:
+      return (
+        <div className="flex flex-col gap-4">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.timings && (
+            <Panel className="p-4">
+              <Timings timings={report.detail.timings} />
+            </Panel>
+          )}
+          {vitals && <VitalsStrip vitals={vitals} />}
+          {insights.length > 0 && (
+            <Panel className="p-4">
+              <Insights insights={insights} />
+            </Panel>
+          )}
+          {report.durationMs > 0 && !report.error && (
+            <p className="text-muted-foreground">Finished in {ms(report.durationMs)}.</p>
+          )}
+        </div>
+      );
+  }
+}

@@ -154,11 +154,44 @@ export const runNetworkQuery = (org: string, id: string) =>
     staleTime: Infinity,
   });
 
+const fetchJob = (org: string, id: string) =>
+  load(api.GET("/api/v1/orgs/{org}/jobs/{id}", { params: { path: { org, id } } }));
+
 export const jobQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "jobs", id],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/jobs/{id}", { params: { path: { org, id } } })),
+    queryFn: () => fetchJob(org, id),
   });
+
+/** A job someone is waiting on, polled until it finishes or is called off. */
+export const watchedJobQuery = (org: string, id: string) =>
+  queryOptions({
+    ...jobQuery(org, id),
+    refetchInterval: (query) =>
+      query.state.data && ["done", "cancelled"].includes(query.state.data.status) ? false : 1000,
+  });
+
+/** A test's requests, console and film strip; absent when it kept no trace. */
+export const jobNetworkQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "jobs", id, "network"],
+    queryFn: async () => {
+      const { data, response } = await api.GET("/api/v1/orgs/{org}/jobs/{id}/network", {
+        params: { path: { org, id } },
+      });
+      if (response.status === 404 || response.status === 410) return null;
+      if (!data) throw new Error(`Couldn't load the test's network log (${response.status})`);
+      return data;
+    },
+    staleTime: Infinity,
+  });
+
+/** The devices a browser check can emulate, from the runners' ferridriver. */
+export const devicesQuery = queryOptions({
+  queryKey: ["editor", "devices"],
+  queryFn: () => load(api.GET("/api/v1/editor/devices")),
+  staleTime: Infinity,
+});
 
 export const incidentsQuery = (org: string, status?: "open" | "resolved", check?: string) =>
   infiniteQueryOptions({
@@ -304,5 +337,6 @@ export type Run = Awaited<ReturnType<typeof fetchRun>>;
 export type RunContext = Awaited<ReturnType<typeof fetchRunContext>>;
 export type NetworkLog = NonNullable<Awaited<ReturnType<typeof fetchRunNetwork>>>;
 export type RunSummary = Schemas["RunSummary"];
+export type Job = Awaited<ReturnType<typeof fetchJob>>;
 export type Incident = Schemas["Incident"];
 export type Location = Schemas["Location"];

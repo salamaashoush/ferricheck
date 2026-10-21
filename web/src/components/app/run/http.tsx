@@ -150,44 +150,50 @@ export function Exchange({
   const asserted = assertions.find((a) => a.source === "json_body")?.property ?? undefined;
   const headers = last?.headers ?? response?.headers ?? [];
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-2">
-      <Panel className="flex min-w-0 flex-col gap-3 p-4">
-        <h3 className="type-label text-faint">Request</h3>
-        <p className="font-mono type-meta break-all">
-          <span className="mr-2 font-medium">{exchange.request.method}</span>
-          <Redacted text={exchange.request.url} />
-        </p>
-        <Headers headers={exchange.request.headers} />
-        {exchange.request.body ? (
-          <Body body={exchange.request.body} contentType={contentTypeOf(exchange.request.headers)} />
-        ) : (
-          <p className="type-meta text-faint">No body</p>
-        )}
-      </Panel>
-      <Panel className="flex min-w-0 flex-col gap-3 p-4">
-        <h3 className="type-label text-faint">Response</h3>
-        {last?.status == null ? (
-          <p className="text-muted-foreground">No response: {last?.error ?? "the request did not complete."}</p>
-        ) : (
-          <>
-            <p className="font-mono type-meta">
-              <span className={cn("font-medium", last.status >= 400 && "text-bad-foreground")}>{last.status}</span>
-              <span className="ml-2 text-muted-foreground">
-                {[last.httpVersion, last.remoteAddress, response && size(response.bodyBytes)]
-                  .filter(Boolean)
-                  .join(", ")}
-              </span>
-            </p>
-            {response && <Body body={response.bodyPreview} contentType={contentTypeOf(headers)} highlight={asserted} />}
-            <details className="group">
-              <summary className="cursor-pointer text-muted-foreground">{headers.length} headers</summary>
-              <div className="mt-2">
-                <Headers headers={headers} />
-              </div>
-            </details>
-          </>
-        )}
-      </Panel>
+    // Side by side only where the container has room: the same exchange
+    // renders in the run page's main column and in the editor's test panel.
+    <div className="@container">
+      <div className="grid items-start gap-4 @3xl:grid-cols-2">
+        <Panel className="flex min-w-0 flex-col gap-3 p-4">
+          <h3 className="type-label text-faint">Request</h3>
+          <p className="font-mono type-meta break-all">
+            <span className="mr-2 font-medium">{exchange.request.method}</span>
+            <Redacted text={exchange.request.url} />
+          </p>
+          <Headers headers={exchange.request.headers} />
+          {exchange.request.body ? (
+            <Body body={exchange.request.body} contentType={contentTypeOf(exchange.request.headers)} />
+          ) : (
+            <p className="type-meta text-faint">No body</p>
+          )}
+        </Panel>
+        <Panel className="flex min-w-0 flex-col gap-3 p-4">
+          <h3 className="type-label text-faint">Response</h3>
+          {last?.status == null ? (
+            <p className="text-muted-foreground">No response: {last?.error ?? "the request did not complete."}</p>
+          ) : (
+            <>
+              <p className="font-mono type-meta">
+                <span className={cn("font-medium", last.status >= 400 && "text-bad-foreground")}>{last.status}</span>
+                <span className="ml-2 text-muted-foreground">
+                  {[last.httpVersion, last.remoteAddress, response && size(response.bodyBytes)]
+                    .filter(Boolean)
+                    .join(", ")}
+                </span>
+              </p>
+              {response && (
+                <Body body={response.bodyPreview} contentType={contentTypeOf(headers)} highlight={asserted} />
+              )}
+              <details className="group">
+                <summary className="cursor-pointer text-muted-foreground">{headers.length} headers</summary>
+                <div className="mt-2">
+                  <Headers headers={headers} />
+                </div>
+              </details>
+            </>
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }

@@ -1,0 +1,548 @@
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useStore } from "@tanstack/react-form";
+import { useBlocker } from "@tanstack/react-router";
+import { GitCompare } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { ApiError, errorMessage } from "#/api/client";
+import type { Schemas } from "#/api/client";
+import { locationsQuery, projectsQuery, secretsQuery, usageQuery } from "#/api/queries";
+import { CodeDiff } from "#/components/app/code/code-diff";
+import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
+import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
+import { HttpFields } from "#/components/app/check-form/http-fields";
+import { PerformanceFields } from "#/components/app/check-form/performance-fields";
+import { Errors, INTERVALS } from "#/components/app/check-form/shared";
+import { TestPanel } from "#/components/app/check-form/test-panel";
+import { formField, inputFrom } from "#/components/app/check-form/values";
+import type { CheckValues } from "#/components/app/check-form/values";
+import { ActionBar, FormSection, useAppForm } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { KindIcon, kindLabel } from "#/components/app/status";
+import type { CheckKind } from "#/components/app/status";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "#/components/ui/alert-dialog";
+import { Button } from "#/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "#/components/ui/dialog";
+import { Checkbox } from "#/components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Spinner } from "#/components/ui/spinner";
+
+export { defaults, fromCheck } from "#/components/app/check-form/values";
+export type { CheckValues } from "#/components/app/check-form/values";
+
+const SCRIPT_INTELLIGENCE = typescriptIntelligence();
+
+const TARGET: Record<CheckKind, { title: string; description: string }> = {
+  http: { title: "Request", description: "The request to send, and what the response must satisfy." },
+  tcp: { title: "Connection", description: "The host and port to open a connection to." },
+  browser: { title: "Journey", description: "A browser test that passes when the journey works." },
+  performance: { title: "Page", description: "The page to load, and the Web Vitals budgets it must meet." },
+  heartbeat: { title: "Heartbeat", description: "How often your job pings, and how late it may be." },
+};
+
+const KINDS = ["http", "tcp", "browser", "performance", "heartbeat"] as const;
+
+export function CheckForm({
+  org,
+  initial,
+  submitLabel,
+  onSubmit,
+  lockKind = false,
+  onCancel,
+  version,
+  deployKey,
+  proposal,
+}: {
+  org: string;
+  initial: CheckValues;
+  submitLabel: string;
+  onSubmit: (input: Schemas["CheckInput"]) => Promise<void>;
+  lockKind?: boolean;
+  onCancel?: () => void;
+  /** Updates: the version being edited, so a newer save elsewhere is not overwritten. */
+  version?: number;
+  /** Set when `deploy` manages this check. */
+  deployKey?: string | null;
+  /** A script someone (the AI diagnosis) proposes in place of the saved one, reviewed before it applies. */
+  proposal?: string;
+}) {
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const secrets = useQuery(secretsQuery(org)).data;
+  const limits = useQuery(usageQuery(org)).data?.limits;
+  const minInterval = (kind: CheckKind) =>
+    kind === "browser" || kind === "performance"
+      ? (limits?.minBrowserIntervalSeconds ?? 0)
+      : (limits?.minIntervalSeconds ?? 0);
+  const [error, setError] = useState<string>();
+  const [conflict, setConflict] = useState<string>();
+  const [reviewing, setReviewing] = useState(false);
+  const [applied, setApplied] = useState(false);
+  const saved = useRef(false);
+  const runTest = useRef<(() => void) | null>(null);
+  // Callers rebuild `initial` on every render, and the form resets whenever
+  // its defaults change, so a live update or any parent render would wipe
+  // what the user has typed. The form starts from the values it mounted with.
+  const [start] = useState(initial);
+  const form = useAppForm({
+    defaultValues: start,
+    listeners: {
+      // A server error describes the value it saw; editing the field retires it.
+      onChange: ({ fieldApi }) => {
+        if (fieldApi.state.meta.errorMap.onServer)
+          fieldApi.setMeta((meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: undefined } }));
+      },
+    },
+    onSubmit: async ({ value }) => {
+      setError(undefined);
+      setConflict(undefined);
+      const local: [string, string][] = [];
+      if (!value.name.trim()) local.push(["name", "Give the check a name."]);
+      if (value.kind !== "heartbeat" && value.locations.length === 0)
+        local.push(["locations", "Pick at least one location."]);
+      if (local.length > 0) {
+        for (const [name, message] of local) showFieldError(name, message);
+        return;
+      }
+      try {
+        saved.current = true;
+        await onSubmit(inputFrom(value, version));
+      } catch (cause) {
+        saved.current = false;
+        if (cause instanceof ApiError && cause.status === 409 && version !== undefined) {
+          setConflict(cause.message);
+          return;
+        }
+        const field = cause instanceof ApiError && cause.field ? formField(value.kind, cause.field) : undefined;
+        if (!field || !showFieldError(field, errorMessage(cause))) setError(errorMessage(cause));
+      }
+    },
+  });
+
+  /** Retires every server error, so the next submit is judged afresh. */
+  function clearServerErrors() {
+    for (const name of Object.keys(form.fieldInfo)) {
+      const meta = form.getFieldMeta(name as never);
+      if (meta?.errorMap.onServer)
+        form.setFieldMeta(name as never, (m) => ({ ...m, errorMap: { ...m.errorMap, onServer: undefined } }));
+    }
+  }
+
+  /** Puts `message` on the named field; false when the form has no such field. */
+  function showFieldError(name: string, message: string): boolean {
+    const info = form.getFieldInfo(name as never);
+    if (!info?.instance) return false;
+    form.setFieldMeta(name as never, (meta) => ({
+      ...meta,
+      isTouched: true,
+      errorMap: { ...meta.errorMap, onServer: message },
+    }));
+    return true;
+  }
+
+  const projectId = useStore(form.store, (state) => state.values.projectId);
+  const dirty = useStore(form.store, (state) => state.isDirty);
+  const secretNames = useMemo(
+    () => (secrets ?? []).filter((s) => !s.projectId || s.projectId === projectId).map((s) => s.name),
+    [secrets, projectId],
+  );
+  const blocker = useBlocker({
+    shouldBlockFn: () => dirty && !saved.current,
+    enableBeforeUnload: () => dirty && !saved.current,
+    withResolver: true,
+  });
+
+  return (
+    <form
+      method="post"
+      noValidate
+      className="grid grid-cols-1 gap-x-8 gap-y-8 xl:grid-cols-[minmax(0,1fr)_minmax(380px,460px)]"
+      onSubmit={(event) => {
+        event.preventDefault();
+        clearServerErrors();
+        void form.handleSubmit();
+      }}
+    >
+      <div className="min-w-0">
+        {deployKey && (
+          <InlineAlert tone="warn" title="Managed by deploy" className="mb-6">
+            This check is defined in code as <code className="font-mono">{deployKey}</code>. The next deploy replaces
+            anything changed here, so change it in code instead.
+          </InlineAlert>
+        )}
+        {proposal && !applied && (
+          <InlineAlert tone="info" title="The AI proposed a repair" className="mb-6">
+            <p>Nothing changes until you apply it. Review what it would change in the script first.</p>
+            <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setReviewing(true)}>
+              <GitCompare /> Review the change
+            </Button>
+          </InlineAlert>
+        )}
+        {proposal && applied && (
+          <InlineAlert tone="info" title="Repair applied to the script" className="mb-6">
+            Run a test to see it work, then save. Leaving without saving keeps the old script.
+          </InlineAlert>
+        )}
+        {conflict && (
+          <InlineAlert tone="warn" title="Someone else saved this check" className="mb-6">
+            {conflict}
+          </InlineAlert>
+        )}
+
+        <FormSection title="Check" description="What kind of check, what to call it, and how to find it later.">
+          <FieldGroup>
+            <form.Field
+              name="kind"
+              listeners={{
+                // A kind with a longer minimum interval moves the schedule up to it.
+                onChange: ({ value }) => {
+                  clearServerErrors();
+                  const floor = minInterval(value);
+                  if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
+                  if ((value === "browser" || value === "performance") && form.getFieldValue("timeoutMs") < 30_000)
+                    form.setFieldValue("timeoutMs", 60_000);
+                },
+              }}
+            >
+              {(field) =>
+                lockKind ? (
+                  <Field>
+                    <FieldLabel>Kind</FieldLabel>
+                    <p className="flex items-center gap-2">
+                      <KindIcon kind={field.state.value} />
+                      {kindLabel(field.state.value)}
+                      <span className="text-faint">· a check cannot change kind</span>
+                    </p>
+                  </Field>
+                ) : (
+                  <FieldSet>
+                    <FieldLegend variant="label">Kind</FieldLegend>
+                    <RadioGroup
+                      className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2"
+                      value={field.state.value}
+                      onValueChange={(value) => field.handleChange(value as CheckKind)}
+                    >
+                      {KINDS.map((kind) => (
+                        <FieldLabel key={kind} htmlFor={`kind-${kind}`} className="cursor-pointer">
+                          <Field orientation="horizontal" className="gap-2 px-3 py-2.5">
+                            <RadioGroupItem value={kind} id={`kind-${kind}`} className="sr-only" />
+                            <KindIcon kind={kind} />
+                            <span>{kindLabel(kind)}</span>
+                          </Field>
+                        </FieldLabel>
+                      ))}
+                    </RadioGroup>
+                  </FieldSet>
+                )
+              }
+            </form.Field>
+            <div className="grid gap-4 md:grid-cols-2">
+              <form.AppField name="name">
+                {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
+              </form.AppField>
+              <form.Field name="projectId">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Project</FieldLabel>
+                    <Select value={field.state.value} onValueChange={field.handleChange}>
+                      <SelectTrigger aria-label="Project">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projects.map((project) => (
+                          <SelectItem key={project.id} value={project.id}>
+                            {project.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </form.Field>
+            </div>
+            <form.AppField name="tags">
+              {(field) => (
+                <field.TextField
+                  label="Tags"
+                  placeholder="prod, checkout"
+                  description="Comma separated. Maintenance windows, alert routes and CI runs can select checks by tag."
+                />
+              )}
+            </form.AppField>
+          </FieldGroup>
+        </FormSection>
+
+        <form.Subscribe selector={(state) => state.values.kind}>
+          {(kind) => (
+            <>
+              <FormSection title={TARGET[kind].title} description={TARGET[kind].description}>
+                {kind === "http" && <HttpFields form={form} secretNames={secretNames} />}
+                {kind === "tcp" && (
+                  <div className="grid gap-4 md:grid-cols-[1fr_140px]">
+                    <form.AppField name="tcp.host">
+                      {(field) => <field.TextField label="Host" placeholder="db.example.com" />}
+                    </form.AppField>
+                    <form.AppField name="tcp.port">
+                      {(field) => <field.NumberField label="Port" min={1} max={65535} />}
+                    </form.AppField>
+                  </div>
+                )}
+                {kind === "browser" && (
+                  <BrowserFields
+                    form={form}
+                    secretNames={secretNames}
+                    scriptExtensions={SCRIPT_INTELLIGENCE}
+                    onRun={() => runTest.current?.()}
+                  />
+                )}
+                {kind === "performance" && <PerformanceFields form={form} />}
+                {kind === "heartbeat" && (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <form.AppField name="heartbeat.periodSeconds">
+                      {(field) => (
+                        <field.NumberField
+                          label="Expected every (seconds)"
+                          min={30}
+                          description="How often your job pings."
+                        />
+                      )}
+                    </form.AppField>
+                    <form.AppField name="heartbeat.graceSeconds">
+                      {(field) => (
+                        <field.NumberField
+                          label="Grace (seconds)"
+                          min={0}
+                          description="Lateness to tolerate before failing."
+                        />
+                      )}
+                    </form.AppField>
+                  </div>
+                )}
+              </FormSection>
+              {(kind === "browser" || kind === "performance") && (
+                <FormSection
+                  title="Evidence"
+                  description="What a run keeps beyond its result. Failures always keep a screenshot."
+                >
+                  <CaptureFields form={form} kind={kind} />
+                </FormSection>
+              )}
+            </>
+          )}
+        </form.Subscribe>
+
+        <form.Subscribe selector={(state) => state.values.kind}>
+          {(kind) =>
+            kind !== "heartbeat" && (
+              <FormSection title="Schedule" description="Where it runs, how often, and how long a run may take.">
+                <FieldGroup>
+                  <form.Field name="locations">
+                    {(field) => (
+                      <FieldSet>
+                        <FieldLegend variant="label">Locations</FieldLegend>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {locations.map((location) => (
+                            <FieldLabel key={location.id} htmlFor={`loc-${location.id}`} className="cursor-pointer">
+                              <Field orientation="horizontal">
+                                <Checkbox
+                                  id={`loc-${location.id}`}
+                                  checked={field.state.value.includes(location.id)}
+                                  onCheckedChange={(checked) =>
+                                    field.handleChange(
+                                      checked
+                                        ? [...field.state.value, location.id]
+                                        : field.state.value.filter((id) => id !== location.id),
+                                    )
+                                  }
+                                />
+                                <span className="flex-1">{location.name}</span>
+                                <span className="type-meta text-muted-foreground">
+                                  {location.private ? "private" : location.region}
+                                  {location.runnersOnline === 0 && " · offline"}
+                                </span>
+                              </Field>
+                            </FieldLabel>
+                          ))}
+                        </div>
+                        <Errors meta={field.state.meta} />
+                      </FieldSet>
+                    )}
+                  </form.Field>
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <form.Field name="intervalSeconds">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>Run every</FieldLabel>
+                          <Select
+                            value={String(field.state.value)}
+                            onValueChange={(v) => field.handleChange(Number(v))}
+                          >
+                            <SelectTrigger aria-label="Run every" aria-invalid={field.state.meta.errors.length > 0}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {INTERVALS.filter(([seconds]) => seconds >= minInterval(kind)).map(([seconds, label]) => (
+                                <SelectItem key={seconds} value={String(seconds)}>
+                                  {label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Errors meta={field.state.meta} />
+                        </Field>
+                      )}
+                    </form.Field>
+                    <form.AppField name="timeoutMs">
+                      {(field) => <field.NumberField label="Timeout (ms)" min={1000} max={300000} step={1000} />}
+                    </form.AppField>
+                    <form.AppField name="degradedMs">
+                      {(field) => (
+                        <field.NumberField
+                          label="Degraded above (ms)"
+                          min={1}
+                          placeholder="Off"
+                          description="Slower runs pass but show as degraded."
+                        />
+                      )}
+                    </form.AppField>
+                  </div>
+                </FieldGroup>
+              </FormSection>
+            )
+          }
+        </form.Subscribe>
+
+        <FormSection title="Alerting" description="When failures open an incident, and when it resolves.">
+          <FieldGroup>
+            <div className="grid gap-4 md:grid-cols-3">
+              <form.AppField name="retries">
+                {(field) => (
+                  <field.NumberField label="Retries" min={0} max={3} description="Before a failure counts." />
+                )}
+              </form.AppField>
+              <form.AppField name="failureThreshold">
+                {(field) => (
+                  <field.NumberField label="Open incident after" min={1} max={10} description="Failures in a row." />
+                )}
+              </form.AppField>
+              <form.AppField name="recoveryThreshold">
+                {(field) => <field.NumberField label="Resolve after" min={1} max={10} description="Passes in a row." />}
+              </form.AppField>
+            </div>
+            <form.AppField name="enabled">
+              {(field) => (
+                <field.SwitchField label="Enabled" description="A paused check keeps its history but does not run." />
+              )}
+            </form.AppField>
+          </FieldGroup>
+        </FormSection>
+
+        {error && (
+          <InlineAlert tone="bad" title="Not saved" className="mt-6">
+            {error}
+          </InlineAlert>
+        )}
+      </div>
+
+      <div className="min-w-0 xl:sticky xl:top-18 xl:max-h-[calc(100dvh-6rem)] xl:self-start xl:overflow-y-auto xl:pb-4">
+        <form.Subscribe selector={(state) => state.values}>
+          {(values) =>
+            values.kind === "heartbeat" ? (
+              <InlineAlert tone="info" title="Heartbeats are tested by pinging them">
+                Save the check to get its ping URL, then call it from your job. A missed ping fails the check.
+              </InlineAlert>
+            ) : (
+              <TestPanel
+                org={org}
+                values={values}
+                runRef={runTest}
+                onAddAssertion={(assertion) =>
+                  form.setFieldValue("http.assertions", (assertions) => [...assertions, assertion])
+                }
+              />
+            )
+          }
+        </form.Subscribe>
+      </div>
+
+      <div className="xl:col-span-2">
+        <ActionBar note={dirty ? "Unsaved changes" : undefined}>
+          {onCancel && (
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <form.Subscribe selector={(state) => state.isSubmitting}>
+            {(submitting) => (
+              <Button type="submit" disabled={submitting}>
+                {submitting && <Spinner />}
+                {submitLabel}
+              </Button>
+            )}
+          </form.Subscribe>
+        </ActionBar>
+      </div>
+
+      {proposal && (
+        <Dialog open={reviewing} onOpenChange={setReviewing}>
+          <DialogContent className="sm:max-w-5xl">
+            <DialogHeader>
+              <DialogTitle>The proposed repair</DialogTitle>
+              <DialogDescription>The script as it is on the left, with the repair on the right.</DialogDescription>
+            </DialogHeader>
+            <form.Subscribe selector={(state) => state.values.browser.script}>
+              {(script) => <CodeDiff before={script} after={proposal} language="typescript" className="max-h-[60vh]" />}
+            </form.Subscribe>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setReviewing(false)}>
+                Keep the current script
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  form.setFieldValue("browser.script", proposal);
+                  setApplied(true);
+                  setReviewing(false);
+                }}
+              >
+                Apply the repair
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      <AlertDialog open={blocker.status === "blocked"}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+            <AlertDialogDescription>The changes to this check are lost if you leave now.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => blocker.reset?.()}>Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => blocker.proceed?.()}>
+              Leave
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </form>
+  );
+}

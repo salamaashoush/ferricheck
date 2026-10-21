@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import { checkQuery, keys, locationsQuery, projectsQuery, runQuery } from "#/api/queries";
 import { CheckForm, fromCheck } from "#/components/app/check-form";
-import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 
@@ -35,19 +34,15 @@ function EditCheck() {
   const { data: check } = useSuspenseQuery(checkQuery(org, checkId));
   const repaired = useQuery({ ...runQuery(org, repair ?? ""), enabled: Boolean(repair) }).data?.diagnosis
     ?.repairedScript;
-  const initial = fromCheck(check);
-  if (repaired && initial.kind === "browser") initial.browser.script = repaired;
   return (
     <Page>
       <PageHeader title={`Edit ${check.name}`} meta={[`Version ${check.version}`]} />
-      {repaired && (
-        <InlineAlert tone="info" title="Showing the AI's repair" className="mb-6">
-          The script below is not what is saved. Try it, then save to apply it.
-        </InlineAlert>
-      )}
       <CheckForm
         org={org}
-        initial={initial}
+        initial={fromCheck(check)}
+        version={check.version}
+        deployKey={check.deployKey}
+        proposal={check.kind === "browser" ? (repaired ?? undefined) : undefined}
         onCancel={() => void navigate({ to: "/$org/checks/$checkId", params: { org, checkId } })}
         lockKind
         submitLabel="Save changes"
