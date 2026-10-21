@@ -22,7 +22,15 @@ import {
   Redacted,
   Verdict,
 } from "#/components/app/run/common";
-import { AssertionTable, Body, Exchange, Headers, HopChain, TlsDetails, contentTypeOf } from "#/components/app/run/http";
+import {
+  AssertionTable,
+  Body,
+  Exchange,
+  Headers,
+  HopChain,
+  TlsDetails,
+  contentTypeOf,
+} from "#/components/app/run/http";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";

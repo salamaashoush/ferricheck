@@ -178,9 +178,7 @@ export function Exchange({
                   .join(", ")}
               </span>
             </p>
-            {response && (
-              <Body body={response.bodyPreview} contentType={contentTypeOf(headers)} highlight={asserted} />
-            )}
+            {response && <Body body={response.bodyPreview} contentType={contentTypeOf(headers)} highlight={asserted} />}
             <details className="group">
               <summary className="cursor-pointer text-muted-foreground">{headers.length} headers</summary>
               <div className="mt-2">

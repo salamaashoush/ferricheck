@@ -12,7 +12,10 @@ export const codeHighlighter = tagHighlighter([
   { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword], class: "tok-keyword" },
   { tag: [t.string, t.special(t.string), t.regexp, t.attributeValue], class: "tok-string" },
   { tag: [t.number, t.bool, t.null, t.atom], class: "tok-number" },
-  { tag: [t.function(t.variableName), t.function(t.propertyName), t.function(t.definition(t.variableName))], class: "tok-function" },
+  {
+    tag: [t.function(t.variableName), t.function(t.propertyName), t.function(t.definition(t.variableName))],
+    class: "tok-function",
+  },
   { tag: [t.propertyName, t.attributeName], class: "tok-property" },
   { tag: [t.typeName, t.className, t.namespace], class: "tok-type" },
   { tag: [t.tagName, t.angleBracket], class: "tok-tag" },

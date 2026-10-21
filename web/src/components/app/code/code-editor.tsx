@@ -1,9 +1,4 @@
-import {
-  autocompletion,
-  closeBrackets,
-  closeBracketsKeymap,
-  completionKeymap,
-} from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import type { CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting } from "@codemirror/language";
@@ -70,9 +65,9 @@ export const editorTheme = EditorView.theme({
   },
   ".cm-tooltip-autocomplete > ul": { fontFamily: "var(--font-mono)", fontSize: "0.75rem", maxHeight: "16rem" },
   ".cm-tooltip-autocomplete > ul > li": { padding: "0.125rem 0.5rem", lineHeight: "1.25rem" },
-  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
-    backgroundColor: "var(--accent)",
-    color: "var(--accent-foreground)",
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "color-mix(in oklch, var(--primary) 14%, var(--popover))",
+    color: "var(--popover-foreground)",
   },
   ".cm-completionDetail": { color: "var(--muted-foreground)", fontStyle: "normal", marginLeft: "0.75rem" },
   ".cm-completionInfo": { padding: "0.5rem 0.75rem", maxWidth: "28rem", fontSize: "0.75rem" },
@@ -282,9 +277,7 @@ export function CodeEditor({
   useEffect(() => {
     const source = variableCompletions(variableKey ? variableKey.split("\n") : [], language);
     view.current?.dispatch({
-      effects: compartments.completion.reconfigure(
-        EditorState.languageData.of(() => [{ autocomplete: source }]),
-      ),
+      effects: compartments.completion.reconfigure(EditorState.languageData.of(() => [{ autocomplete: source }])),
     });
   }, [variableKey, language, compartments]);
 

@@ -7,6 +7,7 @@ import type { Schemas } from "#/api/client";
 import { jobQuery, locationsQuery, projectsQuery, secretsQuery, usageQuery } from "#/api/queries";
 import { CodeEditor } from "#/components/app/code/code-editor";
 import { languageOf } from "#/components/app/code/languages";
+import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { ActionBar, FormSection, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { RunResult } from "#/components/app/run-result";
@@ -52,6 +53,8 @@ export type CheckValues = {
   performance: { url: string; device: Schemas["Device"]; budgets: Budget[] };
   heartbeat: { periodSeconds: number; graceSeconds: number };
 };
+
+const SCRIPT_INTELLIGENCE = typescriptIntelligence();
 
 const SCRIPT = `import { test, expect } from '@ferridriver/test';
 
@@ -466,10 +469,12 @@ export function CheckForm({
                           value={field.state.value}
                           onChange={field.handleChange}
                           variables={secretNames}
+                          extensions={SCRIPT_INTELLIGENCE}
                           className="h-[28rem]"
                         />
                         <FieldDescription>
-                          Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>; type <code>process.env.</code> to list them.
+                          Playwright's API, run by ferridriver. Read secrets with <code>process.env.NAME</code>; type{" "}
+                          <code>process.env.</code> to list them.
                         </FieldDescription>
                       </Field>
                     )}
