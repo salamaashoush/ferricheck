@@ -13,6 +13,7 @@ import { Timestamp } from "#/components/app/time";
 import { cn } from "cn";
 import { Skeleton } from "#/components/ui/skeleton";
 import { percent } from "#/lib/format";
+import { Hydrated } from "#/components/app/hydrated";
 
 export const Route = createFileRoute("/status/$slug")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(publicStatusQuery(params.slug)),
@@ -85,6 +86,7 @@ function PublicStatus() {
         <header>
           <h1 className="type-stat">{data.title}</h1>
           {data.description && <p className="mt-1 type-prose text-muted-foreground">{data.description}</p>}
+          <Hydrated />
         </header>
 
         <div

@@ -2,13 +2,19 @@ import { Link } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { Hydrated } from "#/components/app/hydrated";
 
 /**
  * The content container every app page renders into. One width for every
  * route, so the title's left edge never moves between pages.
  */
 export function Page({ children }: { children: ReactNode }) {
-  return <div className="mx-auto w-full max-w-[1200px] px-4 pt-6 pb-16 md:px-8">{children}</div>;
+  return (
+    <div className="mx-auto w-full max-w-[1200px] px-4 pt-6 pb-16 md:px-8">
+      {children}
+      <Hydrated />
+    </div>
+  );
 }
 
 /** Narrow column for forms, settings sections and timelines, left-aligned with the title. */
