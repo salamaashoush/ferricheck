@@ -16,6 +16,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
+use crate::api::check_edits::record_version;
 use crate::api::checks::{CheckInput, FirstRun, Validated, store, validate};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -239,6 +240,7 @@ async fn deploy(
       (Some(_), false) => result.unchanged.push(key.clone()),
     }
     if did_change {
+      record_version(&mut tx, id, &access).await?;
       changed.push(id);
     }
   }

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET tags = (SELECT array_agg(DISTINCT t ORDER BY t) FROM unnest(tags || $3::text[]) t),\n                         version = version + 1, updated_at = now()\n       WHERE id = ANY($1) AND org_id = $2 AND NOT (tags @> $3::text[])\n         AND cardinality(ARRAY(SELECT DISTINCT unnest(tags || $3::text[]))) <= 20\n       RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b7c7cf0e238b2c55e06c8307988f7132453a91b4690bc825ad4933c33dfaaca2"
+}

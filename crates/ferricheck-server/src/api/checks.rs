@@ -12,6 +12,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
+use crate::api::check_edits::record_version;
 use crate::api::types::non_empty;
 use crate::auth::{ClientIp, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -742,6 +743,7 @@ async fn create(
   let valid = validate(&state, access.org_id, input, None).await?;
   let mut tx = state.db.begin().await?;
   let (id, _) = store(&mut tx, access.org_id, None, None, &valid, FirstRun::Now).await?;
+  record_version(&mut tx, id, &access).await?;
   audit::record(
     &mut *tx,
     &access,
@@ -771,6 +773,7 @@ async fn update(
   let mut tx = state.db.begin().await?;
   let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
+    record_version(&mut tx, id, &access).await?;
     audit::record(
       &mut *tx,
       &access,

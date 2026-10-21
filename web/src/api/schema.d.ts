@@ -546,6 +546,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/checks/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One action over many checks, in one transaction: all of them or none. */
+        post: operations["checks_bulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/checks/test": {
         parameters: {
             query?: never;
@@ -574,6 +591,24 @@ export interface paths {
         put: operations["checks_update"];
         post?: never;
         delete: operations["checks_delete"];
+        options?: never;
+        head?: never;
+        /** Changes some of a check's fields, validated as a full update would be. */
+        patch: operations["checks_patch"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A paused copy of the check, to change without touching the original. */
+        post: operations["checks_duplicate"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -636,6 +671,23 @@ export interface paths {
             cookie?: never;
         };
         get: operations["checks_check_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/checks/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The check's saved definitions, newest first. */
+        get: operations["checks_versions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1529,6 +1581,25 @@ export interface components {
              */
             max: number;
         };
+        /** @enum {string} */
+        BulkAction: "pause" | "resume" | "run" | "mute" | "unmute" | "add_tags" | "remove_tags" | "delete";
+        BulkRequest: {
+            ids: string[];
+            action: components["schemas"]["BulkAction"];
+            /** @description `add_tags` and `remove_tags`. */
+            tags?: string[];
+            /**
+             * Format: date-time
+             * @description `mute`: when the mute ends.
+             */
+            until?: string | null;
+        };
+        BulkResult: {
+            /** @description The checks the action changed; ones it would not change are left out. */
+            checks: string[];
+            /** @description `run`: the queued jobs. */
+            jobs: string[];
+        };
         /**
          * @description When to keep an artifact, as a check's owner chooses it.
          * @enum {string}
@@ -1701,6 +1772,37 @@ export interface components {
         };
         /** @enum {string} */
         CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat";
+        /** @description The fields to change; everything absent keeps its value. */
+        CheckPatch: {
+            /** Format: uuid */
+            projectId?: string | null;
+            name?: string | null;
+            /** @description Replaces the whole definition, in the shape the check's kind takes. */
+            config?: Record<string, never> | null;
+            enabled?: boolean | null;
+            /** Format: int32 */
+            intervalSeconds?: number | null;
+            /** Format: int32 */
+            timeoutMs?: number | null;
+            /** Format: int32 */
+            retries?: number | null;
+            /**
+             * Format: int32
+             * @description `null` turns the degraded threshold off.
+             */
+            degradedMs?: number | null;
+            /** Format: int32 */
+            failureThreshold?: number | null;
+            /** Format: int32 */
+            recoveryThreshold?: number | null;
+            tags?: string[] | null;
+            locations?: string[] | null;
+            /**
+             * Format: int32
+             * @description As on `PUT`: the version the change started from.
+             */
+            version?: number | null;
+        };
         CheckState: {
             /** Format: uuid */
             locationId: string;
@@ -1716,6 +1818,16 @@ export interface components {
             total: components["schemas"]["Aggregate"];
             locations: components["schemas"]["LocationStats"][];
             series: components["schemas"]["Point"][];
+        };
+        CheckVersion: {
+            /** Format: int32 */
+            version: number;
+            /** @description The check input that recreates this version. */
+            definition: unknown;
+            actorName?: string | null;
+            actorKey?: string | null;
+            /** Format: date-time */
+            createdAt: string;
         };
         /** @enum {string} */
         ColorScheme: "light" | "dark";
@@ -3990,6 +4102,31 @@ export interface operations {
             };
         };
     };
+    checks_bulk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkResult"];
+                };
+            };
+        };
+    };
     checks_test_config: {
         parameters: {
             query?: never;
@@ -4080,6 +4217,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    checks_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_duplicate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"];
+                };
             };
         };
     };
@@ -4182,6 +4367,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckStats"];
+                };
+            };
+        };
+    };
+    checks_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckVersion"][];
                 };
             };
         };

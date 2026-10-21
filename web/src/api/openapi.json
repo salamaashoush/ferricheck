@@ -1256,6 +1256,46 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/checks/bulk": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "One action over many checks, in one transaction: all of them or none.",
+        "operationId": "checks_bulk",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/checks/test": {
       "post": {
         "tags": [
@@ -1405,6 +1445,92 @@
         ],
         "responses": {
           "204": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "Changes some of a check's fields, validated as a full update would be.",
+        "operationId": "checks_patch",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Check"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}/duplicate": {
+      "post": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "A paused copy of the check, to change without touching the original.",
+        "operationId": "checks_duplicate",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Check"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1612,6 +1738,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CheckStats"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/checks/{id}/versions": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "The check's saved definitions, newest first.",
+        "operationId": "checks_versions",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CheckVersion"
+                  }
                 }
               }
             }
@@ -4386,6 +4554,78 @@
           }
         }
       },
+      "BulkAction": {
+        "type": "string",
+        "enum": [
+          "pause",
+          "resume",
+          "run",
+          "mute",
+          "unmute",
+          "add_tags",
+          "remove_tags",
+          "delete"
+        ]
+      },
+      "BulkRequest": {
+        "type": "object",
+        "required": [
+          "ids",
+          "action"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "action": {
+            "$ref": "#/components/schemas/BulkAction"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`add_tags` and `remove_tags`."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`mute`: when the mute ends."
+          }
+        }
+      },
+      "BulkResult": {
+        "type": "object",
+        "required": [
+          "checks",
+          "jobs"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The checks the action changed; ones it would not change are left out."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "`run`: the queued jobs."
+          }
+        }
+      },
       "CaptureMode": {
         "type": "string",
         "description": "When to keep an artifact, as a check's owner chooses it.",
@@ -4989,6 +5229,114 @@
           "heartbeat"
         ]
       },
+      "CheckPatch": {
+        "type": "object",
+        "description": "The fields to change; everything absent keeps its value.",
+        "properties": {
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Replaces the whole definition, in the shape the check's kind takes."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "intervalSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "timeoutMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "degradedMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`null` turns the degraded threshold off.",
+            "minimum": 0
+          },
+          "failureThreshold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "recoveryThreshold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "locations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "As on `PUT`: the version the change started from."
+          }
+        }
+      },
       "CheckState": {
         "type": "object",
         "required": [
@@ -5042,6 +5390,39 @@
             "items": {
               "$ref": "#/components/schemas/Point"
             }
+          }
+        }
+      },
+      "CheckVersion": {
+        "type": "object",
+        "required": [
+          "version",
+          "definition",
+          "createdAt"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "definition": {
+            "description": "The check input that recreates this version."
+          },
+          "actorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

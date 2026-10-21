@@ -1,0 +1,504 @@
+//! Changing checks without resending them whole: partial updates, bulk
+//! actions over many checks, copies, and the history every save leaves.
+
+use std::collections::BTreeSet;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use ferricheck_core::{CheckConfig, CheckKind};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+use sqlx::{Postgres, Transaction};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::audit;
+use crate::api::checks::{Check, CheckInput, FirstRun, load, store, sync_schedules, validate};
+use crate::auth::{ClientIp, OrgAccess};
+use crate::error::{ApiError, ApiResult};
+use crate::events::{publish, wake_location};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(patch))
+    .routes(routes!(duplicate))
+    .routes(routes!(bulk))
+    .routes(routes!(versions))
+}
+
+/// Keeps the check's definition as it now stands under its version number.
+/// Callers run it in the transaction that saved the change.
+pub(crate) async fn record_version(
+  tx: &mut Transaction<'_, Postgres>,
+  check: Uuid,
+  access: &OrgAccess,
+) -> sqlx::Result<()> {
+  sqlx::query!(
+    "INSERT INTO check_versions (check_id, version, definition, actor_user, actor_key)
+     SELECT c.id, c.version, check_definition(c), $2, $3 FROM checks c WHERE c.id = $1
+     ON CONFLICT (check_id, version) DO NOTHING",
+    check,
+    access.actor.user_id(),
+    access.actor.key_id(),
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+fn input_of(check: Check) -> CheckInput {
+  CheckInput {
+    project_id: check.project_id,
+    name: check.name,
+    config: check.config,
+    enabled: check.enabled,
+    interval_seconds: u32::try_from(check.interval_seconds).unwrap_or(0),
+    timeout_ms: u32::try_from(check.timeout_ms).ok(),
+    retries: u8::try_from(check.retries).unwrap_or(0),
+    degraded_ms: check.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
+    failure_threshold: u8::try_from(check.failure_threshold).ok(),
+    recovery_threshold: u8::try_from(check.recovery_threshold).ok(),
+    tags: check.tags,
+    locations: check.locations,
+    version: Some(check.version),
+  }
+}
+
+/// A patch to an optional number, where absent and `null` mean different
+/// things: absent keeps the value, `null` turns it off.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Threshold {
+  #[default]
+  Keep,
+  Off,
+  Ms(u32),
+}
+
+impl<'de> Deserialize<'de> for Threshold {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Ok(Option::<u32>::deserialize(deserializer)?.map_or(Self::Off, Self::Ms))
+  }
+}
+
+/// The fields to change; everything absent keeps its value.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckPatch {
+  pub project_id: Option<Uuid>,
+  pub name: Option<String>,
+  /// Replaces the whole definition, in the shape the check's kind takes.
+  #[schema(value_type = Option<Object>)]
+  pub config: Option<serde_json::Value>,
+  pub enabled: Option<bool>,
+  pub interval_seconds: Option<u32>,
+  pub timeout_ms: Option<u32>,
+  pub retries: Option<u8>,
+  /// `null` turns the degraded threshold off.
+  #[serde(default)]
+  #[schema(value_type = Option<u32>)]
+  pub degraded_ms: Threshold,
+  pub failure_threshold: Option<u8>,
+  pub recovery_threshold: Option<u8>,
+  pub tags: Option<Vec<String>>,
+  pub locations: Option<Vec<Uuid>>,
+  /// As on `PUT`: the version the change started from.
+  pub version: Option<i32>,
+}
+
+/// Changes some of a check's fields, validated as a full update would be.
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = CheckPatch, responses((status = 200, body = Check)))]
+async fn patch(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+  Json(change): Json<CheckPatch>,
+) -> ApiResult<Json<Check>> {
+  let (_, id) = path;
+  access.write()?;
+  let mut input = input_of(load(&state, access.org_id, id).await?);
+  if let Some(project) = change.project_id {
+    input.project_id = project;
+  }
+  if let Some(name) = change.name {
+    input.name = name;
+  }
+  if let Some(config) = change.config {
+    input.config = CheckConfig::from_parts(input.config.kind(), config)?;
+  }
+  if let Some(enabled) = change.enabled {
+    input.enabled = enabled;
+  }
+  if let Some(seconds) = change.interval_seconds {
+    input.interval_seconds = seconds;
+  }
+  if let Some(ms) = change.timeout_ms {
+    input.timeout_ms = Some(ms);
+  }
+  if let Some(retries) = change.retries {
+    input.retries = retries;
+  }
+  match change.degraded_ms {
+    Threshold::Keep => {},
+    Threshold::Off => input.degraded_ms = None,
+    Threshold::Ms(ms) => input.degraded_ms = Some(ms),
+  }
+  if let Some(n) = change.failure_threshold {
+    input.failure_threshold = Some(n);
+  }
+  if let Some(n) = change.recovery_threshold {
+    input.recovery_threshold = Some(n);
+  }
+  if let Some(tags) = change.tags {
+    input.tags = tags;
+  }
+  if let Some(locations) = change.locations {
+    input.locations = locations;
+  }
+  input.version = change.version;
+  let valid = validate(&state, access.org_id, input, Some(id)).await?;
+  let mut tx = state.db.begin().await?;
+  let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
+  if changed {
+    record_version(&mut tx, id, &access).await?;
+    audit::record(&mut *tx, &access, ip, "check.updated", id, json!({ "patch": true })).await?;
+    publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
+  }
+  tx.commit().await?;
+  Ok(Json(load(&state, access.org_id, id).await?))
+}
+
+/// A paused copy of the check, to change without touching the original.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/{id}/duplicate", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 201, body = Check)))]
+async fn duplicate(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<(StatusCode, Json<Check>)> {
+  let (_, id) = path;
+  access.write()?;
+  let original = load(&state, access.org_id, id).await?;
+  let mut input = input_of(original);
+  input.name = format!("{} (copy)", input.name.chars().take(113).collect::<String>());
+  input.enabled = false;
+  input.version = None;
+  let valid = validate(&state, access.org_id, input, None).await?;
+  let mut tx = state.db.begin().await?;
+  let (copy, _) = store(&mut tx, access.org_id, None, None, &valid, FirstRun::Now).await?;
+  record_version(&mut tx, copy, &access).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "check.created",
+    copy,
+    json!({ "duplicateOf": id }),
+  )
+  .await?;
+  publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": copy })).await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(load(&state, access.org_id, copy).await?)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkAction {
+  Pause,
+  Resume,
+  Run,
+  Mute,
+  Unmute,
+  AddTags,
+  RemoveTags,
+  Delete,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkRequest {
+  pub ids: Vec<Uuid>,
+  pub action: BulkAction,
+  /// `add_tags` and `remove_tags`.
+  #[serde(default)]
+  pub tags: Vec<String>,
+  /// `mute`: when the mute ends.
+  pub until: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkResult {
+  /// The checks the action changed; ones it would not change are left out.
+  pub checks: Vec<Uuid>,
+  /// `run`: the queued jobs.
+  pub jobs: Vec<Uuid>,
+}
+
+const MAX_BULK: usize = 500;
+
+/// One action over many checks, in one transaction: all of them or none.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/bulk", tag = "checks", params(("org" = String, Path)),
+  request_body = BulkRequest, responses((status = 200, body = BulkResult)))]
+async fn bulk(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Json(request): Json<BulkRequest>,
+) -> ApiResult<Json<BulkResult>> {
+  access.write()?;
+  let ids: Vec<Uuid> = request
+    .ids
+    .iter()
+    .copied()
+    .collect::<BTreeSet<_>>()
+    .into_iter()
+    .collect();
+  if ids.is_empty() || ids.len() > MAX_BULK {
+    return Err(ApiError::invalid("ids", format!("between 1 and {MAX_BULK} checks")));
+  }
+  let tags: Vec<String> = request
+    .tags
+    .iter()
+    .map(|t| t.trim().to_lowercase())
+    .filter(|t| !t.is_empty())
+    .collect();
+  if matches!(request.action, BulkAction::AddTags | BulkAction::RemoveTags) && tags.is_empty() {
+    return Err(ApiError::invalid("tags", "name at least one tag"));
+  }
+  if tags.iter().any(|t| t.len() > 40) {
+    return Err(ApiError::invalid("tags", "tags are at most 40 characters"));
+  }
+  let owned = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM checks WHERE id = ANY($1) AND org_id = $2"#,
+    &ids,
+    access.org_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if usize::try_from(owned).unwrap_or(0) != ids.len() {
+    return Err(ApiError::NotFound("check"));
+  }
+
+  let mut tx = state.db.begin().await?;
+  let mut jobs = Vec::new();
+  let changed: Vec<Uuid> = match request.action {
+    BulkAction::Pause | BulkAction::Resume => {
+      set_enabled(&mut tx, access.org_id, &ids, request.action == BulkAction::Resume).await?
+    },
+    BulkAction::AddTags => add_tags(&mut tx, access.org_id, &ids, &tags).await?,
+    BulkAction::RemoveTags => remove_tags(&mut tx, access.org_id, &ids, &tags).await?,
+    BulkAction::Mute => {
+      let until = request
+        .until
+        .ok_or_else(|| ApiError::invalid("until", "say when the mute ends"))?;
+      set_muted(&mut tx, access.org_id, &ids, Some(until)).await?
+    },
+    BulkAction::Unmute => set_muted(&mut tx, access.org_id, &ids, None).await?,
+    BulkAction::Run => {
+      let (checks, queued) = queue_runs(&mut tx, &access, &ids).await?;
+      jobs = queued;
+      checks
+    },
+    BulkAction::Delete => {
+      let removed = delete_checks(&mut tx, &access, ip, &ids).await?;
+      tx.commit().await?;
+      let storage = state.storage.clone();
+      let org = access.org_id;
+      let prefixes = removed.clone();
+      tokio::spawn(async move {
+        for check in prefixes {
+          let prefix = format!("orgs/{org}/checks/{check}");
+          if let Err(error) = storage.delete_prefix(&prefix).await {
+            tracing::warn!(%error, prefix, "deleting a check's artifacts failed");
+          }
+        }
+      });
+      return Ok(Json(BulkResult { checks: removed, jobs }));
+    },
+  };
+
+  let edits_definition = matches!(
+    request.action,
+    BulkAction::Pause | BulkAction::Resume | BulkAction::AddTags | BulkAction::RemoveTags
+  );
+  for &check in &changed {
+    if edits_definition {
+      sync_schedules(&mut tx, check, FirstRun::Spread).await?;
+      record_version(&mut tx, check, &access).await?;
+    }
+    if request.action != BulkAction::Run {
+      audit::record(
+        &mut *tx,
+        &access,
+        ip,
+        "check.updated",
+        check,
+        json!({ "bulk": request.action, "tags": tags, "until": request.until }),
+      )
+      .await?;
+      publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": check })).await?;
+    }
+  }
+  tx.commit().await?;
+  Ok(Json(BulkResult { checks: changed, jobs }))
+}
+
+type Tx<'a> = Transaction<'a, Postgres>;
+
+async fn set_enabled(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], enabled: bool) -> sqlx::Result<Vec<Uuid>> {
+  sqlx::query_scalar!(
+    "UPDATE checks SET enabled = $3, version = version + 1, updated_at = now()
+     WHERE id = ANY($1) AND org_id = $2 AND enabled <> $3 RETURNING id",
+    ids,
+    org,
+    enabled,
+  )
+  .fetch_all(&mut **tx)
+  .await
+}
+
+/// Checks that would pass twenty tags are left out rather than failing the lot.
+async fn add_tags(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], tags: &[String]) -> sqlx::Result<Vec<Uuid>> {
+  sqlx::query_scalar!(
+    r#"UPDATE checks SET tags = (SELECT array_agg(DISTINCT t ORDER BY t) FROM unnest(tags || $3::text[]) t),
+                         version = version + 1, updated_at = now()
+       WHERE id = ANY($1) AND org_id = $2 AND NOT (tags @> $3::text[])
+         AND cardinality(ARRAY(SELECT DISTINCT unnest(tags || $3::text[]))) <= 20
+       RETURNING id"#,
+    ids,
+    org,
+    tags,
+  )
+  .fetch_all(&mut **tx)
+  .await
+}
+
+async fn remove_tags(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], tags: &[String]) -> sqlx::Result<Vec<Uuid>> {
+  sqlx::query_scalar!(
+    r#"UPDATE checks SET tags = ARRAY(SELECT t FROM unnest(tags) t WHERE NOT (t = ANY($3)) ORDER BY t),
+                         version = version + 1, updated_at = now()
+       WHERE id = ANY($1) AND org_id = $2 AND tags && $3::text[]
+       RETURNING id"#,
+    ids,
+    org,
+    tags,
+  )
+  .fetch_all(&mut **tx)
+  .await
+}
+
+async fn set_muted(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], until: Option<DateTime<Utc>>) -> sqlx::Result<Vec<Uuid>> {
+  sqlx::query_scalar!(
+    "UPDATE checks SET muted_until = $3 WHERE id = ANY($1) AND org_id = $2 RETURNING id",
+    ids,
+    org,
+    until,
+  )
+  .fetch_all(&mut **tx)
+  .await
+}
+
+/// A run of every check at each of its locations; heartbeats have none to queue.
+async fn queue_runs(tx: &mut Tx<'_>, access: &OrgAccess, ids: &[Uuid]) -> sqlx::Result<(Vec<Uuid>, Vec<Uuid>)> {
+  let queued = sqlx::query!(
+    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by)
+       SELECT $1, cl.check_id, cl.location_id, 'run', 'manual', $3
+       FROM check_locations cl JOIN checks c ON c.id = cl.check_id
+       WHERE cl.check_id = ANY($2) AND c.org_id = $1 AND c.kind <> $4
+       RETURNING id, check_id AS "check_id!", location_id"#,
+    access.org_id,
+    ids,
+    access.actor.user_id(),
+    CheckKind::Heartbeat.as_str(),
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  let locations: BTreeSet<Uuid> = queued.iter().map(|job| job.location_id).collect();
+  for location in locations {
+    wake_location(&mut **tx, location).await?;
+  }
+  let checks: BTreeSet<Uuid> = queued.iter().map(|job| job.check_id).collect();
+  Ok((
+    checks.into_iter().collect(),
+    queued.into_iter().map(|job| job.id).collect(),
+  ))
+}
+
+async fn delete_checks(tx: &mut Tx<'_>, access: &OrgAccess, ip: ClientIp, ids: &[Uuid]) -> ApiResult<Vec<Uuid>> {
+  let deleted = sqlx::query!(
+    "DELETE FROM checks WHERE id = ANY($1) AND org_id = $2 RETURNING id, name",
+    ids,
+    access.org_id,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  sqlx::query!("DELETE FROM runs WHERE check_id = ANY($1)", ids)
+    .execute(&mut **tx)
+    .await?;
+  for check in &deleted {
+    audit::record(
+      &mut **tx,
+      access,
+      ip,
+      "check.deleted",
+      check.id,
+      json!({ "name": check.name }),
+    )
+    .await?;
+    publish(
+      &mut **tx,
+      access.org_id,
+      "check.updated",
+      json!({ "checkId": check.id, "deleted": true }),
+    )
+    .await?;
+  }
+  Ok(deleted.into_iter().map(|check| check.id).collect())
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckVersion {
+  pub version: i32,
+  /// The check input that recreates this version.
+  pub definition: serde_json::Value,
+  pub actor_name: Option<String>,
+  pub actor_key: Option<String>,
+  pub created_at: DateTime<Utc>,
+}
+
+/// The check's saved definitions, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/versions", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckVersion>)))]
+async fn versions(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<CheckVersion>>> {
+  let (_, id) = path;
+  let rows = sqlx::query_as!(
+    CheckVersion,
+    r#"SELECT v.version, v.definition, u.name AS "actor_name?", k.name AS "actor_key?", v.created_at
+       FROM check_versions v
+       JOIN checks c ON c.id = v.check_id
+       LEFT JOIN users u ON u.id = v.actor_user
+       LEFT JOIN api_keys k ON k.id = v.actor_key
+       WHERE v.check_id = $1 AND c.org_id = $2
+       ORDER BY v.version DESC LIMIT 100"#,
+    id,
+    access.org_id,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  if rows.is_empty() {
+    load(&state, access.org_id, id).await?;
+  }
+  Ok(Json(rows))
+}

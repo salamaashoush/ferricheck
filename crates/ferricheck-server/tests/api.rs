@@ -390,6 +390,123 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  let mut ids = Vec::new();
+  for name in ["Home", "Checkout"] {
+    let created = app
+      .post(
+        &checks,
+        &cookie,
+        json!({ "projectId": project, "name": name, "intervalSeconds": 120, "locations": [location],
+        "kind": "http", "config": { "url": "https://example.com" }, "degradedMs": 800 }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    ids.push(created.body["id"].as_str().unwrap().to_owned());
+  }
+  let home = format!("{checks}/{}", ids[0]);
+
+  let patched = app
+    .request(
+      Method::PATCH,
+      &home,
+      Some(&cookie),
+      Some(json!({ "name": "Home page", "degradedMs": null })),
+    )
+    .await;
+  assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+  assert_eq!(patched.body["name"], "Home page");
+  assert!(patched.body["degradedMs"].is_null(), "null clears the threshold");
+  assert_eq!(patched.body["intervalSeconds"], 120, "absent fields keep their value");
+  let invalid = app
+    .request(Method::PATCH, &home, Some(&cookie), Some(json!({ "timeoutMs": 10 })))
+    .await;
+  assert_eq!(invalid.body["error"]["field"], "timeoutMs");
+
+  let paused = app
+    .post(
+      &format!("{checks}/bulk"),
+      &cookie,
+      json!({ "ids": ids, "action": "pause" }),
+    )
+    .await;
+  assert_eq!(paused.status, StatusCode::OK, "{}", paused.body);
+  assert_eq!(paused.body["checks"].as_array().unwrap().len(), 2);
+  let again = app
+    .post(
+      &format!("{checks}/bulk"),
+      &cookie,
+      json!({ "ids": ids, "action": "pause" }),
+    )
+    .await;
+  assert!(
+    again.body["checks"].as_array().unwrap().is_empty(),
+    "paused checks are left alone"
+  );
+  let tagged = app
+    .post(
+      &format!("{checks}/bulk"),
+      &cookie,
+      json!({ "ids": ids, "action": "add_tags", "tags": ["Smoke"] }),
+    )
+    .await;
+  assert_eq!(tagged.body["checks"].as_array().unwrap().len(), 2);
+  let smoke = app.get(&format!("{checks}?tag=smoke"), &cookie).await;
+  assert_eq!(smoke.body.as_array().unwrap().len(), 2);
+  let foreign = app
+    .post(
+      &format!("{checks}/bulk"),
+      &cookie,
+      json!({ "ids": [ids[0], "00000000-0000-0000-0000-00000000beef"], "action": "delete" }),
+    )
+    .await;
+  assert_eq!(
+    foreign.status,
+    StatusCode::NOT_FOUND,
+    "one unknown id refuses the whole action"
+  );
+
+  let copy = app
+    .request(Method::POST, &format!("{home}/duplicate"), Some(&cookie), None)
+    .await;
+  assert_eq!(copy.status, StatusCode::CREATED, "{}", copy.body);
+  assert_eq!(copy.body["name"], "Home page (copy)");
+  assert_eq!(copy.body["enabled"], false);
+
+  let history = app.get(&format!("{home}/versions"), &cookie).await;
+  let versions: Vec<i64> = history
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|v| v["version"].as_i64().unwrap())
+    .collect();
+  assert_eq!(
+    versions,
+    [4, 3, 2, 1],
+    "create, patch, pause and tag each leave a version"
+  );
+  assert_eq!(history.body[3]["definition"]["name"], "Home");
+  assert_eq!(history.body[3]["definition"]["degradedMs"], 800);
+  assert_eq!(history.body[0]["actorName"], "Salama");
+
+  let deleted = app
+    .post(
+      &format!("{checks}/bulk"),
+      &cookie,
+      json!({ "ids": ids, "action": "delete" }),
+    )
+    .await;
+  assert_eq!(deleted.body["checks"].as_array().unwrap().len(), 2);
+  assert_eq!(app.get(&home, &cookie).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn public_status_page_shows_only_published(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
