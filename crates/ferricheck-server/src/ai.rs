@@ -134,12 +134,21 @@ impl Ai {
     goal: &str,
     url: &str,
     snapshot: &str,
+    secrets: &[String],
     previous: Option<(&str, &str)>,
   ) -> anyhow::Result<String> {
     let mut prompt = format!(
       "Goal: {goal}\nStart URL: {url}\n\nAccessibility snapshot of the start page:\n{}\n",
       truncate(snapshot, 60_000)
     );
+    // Names only: the values never leave the server except inside a run.
+    if !secrets.is_empty() {
+      let _ = write!(
+        prompt,
+        "\nSecrets the script can read as process.env.NAME: {}. Use them for any credentials the journey needs.\n",
+        secrets.join(", ")
+      );
+    }
     if let Some((script, error)) = previous {
       let _ = write!(
         prompt,

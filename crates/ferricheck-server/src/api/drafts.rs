@@ -227,11 +227,19 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
     &transcript,
   )
   .await?;
+  let secrets = sqlx::query_scalar!(
+    "SELECT name FROM secrets WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) ORDER BY name",
+    draft.org_id,
+    draft.project_id,
+  )
+  .fetch_all(&state.db)
+  .await?;
   let script = ai
     .write_check(
       &draft.goal,
       &draft.url,
       &snapshot,
+      &secrets,
       previous.as_ref().map(|(s, e)| (s.as_str(), e.as_str())),
     )
     .await?;
