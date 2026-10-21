@@ -69,6 +69,9 @@ text_enum!(CheckKind {
   Browser = "browser",
   Performance = "performance",
   Heartbeat = "heartbeat",
+  Dns = "dns",
+  Ssl = "ssl",
+  Multistep = "multistep",
 });
 
 impl CheckKind {

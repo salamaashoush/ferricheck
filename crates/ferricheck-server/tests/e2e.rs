@@ -1014,3 +1014,107 @@ async fn billing_follows_stripe(pool: PgPool) {
   let usage = app.get(&format!("/api/v1/orgs/{org}/usage"), &cookie).await;
   assert_eq!(usage.body["plan"], "free", "a cancelled subscription drops to free");
 }
+
+/// An API that hands out a token at `/login` and wants it back at `/me`.
+async fn token_api() -> SocketAddr {
+  serve(
+    Router::new()
+      .route(
+        "/login",
+        post(|| async { axum::Json(json!({ "token": "t0k3n-for-salama" })) }),
+      )
+      .route(
+        "/me",
+        get(|headers: HeaderMap| async move {
+          if headers.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer t0k3n-for-salama") {
+            (StatusCode::OK, axum::Json(json!({ "name": "Salama" })))
+          } else {
+            (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": "who are you" })))
+          }
+        }),
+      ),
+  )
+  .await
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn multistep_and_ssl_checks_run_on_a_runner(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_all(&app.state);
+  let plane = serve(app.router.clone()).await;
+  let api = token_api().await;
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, token) = app.location(&cookie, &org).await;
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 2,
+      browsers: 1,
+      ferridriver: "ferridriver".into(),
+      work_dir: None,
+      allow_private_targets: true,
+    },
+    shutdown.clone(),
+  ));
+  let trial = |body: Value| {
+    let (app, cookie, org, location) = (&app, &cookie, &org, &location);
+    async move {
+      let mut body = body;
+      body["locationId"] = json!(location);
+      let created = app.post(&format!("/api/v1/orgs/{org}/checks/test"), cookie, body).await;
+      assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
+      let job = format!("/api/v1/orgs/{org}/jobs/{}", created.body["id"].as_str().unwrap());
+      eventually("the test's result", || async {
+        let view = app.get(&job, cookie).await;
+        (view.body["status"] == "done").then(|| view.body["result"].clone())
+      })
+      .await
+    }
+  };
+
+  let report = trial(json!({ "kind": "multistep", "config": { "steps": [
+    { "name": "Sign in", "method": "POST", "url": format!("http://{api}/login"), "body": "{}",
+      "extract": [{ "name": "TOKEN", "source": "json_body", "property": "$.token" }] },
+    { "name": "Profile", "url": format!("http://{api}/me"),
+      "headers": [{ "name": "Authorization", "value": "Bearer {{TOKEN}}" }],
+      "assertions": [{ "source": "json_body", "property": "$.name", "comparison": "equals", "target": "Salama" }] }
+  ] } }))
+  .await;
+  assert_eq!(report["status"], "passed", "{report}");
+  let steps = report["detail"]["apiSteps"].as_array().unwrap();
+  assert_eq!(steps[0]["extracted"], json!(["TOKEN"]));
+  let body = steps[0]["response"]["bodyPreview"].as_str().unwrap();
+  assert!(
+    body.contains("<secret>TOKEN</secret>") && !body.contains("t0k3n-for-salama"),
+    "the value a step hands on is redacted: {body}"
+  );
+
+  let failed = trial(json!({ "kind": "multistep", "config": { "steps": [
+    { "name": "Profile", "url": format!("http://{api}/me") },
+    { "name": "Never runs", "url": format!("http://{api}/me") }
+  ] } }))
+  .await;
+  assert_eq!(failed["status"], "failed");
+  assert!(
+    failed["error"].as_str().unwrap().starts_with("Step 1, Profile:"),
+    "{failed}"
+  );
+  assert_eq!(
+    failed["detail"]["apiSteps"].as_array().unwrap().len(),
+    1,
+    "it stops at the failure"
+  );
+
+  // A plain HTTP port speaks no TLS, so the handshake itself fails.
+  let ssl =
+    trial(json!({ "kind": "ssl", "config": { "host": "127.0.0.1", "port": api.port(), "serverName": "localhost" } }))
+      .await;
+  assert_eq!(ssl["status"], "failed", "{ssl}");
+  assert!(ssl["error"].as_str().unwrap().contains("TLS handshake failed"), "{ssl}");
+
+  shutdown.cancel();
+  runner.await.unwrap().unwrap();
+}

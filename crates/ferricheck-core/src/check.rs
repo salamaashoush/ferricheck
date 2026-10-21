@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::assertion::{Assertion, AssertionError, Comparison, Source};
+use crate::assertion::{Assertion, Comparison, Source};
 use crate::model::CheckKind;
 
 pub const MAX_SCRIPT_BYTES: usize = 256 * 1024;
@@ -14,6 +14,9 @@ pub enum CheckConfig {
   Browser(BrowserConfig),
   Performance(PerformanceConfig),
   Heartbeat(HeartbeatConfig),
+  Dns(DnsConfig),
+  Ssl(SslConfig),
+  Multistep(MultistepConfig),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -196,7 +199,7 @@ impl BrowserContext {
       .is_some_and(|v| !(200..=4096).contains(&v.width) || !(200..=4096).contains(&v.height))
     {
       return Err(ConfigError::Invalid {
-        field: "config.context.viewport",
+        field: "config.context.viewport".to_owned(),
         message: "the viewport is between 200 and 4096 pixels each way".to_owned(),
       });
     }
@@ -206,7 +209,7 @@ impl BrowserContext {
         || geo.accuracy.is_some_and(|a| !a.is_finite() || a < 0.0))
     {
       return Err(ConfigError::Invalid {
-        field: "config.context.geolocation",
+        field: "config.context.geolocation".to_owned(),
         message: "latitude is between -90 and 90, longitude between -180 and 180".to_owned(),
       });
     }
@@ -216,7 +219,7 @@ impl BrowserContext {
         .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric()))
     {
       return Err(ConfigError::Invalid {
-        field: "config.context.locale",
+        field: "config.context.locale".to_owned(),
         message: format!("`{locale}` is not a locale such as en-GB"),
       });
     }
@@ -224,19 +227,19 @@ impl BrowserContext {
       && (zone.contains(char::is_whitespace) || zone.len() > 64)
     {
       return Err(ConfigError::Invalid {
-        field: "config.context.timezone",
+        field: "config.context.timezone".to_owned(),
         message: format!("`{zone}` is not a time zone such as Europe/Berlin"),
       });
     }
     if let Some(base) = &self.base_url {
       http_url(base).map_err(|reason| ConfigError::Invalid {
-        field: "config.context.baseUrl",
+        field: "config.context.baseUrl".to_owned(),
         message: format!("invalid base URL: {reason}"),
       })?;
     }
     if let Some(header) = self.extra_headers.iter().find(|h| !is_token(h.name.trim())) {
       return Err(ConfigError::Invalid {
-        field: "config.context.extraHeaders",
+        field: "config.context.extraHeaders".to_owned(),
         message: format!("`{}` is not a valid header name", header.name),
       });
     }
@@ -362,12 +365,154 @@ pub struct HeartbeatConfig {
   pub grace_seconds: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "UPPERCASE")]
+pub enum RecordType {
+  #[default]
+  A,
+  Aaaa,
+  Cname,
+  Mx,
+  Txt,
+  Ns,
+  Caa,
+  Soa,
+  Srv,
+}
+
+/// Resolves a name and judges the answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DnsConfig {
+  pub name: String,
+  #[serde(default)]
+  pub record_type: RecordType,
+  /// An IP address, optionally with a port, to ask instead of the runner's
+  /// own resolver: `1.1.1.1`, `[2606:4700::1111]:53`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub nameserver: Option<String>,
+  /// Defaults to at least one record.
+  #[serde(default = "default_dns_assertions")]
+  pub assertions: Vec<Assertion>,
+}
+
+fn default_dns_assertions() -> Vec<Assertion> {
+  vec![Assertion {
+    source: Source::RecordCount,
+    property: None,
+    comparison: Comparison::GreaterThan,
+    target: "0".into(),
+  }]
+}
+
+/// Opens a TLS connection and judges the certificate the server presents.
+/// A certificate that does not verify for the host fails the check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SslConfig {
+  pub host: String,
+  #[serde(default = "https_port")]
+  pub port: u16,
+  /// The name to verify, when it differs from the host (SNI).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_name: Option<String>,
+  /// Defaults to two weeks' warning before expiry.
+  #[serde(default = "default_ssl_assertions")]
+  pub assertions: Vec<Assertion>,
+}
+
+const fn https_port() -> u16 {
+  443
+}
+
+fn default_ssl_assertions() -> Vec<Assertion> {
+  vec![Assertion {
+    source: Source::CertExpiryDays,
+    property: None,
+    comparison: Comparison::GreaterThan,
+    target: "14".into(),
+  }]
+}
+
+/// Takes a value from a step's response for later steps to use as
+/// `{{name}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Extract {
+  pub name: String,
+  /// `json_body`, `header`, `status_code` or `body`.
+  pub source: Source,
+  /// The `JSONPath` or header name.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub property: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ApiStep {
+  pub name: String,
+  #[serde(flatten)]
+  pub request: HttpConfig,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extract: Vec<Extract>,
+}
+
+/// HTTP requests in order, each able to use values earlier ones returned:
+/// sign in, then call the API with the token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MultistepConfig {
+  pub steps: Vec<ApiStep>,
+}
+
+pub const MAX_STEPS: usize = 20;
+
+const HTTP_SOURCES: &[Source] = &[
+  Source::StatusCode,
+  Source::ResponseTime,
+  Source::Header,
+  Source::Body,
+  Source::JsonBody,
+  Source::CertExpiryDays,
+];
+const DNS_SOURCES: &[Source] = &[Source::Records, Source::RecordCount, Source::ResponseTime];
+const SSL_SOURCES: &[Source] = &[
+  Source::CertExpiryDays,
+  Source::CertIssuer,
+  Source::CertSubject,
+  Source::CertNames,
+  Source::TlsProtocol,
+  Source::ResponseTime,
+];
+
+/// Validates assertions that may only read from `allowed`, reporting the
+/// first bad one under `field`.
+fn check_assertions(assertions: &[Assertion], allowed: &[Source], field: &str) -> Result<(), ConfigError> {
+  for (index, assertion) in assertions.iter().enumerate() {
+    if !allowed.contains(&assertion.source) {
+      return Err(ConfigError::Invalid {
+        field: format!("{field}.{index}"),
+        message: format!("this kind of check has no {}", assertion.source),
+      });
+    }
+    assertion.validate().map_err(|source| ConfigError::Invalid {
+      field: format!("{field}.{index}"),
+      message: format!("assertion {}: {source}", index + 1),
+    })?;
+  }
+  Ok(())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
   #[error("invalid URL: {0}")]
   Url(String),
-  #[error("unsupported HTTP method `{0}`")]
-  Method(String),
   #[error("the host must not be empty")]
   EmptyHost,
   #[error("the script must not be empty")]
@@ -378,12 +523,10 @@ pub enum ConfigError {
   Period,
   #[error("a budget's maximum must be a finite number of zero or more")]
   Budget,
-  #[error("assertion {index}: {source}")]
-  Assertion { index: usize, source: AssertionError },
   #[error("config does not match kind `{kind}`: {reason}")]
   Shape { kind: CheckKind, reason: String },
   #[error("{message}")]
-  Invalid { field: &'static str, message: String },
+  Invalid { field: String, message: String },
 }
 
 impl ConfigError {
@@ -393,19 +536,39 @@ impl ConfigError {
   pub fn field(&self) -> Option<String> {
     Some(match self {
       Self::Url(_) => "config.url".to_owned(),
-      Self::Method(_) => "config.method".to_owned(),
       Self::EmptyHost => "config.host".to_owned(),
       Self::EmptyScript | Self::ScriptTooLarge => "config.script".to_owned(),
       Self::Period => "config.periodSeconds".to_owned(),
       Self::Budget => "config.budgets".to_owned(),
-      Self::Assertion { index, .. } => format!("config.assertions.{index}"),
-      Self::Invalid { field, .. } => (*field).to_owned(),
+      Self::Invalid { field, .. } => field.clone(),
       Self::Shape { .. } => return None,
     })
   }
 }
 
 const METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+/// Normalizes and checks one HTTP request, naming fields under `prefix`.
+fn validate_request(config: &mut HttpConfig, prefix: &str) -> Result<(), ConfigError> {
+  config.method = config.method.to_ascii_uppercase();
+  if !METHODS.contains(&config.method.as_str()) {
+    return Err(ConfigError::Invalid {
+      field: format!("{prefix}.method"),
+      message: format!("unsupported HTTP method `{}`", config.method),
+    });
+  }
+  // Placeholders can stand anywhere, so the shape is checked with them filled.
+  http_url(&config.url).map_err(|reason| ConfigError::Invalid {
+    field: format!("{prefix}.url"),
+    message: format!("invalid URL: {reason}"),
+  })?;
+  // A body typed under POST and left behind after switching to GET would
+  // otherwise still be sent.
+  if matches!(config.method.as_str(), "GET" | "HEAD") || config.body.as_deref().is_some_and(str::is_empty) {
+    config.body = None;
+  }
+  check_assertions(&config.assertions, HTTP_SOURCES, &format!("{prefix}.assertions"))
+}
 
 impl CheckConfig {
   #[must_use]
@@ -416,6 +579,9 @@ impl CheckConfig {
       Self::Browser(_) => CheckKind::Browser,
       Self::Performance(_) => CheckKind::Performance,
       Self::Heartbeat(_) => CheckKind::Heartbeat,
+      Self::Dns(_) => CheckKind::Dns,
+      Self::Ssl(_) => CheckKind::Ssl,
+      Self::Multistep(_) => CheckKind::Multistep,
     }
   }
 
@@ -429,7 +595,7 @@ impl CheckConfig {
         trace: config.capture.trace,
         video: crate::capture::CaptureMode::Never,
       }),
-      Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) => None,
+      Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Ssl(_) | Self::Multistep(_) => None,
     }
   }
 
@@ -445,6 +611,9 @@ impl CheckConfig {
       CheckKind::Browser => Self::Browser(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Performance => Self::Performance(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Heartbeat => Self::Heartbeat(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Dns => Self::Dns(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Ssl => Self::Ssl(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Multistep => Self::Multistep(serde_json::from_value(config).map_err(shape)?),
     })
   }
 
@@ -457,28 +626,70 @@ impl CheckConfig {
       Self::Browser(config) => serde_json::to_value(config),
       Self::Performance(config) => serde_json::to_value(config),
       Self::Heartbeat(config) => serde_json::to_value(config),
+      Self::Dns(config) => serde_json::to_value(config),
+      Self::Ssl(config) => serde_json::to_value(config),
+      Self::Multistep(config) => serde_json::to_value(config),
     };
     value.unwrap_or(serde_json::Value::Null)
   }
 
   pub fn validate(&mut self) -> Result<(), ConfigError> {
     match self {
-      Self::Http(config) => {
-        config.method = config.method.to_ascii_uppercase();
-        if !METHODS.contains(&config.method.as_str()) {
-          return Err(ConfigError::Method(config.method.clone()));
+      Self::Http(config) => validate_request(config, "config")?,
+      Self::Dns(config) => {
+        config.name = config.name.trim().trim_end_matches('.').to_owned();
+        if config.name.is_empty() || config.name.contains(char::is_whitespace) {
+          return Err(ConfigError::Invalid {
+            field: "config.name".to_owned(),
+            message: "the name to resolve must be a host name such as example.com".to_owned(),
+          });
         }
-        // Placeholders can stand anywhere, so the shape is checked with them filled.
-        http_url(&config.url).map_err(ConfigError::Url)?;
-        // A body typed under POST and left behind after switching to GET
-        // would otherwise still be sent.
-        if matches!(config.method.as_str(), "GET" | "HEAD") || config.body.as_deref().is_some_and(str::is_empty) {
-          config.body = None;
+        if let Some(server) = &config.nameserver
+          && crate::net::nameserver(server).is_none()
+        {
+          return Err(ConfigError::Invalid {
+            field: "config.nameserver".to_owned(),
+            message: format!("`{server}` is not an IP address, with or without a port"),
+          });
         }
-        for (index, assertion) in config.assertions.iter().enumerate() {
-          assertion
-            .validate()
-            .map_err(|source| ConfigError::Assertion { index, source })?;
+        check_assertions(&config.assertions, DNS_SOURCES, "config.assertions")?;
+      },
+      Self::Ssl(config) => {
+        config.host = config.host.trim().to_owned();
+        if config.host.is_empty() {
+          return Err(ConfigError::EmptyHost);
+        }
+        check_assertions(&config.assertions, SSL_SOURCES, "config.assertions")?;
+      },
+      Self::Multistep(config) => {
+        if config.steps.is_empty() || config.steps.len() > MAX_STEPS {
+          return Err(ConfigError::Invalid {
+            field: "config.steps".to_owned(),
+            message: format!("between 1 and {MAX_STEPS} steps"),
+          });
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for (index, step) in config.steps.iter_mut().enumerate() {
+          let prefix = format!("config.steps.{index}");
+          validate_request(&mut step.request, &prefix)?;
+          for extract in &step.extract {
+            let bad = !is_identifier(&extract.name)
+              || !matches!(
+                extract.source,
+                Source::JsonBody | Source::Header | Source::StatusCode | Source::Body
+              )
+              || (matches!(extract.source, Source::JsonBody | Source::Header)
+                && extract.property.as_deref().is_none_or(str::is_empty));
+            if bad || !names.insert(extract.name.clone()) {
+              return Err(ConfigError::Invalid {
+                field: format!("{prefix}.extract"),
+                message: format!(
+                  "`{}` must be a new name like TOKEN, taken from a JSON path, a header, the body or the status",
+                  extract.name
+                ),
+              });
+            }
+          }
         }
       },
       Self::Tcp(config) => {
@@ -543,6 +754,12 @@ impl CheckConfig {
         names.insert(name.to_owned());
       }
       rest = &after[end + 2..];
+    }
+    // A multistep check's own extracted values are filled in as it runs.
+    if let Self::Multistep(config) = self {
+      for extract in config.steps.iter().flat_map(|step| &step.extract) {
+        names.remove(&extract.name);
+      }
     }
     if let Self::Browser(config) = self {
       for (at, _) in config.script.match_indices("process.env") {
@@ -679,6 +896,60 @@ mod tests {
     } }))
     .unwrap();
     config.validate().unwrap();
+  }
+
+  #[test]
+  fn validates_the_new_kinds() {
+    let ok = [
+      serde_json::json!({ "kind": "dns", "config": { "name": "example.com.", "recordType": "MX", "nameserver": "1.1.1.1" } }),
+      serde_json::json!({ "kind": "ssl", "config": { "host": "example.com" } }),
+      serde_json::json!({ "kind": "multistep", "config": { "steps": [
+        { "name": "Sign in", "method": "POST", "url": "https://example.com/login", "body": "{}",
+          "extract": [{ "name": "TOKEN", "source": "json_body", "property": "$.token" }] },
+        { "name": "Profile", "url": "https://example.com/me", "headers": [{ "name": "Authorization", "value": "Bearer {{TOKEN}}" }] }
+      ] } }),
+    ];
+    for case in ok {
+      let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
+      config.validate().unwrap_or_else(|e| panic!("{case}: {e}"));
+      assert!(
+        config.secret_references().is_empty(),
+        "extracted values are not secrets"
+      );
+    }
+    let bad = [
+      (
+        serde_json::json!({ "kind": "dns", "config": { "name": "example.com", "nameserver": "dns.example.com" } }),
+        "config.nameserver",
+      ),
+      (
+        serde_json::json!({ "kind": "dns", "config": { "name": "example.com",
+        "assertions": [{ "source": "status_code", "comparison": "equals", "target": "200" }] } }),
+        "config.assertions.0",
+      ),
+      (
+        serde_json::json!({ "kind": "ssl", "config": { "host": "example.com",
+        "assertions": [{ "source": "records", "comparison": "contains", "target": "x" }] } }),
+        "config.assertions.0",
+      ),
+      (
+        serde_json::json!({ "kind": "multistep", "config": { "steps": [] } }),
+        "config.steps",
+      ),
+      (
+        serde_json::json!({ "kind": "multistep", "config": { "steps": [{ "name": "x", "url": "ftp://example.com" }] } }),
+        "config.steps.0.url",
+      ),
+      (
+        serde_json::json!({ "kind": "multistep", "config": { "steps": [{ "name": "x", "url": "https://example.com",
+        "extract": [{ "name": "a b", "source": "json_body", "property": "$.x" }] }] } }),
+        "config.steps.0.extract",
+      ),
+    ];
+    for (case, field) in bad {
+      let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
+      assert_eq!(config.validate().unwrap_err().field().as_deref(), Some(field), "{case}");
+    }
   }
 
   #[test]

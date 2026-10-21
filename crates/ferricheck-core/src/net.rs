@@ -30,9 +30,33 @@ pub fn is_public(ip: IpAddr) -> bool {
   }
 }
 
+/// A DNS server written as an IP address with an optional port: `1.1.1.1`,
+/// `1.1.1.1:5353`, `2606:4700::1111` or `[2606:4700::1111]:53`.
+#[must_use]
+pub fn nameserver(text: &str) -> Option<std::net::SocketAddr> {
+  let text = text.trim();
+  if let Ok(address) = text.parse::<std::net::SocketAddr>() {
+    return Some(address);
+  }
+  text
+    .trim_matches(['[', ']'])
+    .parse::<IpAddr>()
+    .ok()
+    .map(|ip| std::net::SocketAddr::new(ip, 53))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn reads_nameservers() {
+    assert_eq!(nameserver("1.1.1.1").unwrap().to_string(), "1.1.1.1:53");
+    assert_eq!(nameserver("1.1.1.1:5353").unwrap().port(), 5353);
+    assert_eq!(nameserver("[2606:4700::1111]:53").unwrap().port(), 53);
+    assert_eq!(nameserver("2606:4700::1111").unwrap().port(), 53);
+    assert!(nameserver("dns.example.com").is_none());
+  }
 
   #[test]
   fn classifies_addresses() {

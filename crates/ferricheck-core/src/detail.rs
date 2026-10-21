@@ -184,6 +184,47 @@ pub struct TlsDetails {
   pub valid_to: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DnsRecord {
+  pub record_type: String,
+  pub value: String,
+  pub ttl: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DnsAnswer {
+  /// The server asked; absent when the runner's own resolver answered.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub nameserver: Option<String>,
+  pub records: Vec<DnsRecord>,
+}
+
+/// One request of a multistep check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ApiStepResult {
+  pub name: String,
+  pub status: crate::model::RunStatus,
+  pub duration_ms: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<crate::assertion::AssertionResult>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exchange: Option<HttpExchange>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub response: Option<crate::protocol::ResponseSummary>,
+  /// The values this step set for later ones, by name; the values
+  /// themselves are redacted from everything reported.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub extracted: Vec<String>,
+}
+
 /// Where a console line came from: the page, or the check's own script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

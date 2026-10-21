@@ -11,6 +11,18 @@ pub enum Source {
   Body,
   JsonBody,
   CertExpiryDays,
+  /// DNS: every answer's value, one per line.
+  Records,
+  /// DNS: how many answers came back.
+  RecordCount,
+  /// SSL: the certificate's issuer, as `CN=..., O=...`.
+  CertIssuer,
+  /// SSL: the certificate's subject.
+  CertSubject,
+  /// SSL: the names the certificate covers, one per line.
+  CertNames,
+  /// SSL: the negotiated protocol, such as `TLS 1.3`.
+  TlsProtocol,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +93,12 @@ impl std::fmt::Display for Source {
       Self::Body => "body",
       Self::JsonBody => "JSON body",
       Self::CertExpiryDays => "days until the certificate expires",
+      Self::Records => "records",
+      Self::RecordCount => "record count",
+      Self::CertIssuer => "certificate issuer",
+      Self::CertSubject => "certificate subject",
+      Self::CertNames => "certificate names",
+      Self::TlsProtocol => "TLS protocol",
     })
   }
 }
@@ -143,7 +161,14 @@ impl Assertion {
 
   #[must_use]
   pub fn evaluate(&self, observed: &Observed<'_>) -> AssertionResult {
-    let actual = self.actual(observed);
+    self.evaluate_with(|source, property| observed.value(source, property))
+  }
+
+  /// Judges the assertion against whatever `lookup` reads for a source and
+  /// property; each kind of check supplies its own.
+  #[must_use]
+  pub fn evaluate_with(&self, lookup: impl Fn(Source, Option<&str>) -> Option<String>) -> AssertionResult {
+    let actual = lookup(self.source, self.property.as_deref());
     // Plain HTTP has no certificate to expire, so there is nothing to fail.
     if self.source == Source::CertExpiryDays && actual.is_none() {
       return AssertionResult {
@@ -159,32 +184,46 @@ impl Assertion {
       passed,
     }
   }
+}
 
-  fn actual(&self, observed: &Observed<'_>) -> Option<String> {
-    match self.source {
-      Source::StatusCode => Some(observed.status.to_string()),
-      Source::ResponseTime => Some(observed.elapsed_ms.to_string()),
-      Source::CertExpiryDays => observed.cert_expiry_days.map(|days| days.to_string()),
-      Source::Body => Some(observed.body.to_owned()),
+impl Observed<'_> {
+  /// What an HTTP response holds for `source`; `None` for what it cannot say.
+  #[must_use]
+  pub fn value(&self, source: Source, property: Option<&str>) -> Option<String> {
+    match source {
+      Source::StatusCode => Some(self.status.to_string()),
+      Source::ResponseTime => Some(self.elapsed_ms.to_string()),
+      Source::CertExpiryDays => self.cert_expiry_days.map(|days| days.to_string()),
+      Source::Body => Some(self.body.to_owned()),
       Source::Header => {
-        let name = self.property.as_deref()?.to_ascii_lowercase();
-        observed
+        let name = property?.to_ascii_lowercase();
+        self
           .headers
           .iter()
           .find(|(key, _)| *key == name)
           .map(|(_, value)| value.clone())
       },
-      Source::JsonBody => {
-        let path = JsonPath::parse(self.property.as_deref().unwrap_or("$")).ok()?;
-        let document: serde_json::Value = serde_json::from_str(observed.body).ok()?;
-        let found = path.query(&document).first()?;
-        Some(match found {
-          serde_json::Value::String(text) => text.clone(),
-          other => other.to_string(),
-        })
-      },
+      Source::JsonBody => json_value(self.body, property),
+      Source::Records
+      | Source::RecordCount
+      | Source::CertIssuer
+      | Source::CertSubject
+      | Source::CertNames
+      | Source::TlsProtocol => None,
     }
   }
+}
+
+/// The first match of a `JSONPath` in a JSON document, strings unquoted.
+#[must_use]
+pub fn json_value(body: &str, path: Option<&str>) -> Option<String> {
+  let path = JsonPath::parse(path.unwrap_or("$")).ok()?;
+  let document: serde_json::Value = serde_json::from_str(body).ok()?;
+  let found = path.query(&document).first()?;
+  Some(match found {
+    serde_json::Value::String(text) => text.clone(),
+    other => other.to_string(),
+  })
 }
 
 fn compare(comparison: Comparison, actual: Option<&str>, target: &str) -> bool {

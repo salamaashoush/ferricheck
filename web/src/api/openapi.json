@@ -4265,6 +4265,91 @@
           }
         }
       },
+      "ApiStep": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HttpConfig"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "extract": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Extract"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ApiStepResult": {
+        "type": "object",
+        "description": "One request of a multistep check.",
+        "required": [
+          "name",
+          "status",
+          "durationMs"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssertionResult"
+            }
+          },
+          "exchange": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HttpExchange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "response": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResponseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extracted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The values this step set for later ones, by name; the values\nthemselves are redacted from everything reported."
+          }
+        }
+      },
       "Artifact": {
         "type": "object",
         "required": [
@@ -5128,6 +5213,60 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/DnsConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "dns"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/SslConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ssl"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/MultistepConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "multistep"
+                ]
+              }
+            }
           }
         ]
       },
@@ -5232,7 +5371,10 @@
           "tcp",
           "browser",
           "performance",
-          "heartbeat"
+          "heartbeat",
+          "dns",
+          "ssl",
+          "multistep"
         ]
       },
       "CheckPatch": {
@@ -5929,6 +6071,77 @@
           }
         }
       },
+      "DnsAnswer": {
+        "type": "object",
+        "required": [
+          "records"
+        ],
+        "properties": {
+          "nameserver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server asked; absent when the runner's own resolver answered."
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DnsRecord"
+            }
+          }
+        }
+      },
+      "DnsConfig": {
+        "type": "object",
+        "description": "Resolves a name and judges the answers.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "recordType": {
+            "$ref": "#/components/schemas/RecordType"
+          },
+          "nameserver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An IP address, optionally with a port, to ask instead of the runner's\nown resolver: `1.1.1.1`, `[2606:4700::1111]:53`."
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Assertion"
+            },
+            "description": "Defaults to at least one record."
+          }
+        }
+      },
+      "DnsRecord": {
+        "type": "object",
+        "required": [
+          "recordType",
+          "value",
+          "ttl"
+        ],
+        "properties": {
+          "recordType": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Draft": {
         "type": "object",
         "required": [
@@ -6036,6 +6249,30 @@
             "items": {
               "$ref": "#/components/schemas/TypesFile"
             }
+          }
+        }
+      },
+      "Extract": {
+        "type": "object",
+        "description": "Takes a value from a step's response for later steps to use as\n`{{name}}`.",
+        "required": [
+          "name",
+          "source"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source",
+            "description": "`json_body`, `header`, `status_code` or `body`."
+          },
+          "property": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `JSONPath` or header name."
           }
         }
       },
@@ -7032,6 +7269,21 @@
           "requests",
           "transfer_bytes"
         ]
+      },
+      "MultistepConfig": {
+        "type": "object",
+        "description": "HTTP requests in order, each able to use values earlier ones returned:\nsign in, then call the API with the token.",
+        "required": [
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiStep"
+            }
+          }
+        }
       },
       "Mute": {
         "type": "object",
@@ -8099,6 +8351,20 @@
           }
         }
       },
+      "RecordType": {
+        "type": "string",
+        "enum": [
+          "A",
+          "AAAA",
+          "CNAME",
+          "MX",
+          "TXT",
+          "NS",
+          "CAA",
+          "SOA",
+          "SRV"
+        ]
+      },
       "Redirect": {
         "type": "object",
         "required": [
@@ -8651,6 +8917,35 @@
               "null"
             ],
             "description": "Why evidence a person might expect is missing (not kept by the\ncapture policy, or skipped during an outage)."
+          },
+          "dns": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DnsAnswer",
+                "description": "DNS checks: what the resolver answered."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TlsDetails",
+                "description": "SSL checks: the certificate the server presented."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "apiSteps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiStepResult"
+            },
+            "description": "Multistep checks: each request in order, up to the one that failed."
           }
         }
       },
@@ -9121,8 +9416,45 @@
           "header",
           "body",
           "json_body",
-          "cert_expiry_days"
+          "cert_expiry_days",
+          "records",
+          "record_count",
+          "cert_issuer",
+          "cert_subject",
+          "cert_names",
+          "tls_protocol"
         ]
+      },
+      "SslConfig": {
+        "type": "object",
+        "description": "Opens a TLS connection and judges the certificate the server presents.\nA certificate that does not verify for the host fails the check.",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "serverName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name to verify, when it differs from the host (SNI)."
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Assertion"
+            },
+            "description": "Defaults to two weeks' warning before expiry."
+          }
+        }
       },
       "StatusCounts": {
         "type": "object",

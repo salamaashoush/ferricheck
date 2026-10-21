@@ -82,7 +82,27 @@ struct Followed {
   failure: Option<(FailureKind, String)>,
 }
 
+/// The last response of a request, unredacted, for a multistep check to
+/// take values from.
+pub struct Response {
+  pub status: u16,
+  /// Lowercased names.
+  pub headers: Vec<(String, String)>,
+  pub body: Bytes,
+  pub elapsed_ms: u32,
+}
+
 pub async fn run(config: &HttpConfig, secrets: &Secrets, timeout: Duration, ctx: &Context) -> Outcome {
+  run_raw(config, secrets, timeout, ctx).await.0
+}
+
+/// As `run`, also returning the response it judged, when one came back.
+pub async fn run_raw(
+  config: &HttpConfig,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+) -> (Outcome, Option<Response>) {
   let started = Instant::now();
   let request = request_record(config, secrets);
   let mut followed = Followed {
@@ -114,7 +134,7 @@ pub async fn run(config: &HttpConfig, secrets: &Secrets, timeout: Duration, ctx:
     tls: followed.tls,
   };
   let (Some(last), None) = (followed.last, &followed.failure) else {
-    return failed_exchange(followed.failure, exchange, elapsed, secrets);
+    return (failed_exchange(followed.failure, exchange, elapsed, secrets), None);
   };
 
   let body_text = String::from_utf8_lossy(&last.body);
@@ -159,10 +179,17 @@ pub async fn run(config: &HttpConfig, secrets: &Secrets, timeout: Duration, ctx:
     exchange: Some(exchange),
     ..RunDetail::default()
   };
-  match error {
+  let response = Response {
+    status: last.status,
+    headers: last.headers,
+    body: last.body,
+    elapsed_ms: total,
+  };
+  let outcome = match error {
     Some(error) => Outcome::failed(total, error, detail),
     None => Outcome::passed(total, detail),
-  }
+  };
+  (outcome, Some(response))
 }
 
 /// A run that never got a response: the hops it made, and why it stopped.
@@ -530,7 +557,7 @@ async fn once(
   })
 }
 
-fn tls_details(
+pub(crate) fn tls_details(
   der: &[u8],
   version: Option<rustls::ProtocolVersion>,
   suite: Option<rustls::SupportedCipherSuite>,
@@ -573,6 +600,7 @@ fn tls_details(
 pub struct TlsConfigs {
   verifying: Arc<rustls::ClientConfig>,
   trusting: Arc<rustls::ClientConfig>,
+  verifier: Arc<rustls::client::WebPkiServerVerifier>,
 }
 
 impl TlsConfigs {
@@ -581,6 +609,8 @@ impl TlsConfigs {
     let roots = rustls::RootCertStore {
       roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
+    let verifier =
+      rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots.clone()), provider.clone()).build()?;
     let mut verifying = rustls::ClientConfig::builder_with_provider(provider.clone())
       .with_safe_default_protocol_versions()?
       .with_root_certificates(roots)
@@ -596,7 +626,28 @@ impl TlsConfigs {
     Ok(Self {
       verifying: Arc::new(verifying),
       trusting: Arc::new(trusting),
+      verifier,
     })
+  }
+
+  /// Completes any handshake, for reading a certificate that may not verify.
+  pub(crate) fn trusting(&self) -> Arc<rustls::ClientConfig> {
+    self.trusting.clone()
+  }
+
+  /// Checks a presented chain against the webpki roots and `name`, as a
+  /// browser would.
+  pub(crate) fn verify(
+    &self,
+    chain: &[rustls::pki_types::CertificateDer<'static>],
+    name: &ServerName<'_>,
+  ) -> Result<(), rustls::Error> {
+    use rustls::client::danger::ServerCertVerifier as _;
+    let (end_entity, intermediates) = chain.split_first().ok_or(rustls::Error::NoCertificatesPresented)?;
+    self
+      .verifier
+      .verify_server_cert(end_entity, intermediates, name, &[], rustls::pki_types::UnixTime::now())
+      .map(|_| ())
   }
 
   fn get(&self, verify: bool) -> Arc<rustls::ClientConfig> {

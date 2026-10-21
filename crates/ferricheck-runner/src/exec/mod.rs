@@ -1,9 +1,12 @@
 //! Executors: one per kind of check, plus exploration for the AI author.
 
 pub mod browser;
+pub mod dns;
 pub mod evidence;
 pub mod http;
+pub mod multistep;
 pub mod perf;
+pub mod ssl;
 pub mod tcp;
 
 use std::net::IpAddr;
@@ -109,6 +112,9 @@ pub async fn execute(
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
         CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Multistep(config) => multistep::run(config, secrets, timeout, ctx).await,
         CheckConfig::Heartbeat(_) => Outcome::error(0, "heartbeat checks are judged by the control plane".to_owned()),
       }
     },

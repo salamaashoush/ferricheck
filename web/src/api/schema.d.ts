@@ -1498,6 +1498,26 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string | null;
         };
+        ApiStep: components["schemas"]["HttpConfig"] & {
+            name: string;
+            extract?: components["schemas"]["Extract"][];
+        };
+        /** @description One request of a multistep check. */
+        ApiStepResult: {
+            name: string;
+            status: components["schemas"]["RunStatus"];
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
+            assertions?: components["schemas"]["AssertionResult"][];
+            exchange?: components["schemas"]["HttpExchange"] | null;
+            response?: components["schemas"]["ResponseSummary"] | null;
+            /**
+             * @description The values this step set for later ones, by name; the values
+             *     themselves are redacted from everything reported.
+             */
+            extracted?: string[];
+        };
         Artifact: {
             name: string;
             key: string;
@@ -1741,6 +1761,18 @@ export interface components {
             config: components["schemas"]["HeartbeatConfig"];
             /** @enum {string} */
             kind: "heartbeat";
+        } | {
+            config: components["schemas"]["DnsConfig"];
+            /** @enum {string} */
+            kind: "dns";
+        } | {
+            config: components["schemas"]["SslConfig"];
+            /** @enum {string} */
+            kind: "ssl";
+        } | {
+            config: components["schemas"]["MultistepConfig"];
+            /** @enum {string} */
+            kind: "multistep";
         };
         CheckInput: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
@@ -1771,7 +1803,7 @@ export interface components {
             version?: number | null;
         };
         /** @enum {string} */
-        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat";
+        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep";
         /** @description The fields to change; everything absent keeps its value. */
         CheckPatch: {
             /** Format: uuid */
@@ -1971,6 +2003,29 @@ export interface components {
             repairedScript?: string | null;
             model?: string;
         };
+        DnsAnswer: {
+            /** @description The server asked; absent when the runner's own resolver answered. */
+            nameserver?: string | null;
+            records: components["schemas"]["DnsRecord"][];
+        };
+        /** @description Resolves a name and judges the answers. */
+        DnsConfig: {
+            name: string;
+            recordType?: components["schemas"]["RecordType"];
+            /**
+             * @description An IP address, optionally with a port, to ask instead of the runner's
+             *     own resolver: `1.1.1.1`, `[2606:4700::1111]:53`.
+             */
+            nameserver?: string | null;
+            /** @description Defaults to at least one record. */
+            assertions?: components["schemas"]["Assertion"][];
+        };
+        DnsRecord: {
+            recordType: string;
+            value: string;
+            /** Format: int32 */
+            ttl: number;
+        };
         Draft: {
             /** Format: uuid */
             id: string;
@@ -2008,6 +2063,17 @@ export interface components {
             /** @description The ferridriver version the declarations describe. */
             version: string;
             files: components["schemas"]["TypesFile"][];
+        };
+        /**
+         * @description Takes a value from a step's response for later steps to use as
+         *     `{{name}}`.
+         */
+        Extract: {
+            name: string;
+            /** @description `json_body`, `header`, `status_code` or `body`. */
+            source: components["schemas"]["Source"];
+            /** @description The `JSONPath` or header name. */
+            property?: string | null;
         };
         /** @enum {string} */
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
@@ -2308,6 +2374,13 @@ export interface components {
          * @enum {string}
          */
         Metric: "lcp" | "fcp" | "cls" | "ttfb" | "load" | "requests" | "transfer_bytes";
+        /**
+         * @description HTTP requests in order, each able to use values earlier ones returned:
+         *     sign in, then call the API with the token.
+         */
+        MultistepConfig: {
+            steps: components["schemas"]["ApiStep"][];
+        };
         Mute: {
             /**
              * Format: date-time
@@ -2620,6 +2693,8 @@ export interface components {
         Queued: {
             jobs: string[];
         };
+        /** @enum {string} */
+        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "CAA" | "SOA" | "SRV";
         Redirect: {
             /** @description Where to send the browser. */
             url: string;
@@ -2782,6 +2857,10 @@ export interface components {
              *     capture policy, or skipped during an outage).
              */
             captureNote?: string | null;
+            dns?: components["schemas"]["DnsAnswer"] | null;
+            certificate?: components["schemas"]["TlsDetails"] | null;
+            /** @description Multistep checks: each request in order, up to the one that failed. */
+            apiSteps?: components["schemas"]["ApiStepResult"][];
         };
         RunDiff: {
             /** @description Top-level steps matched by position and title. */
@@ -2930,7 +3009,20 @@ export interface components {
             height: number;
         };
         /** @enum {string} */
-        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days";
+        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol";
+        /**
+         * @description Opens a TLS connection and judges the certificate the server presents.
+         *     A certificate that does not verify for the host fails the check.
+         */
+        SslConfig: {
+            host: string;
+            /** Format: int32 */
+            port?: number;
+            /** @description The name to verify, when it differs from the host (SNI). */
+            serverName?: string | null;
+            /** @description Defaults to two weeks' warning before expiry. */
+            assertions?: components["schemas"]["Assertion"][];
+        };
         StatusCounts: {
             /** Format: int64 */
             total: number;

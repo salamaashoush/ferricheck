@@ -15,6 +15,7 @@ ferridriver-perf.workspace = true
 flate2.workspace = true
 clap.workspace = true
 futures.workspace = true
+hickory-resolver.workspace = true
 http.workspace = true
 parking_lot.workspace = true
 rustc-hash.workspace = true

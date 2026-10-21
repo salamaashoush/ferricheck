@@ -158,6 +158,15 @@ pub struct RunDetail {
   /// capture policy, or skipped during an outage).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub capture_note: Option<String>,
+  /// DNS checks: what the resolver answered.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub dns: Option<crate::detail::DnsAnswer>,
+  /// SSL checks: the certificate the server presented.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub certificate: Option<crate::detail::TlsDetails>,
+  /// Multistep checks: each request in order, up to the one that failed.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub api_steps: Vec<crate::detail::ApiStepResult>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

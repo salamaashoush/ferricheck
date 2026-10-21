@@ -512,14 +512,22 @@ pub(crate) async fn check_references(
 }
 
 /// The input field a secret reference was found in.
-fn secret_field(config: &CheckConfig, name: &str) -> &'static str {
+fn secret_field(config: &CheckConfig, name: &str) -> String {
   let placeholder = |text: &str| {
     text
       .split("{{")
       .skip(1)
       .any(|rest| rest.split("}}").next().is_some_and(|inner| inner.trim() == name))
   };
-  match config {
+  let field = match config {
+    CheckConfig::Multistep(multistep) => {
+      let step = multistep
+        .steps
+        .iter()
+        .position(|step| serde_json::to_string(&step.request).is_ok_and(|text| placeholder(&text)))
+        .unwrap_or(0);
+      return format!("config.steps.{step}");
+    },
     CheckConfig::Http(http) if placeholder(&http.url) => "config.url",
     CheckConfig::Http(http)
       if http
@@ -533,9 +541,11 @@ fn secret_field(config: &CheckConfig, name: &str) -> &'static str {
     CheckConfig::Browser(browser) if browser.script.contains(name) => "config.script",
     CheckConfig::Browser(_) => "config.context",
     CheckConfig::Performance(_) => "config.url",
-    CheckConfig::Tcp(_) => "config.host",
+    CheckConfig::Tcp(_) | CheckConfig::Ssl(_) => "config.host",
+    CheckConfig::Dns(_) => "config.name",
     CheckConfig::Heartbeat(_) => "config",
-  }
+  };
+  field.to_owned()
 }
 
 /// When a newly scheduled location first runs.
