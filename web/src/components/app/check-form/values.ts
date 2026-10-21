@@ -59,7 +59,32 @@ export type CheckValues = {
   };
   performance: { url: string; device: Schemas["Device"]; budgets: Budget[]; capture: CapturePolicy };
   heartbeat: { periodSeconds: number; graceSeconds: number };
+  dns: { name: string; recordType: Schemas["RecordType"]; nameserver: string; assertions: Assertion[] };
+  ssl: { host: string; port: number; serverName: string; assertions: Assertion[] };
+  multistep: { steps: StepValues[] };
 };
+
+export type StepValues = {
+  name: string;
+  method: string;
+  url: string;
+  headers: Header[];
+  body: string;
+  assertions: Assertion[];
+  extract: Schemas["Extract"][];
+};
+
+export function newStep(index: number): StepValues {
+  return {
+    name: index === 0 ? "Sign in" : `Step ${index + 1}`,
+    method: index === 0 ? "POST" : "GET",
+    url: "https://",
+    headers: [],
+    body: "",
+    assertions: [{ source: "status_code", comparison: "less_than", target: "400" }],
+    extract: [],
+  };
+}
 
 const SCRIPT = `import { test, expect } from '@ferridriver/test';
 
@@ -136,6 +161,19 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       capture: { trace: "on_failure", video: "never" },
     },
     heartbeat: { periodSeconds: 3600, graceSeconds: 300 },
+    dns: {
+      name: "",
+      recordType: "A",
+      nameserver: "",
+      assertions: [{ source: "record_count", comparison: "greater_than", target: "0" }],
+    },
+    ssl: {
+      host: "",
+      port: 443,
+      serverName: "",
+      assertions: [{ source: "cert_expiry_days", comparison: "greater_than", target: "14" }],
+    },
+    multistep: { steps: [newStep(0), newStep(1)] },
   };
 }
 
@@ -204,6 +242,32 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       budgets: check.config.budgets ?? [],
       capture: check.config.capture ?? base.performance.capture,
     };
+  if (check.kind === "dns")
+    values.dns = {
+      name: check.config.name,
+      recordType: check.config.recordType ?? "A",
+      nameserver: check.config.nameserver ?? "",
+      assertions: check.config.assertions ?? [],
+    };
+  if (check.kind === "ssl")
+    values.ssl = {
+      host: check.config.host,
+      port: check.config.port ?? 443,
+      serverName: check.config.serverName ?? "",
+      assertions: check.config.assertions ?? [],
+    };
+  if (check.kind === "multistep")
+    values.multistep = {
+      steps: check.config.steps.map((step) => ({
+        name: step.name,
+        method: step.method ?? "GET",
+        url: step.url,
+        headers: step.headers ?? [],
+        body: step.body ?? "",
+        assertions: step.assertions ?? [],
+        extract: step.extract ?? [],
+      })),
+    };
   if (check.kind === "heartbeat")
     values.heartbeat = {
       periodSeconds: check.config.periodSeconds,
@@ -263,6 +327,41 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
       return { kind: "performance", config: values.performance };
     case "heartbeat":
       return { kind: "heartbeat", config: values.heartbeat };
+    case "dns":
+      return {
+        kind: "dns",
+        config: {
+          name: values.dns.name.trim(),
+          recordType: values.dns.recordType,
+          nameserver: values.dns.nameserver.trim() || null,
+          assertions: values.dns.assertions,
+        },
+      };
+    case "ssl":
+      return {
+        kind: "ssl",
+        config: {
+          host: values.ssl.host.trim(),
+          port: values.ssl.port,
+          serverName: values.ssl.serverName.trim() || null,
+          assertions: values.ssl.assertions,
+        },
+      };
+    case "multistep":
+      return {
+        kind: "multistep",
+        config: {
+          steps: values.multistep.steps.map((step) => ({
+            name: step.name.trim() || "Step",
+            method: step.method,
+            url: step.url,
+            headers: step.headers.filter((h) => h.name.trim()),
+            body: BODILESS.includes(step.method) ? null : step.body || null,
+            assertions: step.assertions,
+            extract: step.extract.filter((e) => e.name.trim()),
+          })),
+        },
+      };
   }
 }
 
@@ -312,6 +411,7 @@ export function formField(kind: CheckKind, field: string): string | undefined {
   if (key === "capture") return kind === "browser" || kind === "performance" ? `${kind}.capture` : undefined;
   if (kind === "browser" && key === "context")
     return rest && CONTEXT_FIELDS[rest] ? `browser.context.${CONTEXT_FIELDS[rest]}` : undefined;
-  if (kind === "http" && key === "assertions") return "http.assertions";
+  if ((kind === "http" || kind === "dns" || kind === "ssl") && key === "assertions") return `${kind}.assertions`;
+  if (kind === "multistep" && key === "steps") return "multistep.steps";
   return key ? `${kind}.${key}` : undefined;
 }

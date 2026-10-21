@@ -10,6 +10,8 @@ import { CodeDiff } from "#/components/app/code/code-diff";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
 import { HttpFields } from "#/components/app/check-form/http-fields";
+import { MultistepFields } from "#/components/app/check-form/multistep-fields";
+import { DnsFields, SslFields } from "#/components/app/check-form/network-fields";
 import { PerformanceFields } from "#/components/app/check-form/performance-fields";
 import { Errors, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
@@ -56,9 +58,12 @@ const TARGET: Record<CheckKind, { title: string; description: string }> = {
   browser: { title: "Journey", description: "A browser test that passes when the journey works." },
   performance: { title: "Page", description: "The page to load, and the Web Vitals budgets it must meet." },
   heartbeat: { title: "Heartbeat", description: "How often your job pings, and how late it may be." },
+  dns: { title: "Query", description: "The name to resolve, and what the answer must contain." },
+  ssl: { title: "Certificate", description: "The server to connect to, and what its certificate must satisfy." },
+  multistep: { title: "Requests", description: "API calls in order, each able to use values earlier ones returned." },
 };
 
-const KINDS = ["http", "tcp", "browser", "performance", "heartbeat"] as const;
+const KINDS = ["http", "multistep", "browser", "performance", "tcp", "dns", "ssl", "heartbeat"] as const;
 
 export function CheckForm({
   org,
@@ -314,6 +319,9 @@ export function CheckForm({
                   />
                 )}
                 {kind === "performance" && <PerformanceFields form={form} />}
+                {kind === "dns" && <DnsFields form={form} />}
+                {kind === "ssl" && <SslFields form={form} />}
+                {kind === "multistep" && <MultistepFields form={form} secretNames={secretNames} />}
                 {kind === "heartbeat" && (
                   <div className="grid gap-4 md:grid-cols-2">
                     <form.AppField name="heartbeat.periodSeconds">

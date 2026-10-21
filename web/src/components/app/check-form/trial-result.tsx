@@ -8,7 +8,8 @@ import { Panel } from "#/components/app/page";
 import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
 import { ConsoleList, FramePlayer, NetworkWaterfall, StepList, stepAt } from "#/components/app/run/browser";
 import { Verdict, artifactKind } from "#/components/app/run/common";
-import { AssertionTable, Body, Exchange, Headers, contentTypeOf } from "#/components/app/run/http";
+import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
+import { ApiSteps, DnsRecords } from "#/components/app/run/kinds";
 import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -240,11 +241,14 @@ export function TrialResult({
   kind,
   script,
   assertions,
+  steps,
   onAddAssertion,
 }: {
   org: string;
   job: string;
   report: Report;
+  /** Multistep: how many requests the definition has, to say how many never ran. */
+  steps?: number;
   kind: CheckKind;
   script: string;
   assertions: Assertion[];
@@ -258,6 +262,27 @@ export function TrialResult({
       return <BrowserResult org={org} job={job} report={report} script={script} />;
     case "http":
       return <HttpResult report={report} assertions={assertions} onAddAssertion={onAddAssertion} />;
+    case "multistep":
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {(report.detail.apiSteps ?? []).length > 0 && (
+            <ApiSteps steps={report.detail.apiSteps ?? []} planned={steps} />
+          )}
+        </div>
+      );
+    case "dns":
+    case "ssl":
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {(report.detail.assertions ?? []).length > 0 && (
+            <AssertionTable assertions={report.detail.assertions ?? []} />
+          )}
+          {report.detail.dns && <DnsRecords answer={report.detail.dns} />}
+          {report.detail.certificate && <TlsDetails tls={report.detail.certificate} now={Date.now()} />}
+        </div>
+      );
     default:
       return (
         <div className="flex flex-col gap-4">

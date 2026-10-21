@@ -256,6 +256,7 @@ function TrialView({
           kind={values.kind}
           script={values.browser.script}
           assertions={values.http.assertions}
+          steps={values.kind === "multistep" ? values.multistep.steps.length : undefined}
           onAddAssertion={values.kind === "http" ? onAddAssertion : undefined}
         />
       )}

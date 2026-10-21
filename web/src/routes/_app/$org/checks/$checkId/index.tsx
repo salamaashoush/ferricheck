@@ -55,6 +55,23 @@ export const Route = createFileRoute("/_app/$org/checks/$checkId/")({
   component: CheckDetail,
 });
 
+function AssertionList({ assertions }: { assertions: Schemas["Assertion"][] }) {
+  if (assertions.length === 0) return null;
+  return (
+    <div>
+      <div className="mb-1 type-label text-faint">Fails when any of these does not hold</div>
+      <ul className="flex flex-col gap-1">
+        {assertions.map((a, i) => (
+          <li key={i} className="font-mono type-meta">
+            {a.source.replaceAll("_", " ")} {a.property && <span className="text-muted-foreground">{a.property} </span>}
+            {a.comparison.replaceAll("_", " ")} {a.target}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Definition({ check }: { check: Check }) {
   switch (check.kind) {
     case "http":
@@ -72,20 +89,7 @@ function Definition({ check }: { check: Check }) {
               { label: "Timeout", value: ms(check.timeoutMs) },
             ]}
           />
-          {(check.config.assertions ?? []).length > 0 && (
-            <div>
-              <div className="mb-1 type-label text-faint">Fails when any of these does not hold</div>
-              <ul className="flex flex-col gap-1">
-                {(check.config.assertions ?? []).map((a, i) => (
-                  <li key={i} className="font-mono type-meta">
-                    {a.source.replaceAll("_", " ")}{" "}
-                    {a.property && <span className="text-muted-foreground">{a.property} </span>}
-                    {a.comparison.replaceAll("_", " ")} {a.target}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <AssertionList assertions={check.config.assertions ?? []} />
         </div>
       );
     case "tcp":
@@ -119,6 +123,66 @@ function Definition({ check }: { check: Check }) {
             },
           ]}
         />
+      );
+    case "dns":
+      return (
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              {
+                label: "Query",
+                value: (
+                  <span className="font-mono type-meta break-all">{`${check.config.recordType ?? "A"} ${check.config.name}`}</span>
+                ),
+              },
+              {
+                label: "Asks",
+                value: check.config.nameserver ? (
+                  <span className="font-mono type-meta">{check.config.nameserver}</span>
+                ) : (
+                  "The runner's resolver"
+                ),
+              },
+            ]}
+          />
+          <AssertionList assertions={check.config.assertions ?? []} />
+        </div>
+      );
+    case "ssl":
+      return (
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              {
+                label: "Server",
+                value: (
+                  <span className="font-mono type-meta">{`${check.config.host}:${check.config.port ?? 443}`}</span>
+                ),
+              },
+              { label: "Verifies as", value: check.config.serverName ?? check.config.host },
+            ]}
+          />
+          <AssertionList assertions={check.config.assertions ?? []} />
+        </div>
+      );
+    case "multistep":
+      return (
+        <ol className="flex flex-col gap-2">
+          {check.config.steps.map((step, i) => (
+            <li key={i} className="flex flex-col gap-0.5">
+              <span>
+                <span className="mr-2 text-faint tabular-nums">{i + 1}</span>
+                {step.name}
+              </span>
+              <span className="pl-5 font-mono type-meta break-all text-muted-foreground">
+                {`${step.method ?? "GET"} ${step.url}`}
+                {(step.extract ?? []).length > 0 && `, sets ${(step.extract ?? []).map((e) => e.name).join(", ")}`}
+              </span>
+            </li>
+          ))}
+        </ol>
       );
     case "heartbeat":
       return check.pingUrl ? (

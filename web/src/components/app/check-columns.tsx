@@ -30,6 +30,15 @@ export function checkTarget(check: Check): string {
       return `${check.config.url.replace(/^https?:\/\//, "")}, ${check.config.device ?? "desktop"}`;
     case "heartbeat":
       return `ping ${interval(check.config.periodSeconds)}`;
+    case "dns":
+      return `${check.config.recordType ?? "A"} ${check.config.name}`;
+    case "ssl":
+      return `${check.config.host}${check.config.port && check.config.port !== 443 ? `:${check.config.port}` : ""}`;
+    case "multistep": {
+      const steps = check.config.steps;
+      const first = steps[0]?.url.replace(/^https?:\/\//, "") ?? "";
+      return `${steps.length} ${steps.length === 1 ? "request" : "requests"}, ${first}`;
+    }
   }
 }
 

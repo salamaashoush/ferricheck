@@ -38,6 +38,7 @@ import {
   TlsDetails,
   contentTypeOf,
 } from "#/components/app/run/http";
+import { ApiSteps, DnsRecords } from "#/components/app/run/kinds";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -221,6 +222,28 @@ function RunDetail() {
               <Panel className="p-4">
                 <Timings timings={detail.timings} />
               </Panel>
+            </Section>
+          )}
+          {(run.checkKind === "dns" || run.checkKind === "ssl") &&
+            detail.assertions &&
+            detail.assertions.length > 0 && (
+              <Section id="assertions" title="Assertions">
+                <AssertionTable assertions={detail.assertions} />
+              </Section>
+            )}
+          {detail.dns && (
+            <Section id="records" title="Answer">
+              <DnsRecords answer={detail.dns} />
+            </Section>
+          )}
+          {detail.certificate && (
+            <Section id="certificate" title="Certificate">
+              <TlsDetails tls={detail.certificate} now={now} />
+            </Section>
+          )}
+          {detail.apiSteps && detail.apiSteps.length > 0 && (
+            <Section id="requests" title="Requests" description="In order; the run stopped at the first that failed.">
+              <ApiSteps steps={detail.apiSteps} />
             </Section>
           )}
           {run.checkKind === "heartbeat" && <HeartbeatEvidence org={org} run={run} context={context} />}

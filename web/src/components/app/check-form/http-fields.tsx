@@ -14,7 +14,30 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 
 type Comparison = Assertion["comparison"];
 
-const SOURCES: { value: Assertion["source"]; label: string; property?: string; comparisons: Comparison[] }[] = [
+type SourceOption = { value: Assertion["source"]; label: string; property?: string; comparisons: Comparison[] };
+
+const TEXT_COMPARISONS: Comparison[] = ["contains", "not_contains", "matches", "equals", "not_equals"];
+
+export const DNS_SOURCES: SourceOption[] = [
+  {
+    value: "records",
+    label: "Records",
+    comparisons: ["contains", "not_contains", "matches", "equals", "is_empty", "not_empty"],
+  },
+  { value: "record_count", label: "Record count", comparisons: ["greater_than", "less_than", "equals"] },
+  { value: "response_time", label: "Response time (ms)", comparisons: ["less_than", "greater_than"] },
+];
+
+export const SSL_SOURCES: SourceOption[] = [
+  { value: "cert_expiry_days", label: "Expires in (days)", comparisons: ["greater_than", "less_than"] },
+  { value: "cert_issuer", label: "Issuer", comparisons: TEXT_COMPARISONS },
+  { value: "cert_subject", label: "Subject", comparisons: TEXT_COMPARISONS },
+  { value: "cert_names", label: "Names covered", comparisons: ["contains", "not_contains", "matches"] },
+  { value: "tls_protocol", label: "TLS protocol", comparisons: ["equals", "not_equals", "contains"] },
+  { value: "response_time", label: "Handshake time (ms)", comparisons: ["less_than", "greater_than"] },
+];
+
+export const HTTP_SOURCES: SourceOption[] = [
   { value: "status_code", label: "Status code", comparisons: ["equals", "not_equals", "less_than", "greater_than"] },
   { value: "response_time", label: "Response time (ms)", comparisons: ["less_than", "greater_than"] },
   {
@@ -62,26 +85,28 @@ const COMPARISON_LABEL: Record<Comparison, string> = {
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 /** The assertions table: one row per rule, the comparison offered only where it makes sense. */
-function AssertionRows({
+export function AssertionRows({
   assertions,
   onChange,
+  sources = HTTP_SOURCES,
 }: {
   assertions: Assertion[];
   onChange: (assertions: Assertion[]) => void;
+  sources?: SourceOption[];
 }) {
   const update = (index: number, patch: Partial<Assertion>) =>
     onChange(assertions.map((a, i) => (i === index ? { ...a, ...patch } : a)));
   return (
     <div className="flex flex-col gap-2">
       {assertions.map((assertion, index) => {
-        const source = SOURCES.find((s) => s.value === assertion.source) ?? SOURCES[0];
+        const source = sources.find((s) => s.value === assertion.source) ?? sources[0];
         const needsTarget = !["is_empty", "not_empty"].includes(assertion.comparison);
         return (
           <div key={index} className="flex flex-wrap gap-2">
             <Select
               value={assertion.source}
               onValueChange={(value) => {
-                const next = SOURCES.find((s) => s.value === value) ?? SOURCES[0];
+                const next = sources.find((s) => s.value === value) ?? sources[0];
                 update(index, {
                   source: next.value,
                   comparison: next.comparisons.includes(assertion.comparison)
@@ -95,7 +120,7 @@ function AssertionRows({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {SOURCES.map((s) => (
+                {sources.map((s) => (
                   <SelectItem key={s.value} value={s.value}>
                     {s.label}
                   </SelectItem>
@@ -151,7 +176,14 @@ function AssertionRows({
         variant="outline"
         size="sm"
         className="w-fit"
-        onClick={() => onChange([...assertions, { source: "status_code", comparison: "equals", target: "200" }])}
+        onClick={() =>
+          onChange([
+            ...assertions,
+            sources === HTTP_SOURCES
+              ? { source: "status_code", comparison: "equals", target: "200" }
+              : { source: sources[0].value, comparison: sources[0].comparisons[0], target: "" },
+          ])
+        }
       >
         <Plus /> Assertion
       </Button>
