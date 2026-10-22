@@ -1365,6 +1365,7 @@ dependencies = [
  "hyper-util",
  "parking_lot",
  "rcgen",
+ "regex",
  "reqwest",
  "rustc-hash",
  "rustls",
