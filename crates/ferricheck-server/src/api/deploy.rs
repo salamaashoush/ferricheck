@@ -68,6 +68,10 @@ pub struct DeployCheck {
   /// Location slugs, so a declaration reads the same in every organization.
   #[serde(default)]
   pub locations: Vec<String>,
+  /// The name of one of the project's tunnels for the check's connections
+  /// to leave through.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tunnel: Option<String>,
 }
 
 const fn yes() -> bool {
@@ -373,9 +377,18 @@ async fn prepare(
   let mut validated = Vec::with_capacity(checks.len());
   for check in checks {
     let current = existing.get(&check.key).copied();
+    let tunnel_id = match &check.tunnel {
+      Some(name) => Some(
+        crate::api::tunnels::resolve(state, org, project, name)
+          .await
+          .map_err(|error| ApiError::Unprocessable(format!("{}: {error}", check.key)))?,
+      ),
+      None => None,
+    };
     let input = CheckInput {
       project_id: project,
       environment_id: configuration.environment,
+      tunnel_id,
       name: check.name,
       config: check.config,
       variables: check.variables,
@@ -713,35 +726,7 @@ async fn export(
     .into_iter()
     .filter(|check| check.environment_id == environment)
     .collect();
-  let ids: Vec<Uuid> = checks.iter().flat_map(|c| c.locations.iter().copied()).collect();
-  let slugs: BTreeMap<Uuid, String> = sqlx::query!("SELECT id, slug FROM locations WHERE id = ANY($1)", &ids)
-    .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .map(|row| (row.id, row.slug))
-    .collect();
-  let number = |value: i32| u32::try_from(value).unwrap_or_default();
-  let small = |value: i16| u8::try_from(value).unwrap_or_default();
-  let checks = checks
-    .into_iter()
-    .map(|check| DeployCheck {
-      key: check.deploy_key.unwrap_or_default(),
-      name: check.name,
-      config: check.config,
-      variables: check.variables,
-      enabled: check.enabled,
-      interval_seconds: number(check.interval_seconds),
-      timeout_ms: Some(number(check.timeout_ms)),
-      retries: small(check.retries),
-      degraded_ms: check.degraded_ms.map(number),
-      failure_threshold: Some(small(check.failure_threshold)),
-      recovery_threshold: Some(small(check.recovery_threshold)),
-      policy: check.policy,
-      severity: check.severity,
-      tags: check.tags,
-      locations: check.locations.iter().filter_map(|id| slugs.get(id).cloned()).collect(),
-    })
-    .collect();
+  let checks = declarations(&state, project, checks).await?;
   Ok(Json(Declaration {
     project: request.project,
     environment: request.environment,
@@ -749,6 +734,53 @@ async fn export(
     environments,
     checks,
   }))
+}
+
+/// Checks as a declaration writes them: locations by slug and the tunnel by
+/// name, so the file reads the same in every organization.
+async fn declarations(
+  state: &AppState,
+  project: Uuid,
+  checks: Vec<crate::api::checks::Check>,
+) -> ApiResult<Vec<DeployCheck>> {
+  let ids: Vec<Uuid> = checks.iter().flat_map(|c| c.locations.iter().copied()).collect();
+  let slugs: BTreeMap<Uuid, String> = sqlx::query!("SELECT id, slug FROM locations WHERE id = ANY($1)", &ids)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|row| (row.id, row.slug))
+    .collect();
+  let tunnels: BTreeMap<Uuid, String> = sqlx::query!("SELECT id, name FROM tunnels WHERE project_id = $1", project)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|row| (row.id, row.name))
+    .collect();
+  let number = |value: i32| u32::try_from(value).unwrap_or_default();
+  let small = |value: i16| u8::try_from(value).unwrap_or_default();
+  Ok(
+    checks
+      .into_iter()
+      .map(|check| DeployCheck {
+        key: check.deploy_key.unwrap_or_default(),
+        name: check.name,
+        config: check.config,
+        variables: check.variables,
+        enabled: check.enabled,
+        interval_seconds: number(check.interval_seconds),
+        timeout_ms: Some(number(check.timeout_ms)),
+        retries: small(check.retries),
+        degraded_ms: check.degraded_ms.map(number),
+        failure_threshold: Some(small(check.failure_threshold)),
+        recovery_threshold: Some(small(check.recovery_threshold)),
+        policy: check.policy,
+        severity: check.severity,
+        tags: check.tags,
+        locations: check.locations.iter().filter_map(|id| slugs.get(id).cloned()).collect(),
+        tunnel: check.tunnel_id.and_then(|id| tunnels.get(&id).cloned()),
+      })
+      .collect(),
+  )
 }
 
 /// The project's variables and every environment with its own, as a

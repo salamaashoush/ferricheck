@@ -6,6 +6,7 @@ use std::time::Duration;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use uuid::Uuid;
 
+use crate::events::publish;
 use crate::plans::{self, DataControls};
 use crate::state::AppState;
 
@@ -99,6 +100,41 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sweep_usage(state).await?;
   crate::api::idempotency::sweep(state).await?;
   crate::api::authorize::sweep(state).await?;
+  sweep_tunnels(state).await?;
+  Ok(())
+}
+
+/// What tunnels leave behind: a week of streams, the rows of agents whose
+/// replica died holding them, and ephemeral tunnels whose run's CLI went
+/// away without closing them, closed after an hour without an agent and
+/// deleted with their streams a week after.
+async fn sweep_tunnels(state: &AppState) -> anyhow::Result<()> {
+  sqlx::query!("DELETE FROM tunnel_streams WHERE last_at < now() - interval '7 days'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM tunnel_agents WHERE seen_at < now() - interval '10 minutes'")
+    .execute(&state.db)
+    .await?;
+  let abandoned = sqlx::query!(
+    "UPDATE tunnels t SET closed_at = now(), token_hash = NULL
+     WHERE t.ephemeral AND t.closed_at IS NULL AND t.created_at < now() - interval '1 hour'
+       AND NOT EXISTS (SELECT 1 FROM tunnel_agents a WHERE a.tunnel_id = t.id AND a.seen_at > now() - interval '1 hour')
+     RETURNING t.id, t.org_id, t.project_id"
+  )
+  .fetch_all(&state.db)
+  .await?;
+  for tunnel in abandoned {
+    publish(
+      &state.db,
+      tunnel.org_id,
+      "tunnel.updated",
+      serde_json::json!({ "tunnelId": tunnel.id, "projectId": tunnel.project_id, "change": "closed" }),
+    )
+    .await?;
+  }
+  sqlx::query!("DELETE FROM tunnels WHERE closed_at < now() - interval '7 days'")
+    .execute(&state.db)
+    .await?;
   Ok(())
 }
 

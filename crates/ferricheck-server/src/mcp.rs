@@ -88,6 +88,16 @@ pub struct CreateSession {
   pub max_seconds: Option<u32>,
   /// How long to wait for the browser to be ready (default 30 seconds).
   pub timeout_seconds: Option<u32>,
+  /// One of the project's tunnels, from `list_tunnels`, for the browser
+  /// to reach hosts on the tunnel's network, such as an app behind a
+  /// firewall.
+  pub tunnel_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListTunnels {
+  /// Only this project's, from `list_projects`.
+  pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -679,6 +689,7 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/suite-runs/{id}/tests",
   ),
   ("create_session", Method::POST, "/api/v1/orgs/{org}/sessions"),
+  ("list_tunnels", Method::GET, "/api/v1/orgs/{org}/tunnels"),
   ("list_sessions", Method::GET, "/api/v1/orgs/{org}/sessions"),
   ("end_session", Method::POST, "/api/v1/orgs/{org}/sessions/{id}/end"),
 ];
@@ -1666,6 +1677,29 @@ impl Mcp {
   }
 
   #[tool(
+    description = "The organization's tunnels: each reaches the hosts its allowlist names on the network its agent runs in. A session given one with create_session reaches those hosts.",
+    output_schema = output_items("Tunnel"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_tunnels(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListTunnels>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = match &p.project_id {
+          Some(project) => format!("/api/v1/orgs/{org}/tunnels?project={project}"),
+          None => format!("/api/v1/orgs/{org}/tunnels"),
+        };
+        Ok(items(self.call(&parts, Method::GET, &path, None).await?))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "Locations checks can run from, with their ids, slugs and how many runners are online.",
     output_schema = output_items("Location"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -1728,7 +1762,8 @@ impl Mcp {
       async {
         let org = self.org(&parts).await?;
         let body = json!({ "kind": p.kind, "locationId": p.location_id, "projectId": p.project_id, "url": p.url,
-                           "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds });
+                           "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds,
+                           "tunnelId": p.tunnel_id });
         let created = self
           .call(
             &parts,

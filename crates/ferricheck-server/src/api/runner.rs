@@ -16,6 +16,7 @@ use ferricheck_core::protocol::{
   Requirements, ResourceSlots, RunReport, Slot, Task, UploadTarget, valid_label,
 };
 use ferricheck_core::session::SessionEnd;
+use ferricheck_core::tunnel::JobTunnel;
 use ferricheck_core::{
   BrowserName, CheckConfig, CheckKind, ErrorCause, Isolation, JobKind, Resource, TlsOptions, TraceContext, Trigger,
 };
@@ -163,6 +164,13 @@ impl FromRequestParts<AppState> for RunnerAuth {
 /// A job's own token, which the routes that take it check against the job
 /// in the path.
 pub struct JobToken(Vec<u8>);
+
+impl JobToken {
+  #[must_use]
+  pub fn hash(&self) -> &[u8] {
+    &self.0
+  }
+}
 
 impl FromRequestParts<AppState> for JobToken {
   type Rejection = ApiError;
@@ -352,6 +360,7 @@ fn first_protocol_capabilities(capacity: u32) -> Capabilities {
     },
     labels: Vec::new(),
     isolation: Isolation::Process,
+    tunnels: false,
   }
 }
 
@@ -522,7 +531,8 @@ async fn take(
        UPDATE jobs j SET status = $7, runner_id = $3, lease_until = now() + make_interval(secs => $8),
                          leased_at = CASE WHEN $7 = 'leased' THEN now() END,
                          delivery = j.delivery + CASE WHEN $7 = 'leased' THEN 1 ELSE 0 END,
-                         token_hash = CASE WHEN $7 = 'offered' THEN t.hash END
+                         token_hash = CASE WHEN $7 = 'offered' THEN t.hash END,
+                         tunnel_id = CASE WHEN $7 = 'leased' THEN job_tunnel(j) END
        FROM picked p JOIN unnest($9::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
        WHERE j.id = p.id
        RETURNING j.id, j.kind, j.resource, j.browser, j.labels, j.isolation, t.hash AS "hash!""#,
@@ -603,7 +613,7 @@ async fn heartbeat(
 async fn ack(State(state): State<AppState>, token: JobToken, Path(job): Path<Uuid>) -> ApiResult<Json<Job>> {
   let leased = sqlx::query_scalar!(
     "UPDATE jobs SET status = 'leased', leased_at = now(), lease_until = now() + make_interval(secs => $3),
-                     delivery = delivery + 1
+                     delivery = delivery + 1, tunnel_id = job_tunnel(jobs)
      WHERE id = $1 AND token_hash = $2 AND status = 'offered' AND (deadline IS NULL OR deadline > now())
      RETURNING id",
     job,
@@ -682,6 +692,9 @@ struct Claimed {
   browser_session_id: Option<Uuid>,
   suite_unit_id: Option<Uuid>,
   location_tls: serde_json::Value,
+  tunnel_id: Option<Uuid>,
+  tunnel_name: Option<String>,
+  runner_tunnels: bool,
 }
 
 /// What a runner needs to run each of `ids`, read as the job starts. A job
@@ -700,9 +713,13 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
-              o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls
+              o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls,
+              j.tunnel_id, t.name AS "tunnel_name?",
+              coalesce((SELECT (r.capabilities->>'tunnels')::boolean FROM runners r WHERE r.id = j.runner_id), false)
+                AS "runner_tunnels!"
        FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id
        LEFT JOIN checks c ON c.id = j.check_id
+       LEFT JOIN tunnels t ON t.id = j.tunnel_id AND t.closed_at IS NULL
        LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id
        LEFT JOIN org_observability ob ON ob.org_id = j.org_id
        WHERE j.id = ANY($1)
@@ -892,8 +909,27 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
   })
 }
 
+/// The tunnel the job's traffic leaves through, when it names one the
+/// runner can use.
+fn tunnel_for(row: &Claimed) -> anyhow::Result<Option<JobTunnel>> {
+  let Some(id) = row.tunnel_id else {
+    return Ok(None);
+  };
+  let name = row
+    .tunnel_name
+    .clone()
+    .ok_or_else(|| anyhow::anyhow!("the tunnel it names was deleted or closed"))?;
+  if !row.runner_tunnels {
+    anyhow::bail!(
+      "it goes through the tunnel {name}, and the runner that took it is too old to use tunnels; upgrade it"
+    );
+  }
+  Ok(Some(JobTunnel { id, name }))
+}
+
 async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
   let kind: JobKind = row.kind.parse()?;
+  let tunnel = tunnel_for(row)?;
   let (mut task, values) = task_for(state, kind, row).await?;
   // A private location's CA bundle and client certificate fill in what the
   // check leaves unset, before values are chosen, so the ones they name
@@ -922,6 +958,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
     capture,
     trace,
+    tunnel,
   })
 }
 

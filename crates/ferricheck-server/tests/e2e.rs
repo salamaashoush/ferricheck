@@ -158,6 +158,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -411,6 +412,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -630,6 +632,7 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -714,6 +717,7 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -813,6 +817,7 @@ async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, conn
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -992,6 +997,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -1058,6 +1064,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -1170,6 +1177,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -1640,6 +1648,7 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -1779,6 +1788,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -2048,6 +2058,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -2233,6 +2244,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -2333,6 +2345,7 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
         ca_file: None,
         listen: None,
         labels: vec!["region:eu".to_owned()],
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -2598,6 +2611,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -2819,6 +2833,7 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -2855,6 +2870,617 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+// ── tunnels ──
+
+/// A page that says where it was served from, counting its visitors.
+async fn private_site(name: &'static str) -> (SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+  let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  let counted = visits.clone();
+  let address = serve(Router::new().route(
+    "/",
+    get(move || {
+      let counted = counted.clone();
+      async move {
+        counted.fetch_add(1, Ordering::SeqCst);
+        axum::response::Html(format!(
+          "<!doctype html><title>{name}</title><h1 id=\"where\">served by {name}</h1>"
+        ))
+      }
+    }),
+  ))
+  .await;
+  (address, visits)
+}
+
+/// A tunnel of the project reaching `allowlist`; returns its id and token.
+async fn new_tunnel(
+  app: &TestApp,
+  cookie: &str,
+  org: &str,
+  project: &str,
+  name: &str,
+  allowlist: &[String],
+) -> (String, String) {
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/tunnels"),
+      cookie,
+      json!({ "projectId": project, "name": name, "allowlist": allowlist }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  (
+    created.body["tunnel"]["id"].as_str().unwrap().to_owned(),
+    created.body["token"].as_str().unwrap().to_owned(),
+  )
+}
+
+/// An agent of the tunnel in this process, connected and told its list.
+async fn start_agent(
+  plane: SocketAddr,
+  name: &str,
+  token: &str,
+  allow: Vec<String>,
+  shutdown: &CancellationToken,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  let mut agent = ferricheck_runner::tunnel::start(
+    ferricheck_runner::tunnel::TunnelConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token: token.to_owned(),
+      name: name.to_owned(),
+      connections: 2,
+      allow,
+      ca_file: None,
+    },
+    shutdown.clone(),
+  )
+  .await
+  .unwrap();
+  tokio::time::timeout(Duration::from_secs(20), agent.ready())
+    .await
+    .expect("the agent connected in time")
+    .unwrap();
+  tokio::spawn(agent.wait())
+}
+
+/// The latest run of a check, waited for.
+async fn latest_run(app: &TestApp, org: &str, check: &str, cookie: &str) -> Value {
+  let url = format!("/api/v1/orgs/{org}/checks/{check}/runs");
+  eventually("a run", || async {
+    app.get(&url, cookie).await.body["items"]
+      .as_array()
+      .and_then(|items| items.first().cloned())
+  })
+  .await
+}
+
+/// The tunnel's stream records, once one matches `found`.
+async fn streams_until(
+  app: &TestApp,
+  org: &str,
+  tunnel: &str,
+  cookie: &str,
+  found: impl Fn(&Value) -> bool,
+) -> Vec<Value> {
+  let url = format!("/api/v1/orgs/{org}/tunnels/{tunnel}/streams");
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+  loop {
+    let streams = app.get(&url, cookie).await.body.as_array().cloned().unwrap_or_default();
+    if streams.iter().any(&found) {
+      return streams;
+    }
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "no such stream recorded: {streams:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  }
+}
+
+/// A runner on a public pool, which may not reach private addresses and
+/// sends browser traffic through its policy-enforcing proxy. A browser
+/// check reaches a server bound to loopback only through the project's
+/// tunnel, whose agent connected to the other replica; without the tunnel
+/// it cannot reach it, and a port the tunnel's list allows but the agent's
+/// own does not is refused by the agent.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let (first_listener, first) = listen().await;
+    let (second_listener, second) = listen().await;
+    let replica = |address: SocketAddr| {
+      TestApp::with(pool.clone(), move |config| {
+        config.internal_url = Some(format!("http://{address}").parse().unwrap());
+      })
+    };
+    let app = replica(first);
+    let other = replica(second);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    ferricheck_server::engine::spawn_hub(&other.state);
+    serve_on(first_listener, app.router.clone());
+    serve_on(second_listener, other.router.clone());
+    let (site, visits) = private_site("the office").await;
+    let (refused_site, refused_visits) = private_site("the lab").await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let (tunnel, tunnel_token) = new_tunnel(
+      &app,
+      &cookie,
+      &org,
+      &project,
+      "office",
+      &[
+        format!("127.0.0.1:{}", site.port()),
+        format!("127.0.0.1:{}", refused_site.port()),
+      ],
+    )
+    .await;
+    let shutdown = CancellationToken::new();
+    let agent = start_agent(
+      first,
+      "office",
+      &tunnel_token,
+      vec![format!("127.0.0.1:{}", site.port())],
+      &shutdown,
+    )
+    .await;
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{second}").parse().unwrap(),
+        token,
+        concurrency: 4,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: true,
+      },
+      shutdown.clone(),
+    ));
+
+    let script = |target: SocketAddr| {
+      format!(
+        "import {{ test, expect }} from '@ferridriver/test';
+test('reaches the office', async ({{ page, request }}) => {{
+  await page.goto('http://{target}/');
+  await expect(page.locator('#where')).toHaveText('served by the office', {{ timeout: 5000 }});
+  const answer = await request.get('http://{target}/');
+  expect(answer.status()).toBe(200);
+}});
+"
+      )
+    };
+    let checks = format!("/api/v1/orgs/{org}/checks");
+    let create = |name: &str, target: SocketAddr, tunnel: Option<&str>| {
+      app.post(
+        &checks,
+        &cookie,
+        json!({ "projectId": project, "name": name, "kind": "browser", "config": { "script": script(target) },
+                "intervalSeconds": 3600, "locations": [location], "tunnelId": tunnel }),
+      )
+    };
+
+    let through = create("Office through the tunnel", site, Some(&tunnel)).await;
+    assert_eq!(through.status, StatusCode::CREATED, "{}", through.body);
+    assert_eq!(through.body["tunnelId"], tunnel.as_str());
+    let run = latest_run(&app, &org, through.body["id"].as_str().unwrap(), &cookie).await;
+    assert_eq!(run["status"], "passed", "{run}");
+    assert!(
+      visits.load(Ordering::SeqCst) >= 2,
+      "the page and the request both arrived"
+    );
+    let streams = streams_until(&app, &org, &tunnel, &cookie, |stream| {
+      stream["outcome"] == "ok" && stream["port"] == site.port()
+    })
+    .await;
+    let ok = streams.iter().find(|stream| stream["outcome"] == "ok").unwrap();
+    assert_eq!(ok["host"], "127.0.0.1");
+    assert_eq!(ok["jobKind"], "run");
+    assert_eq!(ok["checkId"], through.body["id"]);
+    assert!(ok["bytesDown"].as_i64().unwrap() > 0, "{ok}");
+
+    let before = visits.load(Ordering::SeqCst);
+    let direct = create("Office without the tunnel", site, None).await;
+    assert_eq!(direct.status, StatusCode::CREATED, "{}", direct.body);
+    let run = latest_run(&app, &org, direct.body["id"].as_str().unwrap(), &cookie).await;
+    assert_eq!(
+      run["status"], "failed",
+      "a private address is refused without the tunnel: {run}"
+    );
+    assert_eq!(
+      visits.load(Ordering::SeqCst),
+      before,
+      "nothing reached the office directly"
+    );
+
+    let missed = create("The lab through the tunnel", refused_site, Some(&tunnel)).await;
+    assert_eq!(missed.status, StatusCode::CREATED, "{}", missed.body);
+    let run = latest_run(&app, &org, missed.body["id"].as_str().unwrap(), &cookie).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(refused_visits.load(Ordering::SeqCst), 0, "the agent refused the lab");
+    let streams = streams_until(&app, &org, &tunnel, &cookie, |stream| stream["outcome"] == "refused").await;
+    let refused = streams.iter().find(|stream| stream["outcome"] == "refused").unwrap();
+    assert_eq!(refused["port"], refused_site.port());
+    assert!(
+      refused["error"].as_str().unwrap().contains("agent's allowlist"),
+      "the agent refused it, not the control plane: {refused}"
+    );
+
+    let tunnels = app.get(&format!("/api/v1/orgs/{org}/tunnels"), &cookie).await;
+    let listed = &tunnels.body[0];
+    assert_eq!(listed["connected"], true, "{listed}");
+    assert_eq!(listed["agents"][0]["connections"], 2);
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+    agent.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Sessions on a public pool reach a private host through their tunnel: a
+/// CDP client's own context (routing requests itself) and the browser's
+/// default one, an MCP client's page, and a live-view session's starting
+/// page, all through the job's proxy, whose credentials the runner answers
+/// for every page.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let entry = format!("127.0.0.1:{}", site.port());
+    let (tunnel, tunnel_token) =
+      new_tunnel(&app, &cookie, &org, &project, "office", std::slice::from_ref(&entry)).await;
+    let shutdown = CancellationToken::new();
+    let agent = start_agent(plane, "office", &tunnel_token, vec![entry], &shutdown).await;
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 4,
+        browsers: 3,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: true,
+      },
+      shutdown.clone(),
+    ));
+    let sessions = format!("/api/v1/orgs/{org}/sessions");
+    let open = |kind: &str, url: Option<String>| {
+      app.post(
+        &sessions,
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "kind": kind, "url": url, "tunnelId": tunnel }),
+      )
+    };
+
+    let created = open("cdp", None).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["tunnelId"], tunnel.as_str());
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+    assert_eq!(settled(&app, &org, &id, &cookie).await["status"], "active");
+    let drive = "const browser = await chromium().connectOverCDP(args[0]);
+const context = await browser.newContext();
+const page = await context.newPage();
+await page.route('**/never', (route) => route.abort());
+await page.goto(args[1]);
+const own = await page.textContent('#where');
+const shared = await browser.contexts()[0].newPage();
+await shared.goto(args[1]);
+const default_ = await shared.textContent('#where');
+await context.close();
+await shared.close();
+return own + ' / ' + default_;";
+    let report = script(drive, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(
+      report.contains("served by the office / served by the office"),
+      "{report}"
+    );
+    let reached = |stream: &Value| stream["jobKind"] == "session" && stream["outcome"] == "ok";
+    let streams = streams_until(&app, &org, &tunnel, &cookie, reached).await;
+    let session_stream = streams.iter().find(|stream| reached(stream)).unwrap();
+    assert_eq!(session_stream["sessionId"], id.as_str());
+    assert_eq!(session_stream["port"], site.port());
+    app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+
+    let created = open("mcp", None).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let mcp_id = created.body["id"].as_str().unwrap().to_owned();
+    let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+    assert_eq!(settled(&app, &org, &mcp_id, &cookie).await["status"], "active");
+    let (mcp_session, _) = mcp_call(
+      &mcp,
+      None,
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": { "name": "e2e", "version": "1" } } }),
+    )
+    .await;
+    let mcp_session = mcp_session.expect("the MCP server names its session");
+    mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    let before = visits.load(Ordering::SeqCst);
+    let (_, navigated) = mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+              "params": { "name": "navigate", "arguments": { "url": format!("http://{site}/") } } }),
+    )
+    .await;
+    assert!(navigated["result"]["isError"] != true, "{navigated}");
+    assert!(
+      visits.load(Ordering::SeqCst) > before,
+      "the MCP client's page went through the tunnel"
+    );
+    app.post(&format!("{sessions}/{mcp_id}/end"), &cookie, json!({})).await;
+
+    let before = visits.load(Ordering::SeqCst);
+    let created = open("ferridriver", Some(format!("http://{site}/"))).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let live_id = created.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(settled(&app, &org, &live_id, &cookie).await["status"], "active");
+    eventually("the live view's page through the tunnel", || async {
+      (visits.load(Ordering::SeqCst) > before).then_some(Value::Null)
+    })
+    .await;
+    app.post(&format!("{sessions}/{live_id}/end"), &cookie, json!({})).await;
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+    agent.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// The measurement's sizes: one large download, then many connections
+/// at once, each downloading this much.
+const LARGE: usize = 64 * 1024 * 1024;
+const PARALLEL: usize = 50;
+const EACH: usize = 2 * 1024 * 1024;
+
+/// A server answering each connection: `echo` sends back what it reads,
+/// `source` sends `bytes` and closes.
+async fn tcp_server(source: Option<usize>) -> SocketAddr {
+  use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    while let Ok((mut stream, _)) = listener.accept().await {
+      tokio::spawn(async move {
+        if let Some(bytes) = source {
+          let chunk = vec![7u8; 64 * 1024];
+          let mut left = bytes;
+          while left > 0 {
+            let n = left.min(chunk.len());
+            if stream.write_all(&chunk[..n]).await.is_err() {
+              return;
+            }
+            left -= n;
+          }
+          let _ = stream.shutdown().await;
+        } else {
+          let mut buffer = vec![0u8; 64 * 1024];
+          while let Ok(n) = stream.read(&mut buffer).await {
+            if n == 0 || stream.write_all(&buffer[..n]).await.is_err() {
+              break;
+            }
+          }
+        }
+      });
+    }
+  });
+  address
+}
+
+/// A connection to `target` through the job's proxy: how long until the
+/// tunnel said it opened, and the connection.
+async fn through_proxy(
+  proxy: &ferricheck_runner::egress::Settings,
+  target: SocketAddr,
+) -> (Duration, tokio::net::TcpStream) {
+  use base64::Engine as _;
+  use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+  let started = std::time::Instant::now();
+  let mut stream = tokio::net::TcpStream::connect(proxy.address).await.unwrap();
+  stream.set_nodelay(true).unwrap();
+  let auth = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", proxy.username, proxy.password));
+  stream
+    .write_all(
+      format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {auth}\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+  let mut head = Vec::new();
+  let mut byte = [0u8; 1];
+  while !head.ends_with(b"\r\n\r\n") {
+    assert_eq!(stream.read(&mut byte).await.unwrap(), 1, "the proxy hung up");
+    head.push(byte[0]);
+  }
+  let head = String::from_utf8_lossy(&head);
+  assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+  (started.elapsed(), stream)
+}
+
+fn percentile(sorted: &[Duration], p: usize) -> Duration {
+  sorted[(sorted.len() * p / 100).min(sorted.len() - 1)]
+}
+
+fn ms(duration: Duration) -> f64 {
+  duration.as_secs_f64() * 1000.0
+}
+
+/// What a tunnel costs and carries, end to end: the job's proxy on the
+/// worker, its tunnel socket to one replica, the link to the replica
+/// holding the agent, and the agent. Fifty connections open at once, then
+/// one large download and fifty parallel ones; the numbers are printed
+/// beside the same transfers made directly.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn tunnel_throughput_and_latency(_: PgPoolOptions, connect: PgConnectOptions) {
+  use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+  common::system(connect, |pool| async move {
+    let (first_listener, first) = listen().await;
+    let (second_listener, second) = listen().await;
+    let replica = |address: SocketAddr| {
+      TestApp::with(pool.clone(), move |config| {
+        config.internal_url = Some(format!("http://{address}").parse().unwrap());
+      })
+    };
+    let app = replica(first);
+    let other = replica(second);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_hub(&other.state);
+    serve_on(first_listener, app.router.clone());
+    serve_on(second_listener, other.router.clone());
+    let echo = tcp_server(None).await;
+    let large = tcp_server(Some(LARGE)).await;
+    let each = tcp_server(Some(EACH)).await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, _) = app.location(&cookie, &org).await;
+    let entries: Vec<String> = [echo, large, each].iter().map(ToString::to_string).collect();
+    let (tunnel, tunnel_token) = new_tunnel(&app, &cookie, &org, &project, "office", &entries).await;
+    let shutdown = CancellationToken::new();
+    let agent = start_agent(first, "office", &tunnel_token, entries.clone(), &shutdown).await;
+    // A job leased with its own token, naming the tunnel, as a runner would
+    // hold one.
+    let job_token = ferricheck_server::crypto::new_token("fcj");
+    let job: uuid::Uuid = sqlx::query_scalar(
+      "INSERT INTO jobs (org_id, location_id, kind, trigger, status, payload, token_hash, leased_at, lease_until, tunnel_id)
+       SELECT o.id, $1::uuid, 'trial', 'manual', 'leased', '{\"config\": {\"kind\": \"tcp\"}}', $2, now(),
+              now() + interval '1 hour', $3::uuid
+       FROM organizations o WHERE o.slug = $4 RETURNING id",
+    )
+    .bind(&location)
+    .bind(ferricheck_server::crypto::hash_token(&job_token))
+    .bind(&tunnel)
+    .bind(&org)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let plane = ferricheck_runner::client::ControlPlane::new(format!("http://{second}").parse().unwrap(), "unused", &[])
+      .unwrap()
+      .for_job(&job_token);
+    let egress = ferricheck_runner::egress::Egress::start(ferricheck_runner::egress::Upstream::Tunnel(
+      ferricheck_runner::egress::TunnelSocket::new(plane, job),
+    ))
+    .await
+    .unwrap();
+    let proxy = egress.settings().clone();
+    // The first connection opens the job's socket and the link between the
+    // replicas; what follows reuses both.
+    let (warm, _) = through_proxy(&proxy, echo).await;
+
+    let started = std::time::Instant::now();
+    let opened: Vec<(Duration, Duration)> = futures::future::join_all((0..PARALLEL).map(|_| {
+      let proxy = proxy.clone();
+      async move {
+        let (open, mut stream) = through_proxy(&proxy, echo).await;
+        let sent = std::time::Instant::now();
+        stream.write_all(&[1u8; 32]).await.unwrap();
+        let mut back = [0u8; 32];
+        stream.read_exact(&mut back).await.unwrap();
+        (open, sent.elapsed())
+      }
+    }))
+    .await;
+    let parallel_open = started.elapsed();
+    let mut opens: Vec<Duration> = opened.iter().map(|(open, _)| *open).collect();
+    let mut trips: Vec<Duration> = opened.iter().map(|(_, trip)| *trip).collect();
+    opens.sort();
+    trips.sort();
+
+    let started = std::time::Instant::now();
+    let (_, mut stream) = through_proxy(&proxy, large).await;
+    let mut received = Vec::with_capacity(LARGE);
+    stream.read_to_end(&mut received).await.unwrap();
+    let tunnelled_large = started.elapsed();
+    assert_eq!(received.len(), LARGE, "the download arrived whole");
+    // Half-closed until this side closes too, as a TCP connection is.
+    drop(stream);
+
+    let started = std::time::Instant::now();
+    let downloads = futures::future::join_all((0..PARALLEL).map(|_| {
+      let proxy = proxy.clone();
+      async move {
+        let (_, mut stream) = through_proxy(&proxy, each).await;
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received).await.unwrap();
+        received.len()
+      }
+    }))
+    .await;
+    let tunnelled_parallel = started.elapsed();
+    assert!(downloads.iter().all(|n| *n == EACH), "every download arrived whole");
+
+    let started = std::time::Instant::now();
+    let mut direct = tokio::net::TcpStream::connect(large).await.unwrap();
+    let mut received = Vec::with_capacity(LARGE);
+    direct.read_to_end(&mut received).await.unwrap();
+    let direct_large = started.elapsed();
+
+    let mb = |bytes: usize, took: Duration| f64::from(u32::try_from(bytes).unwrap()) / 1_048_576.0 / took.as_secs_f64();
+    eprintln!("tunnel: first connection (socket and link opened) {:.1} ms", ms(warm));
+    eprintln!(
+      "tunnel: {PARALLEL} connections at once in {:.1} ms; open p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms; round trip p50 {:.2} ms, p95 {:.2} ms",
+      ms(parallel_open),
+      ms(percentile(&opens, 50)),
+      ms(percentile(&opens, 95)),
+      ms(*opens.last().unwrap()),
+      ms(percentile(&trips, 50)),
+      ms(percentile(&trips, 95)),
+    );
+    eprintln!(
+      "tunnel: one {} MiB download in {:.0} ms, {:.1} MiB/s (direct {:.1} MiB/s)",
+      LARGE / 1_048_576,
+      ms(tunnelled_large),
+      mb(LARGE, tunnelled_large),
+      mb(LARGE, direct_large),
+    );
+    eprintln!(
+      "tunnel: {PARALLEL} parallel {} MiB downloads in {:.0} ms, {:.1} MiB/s together",
+      EACH / 1_048_576,
+      ms(tunnelled_parallel),
+      mb(EACH * PARALLEL, tunnelled_parallel),
+    );
+    assert!(percentile(&opens, 95) < Duration::from_secs(5), "opening a connection stays quick");
+
+    let streams = streams_until(&app, &org, &tunnel, &cookie, |stream| {
+      stream["port"] == large.port() && stream["outcome"] == "ok"
+    })
+    .await;
+    let recorded = streams.iter().find(|stream| stream["port"] == each.port()).unwrap();
+    assert_eq!(recorded["streams"], i64::try_from(PARALLEL).unwrap(), "one record for fifty connections");
+    assert_eq!(recorded["bytesDown"], i64::try_from(EACH * PARALLEL).unwrap());
+
+    drop(egress);
+    shutdown.cancel();
+    agent.await.unwrap().unwrap();
   })
   .await;
 }

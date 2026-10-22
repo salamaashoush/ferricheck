@@ -22,6 +22,7 @@ pub mod scopes;
 pub mod state;
 pub mod storage;
 pub mod totp;
+pub mod tunnel;
 mod zip_index;
 
 use std::net::SocketAddr;

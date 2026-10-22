@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tunnel_streams WHERE last_at < now() - interval '7 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d4120d5715233be285c1a18bda81971db3575e0c05d4b7c7245d76bd7d8232f9"
+}

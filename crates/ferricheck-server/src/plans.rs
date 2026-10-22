@@ -32,6 +32,8 @@ pub struct Limits {
   pub max_sessions: i64,
   /// The longest one session may be kept, in seconds.
   pub max_session_seconds: u32,
+  /// Tunnels with an agent connected at once, ephemeral ones included.
+  pub max_tunnels: i64,
 }
 
 /// How far a plan lets a check keep an artifact.
@@ -64,6 +66,7 @@ pub fn limits(plan: &str) -> Limits {
       ai: true,
       max_sessions: 20,
       max_session_seconds: 4 * 3600,
+      max_tunnels: 10,
     },
     "enterprise" => Limits {
       max_checks: 100_000,
@@ -82,6 +85,7 @@ pub fn limits(plan: &str) -> Limits {
       ai: true,
       max_sessions: 200,
       max_session_seconds: 12 * 3600,
+      max_tunnels: 200,
     },
     _ => Limits {
       max_checks: 20,
@@ -100,6 +104,7 @@ pub fn limits(plan: &str) -> Limits {
       ai: true,
       max_sessions: 5,
       max_session_seconds: 3600,
+      max_tunnels: 2,
     },
   }
 }

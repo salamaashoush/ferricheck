@@ -123,6 +123,13 @@ pub struct SuiteRunRequest {
   /// With `rerunOf`, only the tests that did not pass there.
   #[serde(default)]
   pub only_failed: bool,
+  /// One of the project's tunnels, by name or id, that the tests'
+  /// connections leave through.
+  pub tunnel: Option<String>,
+  /// The suite's web servers run where the run was started, behind its
+  /// tunnel, so workers start none of their own.
+  #[serde(default)]
+  pub skip_web_server: bool,
 }
 
 /// Tests by how they ended, each folded over its attempts.
@@ -592,18 +599,25 @@ struct NewRun {
   source: String,
   ci: SuiteCi,
   unit_ms: u64,
+  tunnel: Option<Uuid>,
+  skip_web_server: bool,
 }
 
 async fn new_run(
   state: &AppState,
   access: &OrgAccess,
   project: Uuid,
-  request: SuiteRunRequest,
+  mut request: SuiteRunRequest,
   ci: SuiteCi,
 ) -> ApiResult<NewRun> {
   let unit_ms = request
     .unit_seconds
     .map_or(DEFAULT_UNIT_MS, |seconds| u64::from(seconds.clamp(1, 3600)) * 1000);
+  let tunnel = match request.tunnel.take() {
+    Some(given) => Some(crate::api::tunnels::resolve(state, access.org_id, project, &given).await?),
+    None => None,
+  };
+  let skip_web_server = request.skip_web_server;
   let settings = settings(state, access, project, request).await?;
   let environment = match &settings.environment {
     Some(name) => Some(
@@ -667,6 +681,8 @@ async fn new_run(
     source,
     ci,
     unit_ms,
+    tunnel,
+    skip_web_server,
   })
 }
 
@@ -690,9 +706,9 @@ async fn queue_run(
     "INSERT INTO suite_runs (org_id, project_id, environment_id, location_id, mode, manifest, listing, workdir, source,
                              ci_provider, repository, branch, commit_sha, build_id, build_attempt, build_url, labels,
                              browser, max_failures, retries, workers, env_names, total, created_by, api_key_id, config,
-                             trust_policy_id, oidc_claims)
+                             trust_policy_id, oidc_claims, tunnel_id, skip_web_server)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-             $24, $25, $26, $27, $28)
+             $24, $25, $26, $27, $28, $29, $30)
      ON CONFLICT (org_id, project_id, build_id, build_attempt) WHERE build_id IS NOT NULL DO NOTHING
      RETURNING id",
     access.org_id,
@@ -723,6 +739,8 @@ async fn queue_run(
     settings.config,
     trust_policy,
     claims,
+    run.tunnel,
+    run.skip_web_server,
   )
   .fetch_optional(&mut *conn)
   .await?;

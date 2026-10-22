@@ -49,6 +49,11 @@ pub enum Scope {
   /// Secrets, variables and environments.
   #[serde(rename = "secrets:write")]
   SecretsWrite,
+  /// Create tunnels, change their allowlists, rotate their tokens and
+  /// delete them: a tunnel's token reaches into the network its agent
+  /// runs in.
+  #[serde(rename = "tunnels:write")]
+  TunnelsWrite,
   /// Everything, including members, keys, single sign-on, locations, audit
   /// and billing.
   #[serde(rename = "admin")]
@@ -56,7 +61,7 @@ pub enum Scope {
 }
 
 impl Scope {
-  pub const ALL: [Self; 13] = [
+  pub const ALL: [Self; 14] = [
     Self::ChecksRead,
     Self::ChecksWrite,
     Self::RunsTrigger,
@@ -69,6 +74,7 @@ impl Scope {
     Self::StatusPagesRead,
     Self::StatusPagesWrite,
     Self::SecretsWrite,
+    Self::TunnelsWrite,
     Self::Admin,
   ];
 
@@ -87,6 +93,7 @@ impl Scope {
       Self::StatusPagesRead => "status_pages:read",
       Self::StatusPagesWrite => "status_pages:write",
       Self::SecretsWrite => "secrets:write",
+      Self::TunnelsWrite => "tunnels:write",
       Self::Admin => "admin",
     }
   }
@@ -99,7 +106,9 @@ impl Scope {
   /// reading it, and triggering a run means seeing the check.
   const fn implied(self) -> u16 {
     let also = match self {
-      Self::ChecksWrite | Self::RunsTrigger | Self::SuitesRun | Self::SessionsRun => Self::ChecksRead.bit(),
+      Self::ChecksWrite | Self::RunsTrigger | Self::SuitesRun | Self::SessionsRun | Self::TunnelsWrite => {
+        Self::ChecksRead.bit()
+      },
       Self::IncidentsWrite => Self::IncidentsRead.bit(),
       Self::AlertingWrite => Self::AlertingRead.bit(),
       Self::StatusPagesWrite => Self::StatusPagesRead.bit(),
@@ -120,6 +129,7 @@ impl Scope {
         | Self::AlertingWrite
         | Self::StatusPagesWrite
         | Self::SecretsWrite
+        | Self::TunnelsWrite
     )
   }
 }
@@ -197,7 +207,7 @@ impl Scopes {
   }
 
   /// The role handlers check for a key holding these scopes. Channels,
-  /// secrets and status page layout are admin work for a person, so a key
+  /// secrets, tunnels and status page layout are admin work for a person, so a key
   /// allowed to write them acts as an admin; the route table still keeps it
   /// to the routes its scopes open. Otherwise member with any scope that
   /// changes something, else viewer.
@@ -208,6 +218,7 @@ impl Scopes {
       Scope::AlertingWrite,
       Scope::StatusPagesWrite,
       Scope::SecretsWrite,
+      Scope::TunnelsWrite,
     ]
     .into_iter()
     .any(|scope| self.allows(scope))
@@ -243,7 +254,7 @@ pub enum Need {
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
     Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
-    SecretsWrite, SessionsRun, StatusPagesRead, StatusPagesWrite, SuitesRun,
+    SecretsWrite, SessionsRun, StatusPagesRead, StatusPagesWrite, SuitesRun, TunnelsWrite,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
@@ -261,6 +272,9 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     // Connecting to a session, whatever the method, drives its browser.
     ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
     ["sessions", ..] => pick(ChecksRead, SessionsRun),
+    // A run's own tunnel opens with the run, as CI's `ferricheck run --tunnel` does.
+    ["tunnels", "ephemeral", ..] if !read => Need::Scope(SuitesRun),
+    ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     ["overview" | "runs" | "events"] | ["usage", ..] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
@@ -389,6 +403,35 @@ mod tests {
         "reading {path} drives the browser"
       );
     }
+  }
+
+  #[test]
+  fn tunnels_are_managed_with_their_own_scope_and_opened_for_a_run_with_suites() {
+    let need = |method: Method, path: &str| for_route(&method, path);
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/tunnels"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/tunnels"),
+      Some(Need::Scope(Scope::TunnelsWrite))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/tunnels/{id}/token"),
+      Some(Need::Scope(Scope::TunnelsWrite))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/tunnels/ephemeral"),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
+    assert_eq!(
+      need(Method::DELETE, "/api/v1/orgs/{org}/tunnels/ephemeral/{id}"),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
+    let tunnels = Scopes::of(&[Scope::TunnelsWrite]);
+    assert!(tunnels.allows(Scope::ChecksRead));
+    assert_eq!(tunnels.role(), Role::Admin, "a project admin's work");
+    assert!(!Scopes::for_role(Role::Member).allows(Scope::TunnelsWrite));
   }
 
   #[test]

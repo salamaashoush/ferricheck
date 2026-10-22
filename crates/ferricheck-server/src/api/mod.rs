@@ -47,6 +47,7 @@ pub mod status_pages;
 pub mod suites;
 pub mod trace_viewer;
 pub mod trust_policies;
+pub mod tunnels;
 pub mod types;
 pub mod usage;
 pub mod variables;
@@ -89,7 +90,7 @@ use crate::state::AppState;
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "sessions"), (name = "suites"), (name = "audit"),
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "audit"),
     (name = "sso"), (name = "scim")
   )
 )]
@@ -166,6 +167,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(drafts::router())
     .merge(recordings::router())
     .merge(sessions::router())
+    .merge(tunnels::router())
     .merge(editor::router())
     .merge(audit::router())
     .merge(data::router())
@@ -287,6 +289,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(events::router())
     .merge(sockets)
     .merge(sessions::streams())
+    .merge(tunnels::sockets())
     .merge(mcp)
     .with_state(state)
     .layer(

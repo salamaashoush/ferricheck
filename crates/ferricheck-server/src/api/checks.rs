@@ -51,6 +51,8 @@ pub struct Check {
   /// The environment of the project it runs in, whose variables and
   /// secrets override the project's.
   pub environment_id: Option<Uuid>,
+  /// The project's tunnel its connections leave through.
+  pub tunnel_id: Option<Uuid>,
   pub name: String,
   #[serde(flatten)]
   pub config: CheckConfig,
@@ -111,6 +113,7 @@ struct CheckRow {
   id: Uuid,
   project_id: Uuid,
   environment_id: Option<Uuid>,
+  tunnel_id: Option<Uuid>,
   name: String,
   kind: String,
   config: serde_json::Value,
@@ -154,7 +157,7 @@ pub(crate) async fn fetch(
 ) -> ApiResult<Vec<Check>> {
   let rows = sqlx::query_as!(
     CheckRow,
-    r#"SELECT c.id, c.project_id, c.environment_id, c.name, c.kind, c.config, c.variables, c.enabled,
+    r#"SELECT c.id, c.project_id, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.enabled,
               c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
               c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until,
@@ -228,6 +231,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     id: row.id,
     project_id: row.project_id,
     environment_id: row.environment_id,
+    tunnel_id: row.tunnel_id,
     name: row.name,
     config: CheckConfig::from_parts(kind, row.config)?,
     variables: serde_json::from_value(row.variables).map_err(anyhow::Error::from)?,
@@ -321,6 +325,11 @@ pub struct CheckInput {
   /// project's values alone.
   #[serde(default)]
   pub environment_id: Option<Uuid>,
+  /// One of the project's tunnels for the check's connections to leave
+  /// through, to reach hosts only the tunnel's network can; `null` goes
+  /// straight from the location. DNS checks cannot use one.
+  #[serde(default)]
+  pub tunnel_id: Option<Uuid>,
   pub name: String,
   #[serde(flatten)]
   pub config: CheckConfig,
@@ -361,6 +370,7 @@ const fn yes() -> bool {
 pub(crate) struct Validated {
   project: Uuid,
   environment: Option<Uuid>,
+  tunnel: Option<Uuid>,
   pub(crate) name: String,
   config: CheckConfig,
   variables: BTreeMap<String, String>,
@@ -428,6 +438,9 @@ pub(crate) async fn validate_with(
   };
   check_references(state, org, &config, &scope).await?;
   let kind = config.kind();
+  if let Some(tunnel) = input.tunnel_id {
+    tunnel_in(state, org, input.project_id, tunnel, kind).await?;
+  }
   let (plan, controls) = crate::api::data::load(&state.db, org).await?;
   let limits = plans::limits(&plan);
 
@@ -491,6 +504,7 @@ pub(crate) async fn validate_with(
   Ok(Validated {
     project: input.project_id,
     environment: input.environment_id,
+    tunnel: input.tunnel_id,
     variables: input.variables,
     enabled: input.enabled,
     retries: i16::from(input.retries),
@@ -581,6 +595,41 @@ async fn valid_locations(
   }
 
   Ok(locations)
+}
+
+/// A tunnel of `project` a check of `kind` can go through, or a field
+/// error naming why not.
+pub(crate) async fn tunnel_in(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  tunnel: Uuid,
+  kind: CheckKind,
+) -> ApiResult<()> {
+  if matches!(kind, CheckKind::Dns | CheckKind::Heartbeat) {
+    return Err(ApiError::invalid(
+      "tunnelId",
+      format!("a {kind} check makes no connection a tunnel could carry"),
+    ));
+  }
+  let found = sqlx::query!(
+    "SELECT project_id, ephemeral FROM tunnels WHERE id = $1 AND org_id = $2 AND closed_at IS NULL",
+    tunnel,
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  match found {
+    Some(found) if found.project_id != project => {
+      Err(ApiError::invalid("tunnelId", "the tunnel belongs to another project"))
+    },
+    Some(found) if found.ephemeral => Err(ApiError::invalid(
+      "tunnelId",
+      "an ephemeral tunnel lasts one run; pick a tunnel of the project",
+    )),
+    Some(_) => Ok(()),
+    None => Err(ApiError::invalid("tunnelId", "unknown tunnel")),
+  }
 }
 
 /// An environment of `project`, or a field error naming why not.
@@ -849,8 +898,9 @@ async fn insert(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
                            retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere,
-                           environment_id, variables)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+                           environment_id, variables, tunnel_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
+               $24)
        RETURNING id"#,
     org,
     valid.project,
@@ -875,6 +925,7 @@ async fn insert(
     valid.policy.retry_elsewhere,
     valid.environment,
     json!(valid.variables),
+    valid.tunnel,
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -896,12 +947,13 @@ async fn update_fields(
          retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
          key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
          run_strategy = $18, severity = $19, retry_elsewhere = $20, environment_id = $21, variables = $22,
-         version = version + 1, updated_at = now()
+         tunnel_id = $23, version = version + 1, updated_at = now()
        WHERE id = $1 AND org_id = $2
          AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
-              run_strategy, severity, retry_elsewhere, environment_id, variables)
-             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20, $21, $22)
+              run_strategy, severity, retry_elsewhere, environment_id, variables, tunnel_id)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20, $21, $22,
+                               $23)
        RETURNING id"#,
     id,
     org,
@@ -925,6 +977,7 @@ async fn update_fields(
     valid.policy.retry_elsewhere,
     valid.environment,
     json!(valid.variables),
+    valid.tunnel,
   )
   .fetch_optional(&mut **tx)
   .await?
@@ -1277,6 +1330,10 @@ pub struct TestRequest {
   /// it ends and redacted from its report like secrets.
   #[serde(default)]
   pub env: Vec<EnvOverride>,
+  /// One of the project's tunnels for the test's connections to leave
+  /// through, as a saved check's would.
+  #[serde(default)]
+  pub tunnel_id: Option<Uuid>,
 }
 
 #[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
@@ -1348,6 +1405,12 @@ async fn test_config(
     environment_in(&state, access.org_id, project, environment).await?;
   }
   access.release_environment(body.environment_id)?;
+  if let Some(tunnel) = body.tunnel_id {
+    let project = body
+      .project_id
+      .ok_or_else(|| ApiError::invalid("tunnelId", "name the project the tunnel belongs to"))?;
+    tunnel_in(&state, access.org_id, project, tunnel, body.config.kind()).await?;
+  }
   let scope = References {
     project: body.project_id,
     environment: body.environment_id,
@@ -1375,6 +1438,7 @@ async fn test_config(
       user: access.actor.user_id(),
       env: body.env,
       audit: Some(&access),
+      tunnel: body.tunnel_id,
     },
   )
   .await?;
@@ -1393,6 +1457,8 @@ pub struct Trial<'a> {
   pub env: Vec<EnvOverride>,
   /// Records the test in the audit log as this caller's.
   pub audit: Option<&'a OrgAccess>,
+  /// The tunnel its connections leave through, checked by the caller.
+  pub tunnel: Option<Uuid>,
 }
 
 /// The key of a trial job's payload holding its sealed `env` overrides,
@@ -1421,6 +1487,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     user,
     env,
     audit,
+    tunnel,
   } = trial;
   let usable = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
@@ -1440,6 +1507,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     "projectId": project,
     "environmentId": environment,
     "variables": variables,
+    "tunnelId": tunnel,
   });
   if !env.is_empty() {
     let sealed = state.crypto.seal_json(&env)?;

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT replica, relay_url AS \"relay_url!\" FROM tunnel_agents\n         WHERE tunnel_id = $1 AND replica <> $2 AND relay_url IS NOT NULL\n           AND seen_at > now() - interval '90 seconds'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "replica",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agents",
+            "name": "replica"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "relay_url!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_agents",
+            "name": "relay_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "4da8d0df0878dba398cab19585f0107fbc6ab938e19e426c97c6de803f4d15d3"
+}

@@ -14,8 +14,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
+use ferricheck_core::mux::{Control, HttpRequestHead, Outgoing, StreamReceiver, StreamSender, Streams};
 use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RecorderUpdate, RunnerEvent};
-use ferricheck_core::session::{Control, HttpRequestHead, Outgoing, StreamReceiver, StreamSender, Streams};
+use ferricheck_core::session::MAX_STREAMS;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -31,6 +32,41 @@ const UPDATE_QUEUE: usize = 256;
 /// Stream messages waiting for the runner's socket, across every stream;
 /// each stream's own window keeps any one from filling it.
 const STREAM_QUEUE: usize = 256;
+
+/// The header a replica's request to another replica carries its token in.
+pub const RELAY_TOKEN_HEADER: &str = "x-ferricheck-relay";
+/// How long a token for another replica's socket is good for.
+const RELAY_TOKEN_TTL: i64 = 60;
+
+/// A token another replica presents to reach `purpose` of `subject` (a
+/// session, or the replica itself) here, sealed with the key every replica
+/// shares. The claim keeps the name `session` so replicas of the version
+/// before tunnels still read it during a rolling upgrade.
+pub fn relay_token(crypto: &crate::crypto::Crypto, subject: Uuid, purpose: &str) -> anyhow::Result<String> {
+  use base64::Engine as _;
+  let sealed = crypto.seal_json(&serde_json::json!({
+    "session": subject,
+    "purpose": purpose,
+    "expires": chrono::Utc::now().timestamp() + RELAY_TOKEN_TTL,
+  }))?;
+  Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sealed))
+}
+
+#[must_use]
+pub fn relay_token_valid(crypto: &crate::crypto::Crypto, token: &str, subject: Uuid, purpose: &str) -> bool {
+  use base64::Engine as _;
+  let Ok(sealed) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token) else {
+    return false;
+  };
+  let Ok(claims) = crypto.open_json::<serde_json::Value>(&sealed) else {
+    return false;
+  };
+  claims["session"].as_str() == Some(subject.to_string().as_str())
+    && claims["purpose"].as_str() == Some(purpose)
+    && claims["expires"]
+      .as_i64()
+      .is_some_and(|expires| expires >= chrono::Utc::now().timestamp())
+}
 
 /// The sessions this replica holds, by session.
 pub struct Relay {
@@ -72,7 +108,7 @@ impl Relay {
       id,
       kind,
       commands,
-      streams: Streams::new(stream_sender),
+      streams: Streams::new(stream_sender, MAX_STREAMS),
       frames: watch::channel(None).0,
       updates: broadcast::channel(UPDATE_QUEUE).0,
       state: Mutex::default(),

@@ -283,7 +283,7 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
     r#"SELECT u.suite_run_id, u.delivery, u.tests, u.timeout_ms, u.status, r.mode, r.manifest, r.workdir, r.config,
               r.workers,
               r.retries, r.browser, r.project_id, r.environment_id, r.env_names, r.status AS run_status, r.org_id,
-              r.oidc_claims
+              r.oidc_claims, r.skip_web_server
        FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id
        WHERE u.id = $1 FOR UPDATE OF u"#,
     unit,
@@ -350,6 +350,7 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
     retries: row.retries.and_then(|n| u32::try_from(n).ok()),
     browser: row.browser.parse::<BrowserName>()?,
     timeout_ms: u64::try_from(row.timeout_ms).unwrap_or(0),
+    skip_web_server: row.skip_web_server,
   };
   Ok((
     task,

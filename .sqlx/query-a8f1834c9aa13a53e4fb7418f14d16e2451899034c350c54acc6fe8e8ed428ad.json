@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'leased', leased_at = now(), lease_until = now() + make_interval(secs => $3),\n                     delivery = delivery + 1\n     WHERE id = $1 AND token_hash = $2 AND status = 'offered' AND (deadline IS NULL OR deadline > now())\n     RETURNING id",
+  "query": "UPDATE jobs SET status = 'leased', leased_at = now(), lease_until = now() + make_interval(secs => $3),\n                     delivery = delivery + 1, tunnel_id = job_tunnel(jobs)\n     WHERE id = $1 AND token_hash = $2 AND status = 'offered' AND (deadline IS NULL OR deadline > now())\n     RETURNING id",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "d946d5d09a30aa9615483f36feefa3c77d0cf6323718115a4044ebdf6443e978"
+  "hash": "a8f1834c9aa13a53e4fb7418f14d16e2451899034c350c54acc6fe8e8ed428ad"
 }

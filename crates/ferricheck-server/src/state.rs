@@ -28,6 +28,9 @@ pub struct Inner {
   pub relay: crate::relay::Relay,
   /// CI providers' signing keys, by issuer.
   pub ci_keys: crate::federation::KeyCache,
+  /// Tunnel agents connected to this replica, and the links to the
+  /// replicas holding the others.
+  pub tunnels: crate::tunnel::Tunnels,
   /// Cancelled on shutdown, so long-lived streams end and the server can drain.
   pub shutdown: tokio_util::sync::CancellationToken,
 }
@@ -66,6 +69,7 @@ impl AppState {
       status_cache: parking_lot::Mutex::default(),
       relay: crate::relay::Relay::new()?,
       ci_keys: crate::federation::KeyCache::default(),
+      tunnels: crate::tunnel::Tunnels::default(),
       shutdown: tokio_util::sync::CancellationToken::new(),
     })))
   }

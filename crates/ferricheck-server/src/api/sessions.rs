@@ -27,10 +27,11 @@ use axum::response::{IntoResponse as _, Response};
 use axum::{Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
+use ferricheck_core::mux::{Chunk, Control, DataKind, HttpRequestHead, Incoming, StreamReceiver};
 use ferricheck_core::recording::{RecorderCommand, RecorderUpdate, RunnerEvent};
 use ferricheck_core::session::{
-  Binary, Chunk, Control, DataKind, HttpRequestHead, Incoming, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS,
-  MCP_RESPONSE_HEADERS, SessionEnd, SessionOutcome, SessionTask, StreamReceiver, decode_binary,
+  Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, SessionEnd, SessionOutcome, SessionTask,
+  decode_binary,
 };
 use ferricheck_core::{Role, SessionKind, Viewport};
 use futures::{SinkExt as _, StreamExt as _};
@@ -51,15 +52,12 @@ use crate::crypto::{Crypto, hash_token, new_token};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
-use crate::relay::Session as Held;
+use crate::relay::{RELAY_TOKEN_HEADER, Session as Held};
 use crate::state::AppState;
 
 /// How often an idle socket is pinged, inside the idle limits of the load
 /// balancers between it and its peer.
 const PING: Duration = Duration::from_secs(20);
-/// How long a token for another replica's socket is good for.
-const RELAY_TOKEN_TTL: i64 = 60;
-const RELAY_TOKEN_HEADER: &str = "x-ferricheck-relay";
 /// The largest spec a runner may report.
 const MAX_SPEC: usize = 512 * 1024;
 pub(crate) const OPEN: [&str; 3] = ["queued", "starting", "active"];
@@ -158,6 +156,8 @@ pub struct BrowserSession {
   pub id: Uuid,
   pub project_id: Uuid,
   pub location_id: Uuid,
+  /// The project's tunnel the browser's connections leave through.
+  pub tunnel_id: Option<Uuid>,
   /// What the session offers: `ferridriver` (the live view, and the
   /// recorder for a recording), `cdp` or `mcp`.
   pub kind: SessionKind,
@@ -196,6 +196,7 @@ struct Row {
   id: Uuid,
   project_id: Uuid,
   location_id: Uuid,
+  tunnel_id: Option<Uuid>,
   kind: String,
   recorder: bool,
   name: Option<String>,
@@ -226,6 +227,7 @@ impl From<Row> for BrowserSession {
       id: row.id,
       project_id: row.project_id,
       location_id: row.location_id,
+      tunnel_id: row.tunnel_id,
       kind: row.kind.parse().unwrap_or_default(),
       recorder: row.recorder,
       name: row.name,
@@ -258,8 +260,8 @@ impl From<Row> for BrowserSession {
 pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let row = sqlx::query_as!(
     Row,
-    r#"SELECT s.id, s.project_id, s.location_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport, s.status,
-              s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
+    r#"SELECT s.id, s.project_id, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport,
+              s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
               (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
               (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at
@@ -301,8 +303,8 @@ async fn list(
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Row,
-    r#"SELECT s.id, s.project_id, s.location_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport, s.status,
-              s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
+    r#"SELECT s.id, s.project_id, s.location_id, s.tunnel_id, s.kind, s.recorder, s.name, s.url, s.device, s.viewport,
+              s.status, s.ended_reason, s.error, s.max_seconds, s.idle_seconds, s.stop_requested_at, s.created_by,
               (SELECT u.name FROM users u WHERE u.id = s.created_by) AS user_name, s.api_key_id,
               (SELECT k.name FROM api_keys k WHERE k.id = s.api_key_id) AS api_key_name,
               s.started_via, s.client, s.created_at, s.started_at, s.ended_at, s.touched_at
@@ -351,6 +353,10 @@ pub struct SessionInput {
   pub project_id: Uuid,
   /// Where the browser runs: a location with a runner online.
   pub location_id: Uuid,
+  /// One of the project's tunnels for the browser's connections to leave
+  /// through, so the session reaches hosts only the tunnel's network can.
+  #[serde(default)]
+  pub tunnel_id: Option<Uuid>,
   /// What the session offers: `cdp` for Playwright-compatible clients and
   /// agent frameworks, `mcp` for ferridriver's MCP tools on the browser,
   /// `ferridriver` for the live view alone.
@@ -381,6 +387,7 @@ pub struct SessionInput {
 pub(crate) struct NewSession {
   pub project_id: Uuid,
   pub location_id: Uuid,
+  pub tunnel_id: Option<Uuid>,
   pub kind: SessionKind,
   pub recorder: bool,
   pub url: Option<String>,
@@ -496,6 +503,22 @@ async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid)
   Ok(crate::plans::limits(&usable.plan))
 }
 
+/// Refuses a tunnel that is not one of `project`'s, or whose run ended.
+async fn tunnel_of(state: &AppState, project: Uuid, tunnel: Uuid) -> ApiResult<()> {
+  let usable = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL) AS "e!""#,
+    tunnel,
+    project,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if usable {
+    Ok(())
+  } else {
+    Err(ApiError::invalid("tunnelId", "the project has no such tunnel"))
+  }
+}
+
 /// The hard limit and idle timeout a new session gets, in seconds: what it
 /// asked for within the plan, else the defaults.
 fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -> ApiResult<(u32, u32)> {
@@ -556,6 +579,9 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
     .filter(|name| !name.is_empty())
     .map(|name| name.chars().take(200).collect::<String>());
   let limits = plan_limits(state, access.org_id, new.project_id, new.location_id).await?;
+  if let Some(tunnel) = new.tunnel_id {
+    tunnel_of(state, new.project_id, tunnel).await?;
+  }
   let (max_seconds, idle_seconds) = lifetime(state, &new, &limits)?;
   admit(state, access.org_id, new.location_id, limits.max_sessions).await?;
 
@@ -580,8 +606,8 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
   let id = sqlx::query_scalar!(
     "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
                                    max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
-                                   client)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                                   client, tunnel_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
      RETURNING id",
     access.org_id,
     new.project_id,
@@ -601,6 +627,7 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
     grant,
     access.actor.auth_method(access.client.mcp.is_some()),
     client,
+    new.tunnel_id,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -630,7 +657,7 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
     &format!("{}.created", new.noun),
     id,
     json!({ "kind": new.kind, "url": url.as_ref().map(url::Url::as_str), "locationId": new.location_id,
-            "device": device, "name": name }),
+            "device": device, "name": name, "tunnelId": new.tunnel_id }),
   )
   .await?;
   tx.commit().await?;
@@ -656,6 +683,7 @@ async fn create(
     NewSession {
       project_id: input.project_id,
       location_id: input.location_id,
+      tunnel_id: input.tunnel_id,
       kind,
       recorder: false,
       url: input.url,
@@ -1236,10 +1264,10 @@ async fn write_runner(
         None => break,
       },
       outgoing = outbox.streams.recv() => match outgoing {
-        Some(ferricheck_core::session::Outgoing::Control(control)) => {
+        Some(ferricheck_core::mux::Outgoing::Control(control)) => {
           Message::Text(serde_json::to_string(&control).unwrap_or_default().into())
         },
-        Some(ferricheck_core::session::Outgoing::Data(data)) => Message::Binary(data.into()),
+        Some(ferricheck_core::mux::Outgoing::Data(data)) => Message::Binary(data.into()),
         None => break,
       },
       _ = ping.tick() => Message::Ping(Bytes::new()),
@@ -1603,26 +1631,11 @@ impl Purpose {
 /// A token another replica presents to reach `purpose` of session `id`
 /// here, sealed with the key every replica shares.
 fn relay_token(crypto: &Crypto, id: Uuid, purpose: Purpose) -> anyhow::Result<String> {
-  use base64::Engine as _;
-  let sealed = crypto.seal_json(
-    &json!({ "session": id, "purpose": purpose.as_str(), "expires": Utc::now().timestamp() + RELAY_TOKEN_TTL }),
-  )?;
-  Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sealed))
+  crate::relay::relay_token(crypto, id, purpose.as_str())
 }
 
 fn relay_token_valid(crypto: &Crypto, token: &str, id: Uuid, purpose: Purpose) -> bool {
-  use base64::Engine as _;
-  let Ok(sealed) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token) else {
-    return false;
-  };
-  let Ok(claims) = crypto.open_json::<serde_json::Value>(&sealed) else {
-    return false;
-  };
-  claims["session"].as_str() == Some(id.to_string().as_str())
-    && claims["purpose"].as_str() == Some(purpose.as_str())
-    && claims["expires"]
-      .as_i64()
-      .is_some_and(|expires| expires >= Utc::now().timestamp())
+  crate::relay::relay_token_valid(crypto, token, id, purpose.as_str())
 }
 
 fn relayed(state: &AppState, headers: &HeaderMap, id: Uuid, purpose: Purpose) -> ApiResult<std::sync::Arc<Held>> {
@@ -1923,7 +1936,7 @@ async fn cdp_local(socket: WebSocket, session: &Held) {
               Ok(text) => Message::Text(text.into()),
               Err(_) => break Some((1007, "the browser sent text that is not UTF-8".to_owned())),
             },
-            DataKind::Binary => Message::Binary(chunk.payload),
+            DataKind::Binary | DataKind::Bytes => Message::Binary(chunk.payload),
           },
           Some(Incoming::Response { .. }) => continue,
           Some(Incoming::End(None)) => break Some((1000, "the browser closed the connection".to_owned())),

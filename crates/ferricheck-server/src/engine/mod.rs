@@ -33,6 +33,7 @@ pub fn spawn_all(state: &AppState) {
 /// this replica, until shutdown.
 pub fn spawn_hub(state: &AppState) {
   until_shutdown(state, state.hub.clone().run(state.db.clone()));
+  until_shutdown(state, crate::tunnel::run_replica(state.clone()));
 }
 
 fn until_shutdown(state: &AppState, task: impl Future<Output = ()> + Send + 'static) {

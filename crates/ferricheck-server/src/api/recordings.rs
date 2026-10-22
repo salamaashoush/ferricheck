@@ -184,6 +184,10 @@ pub struct RecordingInput {
   /// The viewport, overriding the device's.
   #[serde(default)]
   pub viewport: Option<Viewport>,
+  /// One of the project's tunnels for the browser's connections to leave
+  /// through, to record against a site only the tunnel's network reaches.
+  #[serde(default)]
+  pub tunnel_id: Option<Uuid>,
 }
 
 /// Starts a recording: a runner at the location opens the page, and the
@@ -204,6 +208,7 @@ async fn create(
     NewSession {
       project_id: input.project_id,
       location_id: input.location_id,
+      tunnel_id: input.tunnel_id,
       kind: SessionKind::Ferridriver,
       recorder: true,
       url: Some(input.url),

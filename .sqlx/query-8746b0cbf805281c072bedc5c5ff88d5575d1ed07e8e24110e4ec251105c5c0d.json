@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tunnel_streams (tunnel_id, job_id, job_kind, check_id, suite_run_id, session_id, host, port,\n                                     outcome, streams, bytes_up, bytes_down, duration_ms, max_duration_ms, error,\n                                     first_at, last_at)\n         SELECT r.tunnel_id, r.job_id, r.job_kind, c.id, s.id, b.id, r.host, r.port, r.outcome, r.streams,\n                r.bytes_up, r.bytes_down, r.duration_ms, r.max_duration_ms, r.error, r.first_at, r.last_at\n         FROM UNNEST($1::uuid[], $2::uuid[], $3::text[], $4::uuid[], $5::uuid[], $6::uuid[], $7::text[], $8::int[],\n                     $9::text[], $10::int[], $11::bigint[], $12::bigint[], $13::bigint[], $14::int[], $15::text[],\n                     $16::timestamptz[], $17::timestamptz[])\n              AS r(tunnel_id, job_id, job_kind, check_id, suite_run_id, session_id, host, port, outcome, streams,\n                   bytes_up, bytes_down, duration_ms, max_duration_ms, error, first_at, last_at)\n         JOIN tunnels t ON t.id = r.tunnel_id\n         LEFT JOIN checks c ON c.id = r.check_id\n         LEFT JOIN suite_runs s ON s.id = r.suite_run_id\n         LEFT JOIN browser_sessions b ON b.id = r.session_id\n         ON CONFLICT (tunnel_id, job_id, host, port, outcome) DO UPDATE SET\n           streams = tunnel_streams.streams + EXCLUDED.streams,\n           bytes_up = tunnel_streams.bytes_up + EXCLUDED.bytes_up,\n           bytes_down = tunnel_streams.bytes_down + EXCLUDED.bytes_down,\n           duration_ms = tunnel_streams.duration_ms + EXCLUDED.duration_ms,\n           max_duration_ms = greatest(tunnel_streams.max_duration_ms, EXCLUDED.max_duration_ms),\n           error = coalesce(EXCLUDED.error, tunnel_streams.error),\n           last_at = EXCLUDED.last_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "Int4Array",
+        "TextArray",
+        "Int4Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "Int4Array",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8746b0cbf805281c072bedc5c5ff88d5575d1ed07e8e24110e4ec251105c5c0d"
+}

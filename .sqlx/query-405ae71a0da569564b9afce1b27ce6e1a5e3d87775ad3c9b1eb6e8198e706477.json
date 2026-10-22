@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tunnel_agents SET seen_at = now() WHERE replica = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "405ae71a0da569564b9afce1b27ce6e1a5e3d87775ad3c9b1eb6e8198e706477"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tunnels WHERE closed_at < now() - interval '7 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0298a01415d5c1b20ef6b0b0ed08714628ea8c010a37e3ad9593ea580b69983b"
+}

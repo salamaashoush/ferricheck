@@ -1,0 +1,209 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT job_id, job_kind, check_id, suite_run_id, session_id, host, port, outcome, streams, bytes_up, bytes_down,\n            duration_ms, max_duration_ms, error, first_at, last_at\n     FROM tunnel_streams WHERE tunnel_id = $1 ORDER BY last_at DESC LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "job_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "job_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "suite_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "suite_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "host",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "port"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "streams",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "streams"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "bytes_up",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "bytes_up"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "bytes_down",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "bytes_down"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "duration_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "max_duration_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "max_duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "first_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "first_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "last_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tunnel_streams",
+            "name": "last_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "cd8e6b45776a3dbb07149e8fc032f3be2c90b4d13f07722b6d1f82ecb2624a8e"
+}

@@ -67,6 +67,7 @@ fn input_of(check: Check) -> CheckInput {
   CheckInput {
     project_id: check.project_id,
     environment_id: check.environment_id,
+    tunnel_id: check.tunnel_id,
     name: check.name,
     config: check.config,
     variables: check.variables,
@@ -112,6 +113,12 @@ pub struct CheckPatch {
   #[serde(default)]
   #[schema(value_type = Option<Uuid>)]
   pub environment_id: Patch<Uuid>,
+  /// `null` sends the check's connections straight from its locations.
+  /// Moving the check to another project leaves its tunnel behind unless
+  /// this names one there.
+  #[serde(default)]
+  #[schema(value_type = Option<Uuid>)]
+  pub tunnel_id: Patch<Uuid>,
   pub name: Option<String>,
   /// Replaces the check's own variables.
   pub variables: Option<BTreeMap<String, String>>,
@@ -156,6 +163,7 @@ async fn patch(
     access.write_in(project, "project")?;
     if project != input.project_id {
       input.environment_id = None;
+      input.tunnel_id = None;
     }
     input.project_id = project;
   }
@@ -165,6 +173,11 @@ async fn patch(
     Patch::Set(environment) => input.environment_id = Some(environment),
   }
   access.release_environment(input.environment_id)?;
+  match change.tunnel_id {
+    Patch::Keep => {},
+    Patch::Clear => input.tunnel_id = None,
+    Patch::Set(tunnel) => input.tunnel_id = Some(tunnel),
+  }
   if let Some(name) = change.name {
     input.name = name;
   }
