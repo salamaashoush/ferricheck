@@ -138,6 +138,105 @@ the gauge to autoscale a pool on, beside `ferricheck_offers_expired_total`
 (offers a runner did not acknowledge in time) and
 `ferricheck_jobs_unrunnable_total`.
 
+### Autoscaling a pool
+
+`GET /api/v1/orgs/{org}/locations/{id}/signals` is what an autoscaler
+polls for one pool:
+
+```json
+{
+  "poolId": "…", "slug": "eu-pool", "public": false, "workers": 3,
+  "slots": { "cpu": { "free": 2, "total": 24 }, "browser": { "free": 1, "total": 12 } },
+  "queued": 40, "offered": 2, "running": 21, "unsatisfiable": 5, "oldestQueuedSeconds": 74,
+  "desiredMinimum": 2, "desiredWorkers": 8,
+  "requirements": [
+    { "kind": "suite", "resource": "browser", "browser": "chromium", "labels": [], "isolation": "process",
+      "queued": 35, "offered": 2, "running": 20, "oldestQueuedSeconds": 74,
+      "workers": 3, "freeSlots": 1, "unsatisfiable": 0, "scalable": true }
+  ]
+}
+```
+
+- `workers` and `slots` count the runners that called in within two
+  minutes. Per requirement (kind, resource, browser, labels, isolation),
+  `workers` and `freeSlots` count only those that can run it, and
+  `unsatisfiable` the queued work none of them can.
+- `desiredWorkers` is the number to scale to: the running, offered and
+  queued work divided by the slots a worker of this pool usually has,
+  rounded up, and never below `desiredMinimum`. Work no runner of the pool
+  has ever been able to run (a browser none has, labels none carries) is
+  left out, since more of the same runners would not take it either.
+- `desiredMinimum` comes from the pool's minimum schedule, a warm floor by
+  time window so a monitoring pool is never cold when its checks fall due.
+  Set it with `PATCH /api/v1/orgs/{org}/locations/{id}`:
+
+  ```json
+  { "minimumSchedule": { "timezone": "Europe/Berlin", "windows": [
+      { "days": [1, 2, 3, 4, 5], "start": "07:00", "end": "20:00", "workers": 4 },
+      { "days": [1, 2, 3, 4, 5, 6, 7], "start": "00:00", "end": "24:00", "workers": 1 } ] } }
+  ```
+
+  Days are ISO weekdays (1 is Monday), times `HH:MM` in the schedule's time
+  zone, a window ending at a later time on the same day (`24:00` at the
+  latest; split one across midnight in two). Overlapping windows take the
+  largest.
+
+A private pool's signal needs a key of its organization with
+`checks:read`. A public pool's is for the platform's staff, who can also
+scrape it: `/metrics` carries every pool as
+`ferricheck_pool_desired_workers{pool,pool_slug}`,
+`ferricheck_pool_desired_minimum`, `ferricheck_pool_workers`,
+`ferricheck_pool_oldest_queued_seconds`,
+`ferricheck_pool_slots{resource,state}`,
+`ferricheck_pool_jobs{kind,resource,browser,labels,isolation,state}` and
+`ferricheck_pool_unsatisfiable_jobs{kind,resource,browser,labels,isolation}`,
+read from the database at each scrape (any replica answers alike). Each
+pool exports its 16 busiest requirement sets; the rest are summed into one
+series with `kind="other"`.
+
+With KEDA, scale the runner Deployment on the API through the metrics-api
+scaler, targeting one worker per unit of `desiredWorkers`:
+
+```yaml
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: ferricheck-runners
+spec:
+  scaleTargetRef:
+    name: ferricheck-runner
+  minReplicaCount: 0
+  maxReplicaCount: 50
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: "https://ferricheck.example.com/api/v1/orgs/acme/locations/<pool id>/signals"
+        valueLocation: "desiredWorkers"
+        targetValue: "1"
+        authMode: "bearer"
+      authenticationRef:
+        name: ferricheck-api-key
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: ferricheck-api-key
+spec:
+  secretTargetRef:
+    - parameter: token
+      name: ferricheck
+      key: api-key
+```
+
+Or with the Prometheus scaler, the query
+`max(ferricheck_pool_desired_workers{pool_slug="eu-pool"})` and a threshold
+of 1. A generic autoscaler (a cloud autoscaling group, Nomad) polls the
+same endpoint every 15 to 30 seconds and sets its desired capacity to
+`desiredWorkers`; keep its own minimum at zero and let `desiredMinimum`
+hold the floor, so the schedule lives in one place. Scale down slowly
+(several minutes of a lower number): a runner stopping lets its leases
+lapse, and its work is handed out again.
+
 Upgrade the control plane before its runners. A runner from before
 capabilities keeps working against a newer control plane for at least one
 release: it is handed jobs as before and treated as able to run anything,
@@ -294,7 +393,8 @@ Admins read it under Settings, Audit log, filtered by who, what, resource
 and dates, and download it as JSON Lines (`GET
 /api/v1/orgs/{org}/audit/export`, same filters). Each entry names the
 actor as they were then, how they authenticated (web, API key, MCP with
-the client's name, password, GitHub, Google, or ferricheck itself), the
+the client's name, a CI job's exchanged token, password, GitHub, Google, or
+ferricheck itself), the
 address and user agent, and for check and settings edits what changed.
 Sign-ins, failed sign-ins and account changes appear in each of the
 person's organizations.
@@ -855,6 +955,119 @@ Over HTTP: `POST /blobs/missing`, `POST /blobs` (the pack) and
 `.../tests?outcome=failed,flaky` and `POST .../cancel` follow it. Suite runs
 are kept as long as the organization's runs.
 
+## Running from CI without an API key
+
+A CI job on GitHub Actions, GitLab CI or Buildkite can authenticate with
+its provider's OIDC id token instead of a stored API key. A project's
+trust policy says which pipelines may: under Settings, open the project and
+add one under CI trust policies (or `POST
+/api/v1/orgs/{org}/projects/{id}/trust-policies`).
+
+- **Issuer**: fixed for GitHub (`https://token.actions.githubusercontent.com`)
+  and Buildkite (`https://agent.buildkite.com`); gitlab.com or your own
+  GitLab's URL; or any issuer that publishes
+  `/.well-known/openid-configuration` and a key set.
+- **Audience**: the `aud` the job requests. `ferricheck` requests the
+  control plane's URL (`FERRICHECK_URL`) unless given `--oidc-audience` (or
+  `FERRICHECK_OIDC_AUDIENCE`); the policy's default is the public URL.
+- **Conditions** on the token's claims, every one of which must hold, each
+  exact or a glob (`*` for any run of characters, `/` included). One must
+  pin whose pipeline it is: `repository`, `repository_owner` or `sub` on
+  GitHub; `project_path` or `namespace_path` on GitLab; `organization_slug`
+  or `pipeline_slug` on Buildkite; exactly or by a pattern with a fixed
+  start. Add `ref` (GitHub `refs/heads/main`, GitLab and Buildkite `main`
+  as `build_branch`), `environment`, `ref_protected` and the like to narrow
+  it.
+- **Scopes** the exchanged token holds in this project: `checks:read`,
+  `checks:write`, `runs:trigger`, `suites:run`, `sessions:run`,
+  `incidents:read`, `incidents:write`. Never secrets, alerting, members or
+  keys.
+- **Environments it releases.** Work started with the token may run only
+  in these environments, so their secrets reach only the pipelines the
+  policy admits. Give production's policy `ref = refs/heads/main` and
+  production, and a looser policy for feature branches staging alone. A
+  suite run checks the policy again as each batch of its tests starts, so
+  narrowing a policy stops runs already queued under it.
+
+Then drop `FERRICHECK_API_KEY` from the job; any command that takes a key
+exchanges the token when it has none. The exchanged token lasts an hour and
+is exchanged again if the control plane refuses it during a long run. When
+a token matches several policies, name one with `--trust-policy` (or
+`FERRICHECK_TRUST_POLICY`).
+
+GitHub Actions, with the `id-token: write` permission:
+
+```yaml
+e2e:
+  runs-on: ubuntu-latest
+  permissions:
+    id-token: write
+    contents: read
+  env:
+    FERRICHECK_URL: https://ferricheck.example.com
+    FERRICHECK_ORG: acme
+    FERRICHECK_PROJECT: web
+  steps:
+    - uses: actions/checkout@v4
+    - run: ferricheck run --environment staging --reporter junit=results.xml
+```
+
+GitLab CI declares the token under `id_tokens` as `FERRICHECK_ID_TOKEN`,
+with the policy's audience:
+
+```yaml
+e2e:
+  id_tokens:
+    FERRICHECK_ID_TOKEN:
+      aud: https://ferricheck.example.com
+  variables:
+    FERRICHECK_URL: https://ferricheck.example.com
+    FERRICHECK_ORG: acme
+    FERRICHECK_PROJECT: web
+  script:
+    - ferricheck run --environment staging
+```
+
+Buildkite needs nothing in the pipeline: the CLI runs
+`buildkite-agent oidc request-token --audience <FERRICHECK_URL>` itself.
+Any other CI that can obtain an id token sets it as `FERRICHECK_ID_TOKEN`.
+
+Over HTTP, `POST /api/v1/auth/oidc/token` with
+`{ "organization": "acme", "token": "<id token>" }` (and optionally
+`project` and `policy`) answers the token, its expiry, scopes and what the
+claims said. A token that fails verification answers `401 invalid_token`
+saying why (issuer, audience, expiry, signature, an unsigned or HMAC token);
+one no policy admits answers `403` naming the condition it failed.
+Exchanges are audited as `oidc.exchanged`, with the repository, ref,
+environment and workflow, and requests made with the token as method OIDC.
+Switching a policy off, narrowing it or deleting it takes effect on the
+next request; deleting it revokes its tokens. Exchanged tokens do not
+appear under API keys; the policy shows how many are live.
+
+The provider's documentation for its claims: GitHub
+(https://docs.github.com/en/actions/reference/security/oidc), GitLab
+(https://docs.gitlab.com/ci/secrets/id_token_authentication/) and Buildkite
+(https://buildkite.com/docs/agent/v3/cli-oidc).
+
+## Usage and metering
+
+Settings, Usage shows this month's metered work beside the plan's limits
+(`GET /api/v1/orgs/{org}/usage/metered?from=YYYY-MM-DD&to=YYYY-MM-DD`):
+
+- Worker time on ferricheck's locations, by kind of work and browser: from
+  the moment a runner started a job to its end. When a runner is lost and
+  the job is handed out again, only the delivery that ran it counts, and
+  work the platform lost or could not run is listed apart and never billed.
+- On your own locations, the most jobs that ran at once in any hour and
+  the average held over the period.
+- Runs and test results recorded, and the most browser sessions open at
+  once against the plan's limit.
+
+Usage is counted within a minute of a job ending; concurrency and results
+are written when each hour closes, five minutes after it ends, by
+whichever replica gets to it. Usage is kept 400 days, also for locations
+since deleted.
+
 ## Retries, confirmation and scripting
 
 - `POST` requests that start work or create something (run a check,
@@ -1005,7 +1218,8 @@ Writing implies reading the same thing, and `runs:trigger`,
 `suites:run` and `sessions:run` imply `checks:read`. A key made with a role, including every key made before
 scopes existed, holds what that role implies: viewer the four read scopes,
 member everything but `admin`, admin everything. A request outside a key's
-scopes answers 403 with the code `insufficient_scope`.
+scopes answers 403 with the code `insufficient_scope`. A CI job can hold a
+short-lived token instead of a key; see Running from CI without an API key.
 
 ## Project access
 

@@ -400,6 +400,73 @@ either.
 - **Metering**: worker-seconds by pool for ferricheck-operated pools,
   concurrent slots for customer pools, and results counted for analytics.
 
+### As built: OIDC for CI, autoscaling signals and metering
+
+These three parts of operating pools landed as described in "Credentials"
+and above, with these differences. Sandboxes and the egress proxy are not
+part of this.
+
+- **Trust policies belong to a project.** Each names a provider (GitHub
+  Actions, GitLab CI, Buildkite, or any issuer with a discovery document),
+  the issuer (fixed for GitHub and Buildkite, a self-managed instance's URL
+  for GitLab), the audience, conditions on claims (exact or glob, all must
+  hold), scopes, and the environments whose secrets it releases. A policy
+  must pin whose pipeline a token comes from (the repository, project or
+  organization claims of its provider) exactly or by a pattern with a fixed
+  start, since a branch name alone matches anybody's pipeline. Scopes are
+  limited to running and reading work and writing checks; never secrets,
+  alerting, members or keys.
+- **The exchanged token is an API key row**, bound to its policy and the
+  verified claims and valid an hour, rather than a credential of a new
+  kind, so rate limits, audit, idempotency and session ownership treat it
+  as the key it acts as. Every request checks it against the policy as the
+  policy stands then: narrowing, switching off or deleting a policy takes
+  effect on the next request, and deleting one revokes its tokens.
+- **Secrets are released by claims in two places.** Work started with an
+  exchanged token (a suite run, a test, a check saved or deployed) may name
+  only environments its policy releases. A suite run also keeps the claims,
+  and each unit checks them against the policy again when a worker starts
+  it, which is where secrets leave the control plane: a unit queued before
+  the policy narrowed is not run. The project's and organization's own
+  values are released as to any key.
+- **Verification** reuses single sign-on's: the `openidconnect` verifier
+  with asymmetric algorithms only, the issuer pinned to the policy's, the
+  audience required (one audience only), expiry and issue time with a
+  minute of skew, and `nbf` checked beside it. Keys are cached per process
+  for an hour and fetched again when a token names an unknown key, at most
+  every 30 seconds per issuer. An id token is not single use: GitLab hands
+  one token to the whole job, and several commands in it exchange it.
+- **The CLI** exchanges when given no API key: GitHub's request endpoint,
+  `buildkite-agent oidc request-token`, or `FERRICHECK_ID_TOKEN` (GitLab's
+  `id_tokens`, or any CI), with the control plane's URL as the audience. A
+  token refused mid-run is exchanged again once.
+- **The signal** is per pool and per requirement set (kind, resource,
+  browser, labels, isolation): queued, offered and running jobs, the oldest
+  queued age, free slots by resource on connected workers able to run it,
+  the queued work none can run, and `desiredWorkers`, the workers that would
+  run the scalable work at the pool's usual slots per worker, never below
+  the schedule's `desiredMinimum`. A requirement no worker of the pool ever
+  advertised does not count towards it, since more of the same workers would
+  not help. Public pools' signals are for staff through the API and for
+  anyone who can scrape `/metrics`.
+- **Metrics are rendered from the database at each scrape** rather than
+  kept as gauges, so a series whose work is gone disappears instead of
+  reading zero for ever, and requirement series are capped at 16 per pool,
+  the rest summed into one with kind `other`.
+- **Metering accrues from job lifecycles.** A trigger stamps `finished_at`
+  when a job leaves its queue or worker for good; the meter claims finished
+  jobs with `FOR UPDATE SKIP LOCKED`, adds their worker time (from the lease
+  that ran them to their end, split across hours) to `usage_hourly`, and
+  marks them in one statement. A lapsed lease forgets its start, so only the
+  delivery that ran a job is timed, and a job the platform failed is counted
+  apart and never billed. Closing an hour writes its concurrency (peak and
+  time-weighted slots per pool), the organization's peak of open sessions
+  and its result counts, replacing an earlier close of the same hour. Slots
+  are counted as jobs: a suite unit's extra workers are not recorded.
+- **Plans** gain no new limit: the usage page measures sessions against the
+  existing `max_sessions` beside the checks, browser checks and members it
+  already showed.
+
 ## ferridriver changes this needs
 
 In order of dependency, each useful on its own to a ferridriver user:

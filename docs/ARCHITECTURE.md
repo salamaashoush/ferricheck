@@ -159,6 +159,38 @@ under the secret key. The token names the organization, the API key or
 agent grant, the request and the plan, and only the same request carrying
 it goes ahead, on any replica.
 
+### CI federation
+
+A CI job can authenticate without a stored secret by exchanging its
+provider's OIDC id token (`federation.rs`, `api/trust_policies.rs`).
+`POST /api/v1/auth/oidc/token` takes the organization and the token, reads
+its issuer unverified to find the trust policies of that organization that
+name the issuer, requires one of their audiences in `aud`, then verifies the
+token with the same `openidconnect` verifier single sign-on uses: RS, PS,
+ES or EdDSA only (`alg: none` and HMAC are refused before anything else),
+the issuer exact, expiry and issue time with a minute of skew, and `nbf`.
+The issuer's discovery document must name it exactly; its key set is
+fetched through the egress client, cached per process for an hour and
+fetched again on an unknown key id, at most every 30 seconds per issuer.
+Exactly one policy's conditions must hold for the claims (several matching
+is refused until the request names one); a refusal says which condition
+failed.
+
+The token is an `api_keys` row with the policy's id and the claims
+(`oidc_claims`), the policy's scopes and its project, valid an hour, and
+the exchange is audited (`oidc.exchanged`, method `oidc`). On every request
+`auth.rs` reads the key with its policy: a policy gone, switched off, or
+whose conditions the claims no longer meet refuses the token, and the
+scopes, project and releasable environments are the policy's as it stands
+then. `OrgAccess::release_environment` refuses such a token any
+environment its policy does not name, at the paths that tie work to an
+environment: suite runs, tests of unsaved definitions, saving, patching
+and deploying checks. A suite run records the policy and claims, and the
+claim of each of its units checks them against the policy again before its
+secrets are resolved; a unit refused there is given up with the reason.
+Deleting a policy revokes its tokens; maintenance deletes exchanged keys 30
+days after they expire. Exchanged tokens do not appear among API keys.
+
 ### OAuth for MCP clients
 
 ferricheck is the OAuth 2.1 authorization server for its own MCP endpoint,
@@ -351,6 +383,19 @@ runner is a worker in the pool its location stands for.
 - **Queue depth.** `GET /api/v1/orgs/{org}/locations/{id}/queue` and the
   `ferricheck_queue_depth` gauge count due jobs per location and
   requirement, read from the database at each scrape.
+- **Autoscaling signals.** `GET /api/v1/orgs/{org}/locations/{id}/signals`
+  (`api/signals.rs`) groups a pool's queued, offered and running jobs by
+  requirement through the `jobs_active` partial index, then matches each
+  group, not each job, against the workers that called in within two
+  minutes: how many can run it, their free slots of its resource, and the
+  queued work none can. `desiredWorkers` divides the work more workers
+  could take by the pool's usual slots per worker, never below the warm
+  floor its `minimum_schedule` asks for now (`pool_desired_minimum`, read in
+  the schedule's time zone). `/metrics` renders the same for every pool as
+  `ferricheck_pool_*` text at each scrape, at most 16 requirement series a
+  pool. A private pool's signal is its organization's; a public pool's is
+  staff's. With 3 million finished and 22,000 active jobs the signal reads
+  in about 20 ms for every pool and under a millisecond for one.
 
 A suite unit (below) is a job of kind `suite` like any other: offered,
 acknowledged, leased and heartbeated the same way, at CI priority, needing
@@ -362,6 +407,31 @@ able to run anything with no labels), renews them from its claims, and
 accepts its runner token on the job routes for jobs leased without a
 token. A current runner refuses to work against a control plane that
 answers without a protocol version, so upgrade the control plane first.
+
+### Metering
+
+Usage accrues from each job's lifecycle (`engine/metering.rs`). A trigger
+stamps `jobs.finished_at` when a job becomes done or cancelled, whichever
+path settles it, and the paths that settle a job as the platform's failure
+(a lost lease given up on, a platform error, a session whose runner went,
+a unit sent out again) mark it `platform_error`. The meter, every 30
+seconds in every replica, claims finished jobs not yet metered with
+`FOR UPDATE SKIP LOCKED` and in one statement adds their counts and worker
+time, from `leased_at` to `finished_at` split across the hours it spans,
+to `usage_hourly` (organization, hour, pool, kind, browser), and marks them
+`metered_at`. A lapsed lease clears `leased_at`, so only the delivery that
+ran the job is timed; a platform failure counts as a platform job with no
+time. Maintenance keeps unmetered jobs past the usual two days.
+
+An hour is closed five minutes after it ends, by whichever replica claims
+its `usage_hours` row: it writes each pool's peak concurrency and
+time-weighted slot time (`usage_pool_hourly`, from the jobs that held a
+slot in it, finished or running) and the organization's peak of open
+sessions, runs and test results (`usage_org_hourly`), replacing what an
+earlier close wrote. `GET /api/v1/orgs/{org}/usage/metered` sums them over
+whole days for the usage page: billed worker time on public pools,
+concurrency on the organization's own, sessions against the plan's
+`max_sessions`. Usage is kept 400 days and outlives the pool it ran on.
 
 ## Suites
 
