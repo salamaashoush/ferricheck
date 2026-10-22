@@ -347,12 +347,112 @@ runner is a worker in the pool its location stands for.
   `ferricheck_queue_depth` gauge count due jobs per location and
   requirement, read from the database at each scrape.
 
+A suite unit (below) is a job of kind `suite` like any other: offered,
+acknowledged, leased and heartbeated the same way, at CI priority, needing
+the browser its run names and the labels it asks for.
+
 The protocol is versioned. A runner of the first protocol advertises
 nothing; the control plane leases it jobs at once as before (matching it as
 able to run anything with no labels), renews them from its claims, and
 accepts its runner token on the job routes for jobs leased without a
 token. A current runner refuses to work against a control plane that
 answers without a protocol version, so upgrade the control plane first.
+
+## Suites
+
+A suite run is a ferridriver suite, JS/TS specs or Cucumber features, run
+across a pool's workers instead of the machine CI runs on. The design and
+its reasons are in `design/grid/README.md`; this is what is built.
+
+**Shipping code.** `ferricheck run` lists the suite with ferridriver on the
+CI machine (`test --list --format json` or `bdd --list`, with only the
+suite's own config, as workers will run it) and refuses a listing with
+errors, such as undefined or ambiguous steps, before shipping anything. It
+then chooses the files the suite needs (`OPERATING.md` says which), hashes
+each with SHA-256, asks
+`POST /blobs/missing` which of those digests the organization lacks, and
+uploads only those, many to a request, as a pack: a header line
+`<digest> <size>` before each file's bytes. The control plane checks every
+blob against its digest as it streams into storage under
+`orgs/{org}/blobs/`, keeps it once per organization in `blobs`, and skips
+the bytes of one it has. The listing itself is uploaded as a blob, so a run
+request stays small however many tests it has. `PUT /manifests/{digest}`
+then names the tree: every path, its blob and its executable bit, as
+compact JSON sorted by path whose SHA-256 is the digest, refused unless
+every blob it names is present. Blobs and manifests no client names for 30
+days are swept.
+
+**Runs and units.** `POST /suite-runs` names the manifest, the listing, the
+mode (`test` or `bdd`), the suite's directory inside the tree and its CI
+identity (provider, repository, branch, commit, build id and attempt). A
+build id and attempt name at most one run per project, so a CI step retried
+gets the run it started; the same build shipping other files is refused.
+Without a build, the `Idempotency-Key` guard covers a retried request. Each
+listed test is upserted into `tests` under its stable identity: the project,
+a source (the repository and directory, so two repositories' `stableId`s
+never meet) and ferridriver's `stableId`. The control plane groups the tests
+into units: a serial group (`groupKey`) stays whole, the rest are packed
+longest first into the fullest unit they fit, aiming at 30 seconds a unit
+(`unitSeconds`) and never more than 256 units, sizes taken from the median
+of each test's recent passes, else its file's, else a second. Each unit is a
+`suite_units` row and a `suite` job, inserted longest first so the claim
+hands the longest out first. Workers lease units as they free up; nothing
+is assigned ahead.
+
+**Running a unit.** A worker advertising kind `suite` acknowledges the job
+and is handed the unit's tests. It fetches the manifest and the blobs its
+cache lacks (`POST /runner/v1/jobs/{job}/blobs`, answered as a pack), checks
+each digest, keeps blobs read-only in a content-addressed cache, and puts
+the tree together once per manifest by hard-linking from the cache, so the
+units of a run, and later runs of the same code, share it. It runs
+`ferridriver test --test-list <ids> --reporter stream=<file> --headless
+--workers N` (or `bdd`) in the suite's directory through the same child
+environment as a browser check (nothing of the runner's beyond what the
+browser needs, ferridriver's config layers off, reserved names refused),
+with the output directory moved into the unit's own scratch space and the
+job's secrets and variables readable from `process.env` and redacted by
+ferridriver. It follows the stream file as ferridriver writes it, redacts
+the job's secrets from every string in every event, uploads each finished
+test's attachments through the job's artifact routes (a trace rewritten
+first, as a browser check's is), and forwards the events in numbered
+batches (`POST /runner/v1/jobs/{job}/events`). A unit with more workers
+takes a browser slot for each, as far as the runner has them free.
+
+**Recording results.** Each batch is taken under the unit's row lock:
+events already recorded are skipped, so a resend changes nothing; every
+line but steps' is kept in `suite_unit_events` for the merged report; every
+`test-finished` becomes a `test_results` row (test, delivery, attempt,
+whether a retry follows, status, duration, error, steps, the artifacts
+uploaded for it, the worker). Results are numbered by the run under its row
+lock, so a client paging by number never skips one committed late. A
+`suite.updated` event reaches the web app and anyone waiting. When the
+unit's ferridriver exits the worker posts the outcome, refused until every
+event it names is recorded: exit 0 or 1 settles the unit with its results;
+2 (usage or config) settles it as the suite's own error; anything else, a
+lost lease, or results missing sends the tests without a final result out
+again as a new unit with the delivery count raised, so a dead worker never
+spends a test's retries, up to three deliveries. A test is flaky in a run
+when an attempt failed and a later one, in any delivery, passed.
+
+**Verdicts.** With `maxFailures`, the run stops once that many tests have
+failed for good: queued units are called off and running ones' jobs taken
+away, which the workers hear on their heartbeat and stop their ferridriver.
+When no unit is left queued or running the run settles: `failed` when a test
+failed or the suite could not run, `not_judged` when the platform gave up on
+some tests, otherwise `passed` (flaky tests pass). A cancel ends it at once
+as `cancelled`. Units nobody starts within an hour, or that no worker in the
+pool can run, are given up on and leave the run not judged.
+
+**Reports.** The CLI prints results as they are recorded
+(`GET /suite-runs/{id}/results?after=<seq>&waitSeconds=25`), and with
+`--reporter junit=...` (or `json`, `blob`, any reporter ferridriver has)
+fetches each unit's events and runs `ferridriver merge-reports` on them, which
+folds each test's attempts across units and deliveries by `stableId`. The
+report is ferridriver's own, the same one a local run writes, rather than a
+second JUnit writer in the control plane. `tests` and `test_results` are
+the store browser checks' tests are meant to share; suite runs, units,
+results and their artifacts are deleted with the organization's run
+retention.
 
 ## Variables, secrets and environments
 
@@ -601,7 +701,7 @@ delivered the request.
 - `ferricheck-server`: database, API, scheduler, engine, notifier, storage, AI.
 - `ferricheck-runner`: the runner agent and its executors.
 - `ferricheck`: the binary (`serve`, `runner`, `migrate`) and the CLI that
-  drives a control plane (`deploy`, `export`, `test`, `trigger`, `skills`),
-  each with `--output json`.
+  drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
+  `skills`), each with `--output json`.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.

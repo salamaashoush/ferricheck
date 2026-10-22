@@ -231,6 +231,37 @@ also what `ferridriver show-report` opens locally. The web app shows suite
 runs, their tests with attempts, traces and screenshots per attempt, flaky
 and quarantined tests, slowest tests, and the duration trend per test.
 
+### As built
+
+Suites landed as described above, with these differences:
+
+- The worker has ferridriver write its stream to a file in the unit's
+  scratch space and follows it, rather than reading an inherited file
+  descriptor: handing the child a descriptor needs code between fork and
+  exec, which the workspace forbids, and a file loses nothing when the
+  worker reads late.
+- ferridriver's events name a test by file and titles, not `stableId`; the
+  worker matches each event to its unit's listing (project, file, title
+  path, repeat index) and forwards the id beside the untouched event.
+- The listing travels as a blob like the files, so starting a run of ten
+  thousand tests is a small request; blobs go up and come down many to a
+  request, as packs, rather than one request each.
+- A job token reads any blob of its organization by digest, not only its
+  manifest's: content addressing makes the digest a capability, and checking
+  membership would mean a row per file per manifest.
+- A worker builds one tree per manifest from its cache and shares it
+  between units (and later runs of the same code), moving each unit's
+  output elsewhere through ferridriver's config overrides; config layers
+  outside the suite's directory are not shipped and do not apply.
+- Runs ask for a browser and labels; a ferridriver version range is not
+  matched yet. A unit holds one browser slot plus one for each further
+  worker it was given, as far as the runner had them free when it started.
+- The CI build id is the provider's per-job id (GitHub's run id and job), so
+  a workflow's jobs each get a run; a job running two suites passes its own.
+- Reports are ferridriver's `merge-reports` run by the CLI over the units'
+  stored events, so the JUnit, JSON and blob files are the ones a local run
+  writes.
+
 ### Monitors are one-test suites
 
 A browser check stops being special: its script is a one-file suite run on a

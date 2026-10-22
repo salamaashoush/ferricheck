@@ -103,8 +103,8 @@ browser slot busy takes HTTP work but no browser checks until one frees.
 
 - `FERRICHECK_RUNNER_LABELS=gpu,region:eu` labels a runner: lowercase
   letters, digits and `:._-/`, at most 32. Work that asks for labels goes
-  only to runners carrying all of them. Nothing asks for labels yet; suites
-  will.
+  only to runners carrying all of them; suite runs ask for them with
+  `ferricheck run --label`.
 - Work is taken in priority order: scheduled runs and their retries first,
   then work a person waits on (Run now, tests, drafts, recordings), then runs
   triggered through the API from CI. Within a priority the organization with
@@ -621,6 +621,141 @@ The same batch is `POST /api/v1/orgs/{org}/batches` with `tags`, `checks`,
 `?waitSeconds=25` to hold the request until the batch settles (at most 25
 seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
 
+## Running test suites
+
+`ferricheck run` runs a ferridriver suite, JS/TS specs or Cucumber
+features, on a location's runners instead of the CI machine, and exits
+with its verdict. It is not `ferricheck test`, which tries the checks a
+declaration file describes; `run` takes the suite as it is, with its own
+`ferridriver.toml`, and needs no declaration.
+
+In the suite's directory (or with `-C <dir>`):
+
+1. It lists the suite with the local `ferridriver` (`FERRICHECK_FERRIDRIVER`
+   or the one on `PATH`), with only the suite's own config, as the runners
+   will run it. A listing with errors, such as an undefined or ambiguous
+   step, fails the step and ships nothing. Without `--bdd` or `--specs` it
+   runs specs, or features when there are no specs. Arguments after `--`
+   select tests as they would for `ferridriver test --list`: files (globs
+   under the config's `testDir`), `--grep`, `--tag`, `--project`, or
+   `--tags` for features.
+2. It ships the files the suite needs, uploading only those the
+   organization does not have yet: everything under the directory git
+   would track (outside a repository, everything but dot-directories,
+   `node_modules`, `.env` files and test output), every file the sources
+   import by a relative path anywhere in the repository, each package they
+   import from `node_modules` with the packages it depends on, and the
+   `tsconfig.json` chain. Paths are kept relative to the repository's root,
+   so shared files and hoisted `node_modules` come along; install
+   dependencies before `ferricheck run`. Packages ferridriver serves itself
+   are never shipped. Config layers outside the suite's directory (the
+   repository root's, the user's, the machine's) do not apply on the
+   runners, so keep settings in the suite's own config.
+3. It starts the run, prints each result as it is recorded, and exits 0
+   when it passed (a test that passed on a retry counts, marked flaky), 1
+   when a test failed or the suite could not run, and 3 when the run has no
+   verdict: the platform could not run some tests after three tries, it was
+   cancelled, or `--timeout` passed while it was still running. Ctrl-C
+   cancels the run.
+
+```
+listed 214 tests with ferridriver test
+shipped 3120 files (4 new, 18 KiB)
+suite run 01a1645f-6cc9-7163-a2aa-f987e12bb7ff: 214 tests in 12 units on eu-pool
+  https://ferricheck.example.com/acme/suites/01a1645f-6cc9-7163-a2aa-f987e12bb7ff
+  passed   tests/cart.spec.ts › adds to cart  812 ms
+  retry    tests/checkout.spec.ts › pays  30012 ms: Test timeout of 30000ms exceeded
+  flaky    tests/checkout.spec.ts › pays  2210 ms
+  ...
+passed: 214 tests: 211 passed, 1 flaky, 0 failed, 2 skipped
+```
+
+Options:
+
+- `--project` (or `FERRICHECK_PROJECT`) is the ferricheck project the run
+  and its tests' history belong to; `--environment` picks one of its
+  environments.
+- `--location` (alias `--pool`) picks the location whose runners run it;
+  without it, a location with a runner online that runs suites, the
+  organization's own first. `--label` (repeatable) and `--browser` narrow
+  which runners there take its tests.
+- `--env NAME` (repeatable) hands the suite a secret or variable, read in
+  the suite as `process.env.NAME`, resolved from the environment, then the
+  project, then the organization. Names the runner keeps for itself
+  (`PATH`, `NODE_*`, `FERRIDRIVER_*`, and the like) are refused. Secrets are
+  redacted from every event and trace the runners send back.
+- `--retries` overrides the suite's retries, `--workers` runs that many
+  ferridriver workers (each with a browser) per unit, `--max-failures`
+  stops handing out tests once that many have failed and stops the units
+  already running, and `--unit-seconds` sets how long a unit of tests should
+  take (30 by default).
+- `--reporter junit=results.xml` (repeatable; `json=...`, `blob=...`, or any
+  reporter `ferridriver merge-reports` knows) writes a report from the
+  merged results once the run ends, every attempt of a test folded into
+  one, for the CI's test tab. A `blob` report opens with
+  `ferridriver show-report`.
+- On GitHub Actions, GitLab CI and Buildkite the run records the
+  repository, branch, commit, build link and the build's id and attempt.
+  The same build id and attempt return the same run, so a retried step
+  follows the run it started instead of starting another, and re-running
+  the whole build (a new attempt) starts a new one. A job that runs two
+  suites gives each its own `--build-id`. Outside CI the checkout's
+  repository, branch and commit are recorded, and `--idempotency-key`
+  covers a retried invocation.
+- `--source` scopes test identities within the project. It defaults to the
+  repository and the suite's directory (`acme/web:e2e`), so a test keeps
+  its history across runs, branches and machines.
+
+A GitHub Actions job running a spec suite on a private pool and publishing
+the JUnit report:
+
+```yaml
+e2e:
+  runs-on: ubuntu-latest
+  env:
+    FERRICHECK_URL: https://ferricheck.example.com
+    FERRICHECK_ORG: acme
+    FERRICHECK_API_KEY: ${{ secrets.FERRICHECK_CI_KEY }}
+    FERRICHECK_PROJECT: web
+  steps:
+    - uses: actions/checkout@v4
+    - run: npm ci
+      working-directory: e2e
+    - name: Run the suite on the grid
+      working-directory: e2e
+      run: >
+        ferricheck run --location eu-pool --env BASE_URL --env TEST_PASSWORD
+        --max-failures 20 --reporter junit=results.xml
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: e2e-results
+        path: e2e/results.xml
+```
+
+`ferricheck` and `ferridriver` must be on the job's `PATH` (or set
+`FERRICHECK_FERRIDRIVER`). A Cucumber suite is the same with `--bdd`, or
+nothing when its directory holds only features. On GitLab CI the same
+variables and command run in a job's `script`; there and on Buildkite the
+build identity is read from the job's own variables.
+
+The key needs `suites:run`, which also reads results. Runners take suite
+units when they have `ferridriver` and the browser the run needs; each unit
+holds one browser slot, and one more for each further worker it was given.
+A unit whose runner stops calling in is handed out again with only the
+tests it left unfinished; `GET /api/v1/orgs/{org}/suite-runs/{id}` shows
+each unit, its delivery and its runner. The web app's Suites page lists
+runs by project, branch and status, a run's page follows it live with every
+test's attempts, errors, traces and screenshots, and a test's page shows its
+history, duration and flake rate.
+
+Over HTTP: `POST /blobs/missing`, `POST /blobs` (the pack) and
+`PUT /manifests/{digest}` ship the files, `POST /suite-runs` starts a run
+(`rerunOf` and `onlyFailed` run an earlier run's tests again), and
+`GET /suite-runs/{id}?waitSeconds=25`, `.../results?after=<seq>`,
+`.../tests?outcome=failed,flaky` and `POST .../cancel` follow it. Suite runs
+are kept as long as the organization's runs.
+
 ## Retries, confirmation and scripting
 
 - `POST` requests that start work or create something (run a check,
@@ -647,7 +782,7 @@ seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
   prints one document on stdout, `{ "ok": true, "data": ..., "error": null }`
   or `{ "ok": false, "data": ..., "error": { "code": "...", "message": "..." } }`,
   with logs on stderr. The exit code is 0 on success, 2 when a deploy needs
-  `--yes`, and 1 otherwise.
+  `--yes`, 3 when `ferricheck run` has no verdict, and 1 otherwise.
 
 ## Agents
 
@@ -731,6 +866,11 @@ claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
   up to `timeout_seconds` (30 by default, at most 120), woken by the same
   events as the web app's live updates. An agent waiting on a test or a batch
   calls them in a loop instead of polling `get_job` or `get_batch`.
+- For suites, `list_suite_runs` finds runs by project, branch or status,
+  `wait_for_suite_run` holds until a run has its verdict,
+  `list_failing_tests` gives what failed with every attempt's error and
+  artifact names, and `start_suite_run` with `rerun_of` (and `only_failed`)
+  runs an earlier run's tests again without a CI machine.
 
 `ferricheck skills` prints all of this for an agent, with every command's
 options and every tool's arguments read from the binary itself; `ferricheck
@@ -746,6 +886,8 @@ projects. Scopes:
 - `checks:write`: create, change and delete checks, deploy and export,
   drafts, tests of unsaved definitions.
 - `runs:trigger`: run checks now, alone or in batches, and cancel tests.
+- `suites:run`: ship a suite's files, start suite runs and cancel them,
+  what `ferricheck run` needs; it reads their results too.
 - `incidents:read`, `incidents:write` (acknowledge, resolve, comment, open,
   diagnose runs).
 - `alerting:read`, `alerting:write`: channels, routes, escalation policies,
@@ -754,8 +896,8 @@ projects. Scopes:
 - `secrets:write`: secrets, variables and environments.
 - `admin`: everything, members, keys, single sign-on and audit included.
 
-Writing implies reading the same thing, and `runs:trigger` implies
-`checks:read`. A key made with a role, including every key made before
+Writing implies reading the same thing, and `runs:trigger` and
+`suites:run` imply `checks:read`. A key made with a role, including every key made before
 scopes existed, holds what that role implies: viewer the four read scopes,
 member everything but `admin`, admin everything. A request outside a key's
 scopes answers 403 with the code `insufficient_scope`.
