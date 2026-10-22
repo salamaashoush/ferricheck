@@ -1119,27 +1119,58 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
   )
   .await;
-  let tools = tools["result"]["tools"].as_array().unwrap().clone();
-  let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+  // A viewer key is shown what it can read and nothing that changes or
+  // runs anything.
+  let names: Vec<&str> = tools["result"]["tools"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|t| t["name"].as_str().unwrap())
+    .collect();
   for name in [
     "list_checks",
-    "deploy",
-    "list_projects",
-    "list_locations",
+    "get_check",
+    "get_run",
+    "list_incidents",
     "get_job",
     "wait_for_job",
-    "test_check",
-    "update_check",
-    "pause_check",
-    "resume_check",
-    "mute_check",
-    "resolve_incident",
-    "trigger_checks",
+    "list_projects",
+    "list_locations",
     "get_batch",
     "wait_for_batch",
   ] {
     assert!(names.contains(&name), "{name} missing from {names:?}");
   }
+  for name in [
+    "deploy",
+    "run_check",
+    "create_check",
+    "update_check",
+    "test_check",
+    "trigger_checks",
+    "resolve_incident",
+    "diagnose_run",
+  ] {
+    assert!(!names.contains(&name), "{name} shown to a viewer key: {names:?}");
+  }
+
+  // A member key sees every tool, each describing its output.
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "role": "member" }),
+    )
+    .await;
+  let member_token = key.body["token"].as_str().unwrap().to_owned();
+  let (_, tools) = mcp(
+    &app,
+    &member_token,
+    None,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  let tools = tools["result"]["tools"].as_array().unwrap().clone();
   let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
   for listed in &tools {
     let output = &listed["outputSchema"];
@@ -1197,12 +1228,12 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   .await;
   assert!(denied["error"].is_null(), "{denied}");
   assert_eq!(denied["result"]["isError"], true, "{denied}");
-  assert_eq!(denied["result"]["structuredContent"]["error"]["code"], "forbidden");
-  let text = denied["result"]["content"][0]["text"].as_str().unwrap();
-  assert!(
-    text.contains("viewers cannot make changes") && text.contains("role"),
-    "{text}"
+  assert_eq!(
+    denied["result"]["structuredContent"]["error"]["code"],
+    "insufficient_scope"
   );
+  let text = denied["result"]["content"][0]["text"].as_str().unwrap();
+  assert!(text.contains("lacks the `runs:trigger` scope"), "{text}");
   let missing = viewer
     .call("get_run", json!({ "id": uuid::Uuid::now_v7() }))
     .await
@@ -1211,14 +1242,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
 
   // A member's agent can write a check, try it, change it and run it.
   let (location, runner) = app.location(&cookie, &org).await;
-  let key = app
-    .post(
-      &format!("/api/v1/orgs/{org}/api-keys"),
-      &cookie,
-      json!({ "name": "agent", "role": "member" }),
-    )
-    .await;
-  let agent = Agent::open(&app, key.body["token"].as_str().unwrap(), &tools).await;
+  let agent = Agent::open(&app, &member_token, &tools).await;
   let projects = agent.call("list_projects", json!({})).await.unwrap();
   assert_eq!(projects["items"][0]["id"], project.as_str());
   let locations = agent.call("list_locations", json!({})).await.unwrap();

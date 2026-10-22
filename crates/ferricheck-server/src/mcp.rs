@@ -544,8 +544,10 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ("mute_check", Method::POST, "/api/v1/orgs/{org}/checks/{id}/mute"),
   ("test_check", Method::POST, "/api/v1/orgs/{org}/checks/test"),
   ("get_job", Method::GET, "/api/v1/orgs/{org}/jobs/{id}"),
+  ("wait_for_job", Method::GET, "/api/v1/orgs/{org}/jobs/{id}"),
   ("trigger_checks", Method::POST, "/api/v1/orgs/{org}/batches"),
   ("get_batch", Method::GET, "/api/v1/orgs/{org}/batches/{id}"),
+  ("wait_for_batch", Method::GET, "/api/v1/orgs/{org}/batches/{id}"),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
   ("list_locations", Method::GET, "/api/v1/orgs/{org}/locations"),
   ("deploy", Method::POST, "/api/v1/orgs/{org}/deploy"),
@@ -1511,7 +1513,6 @@ mod tests {
       assert!(tool.annotations.is_some(), "{} has no annotations", tool.name);
     }
   }
-
 
   /// A tool missing from the table would be hidden from every key.
   #[test]

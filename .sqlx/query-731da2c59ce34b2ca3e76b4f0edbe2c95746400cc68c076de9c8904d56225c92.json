@@ -1,12 +1,6 @@
 {
   "db_name": "PostgreSQL",
-<<<<<<<< HEAD:.sqlx/query-122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310.json
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.check_id = $1 AND c.org_id = $2 AND r.id < $3\n         AND ($4::text[] IS NULL OR r.status = ANY($4))\n         AND ($5::uuid IS NULL OR r.location_id = $5)\n         AND ($7::bool IS NULL OR r.flaky = $7)\n       ORDER BY r.id DESC LIMIT $6",
-|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5.json
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n       ORDER BY r.id DESC LIMIT $5",
-========
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND ($6::uuid[] IS NULL OR c.project_id = ANY($6))\n       ORDER BY r.id DESC LIMIT $5",
->>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013.json
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND ($6::bool IS NULL OR r.flaky = $6)\n         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))\n       ORDER BY r.id DESC LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -157,18 +151,11 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Uuid",
         "TextArray",
         "Uuid",
-<<<<<<<< HEAD:.sqlx/query-122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310.json
         "Int8",
-        "Bool"
-|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5.json
-        "Int8"
-========
-        "Int8",
+        "Bool",
         "UuidArray"
->>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013.json
       ]
     },
     "nullable": [
@@ -187,11 +174,5 @@
       false
     ]
   },
-<<<<<<<< HEAD:.sqlx/query-122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310.json
-  "hash": "122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310"
-|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5.json
-  "hash": "2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5"
-========
-  "hash": "2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013"
->>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013.json
+  "hash": "731da2c59ce34b2ca3e76b4f0edbe2c95746400cc68c076de9c8904d56225c92"
 }

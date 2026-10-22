@@ -1,12 +1,6 @@
 {
   "db_name": "PostgreSQL",
-<<<<<<<< HEAD:.sqlx/query-010da5afe959d79db00c90ea86e08676240fbb0c46fc53ab6cf760dcad42871c.json
-  "query": "SELECT o.id, m.role AS \"role?\" FROM organizations o\n             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2\n             WHERE o.slug = $1 AND o.deletion_requested_at IS NULL",
-|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-c0f03d11db02925ca7f32fa790bd31d2dcf62f0c0d730257010b806cde1f44be.json
-  "query": "SELECT o.id, m.role AS \"role?\" FROM organizations o\n             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2\n             WHERE o.slug = $1",
-========
   "query": "SELECT id, kind FROM checks WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
->>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-8a606a992726b1e635a23589ca9aa4be805fad219cf45678fcc02223a74257f7.json
   "describe": {
     "columns": [
       {
@@ -44,11 +38,5 @@
       false
     ]
   },
-<<<<<<<< HEAD:.sqlx/query-010da5afe959d79db00c90ea86e08676240fbb0c46fc53ab6cf760dcad42871c.json
-  "hash": "010da5afe959d79db00c90ea86e08676240fbb0c46fc53ab6cf760dcad42871c"
-|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-c0f03d11db02925ca7f32fa790bd31d2dcf62f0c0d730257010b806cde1f44be.json
-  "hash": "c0f03d11db02925ca7f32fa790bd31d2dcf62f0c0d730257010b806cde1f44be"
-========
   "hash": "8a606a992726b1e635a23589ca9aa4be805fad219cf45678fcc02223a74257f7"
->>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-8a606a992726b1e635a23589ca9aa4be805fad219cf45678fcc02223a74257f7.json
 }

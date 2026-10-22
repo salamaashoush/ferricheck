@@ -237,16 +237,17 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["projects" | "locations" | "runners", ..] => pick(ChecksRead, Admin),
     ["secrets", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
-    ["channels" | "alert-routes" | "escalation-policies" | "maintenance", ..] | ["notifications"] => {
-      pick(AlertingRead, AlertingWrite)
-    },
+    [
+      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",
+      ..,
+    ] => pick(AlertingRead, AlertingWrite),
     ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
     []
     | [
-      "members" | "invitations" | "api-keys" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens",
+      "members" | "invitations" | "api-keys" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens" | "audit"
+      | "data-controls" | "data-export" | "observability",
       ..,
-    ]
-    | ["audit"] => Need::Scope(Admin),
+    ] => Need::Scope(Admin),
     _ => return None,
   };
   Some(need)

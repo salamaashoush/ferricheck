@@ -479,34 +479,7 @@ impl FromRequestParts<AppState> for OrgAccess {
         scopes,
         projects,
         ..
-      } => {
-        let found = sqlx::query_scalar!(
-          "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
-          slug
-        )
-        .fetch_optional(&state.db)
-        .await?
-        .filter(|id| id == org_id)
-        .ok_or(ApiError::NotFound("organization"))?;
-        let need = parts
-          .extensions
-          .get::<MatchedPath>()
-          .and_then(|template| crate::scopes::for_route(&parts.method, template.as_str()))
-          .unwrap_or(Need::Scope(Scope::Admin));
-        if let Need::Scope(scope) = need
-          && !scopes.allows(scope)
-        {
-          return Err(ApiError::MissingScope(scope));
-        }
-        let projects = match projects {
-          Some(ids) => Projects::Only {
-            ids: ids.clone(),
-            roles: vec![*role; ids.len()],
-          },
-          None => Projects::All,
-        };
-        (found, *role, projects)
-      },
+      } => key_access(state, parts, &slug, *org_id, *role, scopes, projects.as_deref()).await?,
     };
     let client = Client::of(parts, state);
     Ok(Self {
@@ -518,6 +491,46 @@ impl FromRequestParts<AppState> for OrgAccess {
       projects,
     })
   }
+}
+
+/// What an API key reaches in the organization named by `slug`: refused
+/// when the key belongs to another one, or when the route needs a scope the
+/// key lacks.
+async fn key_access(
+  state: &AppState,
+  parts: &Parts,
+  slug: &str,
+  org_id: Uuid,
+  role: Role,
+  scopes: &Scopes,
+  projects: Option<&[Uuid]>,
+) -> Result<(Uuid, Role, Projects), ApiError> {
+  let found = sqlx::query_scalar!(
+    "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
+    slug
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .filter(|id| *id == org_id)
+  .ok_or(ApiError::NotFound("organization"))?;
+  let need = parts
+    .extensions
+    .get::<MatchedPath>()
+    .and_then(|template| crate::scopes::for_route(&parts.method, template.as_str()))
+    .unwrap_or(Need::Scope(Scope::Admin));
+  if let Need::Scope(scope) = need
+    && !scopes.allows(scope)
+  {
+    return Err(ApiError::MissingScope(scope));
+  }
+  let projects = match projects {
+    Some(ids) => Projects::Only {
+      ids: ids.to_vec(),
+      roles: vec![role; ids.len()],
+    },
+    None => Projects::All,
+  };
+  Ok((found, role, projects))
 }
 
 /// Marks a request the `/mcp` endpoint forwarded, with the client's name

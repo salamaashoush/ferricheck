@@ -273,7 +273,12 @@ async fn verify(
   jar: CookieJar,
   Json(body): Json<CodeRequest>,
 ) -> ApiResult<(CookieJar, Json<MfaPassed>)> {
-  crate::api::auth::attempt(&state, &format!("mfa:{:?}", ip.0), "too many attempts, try again in a few minutes").await?;
+  crate::api::auth::attempt(
+    &state,
+    &format!("mfa:{:?}", ip.0),
+    "too many attempts, try again in a few minutes",
+  )
+  .await?;
   let expired = || ApiError::BadRequest("the sign-in expired; start again".to_owned());
   let token = jar.get(CHALLENGE_COOKIE).ok_or_else(expired)?.value().to_owned();
   // Counted before the code is looked at, so a wrong guess always costs one.

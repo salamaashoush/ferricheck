@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.require_mfa, m.role AS \"role?\", m.restricted AS \"restricted?\",\n                    coalesce((SELECT array_agg(mp.project_id ORDER BY mp.project_id) FROM member_projects mp\n                              WHERE mp.org_id = o.id AND mp.user_id = $2), '{}') AS \"project_ids!\",\n                    coalesce((SELECT array_agg(mp.role ORDER BY mp.project_id) FROM member_projects mp\n                              WHERE mp.org_id = o.id AND mp.user_id = $2), '{}') AS \"project_roles!\"\n             FROM organizations o\n             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL\n             WHERE o.slug = $1",
+  "query": "SELECT o.id, o.require_mfa, m.role AS \"role?\", m.restricted AS \"restricted?\",\n                    coalesce((SELECT array_agg(mp.project_id ORDER BY mp.project_id) FROM member_projects mp\n                              WHERE mp.org_id = o.id AND mp.user_id = $2), '{}') AS \"project_ids!\",\n                    coalesce((SELECT array_agg(mp.role ORDER BY mp.project_id) FROM member_projects mp\n                              WHERE mp.org_id = o.id AND mp.user_id = $2), '{}') AS \"project_roles!\"\n             FROM organizations o\n             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL\n             WHERE o.slug = $1 AND o.deletion_requested_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -75,5 +75,5 @@
       null
     ]
   },
-  "hash": "0472b6ba1581d5c6a84ae8262665e5e2ef071a58d9839c5ec4a14e3af3bcdcea"
+  "hash": "c7ff2ad28d702da0b423f48d532813af574bbeb246632f38382cfe822c6d46ed"
 }

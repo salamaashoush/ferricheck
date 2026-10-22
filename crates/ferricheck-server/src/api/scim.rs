@@ -632,11 +632,7 @@ async fn owned_address(conn: &mut PgConnection, org: Uuid, email: &str) -> ScimR
   }
 }
 
-async fn create_user(
-  State(state): State<AppState>,
-  scim: Scim,
-  Json(body): Json<Value>,
-) -> ScimResult<Response> {
+async fn create_user(State(state): State<AppState>, scim: Scim, Json(body): Json<Value>) -> ScimResult<Response> {
   let fields = user_fields(&body)?;
   let email = fields
     .email
@@ -771,9 +767,9 @@ async fn update_user(
       .await?;
       cut_off(tx, scim.org, user).await?;
       audit::write(
-    &mut **tx,
-    audit::Scope::Org(scim.org),
-    scim.actor(),
+        &mut **tx,
+        audit::Scope::Org(scim.org),
+        scim.actor(),
         "scim.user_deactivated",
         &membership.email,
         json!({ "userId": user, "scimToken": scim.token }),
@@ -789,9 +785,9 @@ async fn update_user(
       .execute(&mut **tx)
       .await?;
       audit::write(
-    &mut **tx,
-    audit::Scope::Org(scim.org),
-    scim.actor(),
+        &mut **tx,
+        audit::Scope::Org(scim.org),
+        scim.actor(),
         "scim.user_reactivated",
         &membership.email,
         json!({ "userId": user, "scimToken": scim.token }),
@@ -922,11 +918,7 @@ async fn patch_user(
   Ok(scim_ok(resource))
 }
 
-async fn delete_user(
-  State(state): State<AppState>,
-  scim: Scim,
-  Path(id): Path<Uuid>,
-) -> ScimResult<Response> {
+async fn delete_user(State(state): State<AppState>, scim: Scim, Path(id): Path<Uuid>) -> ScimResult<Response> {
   let mut tx = state.db.begin().await?;
   let membership = sqlx::query!(
     r#"SELECT m.role, u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
@@ -1141,11 +1133,7 @@ fn display_name(body: &Value) -> ScimResult<String> {
   Ok(name.to_owned())
 }
 
-async fn create_group(
-  State(state): State<AppState>,
-  scim: Scim,
-  Json(body): Json<Value>,
-) -> ScimResult<Response> {
+async fn create_group(State(state): State<AppState>, scim: Scim, Json(body): Json<Value>) -> ScimResult<Response> {
   let name = display_name(&body)?;
   let members = member_ids(&body["members"])?;
   let mut tx = state.db.begin().await?;
@@ -1322,11 +1310,7 @@ async fn patch_group(
   Ok(scim_ok(resource))
 }
 
-async fn delete_group(
-  State(state): State<AppState>,
-  scim: Scim,
-  Path(id): Path<Uuid>,
-) -> ScimResult<Response> {
+async fn delete_group(State(state): State<AppState>, scim: Scim, Path(id): Path<Uuid>) -> ScimResult<Response> {
   let mut tx = state.db.begin().await?;
   let name = owned_group(&mut tx, scim.org, id).await?;
   let members = remove_members(&mut tx, id, None).await?;

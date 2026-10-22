@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT h.hour, sum(h.runs)::int AS \"runs!\", sum(h.failures)::int AS \"failures!\", sum(h.degraded)::int AS \"degraded!\",\n              sum(h.flaky)::int AS \"flaky!\", sum(h.duration_sum)::bigint AS \"duration_sum!\",\n              histogram_sum(h.histogram) AS \"histogram!\"\n       FROM check_stats_hourly h JOIN checks c ON c.id = h.check_id\n       WHERE c.org_id = $1 AND h.hour >= date_trunc('hour', now() - interval '7 days')\n         AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))\n       GROUP BY h.hour ORDER BY h.hour",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "hour"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failures!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "degraded!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "flaky!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "duration_sum!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "histogram!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d17ef69f52a98c83b75521ddf49083a1cc1d1a859a0e3b41ce72bb025dafc70d"
+}

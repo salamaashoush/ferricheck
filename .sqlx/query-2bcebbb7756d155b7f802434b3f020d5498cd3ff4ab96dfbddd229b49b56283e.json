@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT n.id, n.channel_id AS \"channel_id!\", c.name AS channel_name, n.incident_id, n.event, n.status, n.attempts, n.last_error,\n            n.response_status, n.latency_ms, n.response_excerpt, n.attempted_at, n.replay_of, n.created_at, n.sent_at\n     FROM notifications n JOIN alert_channels c ON c.id = n.channel_id\n     WHERE n.org_id = $1 AND n.id < $2 AND ($4::uuid IS NULL OR n.channel_id = $4)\n       AND ($5::text IS NULL OR n.status = $5)\n     ORDER BY n.id DESC LIMIT $3",
+  "query": "SELECT n.id, n.channel_id AS \"channel_id!\", c.name AS channel_name, n.incident_id, n.event, n.status, n.attempts, n.last_error,\n            n.response_status, n.latency_ms, n.response_excerpt, n.attempted_at, n.replay_of, n.created_at, n.sent_at\n     FROM notifications n JOIN alert_channels c ON c.id = n.channel_id\n     WHERE n.org_id = $1 AND n.id < $2 AND ($4::uuid IS NULL OR n.channel_id = $4)\n       AND ($5::text IS NULL OR n.status = $5)\n       AND ($6::uuid[] IS NULL OR EXISTS (\n         SELECT 1 FROM incidents i JOIN checks ch ON ch.id = i.check_id\n         WHERE i.id = n.incident_id AND ch.project_id = ANY($6)))\n     ORDER BY n.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -175,7 +175,8 @@
         "Uuid",
         "Int8",
         "Uuid",
-        "Text"
+        "Text",
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -196,5 +197,5 @@
       true
     ]
   },
-  "hash": "f7635e82be0605fab028217fbaa4d184128bc8fc6268af673062e225fa1e3426"
+  "hash": "2bcebbb7756d155b7f802434b3f020d5498cd3ff4ab96dfbddd229b49b56283e"
 }
