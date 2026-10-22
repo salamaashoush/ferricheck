@@ -26,7 +26,7 @@ const write = (event) => {
 };
 export default class Progress {
   onStepBegin(test, result, step) {
-    write({ begin: true, title: step.title, category: step.category });
+    write({ begin: true, title: step.subtitle ? `${step.title} ${step.subtitle}` : step.title, category: step.category });
   }
   onStepEnd(test, result, step) {
     write({ begin: false, title: step.title, category: step.category, ms: step.duration, error: step.error?.message });
