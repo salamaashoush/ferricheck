@@ -6,6 +6,7 @@ import {
   Bell,
   Braces,
   Bot,
+  Cable,
   Database,
   Fingerprint,
   KeyRound,
@@ -40,6 +41,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { to: "/$org/settings/members", label: "Members", icon: Users },
       { to: "/$org/settings/alerts", label: "Alerts", icon: Bell },
       { to: "/$org/settings/locations", label: "Locations", icon: MapPin },
+      { to: "/$org/settings/tunnels", label: "Tunnels", icon: Cable },
       { to: "/$org/settings/observability", label: "Observability", icon: Activity },
       { to: "/$org/settings/variables", label: "Variables", icon: Braces },
       { to: "/$org/settings/secrets", label: "Secrets", icon: Lock },
@@ -59,7 +61,13 @@ export function SettingsLayout({ org, children }: { org: string; children: React
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname.replace(/\/$/, "") });
   const items = GROUPS.flatMap((group) => group.items);
-  const current = items.find((item) => item.to.replace("$org", org) === pathname) ?? items[0];
+  const current =
+    items
+      .filter((item) => {
+        const path = item.to.replace("$org", org);
+        return pathname === path || pathname.startsWith(`${path}/`);
+      })
+      .sort((a, b) => b.to.length - a.to.length)[0] ?? items[0];
   return (
     <Page>
       <div className="grid gap-6 md:grid-cols-[180px_minmax(0,1fr)] md:gap-10">

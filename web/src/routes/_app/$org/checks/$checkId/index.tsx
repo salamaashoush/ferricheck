@@ -9,6 +9,7 @@ import {
   checkTestsQuery,
   environmentsQuery,
   locationsQuery,
+  tunnelQuery,
   vitalsQuery,
 } from "#/api/queries";
 import type { Check, CheckTest } from "#/api/queries";
@@ -57,6 +58,7 @@ export const Route = createFileRoute("/_app/$org/checks/$checkId/")({
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
       context.queryClient.prefetchQuery(checkStatsQuery(params.org, params.checkId, deps.window)),
     ]);
+    if (check.tunnelId) await context.queryClient.prefetchQuery(tunnelQuery(params.org, check.tunnelId));
     return { name: check.name };
   },
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.name ?? "Check"} · ferricheck` }] }),
@@ -300,6 +302,7 @@ function CheckDetail() {
   const environment = useQuery({ ...environmentsQuery(org), enabled: Boolean(check.environmentId) }).data?.find(
     (e) => e.id === check.environmentId,
   );
+  const tunnel = useQuery({ ...tunnelQuery(org, check.tunnelId ?? ""), enabled: Boolean(check.tunnelId) }).data;
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   const daily = window === "30d" || window === "90d";
   const perLocation = new Map((stats.data?.locations ?? []).map((l) => [l.locationId, l]));
@@ -324,6 +327,16 @@ function CheckDetail() {
             <span key="environment" className="font-mono type-meta">
               in {environment.name}
             </span>
+          ),
+          tunnel && (
+            <Link
+              key="tunnel"
+              to="/$org/settings/tunnels/$tunnelId"
+              params={{ org, tunnelId: tunnel.id }}
+              className="hover:text-foreground"
+            >
+              through tunnel <span className="font-mono type-meta">{tunnel.name}</span>
+            </Link>
           ),
           ...check.tags.map((tag) => (
             <span key={tag} className="rounded-sm border px-1 type-meta">

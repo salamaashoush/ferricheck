@@ -27,6 +27,7 @@ const PAGES = [
   { label: "Maintenance", to: "/$org/maintenance" },
   { label: "Alert channels", to: "/$org/settings/alerts" },
   { label: "Locations", to: "/$org/settings/locations" },
+  { label: "Tunnels", to: "/$org/settings/tunnels" },
   { label: "Secrets", to: "/$org/settings/secrets" },
   { label: "API keys", to: "/$org/settings/api-keys" },
   { label: "Members", to: "/$org/settings/members" },

@@ -64,6 +64,7 @@ import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/se
 import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$org/settings/observability'
 import { Route as AppOrgSettingsSecretsRouteImport } from './routes/_app/$org/settings/secrets'
 import { Route as AppOrgSettingsSsoRouteImport } from './routes/_app/$org/settings/sso'
+import { Route as AppOrgSettingsTunnelsRouteRouteImport } from './routes/_app/$org/settings/tunnels/route'
 import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/settings/usage'
 import { Route as AppOrgSettingsVariablesRouteImport } from './routes/_app/$org/settings/variables'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
@@ -73,6 +74,8 @@ import { Route as AppOrgSuitesRunIdRouteImport } from './routes/_app/$org/suites
 import { Route as AppOrgChecksCheckIdIndexRouteImport } from './routes/_app/$org/checks/$checkId/index'
 import { Route as AppOrgChecksCheckIdEditRouteImport } from './routes/_app/$org/checks/$checkId/edit'
 import { Route as AppOrgSettingsProjectsProjectIdRouteImport } from './routes/_app/$org/settings/projects/$projectId'
+import { Route as AppOrgSettingsTunnelsIndexRouteImport } from './routes/_app/$org/settings/tunnels/index'
+import { Route as AppOrgSettingsTunnelsTunnelIdRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId'
 import { Route as AppOrgSuitesTestsTestIdRouteImport } from './routes/_app/$org/suites/tests/$testId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -353,6 +356,12 @@ const AppOrgSettingsSsoRoute = AppOrgSettingsSsoRouteImport.update({
   path: '/sso',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsTunnelsRouteRoute =
+  AppOrgSettingsTunnelsRouteRouteImport.update({
+    id: '/tunnels',
+    path: '/tunnels',
+    getParentRoute: () => AppOrgSettingsRouteRoute,
+  } as any)
 const AppOrgSettingsUsageRoute = AppOrgSettingsUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
@@ -400,6 +409,18 @@ const AppOrgSettingsProjectsProjectIdRoute =
     path: '/projects/$projectId',
     getParentRoute: () => AppOrgSettingsRouteRoute,
   } as any)
+const AppOrgSettingsTunnelsIndexRoute =
+  AppOrgSettingsTunnelsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgSettingsTunnelsRouteRoute,
+  } as any)
+const AppOrgSettingsTunnelsTunnelIdRoute =
+  AppOrgSettingsTunnelsTunnelIdRouteImport.update({
+    id: '/$tunnelId',
+    path: '/$tunnelId',
+    getParentRoute: () => AppOrgSettingsTunnelsRouteRoute,
+  } as any)
 const AppOrgSuitesTestsTestIdRoute = AppOrgSuitesTestsTestIdRouteImport.update({
   id: '/tests/$testId',
   path: '/tests/$testId',
@@ -435,6 +456,7 @@ export interface FileRoutesByFullPath {
   '/login/mfa': typeof AuthLoginMfaRoute
   '/$org/': typeof AppOrgIndexRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
+  '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   '/$org/checks/new': typeof AppOrgChecksNewRoute
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
@@ -468,8 +490,10 @@ export interface FileRoutesByFullPath {
   '/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
   '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
+  '/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -521,8 +545,10 @@ export interface FileRoutesByTo {
   '/$org/suites': typeof AppOrgSuitesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
   '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdIndexRoute
+  '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -556,6 +582,7 @@ export interface FileRoutesById {
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
+  '/_app/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
   '/_app/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/_app/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
@@ -589,8 +616,10 @@ export interface FileRoutesById {
   '/_app/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/_app/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
   '/_app/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/_app/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
+  '/_app/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -623,6 +652,7 @@ export interface FileRouteTypes {
     | '/login/mfa'
     | '/$org/'
     | '/$org/checks/$checkId'
+    | '/$org/settings/tunnels'
     | '/$org/checks/new'
     | '/$org/drafts/$draftId'
     | '/$org/incidents/$incidentId'
@@ -656,8 +686,10 @@ export interface FileRouteTypes {
     | '/$org/suites/'
     | '/$org/checks/$checkId/edit'
     | '/$org/settings/projects/$projectId'
+    | '/$org/settings/tunnels/$tunnelId'
     | '/$org/suites/tests/$testId'
     | '/$org/checks/$checkId/'
+    | '/$org/settings/tunnels/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -709,8 +741,10 @@ export interface FileRouteTypes {
     | '/$org/suites'
     | '/$org/checks/$checkId/edit'
     | '/$org/settings/projects/$projectId'
+    | '/$org/settings/tunnels/$tunnelId'
     | '/$org/suites/tests/$testId'
     | '/$org/checks/$checkId'
+    | '/$org/settings/tunnels'
   id:
     | '__root__'
     | '/'
@@ -743,6 +777,7 @@ export interface FileRouteTypes {
     | '/_auth/login_/mfa'
     | '/_app/$org/'
     | '/_app/$org/checks/$checkId'
+    | '/_app/$org/settings/tunnels'
     | '/_app/$org/checks/new'
     | '/_app/$org/drafts/$draftId'
     | '/_app/$org/incidents/$incidentId'
@@ -776,8 +811,10 @@ export interface FileRouteTypes {
     | '/_app/$org/suites/'
     | '/_app/$org/checks/$checkId/edit'
     | '/_app/$org/settings/projects/$projectId'
+    | '/_app/$org/settings/tunnels/$tunnelId'
     | '/_app/$org/suites/tests/$testId'
     | '/_app/$org/checks/$checkId/'
+    | '/_app/$org/settings/tunnels/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1175,6 +1212,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsSsoRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/tunnels': {
+      id: '/_app/$org/settings/tunnels'
+      path: '/tunnels'
+      fullPath: '/$org/settings/tunnels'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsRouteRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/usage': {
       id: '/_app/$org/settings/usage'
       path: '/usage'
@@ -1237,6 +1281,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/settings/projects/$projectId'
       preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
+    }
+    '/_app/$org/settings/tunnels/': {
+      id: '/_app/$org/settings/tunnels/'
+      path: '/'
+      fullPath: '/$org/settings/tunnels/'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsIndexRouteImport
+      parentRoute: typeof AppOrgSettingsTunnelsRouteRoute
+    }
+    '/_app/$org/settings/tunnels/$tunnelId': {
+      id: '/_app/$org/settings/tunnels/$tunnelId'
+      path: '/$tunnelId'
+      fullPath: '/$org/settings/tunnels/$tunnelId'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteImport
+      parentRoute: typeof AppOrgSettingsTunnelsRouteRoute
     }
     '/_app/$org/suites/tests/$testId': {
       id: '/_app/$org/suites/tests/$testId'
@@ -1363,7 +1421,24 @@ const AppOrgSessionsRouteRouteChildren: AppOrgSessionsRouteRouteChildren = {
 const AppOrgSessionsRouteRouteWithChildren =
   AppOrgSessionsRouteRoute._addFileChildren(AppOrgSessionsRouteRouteChildren)
 
+interface AppOrgSettingsTunnelsRouteRouteChildren {
+  AppOrgSettingsTunnelsTunnelIdRoute: typeof AppOrgSettingsTunnelsTunnelIdRoute
+  AppOrgSettingsTunnelsIndexRoute: typeof AppOrgSettingsTunnelsIndexRoute
+}
+
+const AppOrgSettingsTunnelsRouteRouteChildren: AppOrgSettingsTunnelsRouteRouteChildren =
+  {
+    AppOrgSettingsTunnelsTunnelIdRoute: AppOrgSettingsTunnelsTunnelIdRoute,
+    AppOrgSettingsTunnelsIndexRoute: AppOrgSettingsTunnelsIndexRoute,
+  }
+
+const AppOrgSettingsTunnelsRouteRouteWithChildren =
+  AppOrgSettingsTunnelsRouteRoute._addFileChildren(
+    AppOrgSettingsTunnelsRouteRouteChildren,
+  )
+
 interface AppOrgSettingsRouteRouteChildren {
+  AppOrgSettingsTunnelsRouteRoute: typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   AppOrgSettingsAgentsRoute: typeof AppOrgSettingsAgentsRoute
   AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
@@ -1381,6 +1456,7 @@ interface AppOrgSettingsRouteRouteChildren {
 }
 
 const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
+  AppOrgSettingsTunnelsRouteRoute: AppOrgSettingsTunnelsRouteRouteWithChildren,
   AppOrgSettingsAgentsRoute: AppOrgSettingsAgentsRoute,
   AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,

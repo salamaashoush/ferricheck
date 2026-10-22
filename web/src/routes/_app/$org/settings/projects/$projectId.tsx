@@ -1,7 +1,7 @@
-import { createFileRoute, notFound } from "@tanstack/react-router";
+import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Layers, Plus, Trash2 } from "lucide-react";
+import { Cable, Layers, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -81,6 +81,13 @@ function ProjectSettings() {
       <PageHeader
         title={project.name}
         meta={[`${project.checks} ${project.checks === 1 ? "check" : "checks"}`, project.slug]}
+        actions={
+          <Button variant="outline" asChild>
+            <Link to="/$org/settings/tunnels" params={{ org }} search={{ project: projectId }}>
+              <Cable /> Tunnels
+            </Link>
+          </Button>
+        }
         description={
           <>
             The values this project's checks read as <code className="font-mono type-meta">{"{{NAME}}"}</code> or{" "}

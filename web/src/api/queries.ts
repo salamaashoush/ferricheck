@@ -17,6 +17,7 @@ export const keys = {
   recordings: (org: string) => ["org", org, "recordings"] as const,
   sessions: (org: string) => ["org", org, "sessions"] as const,
   suites: (org: string) => ["org", org, "suites"] as const,
+  tunnels: (org: string) => ["org", org, "tunnels"] as const,
 };
 
 export const meQuery = queryOptions({
@@ -61,6 +62,27 @@ export const runnersQuery = (org: string, location: string) =>
           params: { path: { org, id: location } },
         }),
       ),
+  });
+
+export const tunnelsQuery = (org: string, project: string, closed = false) =>
+  queryOptions({
+    queryKey: [...keys.tunnels(org), "list", project, closed],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/tunnels", { params: { path: { org }, query: { project, closed } } })),
+  });
+
+export const tunnelQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.tunnels(org), "detail", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/tunnels/{id}", { params: { path: { org, id } } })),
+  });
+
+export const tunnelStreamsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.tunnels(org), "detail", id, "streams"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/tunnels/{id}/streams", { params: { path: { org, id } } })),
+    // No event announces a stream, so the list polls.
+    refetchInterval: 15_000,
   });
 
 export const checksQuery = (org: string) =>
@@ -552,6 +574,8 @@ export type SlaReport = Schemas["SlaReport"];
 export type EscalationPolicy = Schemas["EscalationPolicy"];
 export type Location = Schemas["Location"];
 export type Runner = Schemas["Runner"];
+export type Tunnel = Schemas["Tunnel"];
+export type TunnelStream = Schemas["TunnelStream"];
 export type SuiteRunSummary = Schemas["SuiteRunSummary"];
 export type SuiteRun = Schemas["SuiteRun"];
 export type SuiteTest = Schemas["SuiteTest"];

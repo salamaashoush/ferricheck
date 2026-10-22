@@ -80,6 +80,8 @@ export type CheckValues = {
   projectId: string;
   /** Blank runs the check with its project's values alone. */
   environmentId: string;
+  /** Blank connects straight from the locations. */
+  tunnelId: string;
   variables: VariableRow[];
   enabled: boolean;
   intervalSeconds: number;
@@ -188,6 +190,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     name: "",
     projectId,
     environmentId: "",
+    tunnelId: "",
     variables: [],
     enabled: true,
     intervalSeconds: 300,
@@ -299,6 +302,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     kind: check.kind,
     name: check.name,
     environmentId: check.environmentId ?? "",
+    tunnelId: check.tunnelId ?? "",
     variables: Object.entries(check.variables).map(([name, value]) => ({ name, value })),
     enabled: check.enabled,
     intervalSeconds: check.intervalSeconds,
@@ -561,6 +565,7 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
     ...configOf(values),
     projectId: values.projectId,
     environmentId: values.environmentId || null,
+    tunnelId: tunnelOf(values),
     variables: variablesOf(values.variables),
     name: values.name.trim(),
     enabled: values.enabled,
@@ -583,6 +588,15 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
     locations: values.locations,
     version,
   };
+}
+
+export function canTunnel(kind: CheckKind): boolean {
+  return kind !== "dns" && kind !== "heartbeat";
+}
+
+/** The chosen tunnel, dropped for a kind that cannot use one, so switching kind never saves a refused value. */
+export function tunnelOf(values: CheckValues): string | null {
+  return canTunnel(values.kind) ? values.tunnelId || null : null;
 }
 
 /** Rows with a name, as the map the API takes; a later row wins a repeated name. */

@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { GitCompare } from "lucide-react";
@@ -10,6 +11,7 @@ import {
   locationsQuery,
   projectsQuery,
   secretsQuery,
+  tunnelsQuery,
   usageQuery,
   variablesQuery,
 } from "#/api/queries";
@@ -23,7 +25,7 @@ import { PerformanceFields } from "#/components/app/check-form/performance-field
 import { AccessibilityFields } from "#/components/app/check-form/accessibility-fields";
 import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
-import { formField, inputFrom } from "#/components/app/check-form/values";
+import { canTunnel, formField, inputFrom } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
 import {
   ActionBar,
@@ -87,6 +89,7 @@ const KINDS = [
 ] as const;
 
 const NO_ENVIRONMENT = "none";
+const NO_TUNNEL = "none";
 
 function variableName(text: string) {
   return text.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
@@ -196,6 +199,9 @@ export function CheckForm({
       .join("\n"),
   );
   const dirty = useStore(form.store, (state) => state.isDirty);
+  const projectTunnels = useQuery({ ...tunnelsQuery(org, projectId), enabled: Boolean(projectId) }).data?.filter(
+    (tunnel) => !tunnel.ephemeral,
+  );
   const projectEnvironments = useMemo(
     () => (environments ?? []).filter((e) => e.projectId === projectId),
     [environments, projectId],
@@ -310,7 +316,10 @@ export function CheckForm({
               <form.Field
                 name="projectId"
                 listeners={{
-                  onChange: () => form.setFieldValue("environmentId", ""),
+                  onChange: () => {
+                    form.setFieldValue("environmentId", "");
+                    form.setFieldValue("tunnelId", "");
+                  },
                 }}
               >
                 {(field) => (
@@ -520,6 +529,57 @@ export function CheckForm({
                       )
                     }
                   </form.Subscribe>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <form.Field name="tunnelId">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>Tunnel</FieldLabel>
+                          <Select
+                            value={(canTunnel(kind) && field.state.value) || NO_TUNNEL}
+                            onValueChange={(value) => field.handleChange(value === NO_TUNNEL ? "" : value)}
+                            disabled={!canTunnel(kind)}
+                          >
+                            <SelectTrigger aria-label="Tunnel" aria-invalid={field.state.meta.errors.length > 0}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={NO_TUNNEL}>None, straight from the locations</SelectItem>
+                              {(projectTunnels ?? []).map((tunnel) => (
+                                <SelectItem key={tunnel.id} value={tunnel.id}>
+                                  {tunnel.name}
+                                  {!tunnel.connected && " (no agent connected)"}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          {field.state.meta.errors.length > 0 ? (
+                            <Errors meta={field.state.meta} />
+                          ) : (
+                            <FieldDescription>
+                              {!canTunnel(kind) ? (
+                                `A ${kindLabel(kind)} check makes no connection a tunnel could carry.`
+                              ) : projectTunnels && projectTunnels.length === 0 ? (
+                                <>
+                                  The project has no tunnels yet; add one under{" "}
+                                  <Link
+                                    to="/$org/settings/tunnels"
+                                    params={{ org }}
+                                    search={{ project: projectId }}
+                                    className="text-link hover:underline"
+                                  >
+                                    Tunnels
+                                  </Link>{" "}
+                                  to reach hosts only your network can.
+                                </>
+                              ) : (
+                                "Its connections leave through an agent inside your network, to reach hosts only that network can."
+                              )}
+                            </FieldDescription>
+                          )}
+                        </Field>
+                      )}
+                    </form.Field>
+                  </div>
                   <div className="grid gap-4 md:grid-cols-3">
                     <form.Field name="intervalSeconds">
                       {(field) => (

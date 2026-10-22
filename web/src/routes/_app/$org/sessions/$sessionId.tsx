@@ -1,10 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { CircleDot, Hand, Link2, Square, Eye } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { browserSessionQuery, keys, locationsQuery } from "#/api/queries";
+import { browserSessionQuery, keys, locationsQuery, tunnelQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { Confirm } from "#/components/app/confirm";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -31,6 +31,7 @@ export const Route = createFileRoute("/_app/$org/sessions/$sessionId")({
       context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.sessionId)),
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
     ]);
+    if (session.tunnelId) await context.queryClient.prefetchQuery(tunnelQuery(params.org, session.tunnelId));
     return { crumb: sessionTitle(session) };
   },
   head: () => ({ meta: [{ title: "Session · ferricheck" }] }),
@@ -185,7 +186,7 @@ function SessionPage() {
             </div>
           </DetailMain>
           <DetailRail label="Session">
-            <Details session={session} location={location} />
+            <Details org={org} session={session} location={location} />
             {(session.kind === "cdp" || session.kind === "mcp") && (
               <Section
                 title="Connect"
@@ -215,14 +216,15 @@ function SessionPage() {
       ) : (
         <>
           <Ended session={session} location={location} />
-          <Details session={session} location={location} />
+          <Details org={org} session={session} location={location} />
         </>
       )}
     </Page>
   );
 }
 
-function Details({ session, location }: { session: BrowserSession; location: string }) {
+function Details({ org, session, location }: { org: string; session: BrowserSession; location: string }) {
+  const tunnel = useQuery({ ...tunnelQuery(org, session.tunnelId ?? ""), enabled: Boolean(session.tunnelId) }).data;
   return (
     <Section title="Details">
       <KeyValue
@@ -230,6 +232,22 @@ function Details({ session, location }: { session: BrowserSession; location: str
           { label: "Started by", value: startedBy(session) },
           { label: "Kind", value: kindLabel(session) },
           { label: "Location", value: location },
+          ...(tunnel
+            ? [
+                {
+                  label: "Tunnel",
+                  value: (
+                    <Link
+                      to="/$org/settings/tunnels/$tunnelId"
+                      params={{ org, tunnelId: tunnel.id }}
+                      className="font-mono text-link hover:underline"
+                    >
+                      {tunnel.name}
+                    </Link>
+                  ),
+                },
+              ]
+            : []),
           ...(session.url
             ? [{ label: "Opened on", value: <span className="break-all font-mono">{session.url}</span> }]
             : []),

@@ -254,42 +254,6 @@
         }
       }
     },
-    "/api/v1/auth/oidc/token": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Exchanges a CI provider's OIDC id token for a short-lived token in the\nproject whose trust policy admits it: the issuer pinned, the audience\nrequired, the signature checked against the issuer's published keys,\nand every condition of the policy met by the token's claims.",
-        "operationId": "auth_exchange",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExchangeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangedToken"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "The id token was refused"
-          },
-          "403": {
-            "description": "No trust policy admits the token's claims"
-          }
-        }
-      }
-    },
     "/api/v1/auth/providers": {
       "get": {
         "tags": [
@@ -4772,45 +4736,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/locations/{id}/signals": {
-      "get": {
-        "tags": [
-          "locations"
-        ],
-        "summary": "One pool's signal. A private pool's is its organization's to read; a\npublic pool serves every organization, so only the platform's staff\nread its signal here (its operators can also scrape `/metrics`).",
-        "operationId": "locations_signal",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PoolSignal"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/orgs/{org}/maintenance": {
       "get": {
         "tags": [
@@ -5603,185 +5528,6 @@
           },
           "required": true
         },
-        "responses": {
-          "204": {}
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{id}/trust-policies": {
-      "get": {
-        "tags": [
-          "projects"
-        ],
-        "operationId": "projects_list_trust_policies",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrustPolicies"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "projects"
-        ],
-        "operationId": "projects_create_trust_policy",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrustPolicyInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrustPolicy"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}": {
-      "put": {
-        "tags": [
-          "projects"
-        ],
-        "operationId": "projects_update_trust_policy",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "policy",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TrustPolicyInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrustPolicy"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Deletes the policy and revokes every token exchanged under it.",
-        "operationId": "projects_delete_trust_policy",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "policy",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
         "responses": {
           "204": {}
         }
@@ -8224,6 +7970,362 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/tunnels": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "The project's tunnels, with the agents connected to each.",
+        "operationId": "tunnels_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "closed",
+            "in": "query",
+            "description": "Include ephemeral tunnels whose run ended.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Tunnel"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "Creates a tunnel and its token, which is shown once.",
+        "operationId": "tunnels_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tunnels/ephemeral": {
+      "post": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "Opens an ephemeral tunnel for one run, as `ferricheck run --tunnel`\ndoes: scoped to what the run's tests reach, its token shown once, and\nclosed when the run ends. Refused with 429 when the plan's tunnels are\nall connected.",
+        "operationId": "tunnels_create_ephemeral",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EphemeralInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelCreated"
+                }
+              }
+            }
+          },
+          "429": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tunnels/ephemeral/{id}": {
+      "delete": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "Closes an ephemeral tunnel, as `ferricheck run --tunnel` does when its\nrun ends: its agents are dropped and its token is gone, and its streams\nstay readable. Whoever opened it, or a project admin, may close it.",
+        "operationId": "tunnels_close_ephemeral",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tunnels/{id}": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "operationId": "tunnels_get_tunnel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tunnel"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "Deletes a tunnel; one a check still sends its traffic through is\nrefused. An ephemeral tunnel is closed instead, keeping its run's\nstreams; whoever opened it may close it.",
+        "operationId": "tunnels_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "tunnels"
+        ],
+        "operationId": "tunnels_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tunnel"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tunnels/{id}/streams": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "The tunnel's recent streams, newest first, one per job, target and\noutcome.",
+        "operationId": "tunnels_streams",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TunnelStream"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tunnels/{id}/token": {
+      "post": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "A new token for the tunnel, shown once. Agents holding the old one are\ndisconnected and refused.",
+        "operationId": "tunnels_rotate",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/usage": {
       "get": {
         "tags": [
@@ -8246,56 +8348,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Usage"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/usage/metered": {
-      "get": {
-        "tags": [
-          "organizations"
-        ],
-        "summary": "Usage over a period of whole UTC days, from the hourly rollups the\nmeter writes; the current hour shows once the meter has counted it.",
-        "operationId": "organizations_metered",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "from",
-            "in": "query",
-            "description": "The first day, in UTC; the first of this month when left out.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "description": "The last day, included; today when left out.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MeteredUsage"
                 }
               }
             }
@@ -9242,7 +9294,7 @@
           },
           "authMethod": {
             "type": "string",
-            "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged) or `system`."
+            "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`."
           },
           "mcpClient": {
             "type": [
@@ -9654,6 +9706,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project's tunnel the browser's connections leave through."
+          },
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
             "description": "What the session offers: `ferridriver` (the live view, and the\nrecorder for a recording), `cdp` or `mcp`."
@@ -9922,6 +9982,10 @@
           },
           "isolation": {
             "$ref": "#/components/schemas/Isolation"
+          },
+          "tunnels": {
+            "type": "boolean",
+            "description": "Whether it sends a job's traffic through the tunnel the job names.\nA runner from before tunnels is never handed a job that names one."
           }
         }
       },
@@ -10864,6 +10928,14 @@
                 "format": "uuid",
                 "description": "The environment of the project it runs in, whose variables and\nsecrets override the project's."
               },
+              "tunnelId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The project's tunnel its connections leave through."
+              },
               "name": {
                 "type": "string"
               },
@@ -11201,6 +11273,14 @@
                 "format": "uuid",
                 "description": "An environment of the project to run in; `null` runs with the\nproject's values alone."
               },
+              "tunnelId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "One of the project's tunnels for the check's connections to leave\nthrough, to reach hosts only the tunnel's network can; `null` goes\nstraight from the location. DNS checks cannot use one."
+              },
               "name": {
                 "type": "string"
               },
@@ -11320,6 +11400,14 @@
             ],
             "format": "uuid",
             "description": "`null` runs the check with its project's values alone. Moving the\ncheck to another project leaves its environment behind unless this\nnames one there."
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`null` sends the check's connections straight from its locations.\nMoving the check to another project leaves its tunnel behind unless\nthis names one there."
           },
           "name": {
             "type": [
@@ -11656,15 +11744,6 @@
           }
         }
       },
-      "CiProvider": {
-        "type": "string",
-        "enum": [
-          "github",
-          "gitlab",
-          "buildkite",
-          "custom"
-        ]
-      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -11724,24 +11803,6 @@
             "type": "string"
           },
           "groupName": {
-            "type": "string"
-          }
-        }
-      },
-      "Condition": {
-        "type": "object",
-        "required": [
-          "claim",
-          "value"
-        ],
-        "properties": {
-          "claim": {
-            "type": "string"
-          },
-          "match": {
-            "$ref": "#/components/schemas/Match"
-          },
-          "value": {
             "type": "string"
           }
         }
@@ -12183,45 +12244,6 @@
           }
         }
       },
-      "DayUsage": {
-        "type": "object",
-        "required": [
-          "day",
-          "workerSeconds",
-          "privateSlotHours",
-          "runs",
-          "testResults",
-          "peakSessions"
-        ],
-        "properties": {
-          "day": {
-            "type": "string",
-            "format": "date"
-          },
-          "workerSeconds": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Billed worker time on ferricheck's pools."
-          },
-          "privateSlotHours": {
-            "type": "number",
-            "format": "double",
-            "description": "Slot-hours held on the organization's own pools."
-          },
-          "runs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "testResults": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "peakSessions": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
       "Declaration": {
         "type": "object",
         "description": "What `deploy` takes, without its options.",
@@ -12456,6 +12478,13 @@
                   "type": "string"
                 },
                 "description": "Location slugs, so a declaration reads the same in every organization."
+              },
+              "tunnel": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The name of one of the project's tunnels for the check's connections\nto leave through."
               }
             }
           }
@@ -12990,6 +13019,26 @@
           }
         }
       },
+      "EphemeralInput": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "allowlist"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "allowlist": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the run's tests reach on the machine opening it, such as\n`localhost:3000`."
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -13109,79 +13158,6 @@
               "type": "string",
               "format": "uuid"
             }
-          }
-        }
-      },
-      "ExchangeRequest": {
-        "type": "object",
-        "required": [
-          "organization",
-          "token"
-        ],
-        "properties": {
-          "organization": {
-            "type": "string",
-            "description": "The organization's slug."
-          },
-          "token": {
-            "type": "string",
-            "description": "The CI provider's OIDC id token."
-          },
-          "project": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A project's slug or id, when the token could match policies in more\nthan one project."
-          },
-          "policy": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A policy's name, when the token matches more than one."
-          }
-        }
-      },
-      "ExchangedToken": {
-        "type": "object",
-        "required": [
-          "token",
-          "expiresAt",
-          "projectId",
-          "project",
-          "policy",
-          "scopes",
-          "claims"
-        ],
-        "properties": {
-          "token": {
-            "type": "string",
-            "description": "A bearer token for the API, like an API key, limited to the policy's\nproject and scopes. Shown once."
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "projectId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "project": {
-            "type": "string"
-          },
-          "policy": {
-            "type": "string"
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Scope"
-            }
-          },
-          "claims": {
-            "$ref": "#/components/schemas/Summary",
-            "description": "What the id token said, as the policy matched it."
           }
         }
       },
@@ -14417,42 +14393,6 @@
           }
         }
       },
-      "KindUsage": {
-        "type": "object",
-        "required": [
-          "kind",
-          "browser",
-          "public",
-          "workerSeconds",
-          "jobs",
-          "platformJobs"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string"
-          },
-          "browser": {
-            "type": "string",
-            "description": "Empty for work without a browser."
-          },
-          "public": {
-            "type": "boolean"
-          },
-          "workerSeconds": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "jobs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "platformJobs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Deliveries the platform lost or could not run; never billed."
-          }
-        }
-      },
       "Limits": {
         "type": "object",
         "required": [
@@ -14471,7 +14411,8 @@
           "video",
           "ai",
           "maxSessions",
-          "maxSessionSeconds"
+          "maxSessionSeconds",
+          "maxTunnels"
         ],
         "properties": {
           "maxChecks": {
@@ -14548,6 +14489,11 @@
             "format": "int32",
             "description": "The longest one session may be kept, in seconds.",
             "minimum": 0
+          },
+          "maxTunnels": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tunnels with an agent connected at once, ephemeral ones included."
           }
         }
       },
@@ -14697,9 +14643,7 @@
           "inFlight",
           "versions",
           "outdatedRunners",
-          "tls",
-          "minimumSchedule",
-          "desiredMinimum"
+          "tls"
         ],
         "properties": {
           "id": {
@@ -14781,15 +14725,6 @@
             ],
             "format": "date-time",
             "description": "Since when the location has been reported offline."
-          },
-          "minimumSchedule": {
-            "$ref": "#/components/schemas/MinimumSchedule",
-            "description": "The warm floor of workers an autoscaler should keep, by time window."
-          },
-          "desiredMinimum": {
-            "type": "integer",
-            "format": "int32",
-            "description": "What the schedule asks for now."
           }
         }
       },
@@ -14850,17 +14785,6 @@
             ],
             "format": "int32",
             "description": "Private locations: minutes without a runner online before admins are\ntold, 2 to 1440; `null` turns the alert off."
-          },
-          "minimumSchedule": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/MinimumSchedule",
-                "description": "The warm floor of workers by time window, which the pool's autoscaling\nsignal reports as `desiredMinimum`."
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         }
       },
@@ -14962,13 +14886,6 @@
           }
         }
       },
-      "Match": {
-        "type": "string",
-        "enum": [
-          "exact",
-          "glob"
-        ]
-      },
       "Me": {
         "type": "object",
         "required": [
@@ -15053,87 +14970,6 @@
           }
         }
       },
-      "MeteredUsage": {
-        "type": "object",
-        "required": [
-          "from",
-          "to",
-          "publicWorkerSeconds",
-          "publicJobs",
-          "platformJobs",
-          "runs",
-          "testResults",
-          "peakSessions",
-          "openSessions",
-          "maxSessions",
-          "byKind",
-          "pools",
-          "days"
-        ],
-        "properties": {
-          "from": {
-            "type": "string",
-            "format": "date"
-          },
-          "to": {
-            "type": "string",
-            "format": "date"
-          },
-          "publicWorkerSeconds": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Worker time on ferricheck-operated pools: what is billed."
-          },
-          "publicJobs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "platformJobs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Deliveries the platform lost or could not run, on any pool; never\nbilled."
-          },
-          "runs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "testResults": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "peakSessions": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The most browser sessions open at once in any hour, against the\nplan's `maxSessions`."
-          },
-          "openSessions": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "maxSessions": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "byKind": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/KindUsage"
-            }
-          },
-          "pools": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PoolUsage"
-            }
-          },
-          "days": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DayUsage"
-            }
-          }
-        }
-      },
       "Metric": {
         "type": "string",
         "description": "A page-load measurement a budget can cap.",
@@ -15193,59 +15029,6 @@
               "type": "string"
             },
             "description": "Organizations of yours that require a second factor."
-          }
-        }
-      },
-      "MinimumSchedule": {
-        "type": "object",
-        "description": "Workers to keep running whatever the queue, by time window, so a burst\nof scheduled checks never meets a pool scaled to nothing.",
-        "required": [
-          "timezone",
-          "windows"
-        ],
-        "properties": {
-          "timezone": {
-            "type": "string",
-            "description": "The IANA time zone the windows are read in."
-          },
-          "windows": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MinimumWindow"
-            }
-          }
-        }
-      },
-      "MinimumWindow": {
-        "type": "object",
-        "required": [
-          "days",
-          "start",
-          "end",
-          "workers"
-        ],
-        "properties": {
-          "days": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            },
-            "description": "ISO weekdays: 1 is Monday, 7 Sunday."
-          },
-          "start": {
-            "type": "string",
-            "description": "`HH:MM`, inclusive."
-          },
-          "end": {
-            "type": "string",
-            "description": "`HH:MM`, exclusive; `24:00` for the end of the day."
-          },
-          "workers": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
           }
         }
       },
@@ -16108,7 +15891,7 @@
                 },
                 "authMethod": {
                   "type": "string",
-                  "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged) or `system`."
+                  "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`."
                 },
                 "mcpClient": {
                   "type": [
@@ -16180,6 +15963,14 @@
                 "locationId": {
                   "type": "string",
                   "format": "uuid"
+                },
+                "tunnelId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The project's tunnel the browser's connections leave through."
                 },
                 "kind": {
                   "$ref": "#/components/schemas/SessionKind",
@@ -17044,143 +16835,6 @@
           }
         ]
       },
-      "PoolSignal": {
-        "type": "object",
-        "required": [
-          "poolId",
-          "slug",
-          "name",
-          "public",
-          "at",
-          "workers",
-          "slots",
-          "queued",
-          "offered",
-          "running",
-          "unsatisfiable",
-          "desiredMinimum",
-          "desiredWorkers",
-          "requirements"
-        ],
-        "properties": {
-          "poolId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "public": {
-            "type": "boolean"
-          },
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "workers": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Workers that called in within two minutes."
-          },
-          "slots": {
-            "$ref": "#/components/schemas/Slots",
-            "description": "Free and total slots across them, per resource."
-          },
-          "queued": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "offered": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "running": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "unsatisfiable": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "oldestQueuedSeconds": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "desiredMinimum": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The warm floor the pool's minimum schedule asks for now."
-          },
-          "desiredWorkers": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Workers to run what is running, offered and queued (work more\nworkers could take), at the pool's usual slots per worker, and never\nbelow `desiredMinimum`. An autoscaler targets this with a target of 1."
-          },
-          "requirements": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RequirementSignal"
-            }
-          }
-        }
-      },
-      "PoolUsage": {
-        "type": "object",
-        "required": [
-          "locationId",
-          "public",
-          "workerSeconds",
-          "jobs",
-          "peakSlots",
-          "averageSlots"
-        ],
-        "properties": {
-          "locationId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "slug": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Absent once the pool is deleted; its usage stays."
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "public": {
-            "type": "boolean"
-          },
-          "workerSeconds": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "jobs": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "peakSlots": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The most jobs this organization ran at once there in any hour."
-          },
-          "averageSlots": {
-            "type": "number",
-            "format": "double",
-            "description": "Slots held on average over the period, weighted by time."
-          }
-        }
-      },
       "Preferences": {
         "type": "object",
         "required": [
@@ -17267,46 +16921,6 @@
           "github",
           "google"
         ]
-      },
-      "ProviderPreset": {
-        "type": "object",
-        "description": "A provider as the web app offers it.",
-        "required": [
-          "provider",
-          "issuerFixed",
-          "claims",
-          "ownerClaims"
-        ],
-        "properties": {
-          "provider": {
-            "$ref": "#/components/schemas/CiProvider"
-          },
-          "issuer": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The issuer its tokens carry; absent for a custom issuer."
-          },
-          "issuerFixed": {
-            "type": "boolean",
-            "description": "The issuer cannot be changed (GitHub, Buildkite); GitLab's can, for a\nself-managed instance."
-          },
-          "claims": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Claims a policy usually conditions on."
-          },
-          "ownerClaims": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "A policy must pin one of these with an exact value or a pattern with\na fixed start: they say whose pipeline the token comes from."
-          }
-        }
       },
       "PublicComponent": {
         "type": "object",
@@ -18007,6 +17621,14 @@
                 "type": "null"
               }
             ]
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the project's tunnels for the browser's connections to leave\nthrough, to record against a site only the tunnel's network reaches."
           }
         }
       },
@@ -18119,89 +17741,6 @@
               "null"
             ],
             "format": "double"
-          }
-        }
-      },
-      "RequirementSignal": {
-        "type": "object",
-        "description": "Work needing one set of requirements at the pool.",
-        "required": [
-          "kind",
-          "resource",
-          "labels",
-          "isolation",
-          "queued",
-          "offered",
-          "running",
-          "workers",
-          "freeSlots",
-          "unsatisfiable",
-          "scalable"
-        ],
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/JobKind"
-          },
-          "resource": {
-            "$ref": "#/components/schemas/Resource"
-          },
-          "browser": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BrowserName"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "isolation": {
-            "$ref": "#/components/schemas/Isolation"
-          },
-          "queued": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Due and waiting for a worker."
-          },
-          "offered": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Handed to a worker that has not started it yet."
-          },
-          "running": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "oldestQueuedSeconds": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "workers": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Connected workers able to run it, and the slots of its resource they\nhave free."
-          },
-          "freeSlots": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "unsatisfiable": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Queued work no connected worker can run."
-          },
-          "scalable": {
-            "type": "boolean",
-            "description": "Whether a worker of this pool has ever said it can run it (or none\nhas said anything yet): more workers like them would help."
           }
         }
       },
@@ -19451,6 +18990,7 @@
           "status_pages:read",
           "status_pages:write",
           "secrets:write",
+          "tunnels:write",
           "admin"
         ]
       },
@@ -19591,6 +19131,14 @@
             "type": "string",
             "format": "uuid",
             "description": "Where the browser runs: a location with a runner online."
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the project's tunnels for the browser's connections to leave\nthrough, so the session reaches hosts only the tunnel's network can."
           },
           "kind": {
             "$ref": "#/components/schemas/SessionKind",
@@ -19794,38 +19342,6 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
-          }
-        }
-      },
-      "SlotCount": {
-        "type": "object",
-        "required": [
-          "free",
-          "total"
-        ],
-        "properties": {
-          "free": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "Slots": {
-        "type": "object",
-        "required": [
-          "cpu",
-          "browser"
-        ],
-        "properties": {
-          "cpu": {
-            "$ref": "#/components/schemas/SlotCount"
-          },
-          "browser": {
-            "$ref": "#/components/schemas/SlotCount"
           }
         }
       },
@@ -20818,6 +20334,17 @@
           "onlyFailed": {
             "type": "boolean",
             "description": "With `rerunOf`, only the tests that did not pass there."
+          },
+          "tunnel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the project's tunnels, by name or id, that the tests'\nconnections leave through."
+          },
+          "skipWebServer": {
+            "type": "boolean",
+            "description": "The suite's web servers run where the run was started, behind its\ntunnel, so workers start none of their own."
           }
         }
       },
@@ -21067,43 +20594,6 @@
               "null"
             ],
             "format": "date-time"
-          }
-        }
-      },
-      "Summary": {
-        "type": "object",
-        "description": "What an exchanged token was issued for, in words common to every\nprovider.",
-        "required": [
-          "subject"
-        ],
-        "properties": {
-          "subject": {
-            "type": "string"
-          },
-          "repository": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ref": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A branch or tag: `refs/heads/main` on GitHub, `main` on GitLab and\nBuildkite."
-          },
-          "environment": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workflow": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -21363,6 +20853,14 @@
                   "$ref": "#/components/schemas/EnvOverride"
                 },
                 "description": "Values for `{{NAME}}` and `process.env.NAME` in this test only, over\nany secret of the same name. They are kept encrypted on the job until\nit ends and redacted from its report like secrets."
+              },
+              "tunnelId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "One of the project's tunnels for the test's connections to leave\nthrough, as a saved check's would."
               }
             }
           }
@@ -21667,55 +21165,20 @@
           }
         }
       },
-      "TrustPolicies": {
-        "type": "object",
-        "required": [
-          "policies",
-          "presets",
-          "defaultAudience",
-          "grantableScopes"
-        ],
-        "properties": {
-          "policies": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TrustPolicy"
-            }
-          },
-          "presets": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProviderPreset"
-            }
-          },
-          "defaultAudience": {
-            "type": "string",
-            "description": "The audience to configure in CI unless you pick another: this\nserver's public URL."
-          },
-          "grantableScopes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Scope"
-            }
-          }
-        }
-      },
-      "TrustPolicy": {
+      "Tunnel": {
         "type": "object",
         "required": [
           "id",
           "projectId",
           "name",
-          "provider",
-          "issuer",
-          "audience",
-          "conditions",
-          "scopes",
-          "environmentIds",
-          "enabled",
-          "liveTokens",
+          "allowlist",
+          "ephemeral",
+          "connected",
+          "agents",
+          "checks",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "tokenRotatedAt"
         ],
         "properties": {
           "id": {
@@ -21729,51 +21192,31 @@
           "name": {
             "type": "string"
           },
-          "provider": {
-            "$ref": "#/components/schemas/CiProvider"
-          },
-          "issuer": {
-            "type": "string"
-          },
-          "audience": {
-            "type": "string",
-            "description": "The `aud` the id token must carry."
-          },
-          "conditions": {
+          "allowlist": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Condition"
+              "type": "string"
             },
-            "description": "Every one must hold for a token to be admitted."
+            "description": "What it may reach: `host:ports` entries, such as `localhost:3000`,\n`*.corp.example.com:443`, `10.0.0.0/8:*` or `[fd00::/8]:443`."
           },
-          "scopes": {
+          "ephemeral": {
+            "type": "boolean",
+            "description": "Opened by `ferricheck run --tunnel` for one run."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "An agent is connected."
+          },
+          "agents": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Scope"
+              "$ref": "#/components/schemas/TunnelAgent"
             }
           },
-          "environmentIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "The project's environments whose secrets and variables tokens from\nthis policy may release; the project's and organization's own values\nare released as to any key."
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "liveTokens": {
+          "checks": {
             "type": "integer",
             "format": "int64",
-            "description": "Exchanged tokens still live."
-          },
-          "lastExchangedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "description": "Checks that send their traffic through it."
           },
           "createdAt": {
             "type": "string",
@@ -21782,56 +21225,227 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
-          }
-        }
-      },
-      "TrustPolicyInput": {
-        "type": "object",
-        "required": [
-          "name",
-          "provider",
-          "audience",
-          "conditions",
-          "scopes"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
           },
-          "provider": {
-            "$ref": "#/components/schemas/CiProvider"
+          "tokenRotatedAt": {
+            "type": "string",
+            "format": "date-time"
           },
-          "issuer": {
+          "closedAt": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Required for a custom issuer; for GitLab, a self-managed instance's\nURL (gitlab.com when left out); fixed for GitHub and Buildkite."
+            "format": "date-time",
+            "description": "An ephemeral tunnel whose run ended."
+          }
+        }
+      },
+      "TunnelAgent": {
+        "type": "object",
+        "description": "An agent with connections open, one per connection it keeps.",
+        "required": [
+          "agentId",
+          "connections",
+          "connectedAt"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "format": "uuid"
           },
-          "audience": {
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it connects from."
+          },
+          "connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connectedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TunnelCreated": {
+        "type": "object",
+        "required": [
+          "tunnel",
+          "token"
+        ],
+        "properties": {
+          "tunnel": {
+            "$ref": "#/components/schemas/Tunnel"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once. Start an agent with\n`FERRICHECK_TUNNEL_TOKEN=<token> ferricheck tunnel --name <name>`."
+          }
+        }
+      },
+      "TunnelInput": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "name"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
             "type": "string"
           },
-          "conditions": {
+          "allowlist": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Condition"
+              "type": "string"
             }
+          }
+        }
+      },
+      "TunnelPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "scopes": {
-            "type": "array",
+          "allowlist": {
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "$ref": "#/components/schemas/Scope"
-            }
+              "type": "string"
+            },
+            "description": "Replaces the allowlist; connected agents are told at once."
+          }
+        }
+      },
+      "TunnelStream": {
+        "type": "object",
+        "description": "What a job sent through a tunnel to one target, ending one way.",
+        "required": [
+          "jobId",
+          "jobKind",
+          "host",
+          "port",
+          "outcome",
+          "streams",
+          "bytesUp",
+          "bytesDown",
+          "durationMs",
+          "maxDurationMs",
+          "firstAt",
+          "lastAt"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
           },
-          "environmentIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
+          "jobKind": {
+            "type": "string",
+            "description": "`run`, `trial`, `suite` or `session`."
           },
-          "enabled": {
-            "type": "boolean"
+          "checkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "suiteRunId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`ok`, `refused` (outside the allowlist), `unreachable`, `no_agent`\nor `timeout`."
+          },
+          "streams": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Connections it stands for."
+          },
+          "bytesUp": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesDown": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxDurationMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last that failed did."
+          },
+          "firstAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TunnelToken": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Shown once; agents using the previous token are disconnected."
           }
         }
       },
@@ -22565,6 +22179,9 @@
     },
     {
       "name": "sessions"
+    },
+    {
+      "name": "tunnels"
     },
     {
       "name": "suites"

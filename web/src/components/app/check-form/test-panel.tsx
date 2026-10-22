@@ -7,7 +7,7 @@ import { api, errorMessage, unwrap } from "#/api/client";
 import { environmentsQuery, locationsQuery, watchedJobQuery } from "#/api/queries";
 import type { Job } from "#/api/queries";
 import { TrialResult } from "#/components/app/check-form/trial-result";
-import { configOf, variablesOf } from "#/components/app/check-form/values";
+import { configOf, tunnelOf, variablesOf } from "#/components/app/check-form/values";
 import type { Assertion, CheckValues } from "#/components/app/check-form/values";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { StatusBadge } from "#/components/app/status";
@@ -27,6 +27,7 @@ function fingerprint(values: CheckValues): string {
     values.timeoutMs,
     values.projectId,
     values.environmentId,
+    tunnelOf(values),
     variablesOf(values.variables),
   ]);
 }
@@ -84,6 +85,7 @@ export function TestPanel({
       timeoutMs: values.timeoutMs,
       projectId: values.projectId,
       environmentId: values.environmentId || null,
+      tunnelId: tunnelOf(values),
       variables: variablesOf(values.variables),
     };
     const started = await Promise.all(

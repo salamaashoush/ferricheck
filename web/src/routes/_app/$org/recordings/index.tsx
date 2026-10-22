@@ -5,7 +5,7 @@ import { CircleDot } from "lucide-react";
 import { z } from "zod";
 import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, locationsQuery, projectsQuery, recordingsQuery } from "#/api/queries";
+import { keys, locationsQuery, projectsQuery, recordingsQuery, tunnelsQuery } from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -18,6 +18,8 @@ import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+
+const NO_TUNNEL = "none";
 
 export const Route = createFileRoute("/_app/$org/recordings/")({
   validateSearch: z.object({ project: z.string().optional() }),
@@ -47,6 +49,7 @@ function Recordings() {
       projectId: projects.find((p) => p.id === search.project)?.id ?? projects[0]?.id ?? "",
       locationId: online?.id ?? "",
       device: "",
+      tunnelId: "",
     },
     validators: {
       onSubmit: z.object({
@@ -54,6 +57,7 @@ function Recordings() {
         projectId: z.string().min(1),
         locationId: z.string().min(1, "Pick a location"),
         device: z.string(),
+        tunnelId: z.string(),
       }),
     },
     onSubmit: async ({ value }) => {
@@ -62,7 +66,7 @@ function Recordings() {
         const recording = await unwrap(
           api.POST("/api/v1/orgs/{org}/recordings", {
             params: { path: { org } },
-            body: { ...value, device: value.device || null },
+            body: { ...value, device: value.device || null, tunnelId: value.tunnelId || null },
           }),
         );
         await queryClient.invalidateQueries({ queryKey: keys.recordings(org) });
@@ -135,12 +139,32 @@ function Recordings() {
                 )}
               </form.Field>
             </div>
+            <form.Subscribe selector={(state) => state.values.projectId}>
+              {(projectId) => (
+                <form.Field name="tunnelId">
+                  {(field) => (
+                    <TunnelField
+                      org={org}
+                      projectId={projectId}
+                      value={field.state.value}
+                      onChange={field.handleChange}
+                    />
+                  )}
+                </form.Field>
+              )}
+            </form.Subscribe>
             {projects.length > 1 && (
               <form.Field name="projectId">
                 {(field) => (
                   <Field>
                     <FieldLabel>Project</FieldLabel>
-                    <Select value={field.state.value} onValueChange={field.handleChange}>
+                    <Select
+                      value={field.state.value}
+                      onValueChange={(value) => {
+                        field.handleChange(value);
+                        form.setFieldValue("tunnelId", "");
+                      }}
+                    >
                       <SelectTrigger aria-label="Project">
                         <SelectValue />
                       </SelectTrigger>
@@ -179,6 +203,43 @@ function Recordings() {
         />
       </Section>
     </Page>
+  );
+}
+
+function TunnelField({
+  org,
+  projectId,
+  value,
+  onChange,
+}: {
+  org: string;
+  projectId: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const tunnels = useQuery({ ...tunnelsQuery(org, projectId), enabled: Boolean(projectId) }).data?.filter(
+    (tunnel) => !tunnel.ephemeral,
+  );
+  if (!tunnels || tunnels.length === 0) return null;
+  return (
+    <Field>
+      <FieldLabel>Tunnel</FieldLabel>
+      <Select value={value || NO_TUNNEL} onValueChange={(picked) => onChange(picked === NO_TUNNEL ? "" : picked)}>
+        <SelectTrigger aria-label="Tunnel">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NO_TUNNEL}>None, straight from the location</SelectItem>
+          {tunnels.map((tunnel) => (
+            <SelectItem key={tunnel.id} value={tunnel.id}>
+              {tunnel.name}
+              {!tunnel.connected && " (no agent connected)"}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <FieldDescription>To record a site only one of the project's networks reaches.</FieldDescription>
+    </Field>
   );
 }
 

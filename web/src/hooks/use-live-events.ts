@@ -52,6 +52,8 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       ];
     case "agent.updated":
       return [[...keys.org(org), "agents"]];
+    case "tunnel.updated":
+      return [keys.tunnels(org)];
     case "suite.updated":
       return data.suiteRunId
         ? [
@@ -79,6 +81,7 @@ const EVENTS = [
   "config.updated",
   "agent.updated",
   "suite.updated",
+  "tunnel.updated",
 ];
 
 /**

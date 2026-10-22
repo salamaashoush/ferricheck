@@ -39,6 +39,15 @@ export const SCOPE_GROUPS: { label: string; scopes: { value: Scope; description:
   },
   { label: "Secrets", scopes: [{ value: "secrets:write", description: "Add, change and delete secrets." }] },
   {
+    label: "Tunnels",
+    scopes: [
+      {
+        value: "tunnels:write",
+        description: "Create and delete tunnels, change their allowlists and rotate their tokens.",
+      },
+    ],
+  },
+  {
     label: "Admin",
     scopes: [{ value: "admin", description: "Everything, including members, keys and single sign-on." }],
   },
