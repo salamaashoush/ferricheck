@@ -1,0 +1,377 @@
+# One execution platform: monitoring, CI suites, agent sessions and tunnels
+
+ferricheck runs synthetic checks on workers that pull jobs from the control
+plane. This document extends that one system so the same workers, the same
+queue and the same results model also run whole test suites from CI
+(Playwright-style JS/TS specs and Cucumber features alike), host browser
+sessions for AI agents and people, and reach applications behind a firewall
+or on a laptop through tunnels. The workers can be the customer's own
+machines or ones ferricheck operates.
+
+The three reports beside this file are the evidence:
+
+- `market-and-technology.md`: grids, execution clouds, test orchestration,
+  pull-based CI agents, tunnels and isolation, with 25 lessons.
+- `current-execution-model.md`: how ferricheck executes work today, cited to
+  the code, with the friction points for unification.
+- `ferridriver-capabilities.md`: what ferridriver offers for remote suites,
+  BDD, remote browsers and proxies, and what it lacks.
+
+## Principles
+
+1. **One queue, one worker protocol, one results store.** A check run, a
+   slice of a CI suite and a browser session are all jobs a worker claims
+   from the same queue, under the same leases, credentials and
+   cancellation. Nothing gets a second scheduler or a second runner binary.
+2. **The test is the unit of record, for every kind of work.** A browser
+   check's run, a CI suite's run and an agent's recorded session all
+   produce test results under a stable test identity, so flake, duration
+   history, quarantine and the run page are one implementation.
+3. **Workers are pools with capabilities, wherever they run.** A location
+   becomes a pool: a named set of workers that advertise what they can do.
+   ferricheck-operated pools and customer pools differ only in who owns
+   them and how jobs are isolated.
+4. **Traffic to private networks goes through tunnels owned by a project,
+   scoped at both ends.** A private location (a worker inside the network)
+   and a tunnel (an agent inside the network that only forwards traffic)
+   are the two ways in, and a job names which it needs.
+5. **ferridriver does the testing; ferricheck schedules, ships, connects and
+   remembers.** Anything about running tests (listing, selecting, sharding
+   rules, reporting, merging, proxies) is a ferridriver feature first, so a
+   developer gets the same behaviour locally.
+
+## The model
+
+### Pools and workers
+
+A pool is today's `locations` row, renamed in meaning but not in table:
+public pools are ferricheck-operated and serve every organization, private
+pools belong to one. A worker (today's runner) belongs to one pool and, when
+it claims, advertises its capabilities:
+
+- the job kinds it runs (`check`, `suite`, `session`, `tunnel`),
+- browsers and versions it has, the ferridriver version, OS and
+  architecture,
+- free slots per resource (browser slots, CPU slots), not one global
+  concurrency number,
+- labels the operator sets (`gpu`, `region:eu`, `network:corp`),
+- its isolation mode: `process` (a trusted, customer-owned machine) or
+  `sandbox` (a fresh container or microVM per job, required on public
+  pools for customer code).
+
+A job carries requirements: kind, browser, labels, isolation. The claim
+query hands a worker only jobs whose requirements it satisfies and for which
+it has a free slot of the right resource, so a worker never takes browser
+work it cannot start (today it does, and the lease runs while the job waits
+locally). A requirement no worker in the pool has ever advertised fails the
+job at creation instead of leaving it queued.
+
+### Jobs
+
+`jobs` stays the single queue. Kinds become:
+
+- `check`: one run of a monitor (today's `run`), plus `trial` for an unsaved
+  definition (kept as a flag on the job, not a kind, since it runs the same
+  executor and only stores its result differently),
+- `suite`: one unit of a suite run, a group of tests to run together,
+- `session`: a long-lived browser session (today's `recording`, plus agent
+  sessions and remote browsers for CI),
+- `explore` stays until drafts move onto sessions, then folds into them.
+
+Every job gets three fields it lacks today: `priority` (monitors above
+interactive sessions above CI, so a CI burst never delays a monitor),
+`deadline` (a monitor run that cannot start within its interval is dropped
+and recorded as not run; a CI unit waits; a session request that cannot be
+met within seconds is refused), and `requirements`.
+
+Assignment becomes offer, acknowledge, lease. The claim marks jobs
+`offered` to the worker; the worker acknowledges each one it starts, which
+turns the offer into a lease; an offer not acknowledged within a few seconds
+returns to the queue. Leases are renewed by an explicit heartbeat, not by
+the next claim, so a worker busy with a 20-minute suite unit does not have
+to keep polling, and a lost lease is distinguished from a slow claim. The
+`attempt` counter splits into two: `attempt` (retries the check or test
+asked for) and `delivery` (how many times the platform had to hand the work
+out), so a dead worker never consumes a test's retry.
+
+Cancellation is pushed: the control plane publishes `job.cancel` on the
+events hub, the worker's open heartbeat stream delivers it, and the worker
+escalates SIGTERM then SIGKILL within a bound. Pull on the next heartbeat
+stays as the fallback.
+
+Fairness: the claim orders by priority, then by the organization that has
+the fewest running jobs in this pool, then by deadline, so one tenant's
+thousand-test suite shares a public pool with everyone else's monitors.
+
+### Credentials
+
+Three tiers, after GitHub Actions and Buildkite:
+
+- the worker's registration token (today's runner token), which can only
+  register and claim,
+- a short-lived session token per worker process, rotated on heartbeat,
+- a job token minted per job, the only credential code on the worker sees.
+  It can upload that job's artifacts, stream that job's events and fetch
+  that job's bundle, nothing else.
+
+CI clients authenticate with an API key today and with OIDC federation
+(GitHub Actions, GitLab, Buildkite id tokens exchanged for a short-lived
+ferricheck token bound to the repository and branch) next, so no long-lived
+secret sits in CI. Secrets for a suite run are released by those claims
+(this repository, this branch, this environment), not by possession of a
+key.
+
+### Results
+
+One store for every kind of work:
+
+- `runs` keeps its meaning for monitors (a check at a location at a time)
+  and loses the assumption that one run is one test: its tests move to
+  `test_results`.
+- `suite_runs` is the parent of a CI run: the project, the commit, branch
+  and CI build identity (idempotent: the same build id and attempt return
+  the same suite run), the environment, the tunnel, the verdict and its
+  timing. `suite_units` are its claimable groups, each one `suite` job.
+- `tests` is the stable identity of a test: project, suite source, the
+  ferridriver `stableId` (file relative to the config root, title path,
+  project). A browser check's script gets the same identity for its tests.
+- `test_results` holds one row per test per attempt per run, whichever kind
+  of run it belongs to: status, duration, error, the worker and pool,
+  artifacts, and the trace steps already parsed by the runner.
+
+Flake, quarantine and duration history read `test_results` for every kind
+of work. A test is flaky in a run when one attempt failed and a later one
+passed (today's monitor definition), and flaky across runs when the same
+commit saw both outcomes. Quarantine marks a test whose result never fails
+a suite or opens an incident while it keeps running and reporting.
+Duration history feeds the suite scheduler.
+
+Artifacts are written by workers straight to object storage through
+presigned URLs the job token obtains, in parallel and streaming as tests
+finish, not as one buffered upload at the end. The local file store keeps
+working for single-binary installs through the same interface.
+
+## Suites
+
+### Shipping code
+
+A CI run ships the suite, not a description of it. The CLI
+(`ferricheck run`) builds a content-addressed manifest of the files the run
+needs: specs or features and step files, everything they import, the
+ferridriver config layers and the files they reference. The control plane
+answers which blobs it lacks, the CLI uploads only those, and the run refers
+to the manifest's digest. Workers cache blobs by digest, so a second run of
+the same suite downloads only what changed, and a hundred workers starting
+the same run fetch each blob once from object storage.
+
+Two improvements move this from source trees to bundles, both in
+ferridriver: a `ferridriver bundle` command that bundles specs and steps once
+into a portable artifact (bundled source, source map, test manifest) and
+`test --from-bundle` to run it. With those, CI uploads one bundle instead of
+`node_modules`, and the bytecode cache key stops depending on absolute paths
+and mtimes. Until then the manifest includes `node_modules` files, which
+content addressing deduplicates across runs.
+
+Browsers are not shipped. A worker carries the browsers matching its
+ferridriver version and advertises them; a run asks for a ferridriver
+version range, and the claim matches it.
+
+### Listing and grouping
+
+Before anything is queued, the CLI asks ferridriver to list the run's tests
+(`ferridriver test --list --format json`, `ferridriver bdd --list --format
+json`), each with its `stableId`, file and line, tags, project and
+`groupKey`: the serial group, `describe.serial` block or `@serial` feature
+that must run in one worker. BDD scenarios and examples rows are tests like
+any other, because ferridriver already runs them as test cases in the same
+runner; the only BDD-specific part of the grid is that listing reports
+undefined and ambiguous steps as errors before anything runs.
+
+The control plane groups tests into units: each `groupKey` group stays
+whole, and the rest are packed by duration history (longest first, units
+sized to a target duration so a worker has neither one huge unit nor a
+thousand tiny ones). Tests with no history get the median of their file.
+
+### Running units
+
+Units are a dynamic queue, not static shards. Workers lease units as they
+free up, longest first, so the run finishes when the work runs out rather
+than when the unluckiest shard does. A worker runs a unit with
+`ferridriver test --test-list <file> --reporter stream`: the selection is by
+`stableId`, and the stream reporter writes each event as a line the worker
+forwards over the job's event stream as it happens. The control plane
+records test results as they arrive, so the run page and the CLI show
+progress live and a failure is visible minutes before the run ends.
+
+Retries happen in place: a failing test is retried by ferridriver in the
+same worker, as configured, and every attempt is recorded. Only a lost
+worker moves work: the unit's lease lapses, the tests without a final
+result go back to the queue as a new unit, and the delivery counter rises,
+not the attempt counter.
+
+Fail-fast stops handing out units after the run's `maxFailures`, and
+cancels running ones through the pushed cancel. The CLI's exit code is the
+run's verdict: passed, failed, or not judged (a platform error that
+exhausted its redeliveries), so CI can tell "your tests failed" from "the
+grid failed".
+
+A worker keeps one ferridriver process alive across the units it leases
+from the same run, as the Buildkite Test Engine pool does, once ferridriver
+can take further assignments on stdin; until then it starts one process per
+unit, which ferridriver's 60 ms startup makes affordable.
+
+### Reports
+
+The CLI streams live progress, then writes JUnit, JSON or a ferridriver blob
+locally on request (`--reporter junit=results.xml`), built from the merged
+results, so CI annotations and test tabs work unchanged. The merged blob is
+also what `ferridriver show-report` opens locally. The web app shows suite
+runs, their tests with attempts, traces and screenshots per attempt, flaky
+and quarantined tests, slowest tests, and the duration trend per test.
+
+### Monitors are one-test suites
+
+A browser check stops being special: its script is a one-file suite run on a
+schedule, its executor is the suite executor with one unit, and its tests
+land in `test_results` under stable identities. What stays monitor-specific
+is above the results (state per location, incidents, uptime rollups, SLA),
+which reads the run's verdict exactly as today. A future "suite monitor"
+(run this Cucumber feature set every 15 minutes) is then a schedule on a
+suite source, not a new kind.
+
+## Sessions
+
+A session is a browser kept alive on a worker for someone outside the
+worker to drive: a person recording a check, an agent automating a task, a
+CI suite whose runner stays on the CI machine and only needs browsers, or a
+person watching a run live. Today's recording relay is the seed: the worker
+opens an outbound socket to the control plane, and any replica routes a
+client to the replica holding that socket.
+
+Generalized:
+
+- A session job carries what kind of endpoint it exposes: the ferridriver
+  session protocol (screencast, input, recorder, scripts), a CDP endpoint
+  (for Playwright-compatible clients and agent frameworks), or an MCP server
+  (ferridriver's tools scoped to that browser).
+- The session map (session, worker, replica, endpoint) lives on the session
+  row, as recordings already do; every replica proxies to the holder, and a
+  worker reconnecting to another replica moves the session.
+- Every session has an explicit release, an idle timeout and a hard limit,
+  and counts against the organization's concurrent-session quota. Requests
+  over the quota get 429, never a queue.
+- Live view and human takeover are the session protocol's screencast and
+  input, already built for recordings, offered on any session.
+
+Remote browsers for CI use the same thing: `connectUrl` in the developer's
+ferridriver config points at a session endpoint, so an existing suite runs
+locally against browsers in a ferricheck pool, the way Selenium Grid and
+Azure Playwright Workspaces serve CI. The suite runner remains the faster
+path for large suites, and both share pools, quotas and tunnels.
+
+## Tunnels
+
+A tunnel lets jobs on a pool reach hosts only a customer's network can
+reach, without opening inbound ports. It is the same agent binary as a
+worker, run in tunnel mode (`ferricheck tunnel --name office`), and a
+machine can be both.
+
+- The agent connects out to the control plane over several long-lived
+  connections and multiplexes streams over them: WebSocket with a stream
+  multiplexer first (works through every corporate proxy), QUIC later for
+  throughput. Several agents with one name form a pool for availability.
+- A tunnel belongs to one project. It carries an allowlist of hosts and
+  ports enforced in the agent itself (and mirrored by the control plane), so
+  a compromised control plane cannot reach outside it. Private and loopback
+  ranges are refused unless listed. Every stream is logged with its job.
+- A job names its tunnel. The worker running it starts a per-job proxy on
+  loopback (HTTP CONNECT and SOCKS5, names resolved on the far side) and
+  points the browser's context proxy and the script's HTTP client at it, so
+  page traffic, `request` calls and route fetches all leave through the
+  tunnel. TLS stays end to end; nothing is decrypted in between.
+- Streams travel worker to control plane to tunnel agent, routed by the same
+  session map that routes sessions: the replica holding the tunnel agent's
+  connection is found from the tunnel row, and other replicas forward to it.
+- A local developer's run gets a tunnel with no setup: `ferricheck run
+  --tunnel` starts an ephemeral tunnel in the CLI process for that run only,
+  scoped to the hosts the config's `baseURL` and `webServer` name, the way
+  Playwright's `exposeNetwork` carries traffic back over the client's own
+  connection.
+
+A private location and a tunnel are complementary: a private pool runs the
+whole job inside the network (no traffic crosses ferricheck), a tunnel lets
+public pools and their scale reach in. Monitors, suites and sessions can use
+either.
+
+## Isolation and operations
+
+- **Customer workers** (`process` isolation) run jobs as processes, as
+  today, under the customer's trust.
+- **Public workers** run customer code (suites, scripts) in a fresh sandbox
+  per job: a container with no network but the job's egress proxy on
+  single-tenant hosts first, microVMs (Firecracker) when the operator runs
+  them. One browser per job, one context per test; no browser is shared
+  across organizations. Egress from a public sandbox goes through a proxy
+  that refuses private ranges, so a public job cannot reach ferricheck's own
+  network; this also closes the gap where browser checks ignore the private
+  address rules today.
+- **Autoscaling** reads queue depth per pool and requirement (exported as
+  metrics and as an API), with scheduled minimums for monitoring pools so a
+  burst never meets a cold pool.
+- **Metering**: worker-seconds by pool for ferricheck-operated pools,
+  concurrent slots for customer pools, and results counted for analytics.
+
+## ferridriver changes this needs
+
+In order of dependency, each useful on its own to a ferridriver user:
+
+1. `test --list --format json` and `bdd --list --format json` with
+   `stableId` (relative to the config root), file and line, title path,
+   tags, project and `groupKey`; listing never starts web servers or
+   browsers; `bdd --dry-run` matches steps and reports undefined and
+   ambiguous ones.
+2. `--test-id` and `--test-list` selection by `stableId`; `--shard` by
+   `groupKey` and from an explicit assignment file; retries keep per-test
+   settings.
+3. A `stream` reporter writing blob wire events line by line to stdout, a
+   file descriptor or a socket, attachments by path.
+4. Merge by `stableId`, folding attempts from different blobs; shard index
+   in blob headers and file names; JS reporters in `merge-reports`.
+5. Exit codes that separate test failure, interruption and infrastructure
+   failure.
+6. Proxy credentials answered on every backend, `use.proxy` per context and
+   in `test.use`, a proxy option on the request client that context-bound
+   clients and `route.fetch` inherit.
+7. `--connect` honoured by `test` and `bdd`, `connectOptions` headers on
+   `ws://` CDP URLs, `ferridriver browser serve` exposing an authenticated
+   CDP endpoint.
+8. `ferridriver bundle` and `test --from-bundle`; a bytecode cache key
+   independent of paths and mtimes.
+9. A long-lived `test` mode that takes further assignments on stdin.
+
+## Build order
+
+Each step lands on `main` working, with tests, before the next starts.
+
+1. **ferridriver for the grid**: changes 1 to 6 above.
+2. **The execution core**: worker capabilities and slots per resource, job
+   requirements, priority and deadline, offer and acknowledge, heartbeat
+   leases with pushed cancellation, the `attempt` and `delivery` split, job
+   tokens, presigned streaming artifact upload. Monitors keep working
+   through it unchanged.
+3. **Suites**: content-addressed blobs and manifests, `suite_runs`,
+   `suite_units`, `tests` and `test_results`, listing and grouping, the
+   suite executor, live event ingestion, `ferricheck run` with live output
+   and JUnit/JSON/blob reports, the web app's suite pages. BDD and JS/TS
+   specs ship together since they share the runner.
+4. **Monitors on the shared model**: browser checks write `test_results`
+   and run through the suite executor; flake and duration history become
+   one implementation.
+5. **Sessions**: the recording relay generalized into the session router;
+   agent sessions with CDP and MCP endpoints, live view and takeover;
+   remote browsers for CI through `connectUrl`.
+6. **Tunnels**: tunnel mode in the agent binary, the stream relay through
+   the session map, per-job proxies on workers, allowlists, ephemeral
+   tunnels from `ferricheck run --tunnel`.
+7. **Operating pools**: sandbox isolation for public workers, egress proxy,
+   queue-depth autoscaling signals, OIDC for CI, metering.
