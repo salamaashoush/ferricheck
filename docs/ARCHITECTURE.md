@@ -77,8 +77,9 @@ into the job a runner has claimed.
   verified for the name, so an expired one fails with its details shown.
 - `browser`: a ferridriver test file, run by the runner on Chromium, Firefox
   or WebKit in the browser context the check sets (device, locale, time zone,
-  geolocation, base URL, headers, HTTP credentials). The trace is always
-  recorded and read into steps, a verdict and a network log; the trace itself
+  geolocation, base URL, headers, HTTP credentials, and on Chromium a
+  throttled network and CPU). The trace is always recorded and read into
+  steps, a verdict and a network log; the trace itself
   and video are kept per the check's capture policy, with an outage cap and
   an hourly passing baseline decided by the control plane when it hands out
   the job. See `design/run-detail.md`.

@@ -107,6 +107,13 @@ function timeZones(): string[] {
   }
 }
 
+const NETWORKS: { value: ContextValues["network"]; label: string; hint: string }[] = [
+  { value: "slow-3g", label: "Slow 3G", hint: "2 s latency, 400 kbit/s" },
+  { value: "slow-4g", label: "Slow 4G", hint: "563 ms latency, 1.4 Mbit/s down" },
+  { value: "fast-4g", label: "Fast 4G", hint: "165 ms latency, 8.1 Mbit/s down" },
+  { value: "custom", label: "Custom", hint: "Your own latency and bandwidth" },
+];
+
 /** What the context changes, in a few words, for the collapsed summary. */
 function summary(context: ContextValues): string {
   const parts = [
@@ -119,6 +126,8 @@ function summary(context: ContextValues): string {
     context.extraHeaders.length > 0 && `${context.extraHeaders.length} headers`,
     context.username && "HTTP auth",
     context.ignoreHttpsErrors && "ignores HTTPS errors",
+    context.network && (NETWORKS.find((n) => n.value === context.network)?.label ?? context.network),
+    context.cpuSlowdown > 1 && `${context.cpuSlowdown}× slower CPU`,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(", ") : "Browser defaults";
 }
@@ -408,6 +417,98 @@ export const BrowserFields = withForm({
                   <form.Field name="browser.context.username">
                     {(field) => <Errors meta={field.state.meta} />}
                   </form.Field>
+                </FieldSet>
+
+                <FieldSet>
+                  <FieldLegend variant="label">Throttling</FieldLegend>
+                  <FieldDescription>
+                    Run on a slower network or CPU to catch what real visitors on phones see. Chromium only, so the
+                    browser above must be Chromium.
+                  </FieldDescription>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <form.Field name="browser.context.network">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>Network</FieldLabel>
+                          <Select
+                            value={field.state.value || "none"}
+                            onValueChange={(v) =>
+                              field.handleChange(v === "none" ? "" : (v as ContextValues["network"]))
+                            }
+                          >
+                            <SelectTrigger aria-label="Network">
+                              <SelectValue>
+                                {NETWORKS.find((n) => n.value === field.state.value)?.label ?? "No throttling"}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">No throttling</SelectItem>
+                              {NETWORKS.map((network) => (
+                                <SelectItem key={network.value} value={network.value}>
+                                  {network.label} <span className="text-faint">{network.hint}</span>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Errors meta={field.state.meta} />
+                        </Field>
+                      )}
+                    </form.Field>
+                    <form.Field name="browser.context.cpuSlowdown">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>CPU</FieldLabel>
+                          <Select
+                            value={String(field.state.value)}
+                            onValueChange={(v) => field.handleChange(Number(v))}
+                          >
+                            <SelectTrigger aria-label="CPU">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="1">Full speed</SelectItem>
+                              {[2, 4, 6, 10, 20].map((rate) => (
+                                <SelectItem key={rate} value={String(rate)}>
+                                  {rate}× slower
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Errors meta={field.state.meta} />
+                        </Field>
+                      )}
+                    </form.Field>
+                  </div>
+                  {context.network === "custom" && (
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      {(
+                        [
+                          ["latencyMs", "Latency", "ms", "300"],
+                          ["downloadKbps", "Download", "kbit/s", "1600"],
+                          ["uploadKbps", "Upload", "kbit/s", "750"],
+                        ] as const
+                      ).map(([name, label, unit, placeholder]) => (
+                        <form.Field key={name} name={`browser.context.${name}`}>
+                          {(field) => (
+                            <Field>
+                              <FieldLabel htmlFor={`ctx-${name}`}>
+                                {label} <span className="text-faint">{unit}</span>
+                              </FieldLabel>
+                              <Input
+                                id={`ctx-${name}`}
+                                type="number"
+                                inputMode="numeric"
+                                placeholder={placeholder}
+                                className="tabular-nums"
+                                value={field.state.value ?? ""}
+                                onChange={(e) => field.handleChange(numberOrUndefined(e.target.value))}
+                              />
+                            </Field>
+                          )}
+                        </form.Field>
+                      ))}
+                    </div>
+                  )}
                 </FieldSet>
 
                 <form.Field name="browser.context.ignoreHttpsErrors">

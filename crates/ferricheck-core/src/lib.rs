@@ -15,8 +15,8 @@ pub mod stats;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
 pub use check::{
   ApiStep, BrowserConfig, BrowserContext, BrowserName, Budget, CheckConfig, ColorScheme, ConfigError, Credentials,
-  Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MultistepConfig, PerformanceConfig,
-  RecordType, SslConfig, TcpConfig, Viewport,
+  Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MultistepConfig, Network,
+  NetworkPreset, PerformanceConfig, RecordType, SslConfig, TcpConfig, Viewport,
 };
 pub use model::{
   ChannelKind, CheckKind, ErrorCause, IncidentStatus, JobKind, RetryBackoff, Role, RunStatus, RunStrategy, Severity,

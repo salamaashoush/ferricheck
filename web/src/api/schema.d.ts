@@ -1811,6 +1811,12 @@ export interface components {
             extraHeaders?: components["schemas"]["Header"][];
             httpCredentials?: components["schemas"]["Credentials"] | null;
             ignoreHttpsErrors?: boolean;
+            network?: components["schemas"]["Network"] | null;
+            /**
+             * Format: int32
+             * @description How many times slower the page's CPU runs, from 2 to 20. Chromium only.
+             */
+            cpuSlowdown?: number | null;
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -2820,6 +2826,22 @@ export interface components {
              */
             until?: string | null;
         };
+        /**
+         * @description The network a browser check's page is throttled to: a preset, or added
+         *     latency and bandwidth caps.
+         */
+        Network: {
+            preset?: components["schemas"]["NetworkPreset"] | null;
+            /** Format: int32 */
+            latencyMs?: number | null;
+            /**
+             * Format: int32
+             * @description Kilobits per second.
+             */
+            downloadKbps?: number | null;
+            /** Format: int32 */
+            uploadKbps?: number | null;
+        };
         /** @description One request a browser made. */
         NetworkEntry: {
             id: string;
@@ -2861,6 +2883,12 @@ export interface components {
             /** @description The film strip, for a run whose trace was kept. */
             frames?: components["schemas"]["Frame"][];
         };
+        /**
+         * @description The throttling presets Chrome's developer tools offer, with their
+         *     numbers, so a slow run here is one a developer can reproduce there.
+         * @enum {string}
+         */
+        NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
         Notice: {
             /** Format: uuid */
             id: string;

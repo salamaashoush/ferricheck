@@ -22,6 +22,12 @@ export type ContextValues = {
   username: string;
   password: string;
   ignoreHttpsErrors: boolean;
+  network: "" | Schemas["NetworkPreset"] | "custom";
+  latencyMs: number | undefined;
+  downloadKbps: number | undefined;
+  uploadKbps: number | undefined;
+  /** 1 leaves the CPU at full speed. */
+  cpuSlowdown: number;
 };
 
 export type CheckValues = {
@@ -113,6 +119,11 @@ function emptyContext(): ContextValues {
     username: "",
     password: "",
     ignoreHttpsErrors: false,
+    network: "",
+    latencyMs: undefined,
+    downloadKbps: undefined,
+    uploadKbps: undefined,
+    cpuSlowdown: 1,
   };
 }
 
@@ -198,6 +209,11 @@ function contextValues(context: Schemas["BrowserContext"] | undefined): ContextV
     username: context.httpCredentials?.username ?? "",
     password: context.httpCredentials?.password ?? "",
     ignoreHttpsErrors: context.ignoreHttpsErrors ?? false,
+    network: context.network ? (context.network.preset ?? "custom") : "",
+    latencyMs: context.network?.latencyMs ?? undefined,
+    downloadKbps: context.network?.downloadKbps ?? undefined,
+    uploadKbps: context.network?.uploadKbps ?? undefined,
+    cpuSlowdown: context.cpuSlowdown ?? 1,
   };
 }
 
@@ -308,7 +324,24 @@ function contextOf(values: ContextValues): Schemas["BrowserContext"] {
     extraHeaders: headers.length > 0 ? headers : undefined,
     httpCredentials: values.username.trim() ? { username: values.username.trim(), password: values.password } : null,
     ignoreHttpsErrors: values.ignoreHttpsErrors || undefined,
+    network: networkOf(values),
+    cpuSlowdown: values.cpuSlowdown > 1 ? values.cpuSlowdown : null,
   };
+}
+
+function networkOf(values: ContextValues): Schemas["Network"] | null {
+  switch (values.network) {
+    case "":
+      return null;
+    case "custom":
+      return {
+        latencyMs: values.latencyMs ?? null,
+        downloadKbps: values.downloadKbps ?? null,
+        uploadKbps: values.uploadKbps ?? null,
+      };
+    default:
+      return { preset: values.network };
+  }
 }
 
 /** The `{ kind, config }` half of the API's check input. */
@@ -421,6 +454,8 @@ const CONTEXT_FIELDS: Record<string, string> = {
   baseUrl: "baseUrl",
   extraHeaders: "extraHeaders",
   httpCredentials: "username",
+  network: "network",
+  cpuSlowdown: "cpuSlowdown",
 };
 
 /**

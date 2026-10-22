@@ -242,6 +242,74 @@ impl ColorScheme {
   }
 }
 
+/// The throttling presets Chrome's developer tools offer, with their
+/// numbers, so a slow run here is one a developer can reproduce there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum NetworkPreset {
+  #[serde(rename = "slow-3g")]
+  Slow3g,
+  #[serde(rename = "slow-4g")]
+  Slow4g,
+  #[serde(rename = "fast-4g")]
+  Fast4g,
+}
+
+impl NetworkPreset {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Slow3g => "slow-3g",
+      Self::Slow4g => "slow-4g",
+      Self::Fast4g => "fast-4g",
+    }
+  }
+}
+
+/// The network a browser check's page is throttled to: a preset, or added
+/// latency and bandwidth caps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Network {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub preset: Option<NetworkPreset>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub latency_ms: Option<u32>,
+  /// Kilobits per second.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub download_kbps: Option<u32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub upload_kbps: Option<u32>,
+}
+
+impl Network {
+  fn validate(&self) -> Result<(), ConfigError> {
+    let invalid = |message: &str| ConfigError::Invalid {
+      field: "config.context.network".to_owned(),
+      message: message.to_owned(),
+    };
+    let custom = self.latency_ms.is_some() || self.download_kbps.is_some() || self.upload_kbps.is_some();
+    if self.preset.is_some() && custom {
+      return Err(invalid("choose a preset or your own numbers, not both"));
+    }
+    if self.preset.is_none() && !custom {
+      return Err(invalid("choose a preset or set a latency or bandwidth"));
+    }
+    if self.latency_ms.is_some_and(|ms| ms > 10_000) {
+      return Err(invalid("latency is at most 10000 ms"));
+    }
+    if [self.download_kbps, self.upload_kbps]
+      .into_iter()
+      .flatten()
+      .any(|kbps| !(10..=1_000_000).contains(&kbps))
+    {
+      return Err(invalid("bandwidth is between 10 and 1000000 kbit/s"));
+    }
+    Ok(())
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -287,6 +355,12 @@ pub struct BrowserContext {
   pub http_credentials: Option<Credentials>,
   #[serde(default, skip_serializing_if = "is_false")]
   pub ignore_https_errors: bool,
+  /// Chromium only.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub network: Option<Network>,
+  /// How many times slower the page's CPU runs, from 2 to 20. Chromium only.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cpu_slowdown: Option<u8>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
@@ -360,7 +434,34 @@ impl BrowserContext {
         message: format!("`{}` is not a valid header name", header.name),
       });
     }
+    if let Some(network) = &self.network {
+      network.validate()?;
+    }
+    if self.cpu_slowdown.is_some_and(|rate| !(2..=20).contains(&rate)) {
+      return Err(ConfigError::Invalid {
+        field: "config.context.cpuSlowdown".to_owned(),
+        message: "the CPU slowdown is between 2 and 20 times".to_owned(),
+      });
+    }
     Ok(())
+  }
+
+  /// Throttling needs Chrome's debugging protocol, which only Chromium speaks.
+  fn check_browser(&self, browser: BrowserName) -> Result<(), ConfigError> {
+    if browser == BrowserName::Chromium {
+      return Ok(());
+    }
+    let field = if self.network.is_some() {
+      "config.context.network"
+    } else if self.cpu_slowdown.is_some() {
+      "config.context.cpuSlowdown"
+    } else {
+      return Ok(());
+    };
+    Err(ConfigError::Invalid {
+      field: field.to_owned(),
+      message: "throttling needs Chromium".to_owned(),
+    })
   }
 }
 
@@ -824,6 +925,7 @@ impl CheckConfig {
           return Err(ConfigError::ScriptTooLarge);
         }
         config.context.validate()?;
+        config.context.check_browser(config.browser)?;
       },
       Self::Performance(config) => {
         if config.url.contains("{{") {
@@ -997,6 +1099,10 @@ mod tests {
       serde_json::json!({ "locale": "en GB" }),
       serde_json::json!({ "baseUrl": "ftp://example.com" }),
       serde_json::json!({ "extraHeaders": [{ "name": "bad header", "value": "x" }] }),
+      serde_json::json!({ "network": {} }),
+      serde_json::json!({ "network": { "preset": "slow-4g", "latencyMs": 100 } }),
+      serde_json::json!({ "network": { "downloadKbps": 1 } }),
+      serde_json::json!({ "cpuSlowdown": 1 }),
     ];
     for context in bad {
       let mut config: CheckConfig = serde_json::from_value(
@@ -1011,10 +1117,21 @@ mod tests {
     }
     let mut config: CheckConfig = serde_json::from_value(serde_json::json!({ "kind": "browser", "config": {
       "script": "x",
-      "context": { "device": "iPhone 15", "locale": "en-GB", "timezone": "Europe/Berlin", "baseUrl": "https://{{HOST}}/" }
+      "context": { "device": "iPhone 15", "locale": "en-GB", "timezone": "Europe/Berlin", "baseUrl": "https://{{HOST}}/",
+                   "network": { "preset": "slow-4g" }, "cpuSlowdown": 4 }
     } }))
     .unwrap();
     config.validate().unwrap();
+  }
+
+  #[test]
+  fn throttling_needs_chromium() {
+    let mut config: CheckConfig = serde_json::from_value(serde_json::json!({ "kind": "browser", "config": {
+      "script": "x", "browser": "firefox", "context": { "network": { "latencyMs": 300 } }
+    } }))
+    .unwrap();
+    let error = config.validate().unwrap_err();
+    assert_eq!(error.field().as_deref(), Some("config.context.network"));
   }
 
   #[test]

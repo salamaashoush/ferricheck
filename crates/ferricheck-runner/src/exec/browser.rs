@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
-use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, ErrorCause, RunStatus};
+use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
 use serde::Deserialize;
@@ -139,7 +139,27 @@ fn context_options(context: &BrowserContext, secrets: &Secrets) -> serde_json::M
   if context.ignore_https_errors {
     set("ignoreHttpsErrors", json!(true));
   }
+  if let Some(network) = context.network {
+    set("networkConditions", network_conditions(network));
+  }
+  if let Some(rate) = context.cpu_slowdown {
+    set("cpuThrottling", json!(rate));
+  }
   options
+}
+
+/// ferridriver's `networkConditions`: a preset by name, or latency and
+/// bytes per second.
+fn network_conditions(network: Network) -> serde_json::Value {
+  if let Some(preset) = network.preset {
+    return json!(preset.as_str());
+  }
+  let bytes_per_second = |kbps: Option<u32>| kbps.map(|kbps| u64::from(kbps) * 1000 / 8);
+  json!({
+    "latency": network.latency_ms.unwrap_or(0),
+    "downloadThroughput": bytes_per_second(network.download_kbps),
+    "uploadThroughput": bytes_per_second(network.upload_kbps),
+  })
 }
 
 pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
@@ -899,6 +919,21 @@ mod tests {
     assert_eq!(options["baseURL"], "https://staging.example.com");
     assert_eq!(options["extraHttpHeaders"]["X-Synthetic"], "ferricheck \"quoted\"");
     assert_eq!(options["httpCredentials"]["password"], "hunter2-long");
+  }
+
+  #[test]
+  fn throttling_becomes_network_conditions_in_bytes() {
+    let secrets = Secrets::default();
+    let preset = browser(&json!({ "network": { "preset": "slow-4g" }, "cpuSlowdown": 4 }));
+    let options = &config_json(&preset, Duration::from_secs(30), &secrets, false)["test"]["browser"]["use"];
+    assert_eq!(options["networkConditions"], "slow-4g");
+    assert_eq!(options["cpuThrottling"], 4);
+    let custom = browser(&json!({ "network": { "latencyMs": 300, "downloadKbps": 1600 } }));
+    let options = &config_json(&custom, Duration::from_secs(30), &secrets, false)["test"]["browser"]["use"];
+    assert_eq!(
+      options["networkConditions"],
+      json!({ "latency": 300, "downloadThroughput": 200_000, "uploadThroughput": null })
+    );
   }
 
   #[test]

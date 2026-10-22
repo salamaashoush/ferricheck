@@ -571,6 +571,75 @@ test('signs up', async ({{ page }}) => {{
 
 /// Stands in for the Messages API: answers every request with a script that
 /// passes on the test page, and counts the requests.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_run_on_a_throttled_network(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool.clone()));
+  ferricheck_server::engine::spawn_all(&app.state);
+  let plane = serve(app.router.clone()).await;
+  let site = serve(
+    Router::new()
+      .route("/", get(|| async { axum::response::Html("<title>Acme</title>") }))
+      .route("/api/ping", get(|| async { "pong" })),
+  )
+  .await;
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, token) = app.location(&cookie, &org).await;
+  let shutdown = CancellationToken::new();
+  let runner = tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 1,
+      browsers: 1,
+      ferridriver: ferridriver(),
+      work_dir: None,
+      allow_private_targets: true,
+    },
+    shutdown.clone(),
+  ));
+
+  // Passes only when every request really waits the added latency.
+  let script = format!(
+    r"import {{ test, expect }} from '@ferridriver/test';
+test('feels the latency', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  const ms = await page.evaluate(async () => {{
+    const start = performance.now();
+    await fetch('/api/ping', {{ cache: 'no-store' }});
+    return performance.now() - start;
+  }});
+  expect(ms).toBeGreaterThanOrEqual(700);
+}});
+"
+  );
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Slow", "kind": "browser", "intervalSeconds": 3600,
+              "locations": [location],
+              "config": { "script": script, "context": { "network": { "latencyMs": 800 }, "cpuSlowdown": 2 } } }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let url = format!(
+    "/api/v1/orgs/{org}/checks/{}/runs",
+    created.body["id"].as_str().unwrap()
+  );
+  let run = eventually("a throttled run", || async {
+    app.get(&url, &cookie).await.body["items"]
+      .as_array()
+      .and_then(|items| items.first().cloned())
+  })
+  .await;
+  assert_eq!(run["status"], "passed", "{run}");
+
+  shutdown.cancel();
+  runner.await.unwrap().unwrap();
+}
+
 async fn fake_model(site: SocketAddr, calls: Arc<std::sync::atomic::AtomicUsize>) -> SocketAddr {
   let script = format!(
     "import {{ test, expect }} from '@ferridriver/test';\ntest('welcome', async ({{ page }}) => {{\n  await page.goto('http://{site}/');\n  await expect(page.getByRole('heading', {{ name: 'Welcome to Acme' }})).toBeVisible();\n}});\n"

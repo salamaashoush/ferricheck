@@ -5494,6 +5494,26 @@
           },
           "ignoreHttpsErrors": {
             "type": "boolean"
+          },
+          "network": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Network",
+                "description": "Chromium only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuSlowdown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many times slower the page's CPU runs, from 2 to 20. Chromium only.",
+            "minimum": 0
           }
         }
       },
@@ -8852,6 +8872,47 @@
           }
         }
       },
+      "Network": {
+        "type": "object",
+        "description": "The network a browser check's page is throttled to: a preset, or added\nlatency and bandwidth caps.",
+        "properties": {
+          "preset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NetworkPreset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latencyMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "downloadKbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Kilobits per second.",
+            "minimum": 0
+          },
+          "uploadKbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "NetworkEntry": {
         "type": "object",
         "description": "One request a browser made.",
@@ -8982,6 +9043,15 @@
             "description": "The film strip, for a run whose trace was kept."
           }
         }
+      },
+      "NetworkPreset": {
+        "type": "string",
+        "description": "The throttling presets Chrome's developer tools offer, with their\nnumbers, so a slow run here is one a developer can reproduce there.",
+        "enum": [
+          "slow-3g",
+          "slow-4g",
+          "fast-4g"
+        ]
       },
       "Notice": {
         "type": "object",
