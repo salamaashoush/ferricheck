@@ -18,6 +18,9 @@ pub struct RunDiff {
   pub requests: Option<RequestDiff>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub http: Option<HttpDiff>,
+  /// Accessibility checks: violations that are new since the last pass.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub accessibility: Option<crate::accessibility::AccessibilityDiff>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -226,6 +229,11 @@ pub fn diff(now: &RunDetail, before: &RunDetail, network: Option<(&[NetworkEntry
     steps: steps(&now.steps, &before.steps),
     requests: network.map(|(now, before)| requests(now, before)),
     http: http(now, before),
+    accessibility: now
+      .accessibility
+      .as_ref()
+      .zip(before.accessibility.as_ref())
+      .map(|(now, before)| crate::accessibility::diff(now, before)),
   }
 }
 

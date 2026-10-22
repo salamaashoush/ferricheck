@@ -1,6 +1,7 @@
 //! Types shared by the control plane and the runner: what a check is, how a
 //! result is judged, and the wire protocol between them.
 
+pub mod accessibility;
 pub mod assertion;
 pub mod capture;
 pub mod check;
@@ -14,6 +15,7 @@ pub mod stats;
 pub mod tls;
 pub mod trace;
 
+pub use accessibility::AccessibilityConfig;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
 pub use check::{
   ApiStep, BrowserConfig, BrowserContext, BrowserName, Budget, CheckConfig, ColorScheme, ConfigError, Credentials,

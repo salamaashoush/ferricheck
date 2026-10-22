@@ -18,6 +18,7 @@ pub enum CheckConfig {
   Dns(DnsConfig),
   Ssl(SslConfig),
   Multistep(MultistepConfig),
+  Accessibility(crate::accessibility::AccessibilityConfig),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -478,7 +479,7 @@ impl BrowserContext {
 }
 
 /// An HTTP(S) URL once `{{NAME}}` placeholders are filled.
-fn http_url(text: &str) -> Result<url::Url, String> {
+pub(crate) fn http_url(text: &str) -> Result<url::Url, String> {
   let probe = text.replace("{{", "x").replace("}}", "x");
   let url = url::Url::parse(&probe).map_err(|e| e.to_string())?;
   if !matches!(url.scheme(), "http" | "https") {
@@ -826,6 +827,7 @@ impl CheckConfig {
       Self::Dns(_) => CheckKind::Dns,
       Self::Ssl(_) => CheckKind::Ssl,
       Self::Multistep(_) => CheckKind::Multistep,
+      Self::Accessibility(_) => CheckKind::Accessibility,
     }
   }
 
@@ -836,6 +838,10 @@ impl CheckConfig {
     match self {
       Self::Browser(config) => Some(config.capture),
       Self::Performance(config) => Some(crate::capture::CapturePolicy {
+        trace: config.capture.trace,
+        video: crate::capture::CaptureMode::Never,
+      }),
+      Self::Accessibility(config) => Some(crate::capture::CapturePolicy {
         trace: config.capture.trace,
         video: crate::capture::CaptureMode::Never,
       }),
@@ -858,6 +864,7 @@ impl CheckConfig {
       CheckKind::Dns => Self::Dns(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Ssl => Self::Ssl(serde_json::from_value(config).map_err(shape)?),
       CheckKind::Multistep => Self::Multistep(serde_json::from_value(config).map_err(shape)?),
+      CheckKind::Accessibility => Self::Accessibility(serde_json::from_value(config).map_err(shape)?),
     })
   }
 
@@ -873,6 +880,7 @@ impl CheckConfig {
       Self::Dns(config) => serde_json::to_value(config),
       Self::Ssl(config) => serde_json::to_value(config),
       Self::Multistep(config) => serde_json::to_value(config),
+      Self::Accessibility(config) => serde_json::to_value(config),
     };
     value.unwrap_or(serde_json::Value::Null)
   }
@@ -966,6 +974,7 @@ impl CheckConfig {
           return Err(ConfigError::Budget);
         }
       },
+      Self::Accessibility(config) => config.validate()?,
       Self::Heartbeat(config) => {
         if !(30..=31 * 24 * 3600).contains(&config.period_seconds) {
           return Err(ConfigError::Period);
@@ -1008,7 +1017,7 @@ impl CheckConfig {
       Self::Ssl(config) => Some(&mut config.tls),
       Self::Multistep(config) => Some(&mut config.tls),
       Self::Browser(config) => Some(&mut config.tls),
-      Self::Tcp(_) | Self::Performance(_) | Self::Heartbeat(_) | Self::Dns(_) => None,
+      Self::Tcp(_) | Self::Performance(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Accessibility(_) => None,
     }
   }
 

@@ -551,6 +551,15 @@ async fn check_references_with(
       format!("`{device}` is not a device ferridriver can emulate"),
     ));
   }
+  if let CheckConfig::Accessibility(audit) = config
+    && let Some(device) = &audit.device
+    && !crate::api::editor::is_device(device)
+  {
+    return Err(ApiError::invalid(
+      "config.device",
+      format!("`{device}` is not a device ferridriver can emulate"),
+    ));
+  }
   let mut wanted = config.secret_references();
   wanted.retain(|name| !supplied.iter().any(|var| var.name == *name));
   if wanted.is_empty() {
@@ -609,7 +618,7 @@ fn secret_field(config: &CheckConfig, name: &str) -> String {
     CheckConfig::Http(_) => "config.body",
     CheckConfig::Browser(browser) if browser.script.contains(name) => "config.script",
     CheckConfig::Browser(_) => "config.context",
-    CheckConfig::Performance(_) => "config.url",
+    CheckConfig::Performance(_) | CheckConfig::Accessibility(_) => "config.url",
     CheckConfig::Tcp(tcp) if tcp.send.as_deref().is_some_and(placeholder) => "config.send",
     CheckConfig::Tcp(_) | CheckConfig::Ssl(_) => "config.host",
     CheckConfig::Dns(_) => "config.name",

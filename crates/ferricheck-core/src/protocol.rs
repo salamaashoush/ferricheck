@@ -257,6 +257,9 @@ pub struct RunDetail {
   /// Multistep checks: each request in order, up to the one that failed.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub api_steps: Vec<crate::detail::ApiStepResult>,
+  /// Accessibility checks: what axe-core and the page-quality audits found.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub accessibility: Option<crate::accessibility::AccessibilityAudit>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
