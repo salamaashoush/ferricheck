@@ -44,11 +44,15 @@ export function ms(value: number | null | undefined): string {
   return pair(Math.floor(value / 86_400_000), "d", Math.floor((value % 86_400_000) / 3_600_000), "h");
 }
 
-/** 99.95%, keeping enough digits that 99.99 and 100 read differently. */
+/** 99.95%, keeping enough digits that 99.99 and 100 read differently, and
+ * truncated, so 99.996 is never shown as 100. */
 export function percent(value: number | null | undefined): string {
   if (value == null) return "—";
   if (value >= 100) return "100%";
-  return `${value >= 99 ? value.toFixed(2) : value.toFixed(1)}%`;
+  const digits = value >= 99 ? 2 : 1;
+  const scale = 10 ** digits;
+  // The epsilon keeps 99.29, stored as 99.28999…, from truncating to 99.28.
+  return `${(Math.floor(value * scale + 1e-9) / scale).toFixed(digits)}%`;
 }
 
 export function count(value: number): string {
