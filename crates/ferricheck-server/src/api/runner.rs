@@ -419,7 +419,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
         .recording_id
         .ok_or_else(|| anyhow::anyhow!("recording job without a recording"))?;
       let task = crate::api::recordings::task(state, recording).await?;
-      (Task::Record(task), None, Vec::new())
+      (Task::Record(task), Values::default())
     },
   };
   // A private location's CA bundle and client certificate fill in what the
