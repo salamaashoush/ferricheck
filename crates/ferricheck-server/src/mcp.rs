@@ -232,6 +232,9 @@ pub struct MuteCheck {
   pub id: String,
   /// How long to stay quiet; omit to unmute.
   pub minutes: Option<u32>,
+  /// Why, shown on the check while it is muted, e.g. a known flaky
+  /// dependency and who is fixing it.
+  pub reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -665,10 +668,12 @@ impl Mcp {
         &parts,
         Method::POST,
         &format!("/api/v1/orgs/{org}/checks/{}/mute", p.id),
-        Some(json!({ "until": until })),
+        Some(json!({ "until": until, "reason": p.reason })),
       )
       .await?;
-    Ok(Self::json(&json!({ "id": p.id, "mutedUntil": until })))
+    Ok(Self::json(
+      &json!({ "id": p.id, "mutedUntil": until, "muteReason": p.reason }),
+    ))
   }
 
   #[tool(

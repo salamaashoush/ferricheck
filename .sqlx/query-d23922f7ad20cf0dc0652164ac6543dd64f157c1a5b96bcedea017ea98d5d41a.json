@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT location_id, hour, runs, failures, degraded, duration_sum, histogram\n     FROM check_stats_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY hour",
+  "query": "SELECT location_id, hour, runs, failures, degraded, flaky, duration_sum, histogram\n     FROM check_stats_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY hour",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "flaky",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_stats_hourly",
+            "name": "flaky"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "duration_sum",
         "type_info": "Int8",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "histogram",
         "type_info": "Int4Array",
         "origin": {
@@ -94,8 +105,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "15cd7dff4365a24d121b979620b6eb4d96a0f445447fa45e7db99b1be19f8038"
+  "hash": "d23922f7ad20cf0dc0652164ac6543dd64f157c1a5b96bcedea017ea98d5d41a"
 }

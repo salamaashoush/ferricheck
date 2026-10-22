@@ -108,7 +108,8 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
   expire_artifacts(&mut tx, &mut input.report.artifacts, &check.plan).await?;
-  let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version).await?;
+  let flaky = passed_after_failing(&mut tx, &input, status).await?;
+  let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
   if matches!(check.kind.as_str(), "browser" | "performance") {
     note_capture(&mut tx, &input, status).await?;
   }
@@ -144,7 +145,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     });
   }
 
-  rollup(&mut tx, &input, status, duration).await?;
+  rollup(&mut tx, &input, status, duration, in_maintenance, flaky).await?;
   let (failures, passes) = advance_state(&mut tx, &input, run_id, status, duration).await?;
   usage(&mut tx, &input, &check, duration).await?;
 
@@ -287,6 +288,27 @@ async fn quorum_reached(
 }
 
 /// Inserts the run row; returns whether a maintenance window covers it.
+/// Whether this attempt passes where the one it retries failed: the check
+/// ends up passing, but only because it was given a second chance. A retry
+/// of a platform error proves nothing about the target either way.
+async fn passed_after_failing(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  status: RunStatus,
+) -> sqlx::Result<bool> {
+  let Some(previous) = input.retry_of.filter(|_| !status.is_failure()) else {
+    return Ok(false);
+  };
+  let failed = sqlx::query_scalar!(
+    r#"SELECT (status = 'failed' OR (status = 'error' AND error_cause IS DISTINCT FROM 'platform')) AS "failed!"
+       FROM runs WHERE id = $1"#,
+    previous,
+  )
+  .fetch_optional(&mut **tx)
+  .await?;
+  Ok(failed.unwrap_or(false))
+}
+
 async fn insert_run(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
@@ -294,6 +316,7 @@ async fn insert_run(
   status: RunStatus,
   duration: i32,
   check_version: i32,
+  flaky: bool,
 ) -> anyhow::Result<bool> {
   let in_maintenance = sqlx::query_scalar!(
     r#"SELECT EXISTS (
@@ -309,8 +332,9 @@ async fn insert_run(
   .await?;
   sqlx::query!(
     r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
-                         duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"#,
+                         duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,
+                         flaky)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)"#,
     run_id,
     input.org_id,
     input.check_id,
@@ -332,6 +356,7 @@ async fn insert_run(
       .cause
       .filter(|_| status == RunStatus::Error)
       .map(ErrorCause::as_str),
+    flaky,
   )
   .execute(&mut **tx)
   .await?;
@@ -422,24 +447,34 @@ async fn rollup(
   input: &RunInput,
   status: RunStatus,
   duration: i32,
+  in_maintenance: bool,
+  flaky: bool,
 ) -> sqlx::Result<()> {
   let histogram = stats::single(u32::try_from(duration).unwrap_or(0));
+  let failed = i32::from(status.is_failure());
   sqlx::query!(
-    r#"INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram)
-       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4, $5, $6, $7)
+    r#"INSERT INTO check_stats_hourly (check_id, location_id, hour, runs, failures, degraded, duration_sum, histogram,
+                                       maintenance_runs, maintenance_failures, flaky)
+       VALUES ($1, $2, date_trunc('hour', $3::timestamptz), 1, $4, $5, $6, $7, $8, $9, $10)
        ON CONFLICT (check_id, hour, location_id) DO UPDATE SET
          runs = check_stats_hourly.runs + 1,
          failures = check_stats_hourly.failures + EXCLUDED.failures,
          degraded = check_stats_hourly.degraded + EXCLUDED.degraded,
          duration_sum = check_stats_hourly.duration_sum + EXCLUDED.duration_sum,
-         histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram)"#,
+         histogram = int_array_add(check_stats_hourly.histogram, EXCLUDED.histogram),
+         maintenance_runs = check_stats_hourly.maintenance_runs + EXCLUDED.maintenance_runs,
+         maintenance_failures = check_stats_hourly.maintenance_failures + EXCLUDED.maintenance_failures,
+         flaky = check_stats_hourly.flaky + EXCLUDED.flaky"#,
     input.check_id,
     input.location_id,
     input.report.started_at,
-    i32::from(status.is_failure()),
+    failed,
     i32::from(status == RunStatus::Degraded),
     i64::from(duration),
     &histogram[..],
+    i32::from(in_maintenance),
+    failed * i32::from(in_maintenance),
+    i32::from(flaky),
   )
   .execute(&mut **tx)
   .await?;

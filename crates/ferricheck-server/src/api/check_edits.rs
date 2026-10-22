@@ -256,6 +256,9 @@ pub struct BulkRequest {
   pub tags: Vec<String>,
   /// `mute`: when the mute ends.
   pub until: Option<DateTime<Utc>>,
+  /// `mute`: why, shown on each check while it is muted.
+  #[serde(default)]
+  pub reason: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -324,9 +327,10 @@ async fn bulk(
       let until = request
         .until
         .ok_or_else(|| ApiError::invalid("until", "say when the mute ends"))?;
-      set_muted(&mut tx, access.org_id, &ids, Some(until)).await?
+      let reason = super::checks::mute_reason(request.reason.as_deref())?;
+      set_muted(&mut tx, &access, &ids, Some((until, reason))).await?
     },
-    BulkAction::Unmute => set_muted(&mut tx, access.org_id, &ids, None).await?,
+    BulkAction::Unmute => set_muted(&mut tx, &access, &ids, None).await?,
     BulkAction::Run => {
       let (checks, queued) = queue_runs(&mut tx, &access, &ids).await?;
       jobs = queued;
@@ -420,12 +424,23 @@ async fn remove_tags(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], tags: &[String]) 
   .await
 }
 
-async fn set_muted(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], until: Option<DateTime<Utc>>) -> sqlx::Result<Vec<Uuid>> {
+/// Mutes for `until` with who did it and why, or unmutes with `None`.
+async fn set_muted(
+  tx: &mut Tx<'_>,
+  access: &OrgAccess,
+  ids: &[Uuid],
+  mute: Option<(DateTime<Utc>, Option<&str>)>,
+) -> sqlx::Result<Vec<Uuid>> {
+  let muted = mute.is_some();
   sqlx::query_scalar!(
-    "UPDATE checks SET muted_until = $3 WHERE id = ANY($1) AND org_id = $2 RETURNING id",
+    "UPDATE checks SET muted_until = $3, mute_reason = $4, muted_by_user = $5, muted_by_key = $6
+     WHERE id = ANY($1) AND org_id = $2 RETURNING id",
     ids,
-    org,
-    until,
+    access.org_id,
+    mute.map(|(until, _)| until),
+    mute.and_then(|(_, reason)| reason),
+    access.actor.user_id().filter(|_| muted),
+    access.actor.key_id().filter(|_| muted),
   )
   .fetch_all(&mut **tx)
   .await

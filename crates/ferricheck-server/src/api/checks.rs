@@ -62,6 +62,10 @@ pub struct Check {
   pub severity: Severity,
   pub tags: Vec<String>,
   pub muted_until: Option<DateTime<Utc>>,
+  /// Who muted the check, by name, while it is muted.
+  pub muted_by: Option<String>,
+  /// Why it was muted, as whoever muted it said.
+  pub mute_reason: Option<String>,
   pub locations: Vec<Uuid>,
   /// Heartbeat checks: where the monitored job reports in.
   pub ping_url: Option<String>,
@@ -71,6 +75,8 @@ pub struct Check {
   pub states: Vec<CheckState>,
   pub open_incident: Option<Uuid>,
   pub uptime_24h: Option<f64>,
+  /// Percent of the last 7 days' runs that passed only on a retry.
+  pub flake_rate_7d: Option<f64>,
   pub version: i32,
   /// Set when `deploy` manages the check: the next deploy replaces edits
   /// made anywhere else.
@@ -113,6 +119,8 @@ struct CheckRow {
   severity: String,
   tags: Vec<String>,
   muted_until: Option<DateTime<Utc>>,
+  muted_by: Option<String>,
+  mute_reason: Option<String>,
   ping_token: Option<String>,
   version: i32,
   key: Option<String>,
@@ -122,6 +130,7 @@ struct CheckRow {
   states: serde_json::Value,
   open_incident: Option<Uuid>,
   uptime_24h: Option<f64>,
+  flake_rate_7d: Option<f64>,
 }
 
 /// One query for everything a list or detail page shows: the check, its
@@ -136,8 +145,9 @@ pub(crate) async fn fetch(
     CheckRow,
     r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
-              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until, c.ping_token,
-              c.version,
+              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until,
+              CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
+              CASE WHEN c.muted_until > now() THEN c.mute_reason END AS mute_reason, c.ping_token, c.version,
               c.key, c.created_at, c.updated_at,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -145,12 +155,19 @@ pub(crate) async fn fetch(
                   'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))
                 FROM check_state s WHERE s.check_id = c.id), '[]') AS "states!",
               (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,
-              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h
+              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h,
+              CASE WHEN w.runs > 0 THEN 100.0 * w.flaky / w.runs END::float8 AS flake_rate_7d
        FROM checks c
+       LEFT JOIN users mu ON mu.id = c.muted_by_user
+       LEFT JOIN api_keys mk ON mk.id = c.muted_by_key
        LEFT JOIN LATERAL (
          SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly
          WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')
        ) h ON true
+       LEFT JOIN LATERAL (
+         SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly
+         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')
+       ) w ON true
        WHERE c.org_id = $1
          AND ($2::uuid IS NULL OR c.id = $2)
          AND ($3::uuid IS NULL OR c.project_id = $3)
@@ -213,6 +230,8 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     severity: row.severity.parse()?,
     tags: row.tags,
     muted_until: row.muted_until,
+    muted_by: row.muted_by,
+    mute_reason: row.mute_reason,
     locations: row
       .locations
       .into_iter()
@@ -223,6 +242,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     states: per_location,
     open_incident: row.open_incident,
     uptime_24h: row.uptime_24h,
+    flake_rate_7d: row.flake_rate_7d,
     version: row.version,
     deploy_key: row.key,
     created_at: row.created_at,
@@ -1022,6 +1042,10 @@ async fn run_now(
 pub struct Mute {
   /// `null` unmutes.
   pub until: Option<DateTime<Utc>>,
+  /// Why, shown on the check while it is muted: a known flaky dependency,
+  /// a migration, who is fixing it.
+  #[serde(default)]
+  pub reason: Option<String>,
 }
 
 /// Silences notifications; the check keeps running and recording.
@@ -1037,21 +1061,44 @@ async fn mute(
   let (_, id) = path;
   access.write()?;
   let mut tx = state.db.begin().await?;
+  let reason = mute_reason(body.reason.as_deref())?;
+  let muted = body.until.is_some();
   let updated = sqlx::query!(
-    "UPDATE checks SET muted_until = $3 WHERE id = $1 AND org_id = $2",
+    "UPDATE checks SET muted_until = $3, mute_reason = $4, muted_by_user = $5, muted_by_key = $6
+     WHERE id = $1 AND org_id = $2",
     id,
     access.org_id,
-    body.until
+    body.until,
+    reason.filter(|_| muted),
+    access.actor.user_id().filter(|_| muted),
+    access.actor.key_id().filter(|_| muted),
   )
   .execute(&mut *tx)
   .await?;
   if updated.rows_affected() == 0 {
     return Err(ApiError::NotFound("check"));
   }
-  audit::record(&mut *tx, &access, ip, "check.muted", id, json!({ "until": body.until })).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "check.muted",
+    id,
+    json!({ "until": body.until, "reason": reason }),
+  )
+  .await?;
   publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// A mute's reason, trimmed; blank is none.
+pub(crate) fn mute_reason(reason: Option<&str>) -> ApiResult<Option<&str>> {
+  let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+  if reason.is_some_and(|r| r.chars().count() > 280) {
+    return Err(ApiError::invalid("reason", "keep the reason under 280 characters"));
+  }
+  Ok(reason)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

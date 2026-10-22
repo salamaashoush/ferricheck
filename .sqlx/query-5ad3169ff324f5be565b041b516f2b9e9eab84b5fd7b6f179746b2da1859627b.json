@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.check_id = $1 AND c.org_id = $2 AND r.id < $3\n         AND ($4::text[] IS NULL OR r.status = ANY($4))\n         AND ($5::uuid IS NULL OR r.location_id = $5)\n       ORDER BY r.id DESC LIMIT $6",
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.id = $1 AND r.org_id = $2",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "check_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "location_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "trigger",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "attempt",
         "type_info": "Int2",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "duration_ms",
         "type_info": "Int4",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "error",
         "type_info": "Text",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "error_cause",
         "type_info": "Text",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "in_maintenance",
         "type_info": "Bool",
         "origin": {
@@ -134,32 +145,101 @@
             "name": "in_maintenance"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "detail",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "detail"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "artifacts",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "artifacts"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "diagnosis",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "diagnosis"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "check_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "check_version"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "retry_of",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "retry_of"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "flaky",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "flaky"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Uuid",
-        "TextArray",
-        "Uuid",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
       false,
+      false,
       true,
       false,
       false,
       false,
       false,
       false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
       true,
       true,
       false
     ]
   },
-  "hash": "2399911ec2ea78129de1616b87ba6d59802207ad693f0eecedeae743c2d185a0"
+  "hash": "5ad3169ff324f5be565b041b516f2b9e9eab84b5fd7b6f179746b2da1859627b"
 }

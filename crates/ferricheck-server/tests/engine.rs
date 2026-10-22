@@ -780,3 +780,151 @@ async fn an_incident_opened_by_hand_outlasts_a_recovery(pool: PgPool) {
     .unwrap();
   assert_eq!(status, "open", "whoever opened it resolves it");
 }
+
+/// Records attempt `attempt` at the first location, retrying `retry_of`.
+async fn attempt(setup: &Setup, status: RunStatus, attempt: u16, retry_of: Option<Uuid>) -> Outcome {
+  record_run(
+    &setup.app.state,
+    RunInput {
+      org_id: setup.org,
+      check_id: setup.check,
+      location_id: setup.locations[0],
+      job_id: None,
+      trigger: if retry_of.is_some() {
+        Trigger::Retry
+      } else {
+        Trigger::Schedule
+      },
+      attempt,
+      retry_of,
+      judged_location_id: None,
+      report: RunReport {
+        status,
+        started_at: Utc::now(),
+        duration_ms: 120,
+        error: status
+          .is_failure()
+          .then(|| "Expected status code equals 200, got 503".to_owned()),
+        cause: None,
+        detail: RunDetail::default(),
+        artifacts: Vec::new(),
+      },
+    },
+  )
+  .await
+  .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_pass_on_retry_after_a_failure_is_flaky(pool: PgPool) {
+  let setup = setup(pool, json!({ "retries": 1 })).await;
+  let failed = attempt(&setup, RunStatus::Failed, 0, None).await;
+  let passed = attempt(&setup, RunStatus::Passed, 1, Some(failed.run_id)).await;
+  let steady = attempt(&setup, RunStatus::Passed, 0, None).await;
+
+  let runs = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/checks/{}/runs?flaky=true", setup.slug, setup.check),
+      &setup.cookie,
+    )
+    .await;
+  let ids: Vec<&str> = runs.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|r| r["id"].as_str().unwrap())
+    .collect();
+  assert_eq!(ids, [passed.run_id.to_string()], "only the pass that needed a retry");
+  let steady_run = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/runs/{}", setup.slug, steady.run_id),
+      &setup.cookie,
+    )
+    .await;
+  assert_eq!(steady_run.body["flaky"], false);
+
+  let stats = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/checks/{}/stats?window=24h", setup.slug, setup.check),
+      &setup.cookie,
+    )
+    .await;
+  assert_eq!(
+    stats.body["total"]["runs"], 2,
+    "the failed attempt was judged by its retry"
+  );
+  assert_eq!(stats.body["total"]["flaky"], 1);
+  assert_eq!(stats.body["total"]["flakeRate"], 50.0);
+  let check = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/checks/{}", setup.slug, setup.check),
+      &setup.cookie,
+    )
+    .await;
+  assert_eq!(check.body["flakeRate7d"], 50.0);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_retry_of_a_platform_error_is_not_flaky(pool: PgPool) {
+  let setup = setup(pool, json!({ "retries": 1 })).await;
+  let lost = error_at(&setup, setup.locations[0], ErrorCause::Platform, None).await;
+  let passed = attempt(&setup, RunStatus::Passed, 1, Some(lost.run_id)).await;
+  let flaky: bool = sqlx::query_scalar("SELECT flaky FROM runs WHERE id = $1")
+    .bind(passed.run_id)
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  assert!(!flaky, "a lost runner says nothing about the target");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn runs_in_maintenance_are_rolled_up_apart(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let window = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/maintenance", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Database upgrade", "startsAt": Utc::now() - chrono::Duration::minutes(5),
+              "endsAt": Utc::now() + chrono::Duration::hours(1) }),
+    )
+    .await;
+  assert_eq!(window.status, StatusCode::CREATED, "{}", window.body);
+  attempt(&setup, RunStatus::Failed, 0, None).await;
+  let (runs, failures): (i32, i32) =
+    sqlx::query_as("SELECT maintenance_runs, maintenance_failures FROM check_stats_hourly WHERE check_id = $1")
+      .bind(setup.check)
+      .fetch_one(&setup.app.state.db)
+      .await
+      .unwrap();
+  assert_eq!((runs, failures), (1, 1), "so availability can leave them out");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_mute_says_who_and_why(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let url = format!("/api/v1/orgs/{}/checks/{}", setup.slug, setup.check);
+  let muted = setup
+    .app
+    .post(
+      &format!("{url}/mute"),
+      &setup.cookie,
+      json!({ "until": Utc::now() + chrono::Duration::days(2), "reason": "Payments sandbox flaps; Salama is on it" }),
+    )
+    .await;
+  assert_eq!(muted.status, StatusCode::NO_CONTENT, "{}", muted.body);
+  let check = setup.app.get(&url, &setup.cookie).await;
+  assert_eq!(check.body["muteReason"], "Payments sandbox flaps; Salama is on it");
+  assert!(check.body["mutedBy"].is_string(), "{}", check.body);
+
+  setup
+    .app
+    .post(&format!("{url}/mute"), &setup.cookie, json!({ "until": null }))
+    .await;
+  let check = setup.app.get(&url, &setup.cookie).await;
+  assert!(check.body["muteReason"].is_null() && check.body["mutedBy"].is_null());
+}

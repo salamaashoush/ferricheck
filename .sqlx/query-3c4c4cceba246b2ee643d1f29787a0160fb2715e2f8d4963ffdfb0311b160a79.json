@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (status = 'failed' OR (status = 'error' AND error_cause IS DISTINCT FROM 'platform')) AS \"failed!\"\n       FROM runs WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "failed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3c4c4cceba246b2ee643d1f29787a0160fb2715e2f8d4963ffdfb0311b160a79"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n       ORDER BY r.id DESC LIMIT $5",
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND ($6::bool IS NULL OR r.flaky = $6)\n       ORDER BY r.id DESC LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -134,6 +134,17 @@
             "name": "in_maintenance"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "flaky",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "flaky"
+          }
+        }
       }
     ],
     "parameters": {
@@ -142,7 +153,8 @@
         "Uuid",
         "TextArray",
         "Uuid",
-        "Int8"
+        "Int8",
+        "Bool"
       ]
     },
     "nullable": [
@@ -157,8 +169,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5"
+  "hash": "ee765720164e5f0205dc698c1d1d2ae9346b4512f18ecfc9a9535139e1330db1"
 }

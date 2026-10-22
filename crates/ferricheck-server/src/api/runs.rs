@@ -51,6 +51,8 @@ pub struct RunSummary {
   /// against the check; `check` or absent when the definition is at fault.
   pub error_cause: Option<String>,
   pub in_maintenance: bool,
+  /// Passed only on a retry after a failed attempt.
+  pub flaky: bool,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -60,6 +62,8 @@ pub struct RunFilter {
   /// `passed`, `degraded`, `failed`, `error`, or `failures` for the last two.
   pub status: Option<String>,
   pub location: Option<Uuid>,
+  /// Only runs that passed on a retry after a failed attempt.
+  pub flaky: Option<bool>,
 }
 
 fn statuses(filter: &RunFilter) -> Option<Vec<String>> {
@@ -83,17 +87,19 @@ async fn list_runs(
   let rows = sqlx::query_as!(
     RunSummary,
     r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.error_cause, r.in_maintenance
+              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.org_id = $1 AND r.id < $2
          AND ($3::text[] IS NULL OR r.status = ANY($3))
          AND ($4::uuid IS NULL OR r.location_id = $4)
+         AND ($6::bool IS NULL OR r.flaky = $6)
        ORDER BY r.id DESC LIMIT $5"#,
     access.org_id,
     cursor.before(),
     wanted.as_deref(),
     filter.location,
     limit + 1,
+    filter.flaky,
   )
   .fetch_all(&state.db)
   .await?;
@@ -115,11 +121,12 @@ async fn check_runs(
   let rows = sqlx::query_as!(
     RunSummary,
     r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.error_cause, r.in_maintenance
+              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.check_id = $1 AND c.org_id = $2 AND r.id < $3
          AND ($4::text[] IS NULL OR r.status = ANY($4))
          AND ($5::uuid IS NULL OR r.location_id = $5)
+         AND ($7::bool IS NULL OR r.flaky = $7)
        ORDER BY r.id DESC LIMIT $6"#,
     check,
     access.org_id,
@@ -127,6 +134,7 @@ async fn check_runs(
     wanted.as_deref(),
     filter.location,
     limit + 1,
+    filter.flaky,
   )
   .fetch_all(&state.db)
   .await?;
@@ -162,7 +170,7 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
   let row = sqlx::query!(
     r#"SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,
               r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
-              r.check_version, r.retry_of
+              r.check_version, r.retry_of, r.flaky
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.id = $1 AND r.org_id = $2"#,
     id,
@@ -185,6 +193,7 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
       error: row.error,
       error_cause: row.error_cause,
       in_maintenance: row.in_maintenance,
+      flaky: row.flaky,
     },
     check_kind: row.check_kind,
     check_version: row.check_version,

@@ -70,12 +70,26 @@ pub struct Aggregate {
   pub runs: i64,
   pub failures: i64,
   pub degraded: i64,
+  /// Runs that passed only on a retry after a failed attempt.
+  pub flaky: i64,
   /// Percent of runs that did not fail; `null` with no runs.
   pub uptime: Option<f64>,
+  /// Percent of runs that were flaky; `null` with no runs.
+  pub flake_rate: Option<f64>,
   pub avg_ms: Option<f64>,
   pub p50_ms: Option<f64>,
   pub p95_ms: Option<f64>,
   pub p99_ms: Option<f64>,
+}
+
+/// One hour of one location's rollup.
+struct HourRow {
+  runs: i32,
+  failures: i32,
+  degraded: i32,
+  flaky: i32,
+  duration_sum: i64,
+  histogram: Vec<i32>,
 }
 
 #[derive(Default)]
@@ -83,15 +97,25 @@ struct Accumulator {
   runs: i64,
   failures: i64,
   degraded: i64,
+  flaky: i64,
   duration_sum: i64,
   histogram: [u32; BUCKETS],
 }
 
 impl Accumulator {
-  fn add(&mut self, runs: i32, failures: i32, degraded: i32, duration_sum: i64, histogram: &[i32]) {
+  fn add(&mut self, row: &HourRow) {
+    let HourRow {
+      runs,
+      failures,
+      degraded,
+      flaky,
+      duration_sum,
+      ref histogram,
+    } = *row;
     self.runs += i64::from(runs);
     self.failures += i64::from(failures);
     self.degraded += i64::from(degraded);
+    self.flaky += i64::from(flaky);
     self.duration_sum += duration_sum;
     for (slot, &count) in self.histogram.iter_mut().zip(histogram) {
       *slot = slot.saturating_add(u32::try_from(count).unwrap_or(0));
@@ -102,11 +126,14 @@ impl Accumulator {
     let runs = u32::try_from(self.runs).unwrap_or(u32::MAX);
     let failures = u32::try_from(self.failures).unwrap_or(u32::MAX);
     let sum = u32::try_from(self.duration_sum / self.runs.max(1)).unwrap_or(u32::MAX);
+    let flaky = u32::try_from(self.flaky).unwrap_or(u32::MAX);
     Aggregate {
       runs: self.runs,
       failures: self.failures,
       degraded: self.degraded,
+      flaky: self.flaky,
       uptime: (runs > 0).then(|| 100.0 * f64::from(runs - failures.min(runs)) / f64::from(runs)),
+      flake_rate: (runs > 0).then(|| 100.0 * f64::from(flaky.min(runs)) / f64::from(runs)),
       avg_ms: (runs > 0).then(|| f64::from(sum)),
       p50_ms: quantile(&self.histogram, 0.5),
       p95_ms: quantile(&self.histogram, 0.95),
@@ -163,7 +190,7 @@ async fn check_stats(
     .duration_trunc(Duration::hours(1))
     .unwrap_or_else(|_| Utc::now() - window.span());
   let rows = sqlx::query!(
-    "SELECT location_id, hour, runs, failures, degraded, duration_sum, histogram
+    "SELECT location_id, hour, runs, failures, degraded, flaky, duration_sum, histogram
      FROM check_stats_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY hour",
     id,
     since,
@@ -174,21 +201,23 @@ async fn check_stats(
   let mut total = Accumulator::default();
   let mut locations: FxHashMap<Uuid, Accumulator> = FxHashMap::default();
   let mut series: Vec<(DateTime<Utc>, Accumulator)> = Vec::new();
-  for row in &rows {
-    total.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
-    locations.entry(row.location_id).or_default().add(
-      row.runs,
-      row.failures,
-      row.degraded,
-      row.duration_sum,
-      &row.histogram,
-    );
+  for row in rows {
+    let hour = HourRow {
+      runs: row.runs,
+      failures: row.failures,
+      degraded: row.degraded,
+      flaky: row.flaky,
+      duration_sum: row.duration_sum,
+      histogram: row.histogram,
+    };
+    total.add(&hour);
+    locations.entry(row.location_id).or_default().add(&hour);
     let at = row.hour.duration_trunc(window.step()).unwrap_or(row.hour);
     if series.last().is_none_or(|(last, _)| *last != at) {
       series.push((at, Accumulator::default()));
     }
     if let Some((_, point)) = series.last_mut() {
-      point.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+      point.add(&hour);
     }
   }
   let mut locations: Vec<LocationStats> = locations
@@ -331,7 +360,8 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   .await?;
   let rows = sqlx::query!(
     r#"SELECT h.hour, sum(h.runs)::int AS "runs!", sum(h.failures)::int AS "failures!", sum(h.degraded)::int AS "degraded!",
-              sum(h.duration_sum)::bigint AS "duration_sum!", histogram_sum(h.histogram) AS "histogram!"
+              sum(h.flaky)::int AS "flaky!", sum(h.duration_sum)::bigint AS "duration_sum!",
+              histogram_sum(h.histogram) AS "histogram!"
        FROM check_stats_hourly h JOIN checks c ON c.id = h.check_id
        WHERE c.org_id = $1 AND h.hour >= date_trunc('hour', now() - interval '7 days')
        GROUP BY h.hour ORDER BY h.hour"#,
@@ -342,15 +372,23 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   let day_start = Utc::now() - Duration::hours(24);
   let (mut week, mut day) = (Accumulator::default(), Accumulator::default());
   let mut series: Vec<(DateTime<Utc>, Accumulator)> = Vec::new();
-  for row in &rows {
-    week.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+  for row in rows {
+    let hour = HourRow {
+      runs: row.runs,
+      failures: row.failures,
+      degraded: row.degraded,
+      flaky: row.flaky,
+      duration_sum: row.duration_sum,
+      histogram: row.histogram,
+    };
+    week.add(&hour);
     if row.hour >= day_start.duration_trunc(Duration::hours(1)).unwrap_or(day_start) {
-      day.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+      day.add(&hour);
       if series.last().is_none_or(|(last, _)| *last != row.hour) {
         series.push((row.hour, Accumulator::default()));
       }
       if let Some((_, point)) = series.last_mut() {
-        point.add(row.runs, row.failures, row.degraded, row.duration_sum, &row.histogram);
+        point.add(&hour);
       }
     }
   }
