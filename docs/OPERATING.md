@@ -14,8 +14,8 @@
   location, rather than failing the check. Runners only make outbound HTTPS
   requests to the control plane.
 - **Web app**: the `web/` image, with `FERRICHECK_API_URL` pointing at the
-  control plane. It proxies `/api`, `/ping` and `/mcp`, so put only the web app
-  on the public hostname.
+  control plane. It proxies `/api`, `/ping`, `/mcp` and the OAuth metadata
+  under `/.well-known/`, so put only the web app on the public hostname.
 - The image runs browser checks on `linux/amd64`. On `linux/arm64`,
   ferridriver installs the x86-64 Chrome for Testing build, which cannot run
   there, so arm64 runners handle HTTP, TCP and heartbeat work only until
@@ -543,8 +543,8 @@ seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
   fails on its side. `--idempotency-key` (or `FERRICHECK_IDEMPOTENCY_KEY`)
   sets it instead: give it the pipeline's run id and a rerun of the step
   returns the first batch rather than starting another.
-- With an API key, a deploy that deletes checks, a bulk delete, and a bulk
-  pause of more than ten checks answer `428 confirmation_required` with the
+- With an API key or an OAuth-connected agent, a deploy that deletes
+  checks, a bulk delete, and a bulk pause of more than ten checks answer `428 confirmation_required` with the
   plan and a token, and change nothing until the same request comes back
   with the token as `confirmation`. Requests from the web app are not held:
   its dialogs are the confirmation.
@@ -556,12 +556,62 @@ seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
 
 ## Agents
 
-Coding agents connect to `/mcp` with an API key as a bearer token, and can do
-what the key's scopes allow: list projects and locations, try a definition
-with `test_check` before saving it, create and update checks, pause, mute,
-resolve incidents and run checks in batches. `tools/list` shows only the
-tools the key can call, so an agent that should only triage gets a key with
-`incidents:write` and never sees `deploy`.
+Coding agents connect to `/mcp` and can do what their scopes allow: list
+projects and locations, try a definition with `test_check` before saving it,
+create and update checks, pause, mute, resolve incidents and run checks in
+batches. `tools/list` shows only the tools the scopes reach, so an agent that
+should only triage gets `incidents:write` and never sees `deploy`. An agent
+authenticates one of two ways.
+
+Signing in over OAuth, which MCP clients do on their own when `/mcp` answers
+`401`: add the URL and nothing else.
+
+```bash
+claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp
+```
+
+The client opens ferricheck in the browser. After signing in (two-factor and
+single sign-on apply as for any sign-in), the person sees the client's name,
+where the browser returns to, picks one organization and the scopes, and
+allows or denies it. In Claude, ChatGPT, Cursor or VS Code, add a remote or
+custom MCP server (a connector) with the same URL; each of them signs in this
+way. Behind the scenes:
+
+- `/mcp` answers a request without a usable token with `401` and
+  `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`.
+  That document (RFC 9728) names ferricheck itself as the authorization
+  server, whose metadata is at `/.well-known/oauth-authorization-server`
+  (RFC 8414). The issuer is `FERRICHECK_PUBLIC_URL`, so it must be the
+  address clients use.
+- A client identifies itself by the HTTPS URL of its Client ID Metadata
+  Document, which the control plane fetches through the same egress client
+  as webhooks (no private addresses, no redirects, at most 5 KiB within five
+  seconds) and keeps for its `Cache-Control` max-age, at most a day. Clients
+  that predate those documents register themselves at
+  `/api/v1/oauth/register` (RFC 7591); a registration nobody approved within
+  a day is deleted.
+- Authorization code with PKCE (`S256` only), the `resource` parameter
+  (RFC 8707) naming `/mcp`, and `iss` on the response (RFC 9207). Redirect
+  URIs must match what the client registered exactly, except that a loopback
+  address may use any port; HTTPS, loopback HTTP and a native app's own
+  scheme are accepted.
+- Access tokens (`fcoa_`) last an hour and work only at `/mcp`, not at the
+  API behind it. Refresh tokens (`fcor_`) last 30 days and are replaced on
+  every use; presenting one already used, or an authorization code twice,
+  revokes everything the grant issued. `/api/v1/oauth/revoke` (RFC 7009)
+  takes either.
+- The agent acts as the person in the chosen organization, with the scopes
+  they granted cut down to what their role and project access allow at the
+  time of each call, so demoting someone narrows their agents at once.
+  Leaving the organization, SCIM deactivation and a password reset
+  disconnect them.
+- Settings, Connected agents lists the agents a person connected and
+  disconnects them; admins see and disconnect everyone's. The audit log
+  records `agent.authorized` and `agent.revoked`, and every change an agent
+  makes as the person with method `mcp` and the client's registered name.
+
+With an API key as a bearer token, for CI and for agents that run without a
+person:
 
 ```bash
 claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
@@ -576,7 +626,8 @@ claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
   `isError` and a message saying what to change, not as protocol errors.
   Tools declare `readOnlyHint`, `destructiveHint` and `idempotentHint`.
 - Artifacts (trace, video, screenshots, network log) come as links the agent
-  fetches with the same API key, and long inline text is cut.
+  fetches with the same API key, and long inline text is cut. An OAuth
+  token is not accepted at those links, since its audience is `/mcp` alone.
 - `run_check`, `create_check`, `test_check`, `trigger_checks` and `deploy`
   take an optional `idempotency_key`. `deploy` answers a deletion with the
   plan and a token as an error result; the agent passes the token back as

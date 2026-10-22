@@ -299,8 +299,8 @@ FormSection its own action instead of one ActionBar.
 
 **Settings** (general, members, alerts, locations, secrets, API keys, usage,
 audit, account): `SettingsLayout`, a 180px settings navigation on the left
-(Organization: General, Members, Alerts, Locations, Secrets, API keys, Usage,
-Audit log; You: Account) and the page on the right. Each page has its own
+(Organization: General, Members, Alerts, Locations, Secrets, API keys,
+Connected agents, Usage, Audit log; You: Account) and the page on the right. Each page has its own
 PageHeader, so the title sits right of the navigation at the same x on every
 settings page, then FormSections and DataTables in the 720px column. Alerts
 and the audit log use the full content width for their tables. Below `md`
@@ -313,7 +313,7 @@ notices as a list; footer "Monitored by ferricheck" and last updated time.
 Its title uses `type-stat`.
 
 **Auth** (sign in, sign up, password reset, email confirmation, invitation,
-and onboarding without the showcase): the split screen, with the form column
+and onboarding and an agent's consent screen without the showcase): the split screen, with the form column
 top-aligned at 14vh so short forms do not float. Titles use `type-stat`,
 errors are InlineAlerts. The showcase is the one expressive surface: its
 headline is larger than the app scale allows anywhere else.

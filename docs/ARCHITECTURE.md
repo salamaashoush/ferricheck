@@ -62,7 +62,8 @@ for the platform it is deployed on; the control plane never calls it.
 
 Users belong to organizations through memberships with a role (`owner`,
 `admin`, `member`, `viewer`). A request is authenticated by a session cookie
-(browser) or a bearer API key (CI, CLI, agents); both resolve to a principal
+(browser), a bearer API key (CI, CLI, agents) or, at `/mcp` only, an OAuth
+access token a person granted an MCP client; each resolves to a principal
 with a role in one organization. Tokens are stored as SHA-256 hashes,
 passwords as Argon2id. Cookie-authenticated writes must carry a matching
 `Origin`.
@@ -86,9 +87,9 @@ which every organization route takes. It resolves:
   restricted caller only its components in their projects. The event
   stream drops events about other projects and ends when the session, key
   or membership behind it goes.
-- **Scopes**, for keys. `scopes.rs` maps every route (method and path
-  template) to the scope it needs, and the extractor refuses a key without
-  it; a route missing from the table needs `admin`, and a test fails the
+- **Scopes**, for keys and agents. `scopes.rs` maps every route (method
+  and path template) to the scope it needs, and the extractor refuses a key
+  or agent without it; a route missing from the table needs `admin`, and a test fails the
   build when an organization route has no entry. Keys made before scopes,
   or with a role, hold the scopes their role implies. The MCP server uses
   the same table to leave tools out of `tools/list`.
@@ -141,11 +142,55 @@ It runs the request on its own task, so a client hanging up cannot strand
 it, and keeps a successful answer for 24 hours to replay. The maintenance
 loop sweeps expired keys.
 
-The second holds destructive or wide changes made with an API key: a
-deploy that deletes, a bulk delete, a pause of more than ten checks. The
-first request answers `428` with its plan and a token sealed under the
-secret key. The token names the organization, the API key, the request and
-the plan, and only the same request carrying it goes ahead, on any replica.
+The second holds destructive or wide changes made with an API key or by an
+agent: a deploy that deletes, a bulk delete, a pause of more than ten
+checks. The first request answers `428` with its plan and a token sealed
+under the secret key. The token names the organization, the API key or
+agent grant, the request and the plan, and only the same request carrying
+it goes ahead, on any replica.
+
+### OAuth for MCP clients
+
+ferricheck is the OAuth 2.1 authorization server for its own MCP endpoint,
+following the MCP authorization specification (`api/authorize.rs`,
+`api/agents.rs`, `oauth_client.rs`). `/mcp` answers a request without a
+live token with `401` and a `WWW-Authenticate` challenge naming its
+protected resource metadata (RFC 9728), which names the server's own
+authorization server metadata (RFC 8414); the issuer is the public URL.
+
+- **Clients.** A `client_id` that is an HTTPS URL names a Client ID
+  Metadata Document, the mechanism the 2025-11-25 and 2026-07-28 revisions
+  recommend: it is fetched through the egress client (no private
+  addresses, no redirects, 5 KiB, five seconds), checked to name itself and
+  carry no secret, and cached in `oauth_clients` for its `Cache-Control`
+  lifetime, at most a day, so every replica shares the copy. Clients built
+  for 2025-06-18 register instead (RFC 7591, deprecated in 2026-07-28 but
+  still what many clients send); registered clients may be public or hold
+  a secret, stored hashed, and unapproved registrations are swept after a
+  day.
+- **Authorization.** The authorization endpoint validates the client, the
+  exact redirect URI (any port for a loopback address), PKCE `S256` and the
+  `resource` (RFC 8707), parks the request in `oauth_requests` for ten
+  minutes and sends the browser to the web app's consent screen. An
+  unverifiable client or redirect is explained there; everything else goes
+  back to the client as an OAuth error with `iss` (RFC 9207). Approving
+  holds the session to the organization's two-factor and single sign-on
+  policies and the scopes to what the person's role allows, then writes
+  the grant (`oauth_grants`, a connected agent), a one-minute single-use
+  code, the audit entry and an `agent.updated` event in one transaction.
+- **Tokens.** Codes, access tokens (an hour) and refresh tokens (30 days)
+  are stored as SHA-256 hashes, rows locked while redeemed so two replicas
+  cannot both spend one. Refresh tokens rotate; a code or refresh token
+  presented a second time revokes the whole grant. Revocation follows
+  RFC 7009, a refresh token taking its grant with it.
+- **Access.** An access token is accepted only on requests the MCP endpoint
+  forwards in-process (marked by an extension, never a header) and only
+  for the resource it was issued for. It resolves to `Actor::Agent`: the
+  person, in the grant's organization, with the granted scopes intersected
+  with what their role and project access allow at that moment, so
+  demotion narrows it and leaving the organization deletes the grant with
+  the membership. The audit log records the person, method `mcp`, and the
+  client's registered name rather than the name it reports.
 
 ## Checks
 
