@@ -272,6 +272,25 @@ which reads the run's verdict exactly as today. A future "suite monitor"
 (run this Cucumber feature set every 15 minutes) is then a schedule on a
 suite source, not a new kind.
 
+As built:
+
+- The script still travels in the job rather than as a manifest, with the
+  config the runner generates from the check (context, secrets, throttling,
+  trace hosts, proxy, capture). What the check and a suite unit share is
+  the executor's core: following the stream, matching events to listed
+  tests, redaction, and each attempt's files.
+- A check reports its tests with its result instead of in event batches,
+  and the control plane writes them in the run's transaction, so the run,
+  its verdict and its tests are recorded together. The capture policy needs
+  the run's outcome first, so files are uploaded once it is known.
+- ferridriver's retries are off for monitors: a check's retries stay the
+  scheduler's, with its backoff and `retryElsewhere`, so each attempt is a
+  run of its own. A monitor's attempts are grouped by the first run of their
+  retry chain, and a test is flaky when an earlier attempt in the chain
+  failed and a later one passed, platform redeliveries included.
+- The test page keeps its suites address and reads a check's tests too,
+  each retry chain one run.
+
 ## Sessions
 
 A session is a browser kept alive on a worker for someone outside the

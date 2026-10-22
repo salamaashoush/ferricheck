@@ -223,7 +223,8 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   steps, a verdict and a network log; the trace itself
   and video are kept per the check's capture policy, with an outage cap and
   an hourly passing baseline decided by the control plane when it hands out
-  the job. See `design/run-detail.md`.
+  the job. Every test of the script is recorded as a suite's tests are
+  (below, "Tests of browser checks"). See `design/run-detail.md`.
 - `performance`: one page load under a Chromium trace, judged on Web Vitals
   budgets.
 - `accessibility`: one page load in Chromium (optionally emulating a
@@ -260,8 +261,12 @@ shown as not judged, retried at once from another location when one is up,
 and never advances a streak, opens or holds an incident, or reaches the
 uptime rollups.
 
-A run that passes where the attempt it retries failed is `flaky`: the check
-passes, but only because it was given a second chance. The hourly rollup
+A run that passes where something failed earlier in its retry chain is
+`flaky`: the check passes, but only because it was given a second chance.
+For a browser check that means a test that failed in an earlier attempt and
+passed in this one, by the definition suites use and across the platform's
+redeliveries; for every kind it also means the attempt this one retries
+failed as a whole. The hourly rollup
 counts flaky runs, so a check and the whole org report a flake rate, and a
 check above 5% over a week is marked flaky in the list. A mute can carry a
 reason and records who set it, so a check quarantined for flakiness has an
@@ -449,10 +454,54 @@ pool can run, are given up on and leave the run not judged.
 fetches each unit's events and runs `ferridriver merge-reports` on them, which
 folds each test's attempts across units and deliveries by `stableId`. The
 report is ferridriver's own, the same one a local run writes, rather than a
-second JUnit writer in the control plane. `tests` and `test_results` are
-the store browser checks' tests are meant to share; suite runs, units,
-results and their artifacts are deleted with the organization's run
-retention.
+second JUnit writer in the control plane. Suite runs, units, results and
+their artifacts are deleted with the organization's run retention.
+
+## Tests of browser checks
+
+A browser check's script is a one-file suite of its own: its tests are
+`tests` rows under the source `check:<id>`, tied to the check and deleted
+with it, and every attempt of every test is a `test_results` row, so flake,
+duration history and the test page are one implementation for monitors and
+suites.
+
+**Running.** The runner runs a check the way it runs a suite unit, sharing
+the code that follows ferridriver's stream, matches events to tests,
+redacts them and reads each attempt's files. It lists the script first
+(`test --list --format json`, which compiles it and starts no browser), so
+a script that does not compile is the check's error before any browser
+starts and every test has its `stableId`. It then runs `test --test-list
+<ids> --reporter stream=<file>` with the check's generated config and
+follows the stream: step events become the live steps someone trying the
+check watches, and each `test-finished` event is kept with its outcome,
+steps and attachments. ferridriver exiting interrupted, on an
+infrastructure failure or by a signal is a platform error whatever the
+tests said; a platform error's tests are not recorded.
+
+**Retries.** A check's retries stay the control plane's, after the check's
+backoff and possibly from another location, so ferridriver's own are off
+and each test runs once per attempt. A test result's `attempt` is the
+check's attempt and its `delivery` the job's. Each attempt is a run of its
+own, so a monitor's attempts are grouped by the first run of their retry
+chain (`first_run_id`, found by walking `retry_of`), where a suite's are
+grouped by its suite run. `final` marks an attempt no retry of the check
+follows.
+
+**Recording.** The capture policy decides what is kept once the run's
+outcome is known, then each kept file (a test's trace, its video, the
+last screenshot of a failing test) is uploaded as one of the run's
+artifacts and named on the attempt it came from. The report carries the
+listing and the finished events with the result, and `record_run` writes
+the tests and their results in the run's own transaction, so the run, its
+verdict and its tests never disagree. A test names only artifacts the
+store holds for the run, with the run's expiry. The run page lists the
+chain's tests with every attempt and its files
+(`GET /runs/{id}/tests`), the check page each test's flake rate over the
+check's latest 50 runs (`GET /checks/{id}/tests`), and the test page
+(`GET /tests/{id}`) a test's retry chains as its runs. Runs recorded before
+this keep rendering from their own detail. Results go with their runs:
+the organization's run retention deletes them, and a dropped partition
+takes its month's results with it.
 
 ## Variables, secrets and environments
 
