@@ -297,6 +297,15 @@ pub enum RecorderUpdate {
   },
 }
 
+/// The server answered a WebSocket handshake with something else.
+#[cfg(feature = "websocket")]
+#[derive(Debug, thiserror::Error)]
+#[error("expected a WebSocket, got {status}: {body}")]
+pub struct Refused {
+  pub status: u16,
+  pub body: String,
+}
+
 #[cfg(feature = "websocket")]
 /// Opens a WebSocket with `request`, which carries the URL and any
 /// credentials; the handshake headers are added here.
@@ -314,11 +323,14 @@ pub async fn websocket(
     .send()
     .await?;
   if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
-    let status = response.status();
+    let status = response.status().as_u16();
     let body = response.text().await.unwrap_or_default();
-    anyhow::bail!(
-      "expected a WebSocket, got {status}: {}",
-      body.chars().take(300).collect::<String>()
+    return Err(
+      Refused {
+        status,
+        body: body.chars().take(300).collect(),
+      }
+      .into(),
     );
   }
   let accepted = response

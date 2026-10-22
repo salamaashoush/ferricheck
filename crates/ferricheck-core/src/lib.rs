@@ -8,6 +8,7 @@ pub mod check;
 pub mod compare;
 pub mod detail;
 pub mod model;
+pub mod mux;
 pub mod net;
 pub mod policy;
 pub mod protocol;
@@ -17,6 +18,7 @@ pub mod stats;
 pub mod suite;
 pub mod tls;
 pub mod trace;
+pub mod tunnel;
 
 pub use accessibility::AccessibilityConfig;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};

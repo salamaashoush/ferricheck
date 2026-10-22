@@ -364,6 +364,10 @@ pub struct SuiteTask {
   pub browser: BrowserName,
   /// How long ferridriver may run before the unit is stopped.
   pub timeout_ms: u64,
+  /// The suite's web servers run where the run was started, reached
+  /// through its tunnel, so the worker starts none of its own.
+  #[serde(default)]
+  pub skip_web_server: bool,
 }
 
 /// A test of a unit: its stable id and what ferridriver's events name it by.

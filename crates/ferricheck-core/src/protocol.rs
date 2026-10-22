@@ -24,6 +24,9 @@
 //!   it through the control plane.
 //! - `PUT /runner/v1/jobs/{job}/progress` with [`LiveStep`]s.
 //! - `POST /runner/v1/jobs/{job}/report` with [`RunReport`].
+//! - For a job naming a tunnel, a WebSocket at
+//!   `/runner/v1/jobs/{job}/tunnel` carrying its connections (see
+//!   [`crate::tunnel`]).
 //! - For a [`Task::Session`] job, a WebSocket at
 //!   `/runner/v1/sessions/{job}/socket` while it runs (see
 //!   [`crate::session`]), and `POST /runner/v1/sessions/{job}/finish` with
@@ -146,6 +149,10 @@ pub struct Capabilities {
   pub labels: Vec<String>,
   #[serde(default)]
   pub isolation: Isolation,
+  /// Whether it sends a job's traffic through the tunnel the job names.
+  /// A runner from before tunnels is never handed a job that names one.
+  #[serde(default)]
+  pub tunnels: bool,
 }
 
 impl Capabilities {
@@ -337,6 +344,10 @@ pub struct Job {
   /// organization turned trace propagation off.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub trace: Option<TraceContext>,
+  /// The tunnel the job's traffic leaves through: the runner proxies it
+  /// over the job's tunnel socket (`/runner/v1/jobs/{job}/tunnel`).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tunnel: Option<crate::tunnel::JobTunnel>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -761,6 +772,7 @@ mod tests {
       lease_ms: 60_000,
       capture: CaptureDirective::default(),
       trace: None,
+      tunnel: None,
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");
