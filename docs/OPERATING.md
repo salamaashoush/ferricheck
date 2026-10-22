@@ -15,8 +15,9 @@
   requests to the control plane.
 - **Web app**: the `web/` image, with `FERRICHECK_API_URL` pointing at the
   control plane. It proxies `/api`, `/ping`, `/mcp` and the OAuth metadata
-  under `/.well-known/`, and relays a recording's live socket from
-  `/sockets/recordings/{org}/{id}`, so put only the web app on the public
+  under `/.well-known/`, and relays a browser session's live view and CDP
+  socket from `/sockets/sessions/{org}/{id}` (and a recording's from
+  `/sockets/recordings/{org}/{id}`), so put only the web app on the public
   hostname. The `/api` proxy takes `FERRICHECK_API_URL` when the image is
   built; the socket relay reads it when the server starts, so set it for both.
 - The image runs browser checks on `linux/amd64`. On `linux/arm64`,
@@ -44,8 +45,8 @@
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
 | `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain; the system resolver when unset |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
-| `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a recording between replicas; leave it unset with one replica |
-| `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes) and go without input (default 300 seconds) |
+| `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a browser session between replicas; leave it unset with one replica |
+| `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes), and how long any browser session may go unused unless it asks for another (default 300 seconds) |
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
 settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
@@ -106,7 +107,7 @@ browser slot busy takes HTTP work but no browser checks until one frees.
   only to runners carrying all of them; suite runs ask for them with
   `ferricheck run --label`.
 - Work is taken in priority order: scheduled runs and their retries first,
-  then work a person waits on (Run now, tests, drafts, recordings), then runs
+  then work a person waits on (Run now, tests, drafts, browser sessions), then runs
   triggered through the API from CI. Within a priority the organization with
   the fewest jobs running at the location goes first, so one tenant's burst
   shares a public location with everyone's monitors.
@@ -116,8 +117,8 @@ browser slot busy takes HTTP work but no browser checks until one frees.
 - Work that no runner at its location can run, such as a Firefox check
   where every runner reports only Chromium, is settled 30 seconds after it
   falls due with what it needs, rather than waiting until it expires.
-- A job taken away while it runs (its check deleted, its recording
-  cancelled) stops within seconds: the runner's heartbeat hears at once and
+- A job taken away while it runs (its check deleted, its session
+  ended) stops within seconds: the runner's heartbeat hears at once and
   the runner asks ferridriver to stop, killing it after five seconds.
 - A runner that loses touch keeps its jobs for 90 seconds; work is handed
   to another runner at most three times, and that never spends one of the
@@ -531,40 +532,138 @@ agent reaches as the MCP tool `test_check`. A pull request job that runs
 `ferricheck test --reporter junit > ferricheck.xml` before the deploy job
 keeps a failing check from going live.
 
-## Recording browser checks
+## Browser sessions
 
-A person can record a browser check in the web app against a headless
-Chromium on one of the organization's runners. Each recording holds one of
-the runner's browser slots (`FERRICHECK_RUNNER_BROWSERS`) for as long as it
-runs, at most `FERRICHECK_RECORDING_MAX_MINUTES`; an organization may have
-five open at once.
+A session is a headless Chromium kept on one of the organization's runners
+for someone elsewhere to drive. It offers one endpoint, its kind:
 
-- The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/recordings/{job}/socket`,
-  through `HTTPS_PROXY` when one is set, and the web app relays the page's
-  socket to `/api/v1/orgs/{org}/recordings/{id}/socket`. Whatever sits in
-  front of the web app and the control plane must pass WebSocket upgrades on
-  these paths and keep an idle connection open for more than 20 seconds;
-  each side pings every 20.
-- With more than one replica, set `FERRICHECK_INTERNAL_URL` on each to an
-  address the other replicas reach it at directly, not through the load
-  balancer: a person's socket that lands on another replica than the
-  runner's is relayed over `/internal/v1/recordings/{id}/socket`. Those
-  requests carry a token sealed with `FERRICHECK_SECRET_KEY`, but the path
-  need not be public, so route it only between replicas. A replica without
-  the address cannot relay, and the person is told so.
-- The starting URL is held to `FERRICHECK_ALLOW_PRIVATE_TARGETS` like a
-  check's. Once the page is open the person can go wherever the runner's
-  network reaches, as a browser check's script can.
+- `ferridriver`: the live view in the web app, and with the recorder on, a
+  recording (below).
+- `cdp`: a Chrome DevTools Protocol WebSocket for Playwright-compatible
+  clients, `ferridriver test --connect` and agent frameworks.
+- `mcp`: ferridriver's MCP server for that browser, over streamable HTTP.
+
+Each session holds one of the runner's browser slots
+(`FERRICHECK_RUNNER_BROWSERS`) while it is open. It is wanted now or not at
+all: a request is answered `429` with `Retry-After` when the organization has
+as many sessions open as its plan allows (5 on Free, 20 on Team, 200 on
+Enterprise; the code is `quota_exceeded`), or when no runner at the location
+has a browser free within five seconds (`no_capacity`). One a runner does not
+start within 30 seconds ends as `no_runner`. Nothing waits in the queue for
+minutes.
+
+A session ends when it is released (`POST .../sessions/{id}/end`, the End
+button, `end_session`, or `ferricheck session close`), after its idle
+timeout with no client connected and nothing sent to it
+(`FERRICHECK_RECORDING_IDLE_SECONDS`, 300, unless it asks for another), or
+at its hard limit (an hour by default, at most 1, 4 or 12 hours by plan;
+recordings `FERRICHECK_RECORDING_MAX_MINUTES`). A connected CDP client keeps
+it from going idle; `POST .../sessions/{id}/keepalive` does too, between
+connections. Ended sessions are deleted after 30 days.
+
+The Sessions page lists open and recent sessions with who started them and
+with what (a person, an API key, or an agent and its MCP client). Anyone in
+the project can open one and watch its live view, which follows the page
+opened last; whoever started it, and the project's admins, can take control,
+mint a connect URL and end it. The audit log records `session.created`,
+`session.connect_url` and `session.ended` (`recording.*` for recordings).
+
+### Connecting
+
+The endpoints are `/api/v1/orgs/{org}/sessions/{id}/cdp` (a WebSocket) and
+`.../mcp`. Each takes an API key or an MCP client's OAuth access token with
+`sessions:run` as `Authorization: Bearer`, or the token of a connect URL. A
+connect URL is minted when a `cdp` or `mcp` session is created and on
+`POST .../sessions/{id}/connect`: it names the endpoint through the web app
+(`wss://{public URL}/sockets/sessions/{org}/{id}/cdp?token=fcb_...`, or
+`https://{public URL}/api/v1/orgs/{org}/sessions/{id}/mcp?token=fcb_...`),
+for tools that cannot send a header, such as `connectOverCDP` or a
+ferridriver `connectUrl`.
+
+- A connect URL opens that one session's one endpoint, for an hour or less
+  (`ttlSeconds`), and never after the session ends. Its token is kept by its
+  hash. It is a credential in a URL: keep query strings out of the access
+  logs of whatever sits in front of the web app.
+- A session not started yet is waited for, up to a minute, so a client may
+  dial the URL as soon as the session is created.
+- The runner serves the browser with `ferridriver browser serve` and, for
+  `mcp`, `ferridriver mcp --transport http`, both on loopback behind tokens
+  of their own; nothing on the runner listens beyond loopback. Each client is
+  a stream on the runner's socket to the control plane, flow controlled on
+  its own: a slow client slows only its own stream and nothing queues
+  without bound (the web app's relay lets go of a CDP client more than
+  16 MiB behind).
+- MCP requests carry only `content-type`, `accept`, `mcp-session-id`,
+  `mcp-protocol-version` and `last-event-id` to the session's server; the
+  caller's credentials stay with the control plane.
+
+### Remote browsers for CI
+
+A suite can run where CI does and take its browser from a location, for
+browsers or networks the CI machine lacks:
+
+```bash
+ferricheck session open --kind cdp --location eu-west > session.url &
+until [ -s session.url ]; do sleep 1; done
+ferridriver test --connect "$(head -1 session.url)"
+kill %1
+```
+
+`session open` prints the connect URL as soon as the browser is ready, keeps
+the session from going idle while it runs, and ends it when it is stopped.
+With `--detach` it prints and exits (`--output json` gives the session and
+its URL), and `ferricheck session close <id>` ends it. The key needs
+`sessions:run`. In a ferridriver config, name an instance with the URL as
+its `connectUrl`. Every ferridriver worker opens its own connection and each
+test still gets a fresh context; the browser is shared by the suite, so
+`ferricheck run` remains the faster path for large suites.
+
+### Agents
+
+The MCP tools `create_session`, `list_sessions` and `end_session` open a
+browser and hand the agent its connect URL, which it then uses directly: a
+CDP library, or ferridriver's MCP tools on the session's `mcp` endpoint. An
+agent's OAuth access token is accepted at the session endpoints as well as
+at `/mcp`. People can watch what the agent does on the Sessions page and take
+over.
+
+### Recording browser checks
+
+A recording is a `ferridriver` session with ferridriver's recorder on: a
+person drives the page in the web app and every click, entry and assertion
+becomes a step of a browser check. `/api/v1/orgs/{org}/recordings` keeps its
+shape (status `recording` for an active session) and adds the spec.
+
 - A device sets the viewport and user agent while recording; its touch
   input and pixel ratio apply when the saved check runs.
-- What the person types is recorded as typed, passwords included. Replace
-  such values with `process.env.NAME` and a secret before saving the check.
-- A runner killed mid-recording leaves its browser open; the next runner to
+
+### Operating sessions
+
+- The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/sessions/{job}/socket`,
+  through `HTTPS_PROXY` when one is set; runners from before sessions take
+  no session work. Whatever sits in front of the web app and the control
+  plane must pass WebSocket upgrades on that path, on `/sockets/...` and on
+  the endpoints above, and keep an idle connection open for more than 20
+  seconds; each side pings every 20.
+- With more than one replica, set `FERRICHECK_INTERNAL_URL` on each to an
+  address the other replicas reach it at directly, not through the load
+  balancer: a client that lands on another replica than the runner's is
+  relayed over `/internal/v1/sessions/{id}/...`. Those requests carry a
+  token sealed with `FERRICHECK_SECRET_KEY`, good for one session and one
+  purpose, but the path need not be public, so route it only between
+  replicas. A replica without the address cannot relay, and the client is
+  told so.
+- The starting URL is held to `FERRICHECK_ALLOW_PRIVATE_TARGETS` like a
+  check's. Once the browser is open, whoever drives it can go wherever the
+  runner's network reaches, as a browser check's script can; put public
+  runners in a network with no route to anything private.
+- What is typed into a session reaches the page as typed, passwords
+  included, and a recording keeps it in the spec. Replace such values with
+  `process.env.NAME` and a secret before saving the check, and do not type
+  secrets into a session others can watch.
+- A runner killed mid-session leaves its browser open; the next runner to
   start with the same `FERRICHECK_RUNNER_WORK_DIR` closes it, and the
-  control plane ends the recording once the runner stops calling in.
-- `GET /api/v1/orgs/{org}/recordings` lists recent recordings with their
-  status, why they ended and the spec; they are deleted 30 days after they
-  end.
+  control plane ends the session once the runner stops calling in.
 
 ## Running checks from CI
 
@@ -825,9 +924,9 @@ way. Behind the scenes:
   URIs must match what the client registered exactly, except that a loopback
   address may use any port; HTTPS, loopback HTTP and a native app's own
   scheme are accepted.
-- Access tokens (`fcoa_`) last an hour and work only at `/mcp`, not at the
-  API behind it. Refresh tokens (`fcor_`) last 30 days and are replaced on
-  every use; presenting one already used, or an authorization code twice,
+- Access tokens (`fcoa_`) last an hour and work only at `/mcp` and at a
+  browser session's CDP and MCP endpoints, not at the API behind it.
+  Refresh tokens (`fcor_`) last 30 days and are replaced on every use; presenting one already used, or an authorization code twice,
   revokes everything the grant issued. `/api/v1/oauth/revoke` (RFC 7009)
   takes either.
 - The agent acts as the person in the chosen organization, with the scopes
@@ -871,6 +970,9 @@ claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
   `list_failing_tests` gives what failed with every attempt's error and
   artifact names, and `start_suite_run` with `rerun_of` (and `only_failed`)
   runs an earlier run's tests again without a CI machine.
+- `create_session` opens a browser at a location and answers with a
+  connect URL the agent drives directly over CDP or MCP; `end_session`
+  releases it (see Browser sessions).
 
 `ferricheck skills` prints all of this for an agent, with every command's
 options and every tool's arguments read from the binary itself; `ferricheck
@@ -888,6 +990,9 @@ projects. Scopes:
 - `runs:trigger`: run checks now, alone or in batches, and cancel tests.
 - `suites:run`: ship a suite's files, start suite runs and cancel them,
   what `ferricheck run` needs; it reads their results too.
+- `sessions:run`: open browser sessions, connect to their CDP and MCP
+  endpoints, watch and drive them and end them, what `ferricheck session`
+  and agents' browsers need.
 - `incidents:read`, `incidents:write` (acknowledge, resolve, comment, open,
   diagnose runs).
 - `alerting:read`, `alerting:write`: channels, routes, escalation policies,
@@ -896,8 +1001,8 @@ projects. Scopes:
 - `secrets:write`: secrets, variables and environments.
 - `admin`: everything, members, keys, single sign-on and audit included.
 
-Writing implies reading the same thing, and `runs:trigger` and
-`suites:run` imply `checks:read`. A key made with a role, including every key made before
+Writing implies reading the same thing, and `runs:trigger`,
+`suites:run` and `sessions:run` imply `checks:read`. A key made with a role, including every key made before
 scopes existed, holds what that role implies: viewer the four read scopes,
 member everything but `admin`, admin everything. A request outside a key's
 scopes answers 403 with the code `insufficient_scope`.

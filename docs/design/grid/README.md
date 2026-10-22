@@ -321,6 +321,33 @@ locally against browsers in a ferricheck pool, the way Selenium Grid and
 Azure Playwright Workspaces serve CI. The suite runner remains the faster
 path for large suites, and both share pools, quotas and tunnels.
 
+### As built
+
+Sessions landed as described above, with these differences:
+
+- A session offers one endpoint, its kind, and is held to it: a `cdp`
+  session has no MCP endpoint and the other way round, so a connect URL
+  names one thing. The table is `browser_sessions`, since `sessions` holds
+  sign-ins; recordings moved into it and `/recordings` stayed as an alias.
+- ferridriver's session protocol is offered through the session's live
+  view and recorder only; its scripts are not reachable from outside, and
+  `explore` jobs have not folded into sessions yet.
+- A `cdp` or `mcp` session's live view is the runner's own DevTools
+  connection following the page opened last, not ferridriver's session
+  host, which watches only pages of its own contexts.
+- Streams share the runner's one socket, each flow controlled by credit,
+  rather than one socket per client; tunnels can carry their streams the
+  same way. Between replicas each client still gets a socket of its own.
+- Admission refuses at once over the plan's quota, and otherwise waits up
+  to five seconds for a runner to advertise a free browser before refusing;
+  a session it lets through but no runner starts within 30 seconds ends.
+- A session is bound to whoever started it: connecting, minting connect
+  URLs and ending it take that person, that API key or a project admin;
+  anyone in the project watches.
+- Runners from before sessions advertise the `recording` kind and are never
+  offered sessions; a recording in flight across the upgrade ends with its
+  runner.
+
 ## Tunnels
 
 A tunnel lets jobs on a pool reach hosts only a customer's network can

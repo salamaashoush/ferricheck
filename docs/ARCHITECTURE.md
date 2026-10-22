@@ -29,7 +29,7 @@ MCP endpoint keeps no session either: each tool call forwards to the API
 in-process with the caller's key, so any replica answers it.
 
 Runners only make outbound connections to the control plane (HTTPS
-requests, and a WebSocket while a recording runs), so a private location is
+requests, and a WebSocket while a browser session runs), so a private location is
 a runner inside a customer's network with nothing exposed. A
 runner can serve `/healthz`, `/readyz` and `/metrics` on a port of its own
 for the platform it is deployed on; the control plane never calls it.
@@ -281,7 +281,7 @@ within two minutes.
 ## Executing work
 
 Every kind of work (a scheduled or manual run, a test of an unsaved
-definition, a draft's exploration, a recording) is a row in `jobs`, and a
+definition, a draft's exploration, a browser session) is a row in `jobs`, and a
 runner is a worker in the pool its location stands for.
 
 - **Capabilities.** On every claim and heartbeat a runner sends what it can
@@ -294,7 +294,7 @@ runner is a worker in the pool its location stands for.
 - **Requirements and priority.** A `BEFORE INSERT` trigger fills each job's
   `resource`, `browser` and `priority` from the work, so every path that
   queues one gets them: browser checks need the browser they name,
-  performance, accessibility, exploring and recording need Chromium; `labels`
+  performance, accessibility, exploring and sessions need Chromium; `labels`
   and `isolation` default to none and `process`. Scheduled runs and their
   retries are priority 30, work a person waits on 20, runs triggered through
   the API 10. A test pins the trigger to `CheckKind::uses_browser`.
@@ -335,7 +335,7 @@ runner is a worker in the pool its location stands for.
   is delivered at most three times.
 - **Job tokens.** A job's token is minted with its offer and stored hashed;
   it can acknowledge, release, upload, post progress, report and drive the
-  recording socket for that job alone, while it is offered or leased. The
+  session socket for that job alone, while it is offered or leased. The
   runner token claims and sends heartbeats. A per-process session token
   rotated on heartbeat is left for when workers run code from more than one
   tenant.
@@ -539,56 +539,93 @@ is deleted), and changing them needs what changing them in the app needs:
 a project admin and, for a key, `secrets:write`. Export writes the same
 sections back, so its output deploys unchanged.
 
-## Recording a browser check
+## Browser sessions
 
-A person can write a browser check by doing it: the web app shows a
-headless Chromium running on one of the organization's runners, passes
-their mouse and keyboard through, and ferridriver's recorder turns what
-they do into a spec.
+A session is a headless Chromium kept on one of the organization's runners
+for someone elsewhere to drive: a person recording a check, a CI suite that
+runs where CI does and only needs a browser, an agent. It is a row in
+`browser_sessions` (`sessions` holds sign-ins) and a job of kind `session`,
+and its kind says what it offers: `ferridriver` (the live view, and the
+recorder for a recording), `cdp` (a DevTools WebSocket) or `mcp`
+(ferridriver's MCP server over HTTP). A recording is a `ferridriver` session
+with the recorder on; `/recordings` is a thin alias that keeps the shape it
+had.
 
-A recording is a row in `recordings` and a job of kind `recording` at the
-chosen location. The runner that claims it runs `ferridriver session open`
-with the environment a browser check gets (nothing of the runner's beyond
-what the browser needs), listening on loopback behind a random token, with
-the recording's viewport and, for a device, its user agent. It checks the
-starting URL against `FERRICHECK_ALLOW_PRIVATE_TARGETS` first, as the
-explore job does. Three connections to the session carry the screencast,
-the recorder and the person's input, since a session answers a
-connection's commands in order. The runner then opens a WebSocket out to
-the control plane (`/runner/v1/recordings/{job}/socket`, its runner token),
-so a runner behind NAT needs nothing opened inbound. When the recording
-ends it reports the spec with `POST /runner/v1/recordings/{job}/finish`,
-retried like a run's report, rather than over the socket, which may be the
-thing that broke. The person's page opens its socket on the web app, whose server
-relays it to `/api/v1/orgs/{org}/recordings/{id}/socket` (`/sockets/recordings/...`,
-since the `/api` proxy is fetch-based and cannot carry a WebSocket).
+**Admission.** A session is wanted now or not at all. Opening one counts the
+organization's open sessions against its plan (`max_sessions` in
+`plans.rs`) and refuses with `429` past it. Then it asks whether any runner
+at the location that runs sessions, by its last advertisement, has a
+browser slot free beyond the browser work already waiting there. It asks
+again for up to five seconds, and refuses with `429` if none does. Only then
+does it insert the session and its job, under the organization's row lock
+so two opens cannot both take the last place in the quota. The job runs at
+the priority of work a person waits on, with a deadline 30 seconds out: the
+claim never offers a job past it, and the reaper ends a session still
+unstarted at it as `no_runner`. The check of free slots reads advertisements a heartbeat old,
+so two opens can both see the last slot; the second then ends at its
+deadline rather than waiting.
+
+**On the runner.** The runner that claims it checks the starting URL
+against `FERRICHECK_ALLOW_PRIVATE_TARGETS`, as the explore job does, and
+starts the browser with the environment a browser check gets (nothing of
+the runner's beyond what the browser needs). A `ferridriver` session runs
+`ferridriver session open` on loopback behind a random token, with three
+connections to it carrying the screencast, the recorder and the person's
+input, since a session answers a connection's commands in order. A `cdp` or
+`mcp` session runs `ferridriver browser serve` on loopback behind a token,
+and for `mcp`, `ferridriver mcp --transport http --connect` to that browser
+behind a token of its own. Its live view is the runner's own DevTools
+connection to the browser: it follows the page opened last (an agent's or a
+test's context included, so a person watches what a client does), keeps the
+newest screencast frame, and dispatches the person's input to that page.
+The runner then opens a WebSocket out to the control plane
+(`/runner/v1/sessions/{job}/socket`, the job's token), so a runner behind
+NAT needs nothing opened inbound and nothing on the runner listens beyond
+loopback. When the session ends it reports how, with a recording's spec, by
+`POST /runner/v1/sessions/{job}/finish`, retried like a run's report,
+rather than over the socket, which may be the thing that broke.
+
+**Streams.** The runner's socket carries, beside frames and recorder
+messages, one byte stream per client of the session's endpoint
+(`ferricheck_core::session`). A CDP client's WebSocket at
+`/api/v1/orgs/{org}/sessions/{id}/cdp` becomes a stream whose messages,
+text or binary, the runner relays one for one to its own WebSocket to
+`browser serve`; an MCP request at `.../mcp` becomes a stream carrying the
+request's head and body up and the answer's head and body down as the
+server writes them, an event stream included. Text messages on the socket
+are a `Control` (stream open, response, end, credit, touch) or a recorder
+message; binary ones start with a tag: a frame, or a stream's data with its
+id and kind.
 
 ```
- web app ──socket──> replica B ──/internal/v1/...──> replica A <──socket── runner ── ferridriver session
-                     (any)        (token sealed with   (holds the                    (loopback, token)
-                                   the shared key)      session)
+ client ──socket──> replica B ──/internal/v1/...──> replica A <──socket── runner ── browser serve / mcp / session
+ (cdp, mcp,         (any)        (token sealed with   (holds the  (one stream          (loopback, tokens)
+  live view)                      the shared key)      session)    per client)
 ```
 
-**Where the two sockets meet.** The replica the runner's socket lands on
-holds the recording's session in memory: the newest frame, the steps so
-far, and the queue of commands for the runner. It writes its replica id and
-`FERRICHECK_INTERNAL_URL` on the row and publishes `recording.updated`. The
-person's socket can land on any replica, and reads the row. If this
-replica holds the session, it attaches. If another does, it opens a socket
-to that replica's internal address and relays both ways; the request
-carries a token sealed with the secret key every replica shares, good for a
-minute. If no runner is connected yet, it says so and waits for the next
-`recording.updated`. The runner's side is the anchor because its connection
-lives as long as the recording, while the person's comes and goes with page
-reloads. A runner that reconnects to another replica moves the session
-there, and every viewer finds it again the same way. With one replica no
-internal address is needed: everything meets locally.
+**Where the sockets meet.** The replica the runner's socket lands on holds
+the session in memory: the newest frame, the steps so far, the queue of
+commands for the runner and the open streams. It writes its replica id and
+`FERRICHECK_INTERNAL_URL` on the row and publishes `session.updated`. A
+client can land on any replica, and reads the row. If this replica holds
+the session, it attaches; if another does, it opens a WebSocket (or for MCP,
+a request) to that replica's internal address and relays it as it is; the
+request carries a token sealed with the secret key every replica shares,
+naming the session and the purpose (`socket`, `cdp` or `mcp`), good for a
+minute. A client of a session not started yet waits for the next
+`session.updated`, a live view for as long as it stays, an endpoint for up
+to a minute. The runner's side is the anchor because its connection lives
+as long as the session, while clients come and go. A runner that reconnects
+to another replica moves the session there and every live view finds it
+again; streams end with the connection that carried them, since their
+local half went with it. With one replica no internal address is needed:
+everything meets locally.
 
-Stop and cancel go through the row, not the socket: the API records
-`stop_requested_at` (or ends the recording) and publishes
-`recording.updated`, which reaches whichever replica holds the session, and
-that replica tells the runner. A runner that connects after a stop was
-asked for is told at once.
+Release, cancel and keepalive go through the row, not the socket: the API
+records `stop_requested_at` (or ends the session, or sets `touched_at`) and
+publishes `session.updated`, which reaches whichever replica holds the
+session, and that replica tells the runner. A runner that connects after a
+stop was asked for is told at once.
 
 **Nothing queues without bound.** Frames are the newest one only, at the
 runner and at the holding replica: each socket is sent the latest frame
@@ -596,18 +633,49 @@ whenever it can take one, so a slow viewer, a slow replica link or a slow
 runner uplink sees fewer frames, never older ones. Commands for the runner
 wait in a queue of 256 that drops pointer moves when full and holds key
 presses and clicks, pushing back on the person's socket. A viewer that
-falls 256 updates behind is sent the whole step list again.
+falls 256 updates behind is sent the whole step list again. Each stream is
+flow controlled on its own, by credit. A side sends on a stream only while
+fewer than 64 messages and 1 MiB it sent there are unconsumed, and the
+receiver hands credit back as its client takes the data. A slow client so
+holds back its own stream alone, the socket's reader never waits on one,
+and each stream's queue is bounded by its window. A peer that sends past
+its window loses the stream. Hops between replicas, and between a replica
+and its client, are plain WebSockets whose TCP windows push back; each
+direction runs on its own, so neither waits on the other.
 
-**Limits.** The runner stops a recording at its maximum length
-(`FERRICHECK_RECORDING_MAX_MINUTES`, 15) and after
-`FERRICHECK_RECORDING_IDLE_SECONDS` (300) without input, and still reports
-the spec; the reason is kept on the row (`time_limit`, `idle`). A recording
+**Who may do what.** Opening and connecting need `sessions:run` (reading
+needs `checks:read`); the CDP and MCP endpoints and the live view drive the
+browser, so even their `GET` needs it. A session is bound to its
+organization, its project and whoever started it: connecting, minting a
+connect URL and ending it take that person (or an agent of theirs), the same
+API key, or a project admin; anyone in the project may watch. The endpoints
+take an API key, an MCP client's OAuth access token, or a connect URL's
+token; the routes mark themselves so an access token is accepted there as
+well as at `/mcp`. A connect token is minted per session and endpoint, for
+an hour at most and never past the session's end. It is kept by its SHA-256
+hash in `browser_session_tokens` and refused anywhere but its own session's
+endpoint. MCP requests carry only the protocol's own headers to the
+session's server.
+
+**Limits.** The runner ends a session at its hard limit (the plan's
+`max_session_seconds`, an hour by default, a recording
+`FERRICHECK_RECORDING_MAX_MINUTES`) and after its idle timeout
+(`FERRICHECK_RECORDING_IDLE_SECONDS`, 300, or what it asked for) with no
+stream open and nothing received, and a recording still reports its spec;
+the reason is kept on the row (`time_limit`, `idle`, `stopped`). A session
 whose runner stops calling in ends (`runner_lost`) instead of being retried
-elsewhere, since its browser went with the runner; one no runner takes in
-two minutes ends (`no_runner`); and the reaper ends one still open five
-minutes past its limit. An organization has at most five open. Ended
-recordings are deleted after 30 days; the spec lives on in the check made
-from it.
+elsewhere, since its browser went with the runner; the reaper ends one
+still open five minutes past its limit. Ended sessions, their tokens with
+them, are deleted after 30 days; a recording's spec lives on in the check
+made from it.
+
+The web app lists sessions on its Sessions page and shows any session's live
+view, through its server's relay at `/sockets/sessions/{org}/{id}` (and a
+recording's at `/sockets/recordings/...`), since the `/api` proxy is
+fetch-based and cannot carry a WebSocket; a CDP connect URL names
+`/sockets/sessions/{org}/{id}/cdp` for the same reason. `ferricheck session
+open` opens one for CI and keeps it alive, and the MCP tools
+`create_session`, `list_sessions` and `end_session` do the same for agents.
 
 ## Provenance and tracing
 
@@ -751,6 +819,6 @@ delivered the request.
 - `ferricheck-runner`: the runner agent and its executors.
 - `ferricheck`: the binary (`serve`, `runner`, `migrate`) and the CLI that
   drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
-  `skills`), each with `--output json`.
+  `session`, `skills`), each with `--output json`.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.
