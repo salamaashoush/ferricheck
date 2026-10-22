@@ -215,6 +215,67 @@ windows apart so availability can leave them out. Availability is the
 share of judged runs that passed or were degraded; a tag's figure is the
 mean of its checks.
 
+Channels reach chat (Slack, Discord, Teams), email, signed webhooks and
+incident tools: PagerDuty, Jira Service Management alerts, incident.io and
+ServiceNow Event Management, each keyed by the incident id (`dedup_key`,
+`alias`, `deduplication_key`, `message_key`) so opening, acknowledging and
+resolving land on one alert there, and a Jira issue per incident, whose key
+`incident_links` keeps so later events comment on it. The outbox sends an
+incident's events to a channel one at a time and in order, so a resolve
+never overtakes the open it closes. Each delivery records the status code,
+latency and the start of the body; an endpoint answering `410 Gone` is
+switched off with the reason.
+
+Webhooks are signed as Standard Webhooks (`webhook-id` is the outbox row,
+the same on every retry and replay) and with the original
+`X-Ferricheck-Signature`. Rotating a secret keeps the previous one signing
+beside it for an overlap. Beyond its routes, a webhook subscribes to events
+from a catalogue (`incident.*`, `check.created`/`updated`/`deleted`,
+`run.failed`, `run.recovered`, `deploy.completed`, `audit.recorded`), each
+queued in the outbox inside the transaction that caused it, with a body of
+`{ type, timestamp, data }`.
+
+## Audit
+
+Every change, sign-in and failed sign-in writes an `audit_log` row in its
+own transaction. The row keeps a snapshot of the actor (user or key id,
+name, email, key name), how they authenticated (`session`, `api_key`, `mcp`
+with the MCP client's name, `password`, a provider, or `system`), the
+address and the user agent, so it reads the same after the actor is
+deleted; the ids carry no foreign key for that reason. Check and settings
+edits carry a before and after diff of the changed fields. Account events
+go to every organization the person belongs to. The statement that writes
+the row also queues it for each webhook subscribed to `audit.recorded`
+(the audit stream) and, for check and deploy changes, to those events. The
+log is filtered by actor, action prefix, resource and time, paged by its
+UUIDv7 ids, exported as JSON Lines, and kept for the organization's
+retention.
+
+## Rate limits
+
+API requests are counted in Postgres as GCRA: `rate_limits` holds one
+theoretical arrival time per key, unlogged since losing it only forgives a
+window, and `rate_limit_take` moves every key of a request in one round
+trip, or none when any is spent. An API key draws on its own budget and on
+its organization's, which all its keys share; a browser session on the
+person's own. Sign-in, signup, reset and heartbeat pings use the same
+table, so every limit holds across replicas. Responses carry
+`RateLimit-Policy` and `RateLimit`; a refusal is 429 with `Retry-After`.
+
+## Data controls
+
+An organization narrows what its plan allows: days of raw runs, artifacts
+and audit log, and the most any check may keep of its trace and video.
+Maintenance deletes runs and audit rows past them each hour (partitions
+still go whole at the server's own retention), a shorter artifact
+retention brings existing expiries forward, and the capture limit is
+enforced both when a check is saved and when a runner claims its job. An
+export streams every record as JSON Lines without credentials. Deleting an
+organization hides it at once (keys and runner tokens revoked, schedules
+dropped, status pages unpublished, slug freed); the purge loop removes its
+artifacts from storage and then its rows, after its audit stream has
+delivered the request.
+
 ## Crates
 
 - `ferricheck-core`: domain types shared by server and runner, the runner wire

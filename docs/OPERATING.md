@@ -33,9 +33,9 @@
 | `FERRICHECK_GOOGLE_CLIENT_ID`, `FERRICHECK_GOOGLE_CLIENT_SECRET` | Sign-in with Google; the callback is `{public URL}/api/v1/auth/oauth/google/callback` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_TEAM_PRICE` | Billing: Checkout for the Team plan and the Customer Portal; point a Stripe webhook at `{public URL}/api/v1/billing/webhook` for `checkout.session.completed` and `customer.subscription.*` |
 | `FERRICHECK_SIGNUP` | `open` or `invite` |
-| `FERRICHECK_AUTH_ATTEMPTS` | Sign-in, signup and reset attempts per address in fifteen minutes (default 20) |
+| `FERRICHECK_AUTH_ATTEMPTS` | Sign-in, signup and reset attempts per address in fifteen minutes, counted across every replica (default 20) |
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
-| `FERRICHECK_RETENTION_DAYS` | Raw runs kept; hourly rollups are kept 400 days |
+| `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
 settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
@@ -191,6 +191,103 @@ them after the run's job is deleted.
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
   that alerts internal services.
 - `/metrics` is unauthenticated; expose it only to your scraper.
+
+## API rate limits
+
+Every request with an API key counts against the key and against its
+organization, whose budget all of its keys share; a browser session counts
+against the person. Budgets are per minute and refill continuously (GCRA),
+so a client that waits `Retry-After` is let through.
+
+- Free: 300 per key, 600 per organization.
+- Team: 600 per key, 1200 per organization.
+- Enterprise: 1200 per key, 6000 per organization.
+- Browser sessions: 1200 per person on every plan.
+
+Responses say where a client stands, per
+[draft-ietf-httpapi-ratelimit-headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/):
+
+```
+RateLimit-Policy: "key";q=600;w=60, "org";q=1200;w=60
+RateLimit: "key";r=412;t=38, "org";r=1007;t=12
+```
+
+`r` is what remains; `t` is the seconds until the quota is whole again, or,
+once it is spent, until the next request is accepted. A refused request
+answers `429` with `Retry-After` and costs nothing. An MCP tool call counts
+each API request it makes, the `whoami` that finds its organization
+included. Heartbeat pings are limited to 30 a minute per check.
+
+## Audit log
+
+Admins read it under Settings, Audit log, filtered by who, what, resource
+and dates, and download it as JSON Lines (`GET
+/api/v1/orgs/{org}/audit/export`, same filters). Each entry names the
+actor as they were then, how they authenticated (web, API key, MCP with
+the client's name, password, GitHub, Google, or ferricheck itself), the
+address and user agent, and for check and settings edits what changed.
+Sign-ins, failed sign-ins and account changes appear in each of the
+person's organizations.
+
+To stream it to a SIEM or log drain, point a webhook channel at the
+collector and turn on its audit stream (or subscribe it to
+`audit.recorded`). Entries arrive signed, as `{ "type": "audit.recorded",
+"timestamp", "data": <entry> }`, retried for about two hours, and logged
+with every other delivery.
+
+## Webhooks
+
+Requests follow [Standard Webhooks](https://www.standardwebhooks.com/):
+`webhook-id` (the same on retries and replays; use it to deduplicate),
+`webhook-timestamp` and `webhook-signature: v1,<base64>`, an HMAC-SHA256 of
+`id.timestamp.body`. A secret starting `whsec_` is base64 and signs with its
+decoded bytes, as the Standard Webhooks libraries expect; any other secret
+signs with its own bytes. `X-Ferricheck-Signature: t=<unix>,v1=<hex>` (HMAC
+of `t.body` with the secret's bytes) is still sent.
+
+Rotate a secret from the channel's edit dialog or `POST
+.../channels/{id}/rotate-secret`: the new secret is shown once, and for the
+overlap (a day by default, at most a week) every request carries a
+signature with each secret. A channel can also subscribe to events beyond
+its routes: incidents for every check, checks created, updated and
+deleted, runs failing and recovering, deploys and audit entries.
+
+The delivery log on the Alerts page shows each attempt's status code,
+latency and response, and sends one again under the same `webhook-id`. An
+endpoint answering `410 Gone` is switched off, with the reason shown.
+
+## Incident tools
+
+- Jira Service Management: create an API integration under Operations and
+  paste its key. Alerts are created with the incident id as the alias and
+  acknowledged and closed by it.
+- incident.io: create an HTTP alert source and enter its ID (the end of its
+  URL) and secret. Alerts fire and resolve under the incident id; incident.io
+  has no acknowledged state.
+- ServiceNow: a user with the `evt_mgmt_integration` role. Events go to
+  `/api/global/em/jsonv2` with the incident id as `message_key`; resolution
+  sends severity 0, which closes the alert.
+- Jira issue: an account email and API token, a project key and issue type.
+  One issue per incident, commented on when it is acknowledged and resolved;
+  with a resolve transition ID it is also moved, for example to Done.
+
+## Data controls
+
+Settings, Data sets how long this organization keeps raw runs, artifacts
+and its audit log, at most what its plan allows, and the most any check may
+keep of its trace and video; one that sets nothing keeps what its plan
+allows (free: runs and audit 30 days, artifacts 7). Shorter retention
+applies at the next hourly maintenance; shorter artifact retention also brings forward the expiry of
+artifacts already kept. A capture limit refuses checks asking for more and
+holds existing ones to it when they run, tests included.
+
+The same page downloads everything the organization holds as JSON Lines
+(`GET /api/v1/orgs/{org}/data-export`): its settings, checks and their
+history, alerting, incidents, status pages, members, keys, runs and audit
+log, without secret values, tokens or channel credentials. Deleting the
+organization (General) takes effect at once and frees its address; its
+artifacts are then removed from storage and its records from the database
+within a few minutes.
 
 ## Runs ferricheck could not judge
 
