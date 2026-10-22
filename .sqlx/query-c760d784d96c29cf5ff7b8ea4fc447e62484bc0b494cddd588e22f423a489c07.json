@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM artifact_expiry WHERE starts_with(key, $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c760d784d96c29cf5ff7b8ea4fc447e62484bc0b494cddd588e22f423a489c07"
+}

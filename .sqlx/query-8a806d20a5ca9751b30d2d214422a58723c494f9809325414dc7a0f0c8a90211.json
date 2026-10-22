@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE status_pages SET published = false, custom_domain = NULL WHERE org_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a806d20a5ca9751b30d2d214422a58723c494f9809325414dc7a0f0c8a90211"
+}

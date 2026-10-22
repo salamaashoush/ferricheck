@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::{non_empty, slugify};
-use crate::auth::{Auth, ClientIp, OrgAccess};
+use crate::auth::{Auth, Client, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::mail::Mail;
@@ -116,11 +116,21 @@ pub struct CreateOrg {
 async fn create(
   State(state): State<AppState>,
   auth: Auth,
+  client: Client,
   Json(body): Json<CreateOrg>,
 ) -> ApiResult<(StatusCode, Json<OrgSummary>)> {
   let user = auth.user()?;
   let mut tx = state.db.begin().await?;
   let org = create_org(&mut tx, user, &body.name, body.slug.as_deref()).await?;
+  audit::write(
+    &mut *tx,
+    audit::Scope::Org(org.id),
+    crate::api::auth::person(user, "session", &client),
+    "organization.created",
+    &org.slug,
+    json!({ "name": org.name }),
+  )
+  .await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(org)))
 }
@@ -166,7 +176,6 @@ pub struct UpdateOrg {
 async fn update_org(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(body): Json<UpdateOrg>,
 ) -> ApiResult<Json<Organization>> {
   access.require(Role::Admin)?;
@@ -182,6 +191,12 @@ async fn update_org(
     ));
   }
   let mut tx = state.db.begin().await?;
+  let before = sqlx::query!(
+    "SELECT name, slug FROM organizations WHERE id = $1 FOR UPDATE",
+    access.org_id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   let row = sqlx::query!(
     "UPDATE organizations SET name = coalesce($2, name), slug = coalesce($3, slug) WHERE id = $1
      RETURNING id, slug, name, plan, created_at",
@@ -191,13 +206,16 @@ async fn update_org(
   )
   .fetch_one(&mut *tx)
   .await?;
+  let changes = audit::diff(
+    &json!({ "name": before.name, "slug": before.slug }),
+    &json!({ "name": row.name, "slug": row.slug }),
+  );
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "organization.updated",
     &row.slug,
-    json!({ "name": row.name }),
+    json!({ "name": row.name, "changes": changes }),
   )
   .await?;
   tx.commit().await?;
@@ -211,29 +229,72 @@ async fn update_org(
   }))
 }
 
-/// Deletes the organization and everything in it, artifacts included.
+/// Deletes the organization and everything in it, artifacts included. It
+/// disappears at once: members lose access, keys and runner tokens stop
+/// working, nothing more runs, public status pages go dark and the slug is
+/// free. The maintenance loop then removes its artifacts from storage and
+/// its rows, once the audit stream has carried this request out (or after
+/// an hour, if that stream is failing).
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
-  responses((status = 204)))]
+  responses((status = 202)))]
 async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
   access.require(Role::Owner)?;
   let mut tx = state.db.begin().await?;
-  // runs and jobs reference no foreign keys (partitioned / hot tables), so
-  // they are cleared explicitly.
-  sqlx::query!("DELETE FROM runs WHERE org_id = $1", access.org_id)
-    .execute(&mut *tx)
-    .await?;
-  sqlx::query!("DELETE FROM organizations WHERE id = $1", access.org_id)
-    .execute(&mut *tx)
-    .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "organization.deletion_requested",
+    &access.slug,
+    json!({}),
+  )
+  .await?;
+  sqlx::query!(
+    "UPDATE organizations SET deletion_requested_at = now(), slug = 'deleted-' || replace(id::text, '-', '')
+     WHERE id = $1",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND revoked_at IS NULL",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE runners SET revoked_at = now()
+     WHERE revoked_at IS NULL AND location_id IN (SELECT id FROM locations WHERE org_id = $1)",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "DELETE FROM schedules WHERE check_id IN (SELECT id FROM checks WHERE org_id = $1)",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "DELETE FROM heartbeat_deadlines WHERE check_id IN (SELECT id FROM checks WHERE org_id = $1)",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE jobs SET status = 'cancelled' WHERE org_id = $1 AND status = 'queued'",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE status_pages SET published = false, custom_domain = NULL WHERE org_id = $1",
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
   tx.commit().await?;
-  let storage = state.storage.clone();
-  let prefix = format!("orgs/{}", access.org_id);
-  tokio::spawn(async move {
-    if let Err(error) = storage.delete_prefix(&prefix).await {
-      tracing::error!(%error, prefix, "deleting an organization's artifacts failed");
-    }
-  });
-  Ok(StatusCode::NO_CONTENT)
+  state.status_cache.lock().clear();
+  Ok(StatusCode::ACCEPTED)
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -273,7 +334,6 @@ pub struct UpdateMember {
 async fn update_member(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(body): Json<UpdateMember>,
 ) -> ApiResult<StatusCode> {
@@ -306,7 +366,6 @@ async fn update_member(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "member.role_changed",
     user,
     json!({ "from": current, "to": body.role }),
@@ -338,7 +397,6 @@ async fn ensure_another_owner(tx: &mut Transaction<'_, Postgres>, org: Uuid, lea
 async fn remove_member(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, user) = path;
@@ -368,7 +426,7 @@ async fn remove_member(
   )
   .execute(&mut *tx)
   .await?;
-  audit::record(&mut *tx, &access, ip, "member.removed", user, json!({})).await?;
+  audit::record(&mut *tx, &access, "member.removed", user, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -409,7 +467,6 @@ pub struct Invite {
 async fn invite(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(body): Json<Invite>,
 ) -> ApiResult<(StatusCode, Json<Invitation>)> {
   access.require(Role::Admin)?;
@@ -440,7 +497,6 @@ async fn invite(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "member.invited",
     &email,
     json!({ "role": body.role }),
@@ -476,12 +532,24 @@ async fn revoke_invitation(
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
   access.require(Role::Admin)?;
-  sqlx::query!(
-    "DELETE FROM invitations WHERE id = $1 AND org_id = $2",
+  let mut tx = state.db.begin().await?;
+  let revoked = sqlx::query_scalar!(
+    r#"DELETE FROM invitations WHERE id = $1 AND org_id = $2 RETURNING email::text AS "email!""#,
     id,
     access.org_id
   )
-  .execute(&state.db)
+  .fetch_optional(&mut *tx)
   .await?;
+  if let Some(email) = revoked {
+    audit::record(
+      &mut *tx,
+      &access,
+      "member.invitation_revoked",
+      &email,
+      json!({ "invitationId": id }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

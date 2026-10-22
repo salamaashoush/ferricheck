@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM audit_log WHERE id IN (\n         SELECT id FROM audit_log WHERE org_id = $1 AND id < uuid_floor($2) LIMIT 5000 FOR UPDATE SKIP LOCKED\n       )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8381e61f5b90b2c41aa281c6441fa21a7e9938b010a8f249338f5d49e2a78db2"
+}

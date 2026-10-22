@@ -1,9 +1,12 @@
-//! Housekeeping: run partitions ahead of time, retention, expired rows.
+//! Housekeeping: run partitions ahead of time, retention, expired rows, and
+//! the purge of organizations whose owners deleted them.
 
 use std::time::Duration;
 
-use chrono::{Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use uuid::Uuid;
 
+use crate::plans::{self, DataControls};
 use crate::state::AppState;
 
 pub async fn run_maintenance(state: AppState) {
@@ -20,6 +23,8 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   ensure_partitions(state).await?;
   drop_expired_partitions(state).await?;
   delete_expired_artifacts(state).await?;
+  apply_org_retention(state).await?;
+  crate::limiter::sweep(&state.db).await?;
   let trials = sqlx::query!(
     "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'
      RETURNING id, org_id, check_id"
@@ -53,6 +58,154 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
     .await?;
   crate::api::idempotency::sweep(state).await?;
   Ok(())
+}
+
+/// Each organization's retention for raw runs and its audit log: what its
+/// plan allows, narrowed by its own data controls. Runs never outlive the
+/// server's own retention, which drops whole partitions.
+pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
+  let orgs = sqlx::query!(
+    "SELECT id, plan, run_retention_days, audit_retention_days FROM organizations
+     WHERE deletion_requested_at IS NULL"
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let days = |value: Option<i32>| value.and_then(|days| u32::try_from(days).ok());
+  for org in orgs {
+    let limits = plans::limits(&org.plan).narrowed(&DataControls {
+      run_retention_days: days(org.run_retention_days),
+      audit_retention_days: days(org.audit_retention_days),
+      ..DataControls::default()
+    });
+    if limits.retention_days < state.config.retention_days {
+      delete_runs_before(
+        state,
+        org.id,
+        Utc::now() - chrono::Days::new(u64::from(limits.retention_days)),
+      )
+      .await?;
+    }
+    delete_audit_before(
+      state,
+      org.id,
+      Utc::now() - chrono::Days::new(u64::from(limits.audit_days)),
+    )
+    .await?;
+  }
+  Ok(())
+}
+
+/// Deletes an organization's runs from before `cutoff`, and the artifacts
+/// they point at, a batch at a time.
+pub async fn delete_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+  let mut deleted = 0;
+  loop {
+    let mut tx = state.db.begin().await?;
+    let manifests = sqlx::query_scalar!(
+      "DELETE FROM runs WHERE id IN (
+         SELECT id FROM runs WHERE org_id = $1 AND id < uuid_floor($2) LIMIT 1000 FOR UPDATE SKIP LOCKED
+       ) RETURNING artifacts",
+      org,
+      cutoff,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if manifests.is_empty() {
+      return Ok(deleted);
+    }
+    let keys: Vec<String> = manifests
+      .iter()
+      .filter_map(serde_json::Value::as_array)
+      .flatten()
+      .filter_map(|artifact| artifact["key"].as_str().map(str::to_owned))
+      .collect();
+    for key in &keys {
+      if let Err(error) = state.storage.delete(key).await {
+        tracing::warn!(%error, key, "artifact delete failed");
+      }
+    }
+    sqlx::query!("DELETE FROM artifact_expiry WHERE key = ANY($1)", &keys)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    deleted += manifests.len();
+  }
+}
+
+async fn delete_audit_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> sqlx::Result<u64> {
+  let mut deleted = 0;
+  loop {
+    let batch = sqlx::query!(
+      "DELETE FROM audit_log WHERE id IN (
+         SELECT id FROM audit_log WHERE org_id = $1 AND id < uuid_floor($2) LIMIT 5000 FOR UPDATE SKIP LOCKED
+       )",
+      org,
+      cutoff,
+    )
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+    if batch == 0 {
+      return Ok(deleted);
+    }
+    deleted += batch;
+  }
+}
+
+pub async fn run_purges(state: AppState) {
+  // The first pass waits a period too: a deletion is never urgent, and a
+  // replica starting up has enough to do.
+  let period = Duration::from_mins(1);
+  let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  loop {
+    tick.tick().await;
+    if let Err(error) = purge_deleted_orgs(&state).await {
+      tracing::error!(%error, "purging deleted organizations failed");
+    }
+  }
+}
+
+/// Removes organizations whose deletion was requested: their artifacts from
+/// storage first, then their rows. One waits until its pending deliveries
+/// are out, so the audit stream carries the deletion request, for at most
+/// an hour. Storage that cannot be cleared leaves the organization for the
+/// next pass.
+pub async fn purge_deleted_orgs(state: &AppState) -> anyhow::Result<usize> {
+  let mut purged = 0;
+  loop {
+    let mut tx = state.db.begin().await?;
+    let Some(org) = sqlx::query_scalar!(
+      "SELECT o.id FROM organizations o
+       WHERE o.deletion_requested_at IS NOT NULL
+         AND (o.deletion_requested_at < now() - interval '1 hour'
+              OR NOT EXISTS (SELECT 1 FROM notifications n WHERE n.org_id = o.id AND n.status = 'pending'))
+       ORDER BY o.deletion_requested_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+      return Ok(purged);
+    };
+    let prefix = format!("orgs/{org}");
+    state.storage.delete_prefix(&prefix).await?;
+    sqlx::query!(
+      "DELETE FROM artifact_expiry WHERE starts_with(key, $1)",
+      format!("{prefix}/")
+    )
+    .execute(&mut *tx)
+    .await?;
+    // runs carry no foreign key (partitioned), so they go explicitly.
+    sqlx::query!("DELETE FROM runs WHERE org_id = $1", org)
+      .execute(&mut *tx)
+      .await?;
+    sqlx::query!("DELETE FROM organizations WHERE id = $1", org)
+      .execute(&mut *tx)
+      .await?;
+    tx.commit().await?;
+    tracing::info!(%org, "purged a deleted organization");
+    purged += 1;
+  }
 }
 
 /// The current month and the next two always exist, so an insert never

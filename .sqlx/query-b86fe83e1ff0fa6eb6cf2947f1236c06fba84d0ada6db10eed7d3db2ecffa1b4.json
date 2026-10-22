@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations SET deletion_requested_at = now(), slug = 'deleted-' || replace(id::text, '-', '')\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b86fe83e1ff0fa6eb6cf2947f1236c06fba84d0ada6db10eed7d3db2ecffa1b4"
+}

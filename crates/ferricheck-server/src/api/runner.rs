@@ -23,6 +23,7 @@ use crate::crypto::hash_token;
 use crate::engine::record::{RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
+use crate::plans::Allowance;
 use crate::state::AppState;
 use crate::storage::{Storage, valid_artifact_name};
 
@@ -206,6 +207,8 @@ struct Claimed {
   since_baseline: Option<i64>,
   trace_propagation: bool,
   trace_state: Option<String>,
+  trace_capture: Option<String>,
+  video_capture: Option<String>,
 }
 
 async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiResult<Vec<Job>> {
@@ -233,8 +236,10 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
               c.project_id AS "project_id?", cs.kept_failures AS "kept_failures?",
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
-              coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?"
-       FROM leased l LEFT JOIN checks c ON c.id = l.check_id
+              coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
+              o.trace_capture, o.video_capture
+       FROM leased l JOIN organizations o ON o.id = l.org_id
+       LEFT JOIN checks c ON c.id = l.check_id
        LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1
        LEFT JOIN org_observability ob ON ob.org_id = l.org_id"#,
     runner.location,
@@ -417,6 +422,19 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     }),
     Task::Explore { .. } => None,
   };
+  // Held to the organization's data controls as they stand now, tests
+  // included: a check saved before they tightened keeps no more than they
+  // allow. Plans bind when a check is saved, so a downgrade leaves running
+  // checks alone.
+  let allowed = |setting: Option<&str>| setting.and_then(Allowance::parse).unwrap_or(Allowance::Always);
+  let (trace_allowed, video_allowed) = (
+    allowed(row.trace_capture.as_deref()),
+    allowed(row.video_capture.as_deref()),
+  );
+  let capture = capture.map(|directive| CaptureDirective {
+    trace: trace_allowed.clamp(directive.trace),
+    video: video_allowed.clamp(directive.video),
+  });
   Ok(Job {
     id: row.id,
     kind,
@@ -572,7 +590,7 @@ async fn report(
       if outcome.opened_incident.is_some() && state.ai.is_some() {
         let (state, org, run) = (state.clone(), leased.org_id, outcome.run_id);
         tokio::spawn(async move {
-          if let Err(error) = crate::api::runs::diagnose_run(&state, org, run).await {
+          if let Err(error) = crate::api::runs::diagnose_run(&state, org, run, None).await {
             tracing::warn!(%error, "automatic diagnosis failed");
           }
         });

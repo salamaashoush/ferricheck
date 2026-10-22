@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations SET run_retention_days = $2, artifact_retention_days = $3, audit_retention_days = $4,\n            trace_capture = $5, video_capture = $6\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c7d653ae5253e4a2b9e0cf908f839f52d066923aff4bd9281b462a9eae8e4058"
+}

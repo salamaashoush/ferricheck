@@ -10,6 +10,7 @@ pub mod channels;
 pub mod check_edits;
 pub mod checks;
 pub mod confirm;
+pub mod data;
 pub mod deploy;
 pub mod drafts;
 pub mod editor;
@@ -118,6 +119,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(drafts::router())
     .merge(editor::router())
     .merge(audit::router())
+    .merge(data::router())
     .merge(billing::router())
     .merge(admin::router())
 }
@@ -175,7 +177,8 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
       "/api/openapi.json",
       axum::routing::get(move || std::future::ready(axum::Json(doc.clone()))),
     )
-    .layer(DefaultBodyLimit::max(1024 * 1024));
+    .layer(DefaultBodyLimit::max(1024 * 1024))
+    .layer(axum::middleware::from_fn(crate::limiter::headers));
   // The MCP endpoint forwards to the JSON API in-process.
   let mcp = crate::mcp::service(
     api.clone().with_state(state.clone()),

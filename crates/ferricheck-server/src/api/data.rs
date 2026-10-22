@@ -1,0 +1,253 @@
+//! What an organization keeps and for how long, and everything it has as
+//! one file: retention and capture held under the plan's limits, and a
+//! JSON Lines export of every record.
+
+use axum::Json;
+use axum::extract::State;
+use axum::response::Response;
+use chrono::Utc;
+use ferricheck_core::Role;
+use futures::TryStreamExt;
+use serde::Serialize;
+use serde_json::json;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::api::audit;
+use crate::api::types::json_lines;
+use crate::auth::OrgAccess;
+use crate::error::{ApiError, ApiResult};
+use crate::plans::{self, Allowance, DataControls, Limits};
+use crate::state::AppState;
+
+pub fn router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .routes(routes!(get_controls, set_controls))
+    .routes(routes!(export))
+}
+
+/// An organization's plan and data controls, as stored.
+pub async fn load<'e, E>(executor: E, org: Uuid) -> sqlx::Result<(String, DataControls)>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  let row = sqlx::query!(
+    "SELECT plan, run_retention_days, artifact_retention_days, audit_retention_days, trace_capture, video_capture
+     FROM organizations WHERE id = $1",
+    org
+  )
+  .fetch_one(executor)
+  .await?;
+  let days = |value: Option<i32>| value.and_then(|days| u32::try_from(days).ok());
+  Ok((
+    row.plan,
+    DataControls {
+      run_retention_days: days(row.run_retention_days),
+      artifact_retention_days: days(row.artifact_retention_days),
+      audit_retention_days: days(row.audit_retention_days),
+      trace_capture: row.trace_capture.as_deref().and_then(Allowance::parse),
+      video_capture: row.video_capture.as_deref().and_then(Allowance::parse),
+    },
+  ))
+}
+
+/// The plan's limits narrowed by the organization's own controls.
+pub async fn effective<'e, E>(executor: E, org: Uuid) -> sqlx::Result<Limits>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  let (plan, controls) = load(executor, org).await?;
+  Ok(plans::limits(&plan).narrowed(&controls))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DataSettings {
+  /// What the organization chose; `null` fields take the plan's limit.
+  pub controls: DataControls,
+  /// What the plan allows at most.
+  pub plan: Limits,
+  /// What applies: the plan narrowed by the controls, and runs by the
+  /// server's own retention too.
+  pub effective: Limits,
+}
+
+async fn settings(state: &AppState, org: Uuid) -> ApiResult<DataSettings> {
+  let (plan, controls) = load(&state.db, org).await?;
+  let limits = plans::limits(&plan);
+  let mut effective = limits.narrowed(&controls);
+  effective.retention_days = effective.retention_days.min(state.config.retention_days);
+  Ok(DataSettings {
+    controls,
+    plan: limits,
+    effective,
+  })
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/data-controls", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, body = DataSettings)))]
+async fn get_controls(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<DataSettings>> {
+  Ok(Json(settings(&state, access.org_id).await?))
+}
+
+/// Replaces the organization's data controls. A shorter artifact retention
+/// also brings forward the expiry of artifacts already kept, counted from
+/// the run that kept them; shorter run and audit retention apply at the
+/// next hourly maintenance.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/data-controls", tag = "organizations", params(("org" = String, Path)),
+  request_body = DataControls, responses((status = 200, body = DataSettings)))]
+async fn set_controls(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Json(controls): Json<DataControls>,
+) -> ApiResult<Json<DataSettings>> {
+  access.require(Role::Admin)?;
+  let mut tx = state.db.begin().await?;
+  let (plan, before) = load(&mut *tx, access.org_id).await?;
+  let limits = plans::limits(&plan);
+  if let Some((field, message)) = controls.excess(&limits) {
+    return Err(ApiError::invalid(field, message));
+  }
+  let days = |value: Option<u32>| value.map(|days| i32::try_from(days).unwrap_or(i32::MAX));
+  sqlx::query!(
+    "UPDATE organizations SET run_retention_days = $2, artifact_retention_days = $3, audit_retention_days = $4,
+            trace_capture = $5, video_capture = $6
+     WHERE id = $1",
+    access.org_id,
+    days(controls.run_retention_days),
+    days(controls.artifact_retention_days),
+    days(controls.audit_retention_days),
+    controls.trace_capture.map(Allowance::as_str),
+    controls.video_capture.map(Allowance::as_str),
+  )
+  .execute(&mut *tx)
+  .await?;
+  let artifact_days = limits.narrowed(&controls).artifact_days;
+  if artifact_days < limits.narrowed(&before).artifact_days {
+    // Every artifact key names the job that made it, and the job's UUIDv7
+    // id says when.
+    sqlx::query!(
+      r#"UPDATE artifact_expiry SET
+           expires_at = least(expires_at,
+                              uuid_extract_timestamp(substring(key FROM '/([0-9a-f-]{36})/[^/]+$')::uuid)
+                                + make_interval(days => $2))
+         WHERE starts_with(key, $1) AND substring(key FROM '/([0-9a-f-]{36})/[^/]+$') IS NOT NULL"#,
+      format!("orgs/{}/", access.org_id),
+      i32::try_from(artifact_days).unwrap_or(i32::MAX),
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
+  let changes = audit::diff(
+    &serde_json::to_value(before).map_err(anyhow::Error::from)?,
+    &serde_json::to_value(controls).map_err(anyhow::Error::from)?,
+  );
+  audit::record(
+    &mut *tx,
+    &access,
+    "organization.data_controls_updated",
+    &access.slug,
+    json!({ "changes": changes }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(settings(&state, access.org_id).await?))
+}
+
+/// Everything the organization holds, as JSON Lines: one record per line,
+/// each with a `type` and the columns it is stored with. Credentials stay
+/// out: channel configurations, secret values, key and runner token hashes,
+/// heartbeat tokens. Artifacts are listed on their runs, not included.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/data-export", tag = "organizations", params(("org" = String, Path)),
+  responses((status = 200, content_type = "application/x-ndjson", body = String)))]
+async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Response> {
+  access.require(Role::Admin)?;
+  audit::record(&state.db, &access, "organization.exported", &access.slug, json!({})).await?;
+  let db = state.db.clone();
+  let org = access.org_id;
+  let lines = async_stream::try_stream! {
+    // UNION ALL runs its branches in turn and streams each as it goes, so
+    // the export is one query that never holds the organization in memory.
+    let mut rows = sqlx::query_scalar!(
+      r#"SELECT line AS "line!" FROM (
+           SELECT (jsonb_build_object('type', 'organization')
+                   || (to_jsonb(o) - 'stripe_customer_id' - 'stripe_subscription_id'))::text AS line
+           FROM organizations o WHERE o.id = $1
+           UNION ALL
+           SELECT jsonb_build_object('type', 'member', 'user_id', u.id, 'name', u.name, 'email', u.email,
+                                     'role', m.role, 'created_at', m.created_at)::text
+           FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'invitation') || (to_jsonb(i) - 'org_id' - 'token_hash'))::text
+           FROM invitations i WHERE i.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'project') || (to_jsonb(p) - 'org_id'))::text
+           FROM projects p WHERE p.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'check', 'locations',
+                     (SELECT coalesce(jsonb_agg(cl.location_id), '[]') FROM check_locations cl WHERE cl.check_id = c.id))
+                   || (to_jsonb(c) - 'org_id' - 'ping_token'))::text
+           FROM checks c WHERE c.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'check_version') || to_jsonb(v))::text
+           FROM check_versions v JOIN checks c ON c.id = v.check_id WHERE c.org_id = $1
+           UNION ALL
+           SELECT jsonb_build_object('type', 'secret', 'id', s.id, 'name', s.name, 'project_id', s.project_id,
+                                     'created_at', s.created_at, 'updated_at', s.updated_at)::text
+           FROM secrets s WHERE s.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'channel') || (to_jsonb(ch) - 'org_id' - 'config'))::text
+           FROM alert_channels ch WHERE ch.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'alert_route') || (to_jsonb(r) - 'org_id'))::text
+           FROM alert_routes r WHERE r.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'escalation_policy', 'steps',
+                     (SELECT coalesce(jsonb_agg(to_jsonb(s) - 'policy_id' ORDER BY s.position), '[]')
+                      FROM escalation_steps s WHERE s.policy_id = p.id))
+                   || (to_jsonb(p) - 'org_id'))::text
+           FROM escalation_policies p WHERE p.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'maintenance_window') || (to_jsonb(w) - 'org_id'))::text
+           FROM maintenance_windows w WHERE w.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'status_page',
+                     'components', (SELECT coalesce(jsonb_agg(to_jsonb(sc) - 'page_id' ORDER BY sc.position), '[]')
+                                    FROM status_page_components sc WHERE sc.page_id = sp.id),
+                     'notices', (SELECT coalesce(jsonb_agg(to_jsonb(n) - 'page_id' ORDER BY n.id), '[]')
+                                 FROM status_page_notices n WHERE n.page_id = sp.id))
+                   || (to_jsonb(sp) - 'org_id'))::text
+           FROM status_pages sp WHERE sp.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'incident',
+                     'events', (SELECT coalesce(jsonb_agg(to_jsonb(e) - 'incident_id' ORDER BY e.id), '[]')
+                                FROM incident_events e WHERE e.incident_id = i.id))
+                   || (to_jsonb(i) - 'org_id'))::text
+           FROM incidents i WHERE i.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'api_key') || (to_jsonb(k) - 'org_id' - 'token_hash'))::text
+           FROM api_keys k WHERE k.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'location',
+                     'runners', (SELECT coalesce(jsonb_agg(to_jsonb(rn) - 'token_hash' - 'location_id' ORDER BY rn.id), '[]')
+                                 FROM runners rn WHERE rn.location_id = l.id))
+                   || (to_jsonb(l) - 'org_id'))::text
+           FROM locations l WHERE l.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'run') || (to_jsonb(r) - 'org_id'))::text
+           FROM runs r WHERE r.org_id = $1
+           UNION ALL
+           SELECT (jsonb_build_object('type', 'audit') || audit_entry_json(a))::text
+           FROM audit_log a WHERE a.org_id = $1
+         ) export"#,
+      org,
+    )
+    .fetch(&db);
+    while let Some(line) = rows.try_next().await? {
+      yield line;
+    }
+  };
+  let filename = format!("{}-{}.jsonl", access.slug, Utc::now().format("%Y%m%d"));
+  Ok(json_lines(&filename, lines))
+}

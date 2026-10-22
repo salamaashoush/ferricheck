@@ -2,8 +2,8 @@
 //! downgrade leaves existing checks running until someone edits them.
 
 use ferricheck_core::CheckKind;
-use ferricheck_core::capture::{CaptureMode, CapturePolicy};
-use serde::Serialize;
+use ferricheck_core::capture::{CaptureMode, CapturePolicy, Keep};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -18,13 +18,19 @@ pub struct Limits {
   /// Days a run's trace, video and screenshots are kept; its summary stays
   /// as long as the run.
   pub artifact_days: u32,
+  /// Days the audit log is kept.
+  pub audit_days: u32,
+  /// API requests per minute for one key.
+  pub key_requests_per_minute: u32,
+  /// API requests per minute for all of the organization's keys together.
+  pub org_requests_per_minute: u32,
   pub trace: Allowance,
   pub video: Allowance,
   pub ai: bool,
 }
 
 /// How far a plan lets a check keep an artifact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Allowance {
   Never,
@@ -45,6 +51,9 @@ pub fn limits(plan: &str) -> Limits {
       max_members: 25,
       retention_days: 90,
       artifact_days: 30,
+      audit_days: 180,
+      key_requests_per_minute: 600,
+      org_requests_per_minute: 1200,
       trace: Allowance::Always,
       video: Allowance::OnFailure,
       ai: true,
@@ -58,6 +67,9 @@ pub fn limits(plan: &str) -> Limits {
       max_members: 10_000,
       retention_days: 400,
       artifact_days: 90,
+      audit_days: 400,
+      key_requests_per_minute: 1200,
+      org_requests_per_minute: 6000,
       trace: Allowance::Always,
       video: Allowance::Always,
       ai: true,
@@ -71,6 +83,9 @@ pub fn limits(plan: &str) -> Limits {
       max_members: 3,
       retention_days: 30,
       artifact_days: 7,
+      audit_days: 30,
+      key_requests_per_minute: 300,
+      org_requests_per_minute: 600,
       trace: Allowance::OnFailure,
       video: Allowance::Never,
       ai: true,
@@ -78,15 +93,146 @@ pub fn limits(plan: &str) -> Limits {
   }
 }
 
+impl Allowance {
+  /// Whether a check's capture mode asks for more than this allows.
+  const fn refuses(self, mode: CaptureMode) -> bool {
+    match self {
+      Self::Always => false,
+      Self::OnFailure => matches!(mode, CaptureMode::Always),
+      Self::Never => !matches!(mode, CaptureMode::Never),
+    }
+  }
+
+  /// A job's directive held to this allowance, so a check saved before the
+  /// allowance shrank keeps no more than it now may.
+  #[must_use]
+  pub const fn clamp(self, keep: Keep) -> Keep {
+    match (self, keep) {
+      (Self::Never, _) => Keep::Never,
+      (Self::OnFailure, Keep::Always) => Keep::OnFailure,
+      (_, keep) => keep,
+    }
+  }
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Never => "never",
+      Self::OnFailure => "on_failure",
+      Self::Always => "always",
+    }
+  }
+
+  #[must_use]
+  pub fn parse(text: &str) -> Option<Self> {
+    match text {
+      "never" => Some(Self::Never),
+      "on_failure" => Some(Self::OnFailure),
+      "always" => Some(Self::Always),
+      _ => None,
+    }
+  }
+}
+
+/// What an organization chose to keep, each at most what its plan allows.
+/// `None` takes the plan's own limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DataControls {
+  /// Days raw runs are kept.
+  pub run_retention_days: Option<u32>,
+  /// Days traces, videos and screenshots are kept.
+  pub artifact_retention_days: Option<u32>,
+  /// Days the audit log is kept.
+  pub audit_retention_days: Option<u32>,
+  /// The most any check may keep of its trace.
+  pub trace_capture: Option<Allowance>,
+  /// The most any check may keep of its video.
+  pub video_capture: Option<Allowance>,
+}
+
+impl DataControls {
+  /// The setting that asks for more than `limits` allow, and why.
+  #[must_use]
+  pub fn excess(&self, limits: &Limits) -> Option<(&'static str, String)> {
+    let days = [
+      (
+        "runRetentionDays",
+        self.run_retention_days,
+        limits.retention_days,
+        "raw runs",
+      ),
+      (
+        "artifactRetentionDays",
+        self.artifact_retention_days,
+        limits.artifact_days,
+        "artifacts",
+      ),
+      (
+        "auditRetentionDays",
+        self.audit_retention_days,
+        limits.audit_days,
+        "the audit log",
+      ),
+    ];
+    for (field, chosen, max, what) in days {
+      match chosen {
+        Some(0) => return Some((field, "keep for at least one day".to_owned())),
+        Some(chosen) if chosen > max => {
+          return Some((field, format!("your plan keeps {what} at most {max} days")));
+        },
+        _ => {},
+      }
+    }
+    if self.trace_capture.is_some_and(|chosen| chosen > limits.trace) {
+      return Some(("traceCapture", "your plan does not keep traces that often".to_owned()));
+    }
+    if self.video_capture.is_some_and(|chosen| chosen > limits.video) {
+      return Some(("videoCapture", "your plan does not keep video that often".to_owned()));
+    }
+    None
+  }
+
+  /// Why the organization's own controls refuse `policy`, if they do.
+  #[must_use]
+  pub fn capture_refusal(&self, policy: CapturePolicy) -> Option<&'static str> {
+    if let Some(trace) = self.trace_capture.filter(|allow| allow.refuses(policy.trace)) {
+      return Some(match trace {
+        Allowance::Never => "this organization does not keep traces",
+        _ => "this organization keeps a trace on failure or retry, not on every run",
+      });
+    }
+    if let Some(video) = self.video_capture.filter(|allow| allow.refuses(policy.video)) {
+      return Some(match video {
+        Allowance::Never => "this organization does not record video",
+        _ => "this organization keeps video on failure or retry, not on every run",
+      });
+    }
+    None
+  }
+}
+
 impl Limits {
+  /// The plan's limits narrowed by the organization's data controls.
+  #[must_use]
+  pub fn narrowed(mut self, controls: &DataControls) -> Self {
+    let narrow = |max: u32, chosen: Option<u32>| chosen.map_or(max, |days| days.clamp(1, max));
+    self.retention_days = narrow(self.retention_days, controls.run_retention_days);
+    self.artifact_days = narrow(self.artifact_days, controls.artifact_retention_days);
+    self.audit_days = narrow(self.audit_days, controls.audit_retention_days);
+    self.trace = controls
+      .trace_capture
+      .map_or(self.trace, |chosen| chosen.min(self.trace));
+    self.video = controls
+      .video_capture
+      .map_or(self.video, |chosen| chosen.min(self.video));
+    self
+  }
+
   /// Why `policy` is not allowed on this plan, if it is not.
   #[must_use]
   pub fn capture_refusal(&self, policy: CapturePolicy) -> Option<&'static str> {
-    let refused = |mode: CaptureMode, allowance: Allowance| match allowance {
-      Allowance::Always => false,
-      Allowance::OnFailure => mode == CaptureMode::Always,
-      Allowance::Never => mode != CaptureMode::Never,
-    };
+    let refused = |mode: CaptureMode, allowance: Allowance| allowance.refuses(mode);
     if refused(policy.trace, self.trace) {
       return Some(match self.trace {
         Allowance::Never => "your plan does not keep traces",
@@ -150,6 +296,45 @@ mod tests {
       limits("enterprise")
         .capture_refusal(policy(CaptureMode::Always, CaptureMode::Always))
         .is_none()
+    );
+  }
+
+  #[test]
+  fn organizations_narrow_their_plan() {
+    let team = limits("team");
+    let controls = DataControls {
+      run_retention_days: Some(14),
+      artifact_retention_days: None,
+      audit_retention_days: Some(900),
+      trace_capture: Some(Allowance::OnFailure),
+      video_capture: Some(Allowance::Never),
+    };
+    assert_eq!(
+      controls.excess(&team).map(|(field, _)| field),
+      Some("auditRetentionDays")
+    );
+    let narrowed = team.narrowed(&controls);
+    assert_eq!(narrowed.retention_days, 14);
+    assert_eq!(narrowed.artifact_days, team.artifact_days);
+    assert_eq!(narrowed.audit_days, team.audit_days, "never beyond the plan");
+    assert_eq!(narrowed.trace, Allowance::OnFailure);
+    assert_eq!(Allowance::OnFailure.clamp(Keep::Always), Keep::OnFailure);
+    assert_eq!(Allowance::Never.clamp(Keep::OnFailure), Keep::Never);
+    assert!(
+      controls
+        .capture_refusal(CapturePolicy {
+          trace: CaptureMode::OnFailure,
+          video: CaptureMode::OnFailure
+        })
+        .is_some_and(|why| why.contains("video"))
+    );
+    assert!(
+      DataControls {
+        trace_capture: Some(Allowance::Always),
+        ..DataControls::default()
+      }
+      .excess(&limits("free"))
+      .is_some()
     );
   }
 }

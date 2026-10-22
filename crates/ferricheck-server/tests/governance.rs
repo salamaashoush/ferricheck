@@ -1,0 +1,1085 @@
+//! Audit, webhooks, incident integrations, rate limits and data controls,
+//! against a real database and stand-in receivers on real sockets.
+#![cfg(test)]
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use common::TestApp;
+use hmac::{Hmac, KeyInit, Mac};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// One request a stand-in received.
+#[derive(Debug, Clone)]
+struct Received {
+  path: String,
+  headers: HeaderMap,
+  body: Bytes,
+}
+
+impl Received {
+  fn json(&self) -> Value {
+    serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+  }
+
+  fn header(&self, name: &str) -> &str {
+    self.headers.get(name).map_or("", |v| v.to_str().unwrap())
+  }
+}
+
+type Log = Arc<Mutex<Vec<Received>>>;
+
+/// A server that records every request and answers what `answer` says for
+/// its path.
+async fn stand_in(answer: fn(&str) -> (StatusCode, String)) -> (SocketAddr, Log) {
+  let log: Log = Arc::default();
+  let recorded = log.clone();
+  let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
+    let recorded = recorded.clone();
+    async move {
+      let path = uri
+        .path_and_query()
+        .map_or_else(|| uri.path().to_owned(), ToString::to_string);
+      let (status, reply) = answer(&path);
+      recorded.lock().unwrap().push(Received { path, headers, body });
+      (status, [("content-type", "application/json")], reply)
+    }
+  });
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (address, log)
+}
+
+/// Delivers until the outbox has nothing due, as the notifier would over
+/// several ticks.
+async fn drain(app: &TestApp) {
+  for _ in 0..20 {
+    if ferricheck_server::notify::deliver_due(&app.state).await.unwrap() == 0 {
+      return;
+    }
+  }
+  panic!("the outbox never emptied");
+}
+
+fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
+  let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+  mac.update(message);
+  mac.finalize().into_bytes().to_vec()
+}
+
+/// What a Standard Webhooks receiver does with the `whsec_` secret.
+fn verifies(secret: &str, request: &Received) -> bool {
+  let key = STANDARD.decode(secret.trim_start_matches("whsec_")).unwrap();
+  let signed = format!(
+    "{}.{}.{}",
+    request.header("webhook-id"),
+    request.header("webhook-timestamp"),
+    String::from_utf8_lossy(&request.body)
+  );
+  let expected = format!("v1,{}", STANDARD.encode(hmac(&key, signed.as_bytes())));
+  request
+    .header("webhook-signature")
+    .split(' ')
+    .any(|sig| sig == expected)
+}
+
+async fn key(app: &TestApp, cookie: &str, org: &str, role: &str) -> (String, String) {
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      cookie,
+      json!({ "name": format!("{role} key"), "role": role }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  (
+    created.body["token"].as_str().unwrap().to_owned(),
+    created.body["key"]["id"].as_str().unwrap().to_owned(),
+  )
+}
+
+async fn http_check(app: &TestApp, auth: &str, org: &str, name: &str) -> String {
+  let project = app.project(auth, org).await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      auth,
+      json!({ "projectId": project, "name": name, "kind": "heartbeat", "config": { "periodSeconds": 3600 },
+              "intervalSeconds": 60 }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  created.body["id"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_audit_log_keeps_who_did_what_and_filters_and_exports(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let audit = |query: &str| format!("/api/v1/orgs/{org}/audit{query}");
+
+  // Signing in, and failing to, lands in the person's organizations.
+  let wrong = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/login",
+      None,
+      Some(json!({ "email": "salama@example.com", "password": "not the password" })),
+    )
+    .await;
+  assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+  let signed_in = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/login",
+      None,
+      Some(json!({ "email": "salama@example.com", "password": "correct horse battery" })),
+    )
+    .await;
+  assert_eq!(signed_in.status, StatusCode::OK);
+
+  // A check edited through the API carries what changed.
+  let check = http_check(&app, &cookie, &org, "Backups").await;
+  let patched = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/checks/{check}"),
+      Some(&cookie),
+      Some(json!({ "name": "Nightly backups", "tags": ["db"] })),
+    )
+    .await;
+  assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+
+  // A key acts, then is deleted outright: its entries still name it.
+  let (token, key_id) = key(&app, &cookie, &org, "member").await;
+  let paused = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks/{check}/mute"),
+      &token,
+      json!({ "until": "2099-01-01T00:00:00Z" }),
+    )
+    .await;
+  assert_eq!(paused.status, StatusCode::NO_CONTENT, "{}", paused.body);
+  sqlx::query("DELETE FROM api_keys WHERE id = $1::uuid")
+    .bind(&key_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+  let page = app.get(&audit(""), &cookie).await;
+  assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+  let items = page.body["items"].as_array().unwrap();
+  let entry = |action: &str| {
+    items
+      .iter()
+      .find(|e| e["action"] == action)
+      .unwrap_or_else(|| panic!("no {action} in {items:#?}"))
+      .clone()
+  };
+  let failed = entry("auth.login_failed");
+  assert_eq!(failed["authMethod"], "password");
+  assert_eq!(failed["actorName"], "Salama");
+  assert_eq!(entry("auth.login")["actorEmail"], "salama@example.com");
+  let updated = entry("check.updated");
+  assert_eq!(updated["authMethod"], "session");
+  assert_eq!(
+    updated["data"]["changes"]["name"],
+    json!({ "before": "Backups", "after": "Nightly backups" })
+  );
+  assert_eq!(
+    updated["data"]["changes"]["tags"],
+    json!({ "before": [], "after": ["db"] })
+  );
+  let muted = entry("check.muted");
+  assert_eq!(muted["authMethod"], "api_key");
+  assert_eq!(muted["actorKey"], "member key");
+  assert_eq!(muted["actorId"], key_id.as_str(), "the key's id outlives the key");
+  assert_eq!(muted["actorKind"], "api_key");
+
+  // Filters combine; a prefix takes every action under it.
+  let by_key = app.get(&audit(&format!("?actor={key_id}")), &cookie).await;
+  assert!(
+    by_key.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .all(|e| e["actorId"] == key_id.as_str()),
+    "{}",
+    by_key.body
+  );
+  let checks = app
+    .get(&audit(&format!("?action=check.*&target={check}")), &cookie)
+    .await;
+  let actions: Vec<&str> = checks.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|e| e["action"].as_str().unwrap())
+    .collect();
+  assert_eq!(actions, ["check.muted", "check.updated", "check.created"]);
+  let future = app.get(&audit("?from=2099-01-01T00:00:00Z"), &cookie).await;
+  assert_eq!(future.body["items"], json!([]));
+  let backwards = app
+    .get(&audit("?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z"), &cookie)
+    .await;
+  assert_eq!(backwards.body["error"]["field"], "from");
+
+  // Pages chain through nextCursor without repeating an entry.
+  let first = app.get(&audit("?limit=2"), &cookie).await;
+  let cursor = first.body["nextCursor"].as_str().unwrap();
+  let second = app.get(&audit(&format!("?limit=2&before={cursor}")), &cookie).await;
+  assert_ne!(first.body["items"][0]["id"], second.body["items"][0]["id"]);
+
+  // The export is JSON Lines, oldest first, and is itself audited.
+  let (status, headers, body) = app
+    .send_raw(Method::GET, &audit("/export?action=check.*"), &cookie, None)
+    .await;
+  assert_eq!(status, StatusCode::OK);
+  assert_eq!(headers["content-type"], "application/x-ndjson");
+  let lines: Vec<Value> = String::from_utf8(body.to_vec())
+    .unwrap()
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+  let exported: Vec<&str> = lines.iter().map(|l| l["action"].as_str().unwrap()).collect();
+  assert_eq!(exported, ["check.created", "check.updated", "check.muted"]);
+  assert_eq!(lines[2]["actor"]["keyName"], "member key");
+  let after = app.get(&audit("?action=audit.exported"), &cookie).await;
+  assert_eq!(after.body["items"].as_array().unwrap().len(), 1);
+
+  // Members cannot read it.
+  let (viewer, _) = key(&app, &cookie, &org, "viewer").await;
+  assert_eq!(app.get(&audit(""), &viewer).await.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn agents_are_audited_with_their_mcp_client(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let check = http_check(&app, &cookie, &org, "Backups").await;
+  let (token, _) = key(&app, &cookie, &org, "member").await;
+  let call = |message: Value| {
+    let request = axum::http::Request::builder()
+      .method(Method::POST)
+      .uri("/mcp")
+      .header("host", "ferricheck.example.com")
+      .header("authorization", format!("Bearer {token}"))
+      .header("content-type", "application/json")
+      .header("accept", "application/json, text/event-stream")
+      .header("mcp-protocol-version", "2025-06-18");
+    tower::ServiceExt::oneshot(
+      app.router.clone(),
+      request.body(axum::body::Body::from(message.to_string())).unwrap(),
+    )
+  };
+  let opened = call(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "claude-code", "version": "2.1" } } }))
+  .await
+  .unwrap();
+  let session = opened.headers()["mcp-session-id"].to_str().unwrap().to_owned();
+  let with_session = |message: Value| {
+    let request = axum::http::Request::builder()
+      .method(Method::POST)
+      .uri("/mcp")
+      .header("host", "ferricheck.example.com")
+      .header("authorization", format!("Bearer {token}"))
+      .header("content-type", "application/json")
+      .header("accept", "application/json, text/event-stream")
+      .header("mcp-session-id", &session)
+      .header("mcp-protocol-version", "2025-06-18");
+    tower::ServiceExt::oneshot(
+      app.router.clone(),
+      request.body(axum::body::Body::from(message.to_string())).unwrap(),
+    )
+  };
+  with_session(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+    .await
+    .unwrap();
+  let answer = with_session(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    "params": { "name": "pause_check", "arguments": { "id": check } } }))
+  .await
+  .unwrap();
+  let text = http_body_util::BodyExt::collect(answer.into_body())
+    .await
+    .unwrap()
+    .to_bytes();
+  assert!(
+    !String::from_utf8_lossy(&text).contains("\"error\""),
+    "{}",
+    String::from_utf8_lossy(&text)
+  );
+
+  let entries = app
+    .get(
+      &format!("/api/v1/orgs/{org}/audit?target={check}&action=check.updated"),
+      &cookie,
+    )
+    .await;
+  let entry = &entries.body["items"][0];
+  assert_eq!(entry["authMethod"], "mcp", "{}", entries.body);
+  assert_eq!(entry["mcpClient"], "claude-code");
+  assert_eq!(entry["actorKey"], "member key");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn webhooks_are_standard_webhooks_with_rotation_events_and_a_delivery_log(pool: PgPool) {
+  fn answer(path: &str) -> (StatusCode, String) {
+    if path.starts_with("/gone") {
+      (StatusCode::GONE, String::new())
+    } else {
+      (StatusCode::OK, r#"{"ok":true}"#.to_owned())
+    }
+  }
+  let app = TestApp::new(pool);
+  let (receiver, log) = stand_in(answer).await;
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Automation", "routeAll": false,
+              "events": ["audit.recorded", "check.created", "check.updated", "check.deleted", "incident.opened"],
+              "config": { "kind": "webhook", "url": format!("http://{receiver}/hook"), "secret": secret } }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  let channel = created.body["id"].as_str().unwrap().to_owned();
+  assert_eq!(created.body["events"].as_array().unwrap().len(), 5);
+  let refused = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Ops", "events": ["check.created"], "config": { "kind": "email", "to": ["salama@example.com"] } }),
+    )
+    .await;
+  assert_eq!(refused.body["error"]["field"], "events", "only webhooks subscribe");
+
+  let check = http_check(&app, &cookie, &org, "Backups").await;
+  let opened = app
+    .post(
+      &format!("/api/v1/orgs/{org}/incidents"),
+      &cookie,
+      json!({ "title": "Payments are slow" }),
+    )
+    .await;
+  assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+  drain(&app).await;
+
+  let received = log.lock().unwrap().clone();
+  let of = |kind: &str| -> Vec<Received> { received.iter().filter(|r| r.json()["type"] == kind).cloned().collect() };
+  let check_created = &of("check.created")[0];
+  assert_eq!(check_created.json()["data"]["checkId"], check.as_str());
+  assert_eq!(check_created.json()["data"]["actor"]["name"], "Salama");
+  assert!(verifies(secret, check_created), "{:?}", check_created.headers);
+  let timestamp: i64 = check_created.header("webhook-timestamp").parse().unwrap();
+  assert_eq!(
+    check_created.header("x-ferricheck-signature"),
+    ferricheck_server::notify::deliver::sign(secret, timestamp, &check_created.body),
+    "receivers of the original header keep working"
+  );
+  assert!(Uuid::parse_str(check_created.header("webhook-id")).is_ok());
+  let stream = of("audit.recorded");
+  assert!(
+    stream.iter().any(|r| r.json()["data"]["action"] == "check.created"),
+    "the audit stream carries each entry"
+  );
+  let incident = &of("incident.opened")[0];
+  assert_eq!(incident.json()["title"], "Payments are slow");
+  assert_eq!(incident.json()["event"], "opened", "the incident body keeps its shape");
+
+  // The delivery log records what the receiver answered.
+  let deliveries = app
+    .get(
+      &format!("/api/v1/orgs/{org}/notifications?channel={channel}&status=sent"),
+      &cookie,
+    )
+    .await;
+  let first = &deliveries.body["items"][0];
+  assert_eq!(first["responseStatus"], 200, "{}", deliveries.body);
+  assert!(first["latencyMs"].is_number());
+  assert_eq!(first["responseExcerpt"], r#"{"ok":true}"#);
+
+  // A replay is a new entry under the same webhook-id.
+  let original = deliveries.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|d| d["event"] == "check.created")
+    .unwrap()
+    .clone();
+  let replayed = app
+    .post(
+      &format!(
+        "/api/v1/orgs/{org}/notifications/{}/replay",
+        original["id"].as_str().unwrap()
+      ),
+      &cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(replayed.status, StatusCode::CREATED, "{}", replayed.body);
+  assert_eq!(replayed.body["replayOf"], original["id"]);
+  log.lock().unwrap().clear();
+  drain(&app).await;
+  let again = log.lock().unwrap().clone();
+  let replay = again.iter().find(|r| r.json()["type"] == "check.created").unwrap();
+  assert_eq!(replay.header("webhook-id"), check_created.header("webhook-id"));
+
+  // Rotating signs with both secrets until the overlap ends.
+  let rotated = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels/{channel}/rotate-secret"),
+      &cookie,
+      json!({ "overlapMinutes": 60 }),
+    )
+    .await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+  let fresh = rotated.body["secret"].as_str().unwrap().to_owned();
+  assert!(fresh.starts_with("whsec_"));
+  let detail = app
+    .get(&format!("/api/v1/orgs/{org}/channels/{channel}"), &cookie)
+    .await;
+  assert!(detail.body["settings"]["rotatingUntil"].is_string(), "{}", detail.body);
+  assert!(!detail.body.to_string().contains(&fresh));
+  log.lock().unwrap().clear();
+  app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/checks/{check}"),
+      Some(&cookie),
+      None,
+    )
+    .await;
+  drain(&app).await;
+  let after = log.lock().unwrap().clone();
+  let deleted = after.iter().find(|r| r.json()["type"] == "check.deleted").unwrap();
+  assert_eq!(deleted.header("webhook-signature").split(' ').count(), 2);
+  assert!(verifies(&fresh, deleted) && verifies(secret, deleted));
+
+  // 410 Gone switches the channel off and says why.
+  let gone = app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Retired", "events": ["check.created"],
+              "config": { "kind": "webhook", "url": format!("http://{receiver}/gone") } }),
+    )
+    .await;
+  let gone_id = gone.body["id"].as_str().unwrap().to_owned();
+  http_check(&app, &cookie, &org, "Another").await;
+  drain(&app).await;
+  let channels = app.get(&format!("/api/v1/orgs/{org}/channels"), &cookie).await;
+  let retired = channels
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|c| c["id"] == gone_id.as_str())
+    .unwrap();
+  assert_eq!(retired["enabled"], false);
+  assert_eq!(retired["disabledReason"], "the endpoint answered 410 Gone");
+  let disabled = app
+    .get(&format!("/api/v1/orgs/{org}/audit?action=channel.disabled"), &cookie)
+    .await;
+  assert_eq!(disabled.body["items"][0]["actorKind"], "system");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn incident_integrations_send_each_vendors_payload_under_one_key(pool: PgPool) {
+  fn answer(path: &str) -> (StatusCode, String) {
+    if path == "/jira/rest/api/3/issue" {
+      (
+        StatusCode::CREATED,
+        r#"{"id":"10000","key":"OPS-24","self":"https://acme.atlassian.net/rest/api/3/issue/10000"}"#.to_owned(),
+      )
+    } else if path.ends_with("/transitions") {
+      (StatusCode::NO_CONTENT, String::new())
+    } else if path.starts_with("/jsm/") {
+      (
+        StatusCode::ACCEPTED,
+        r#"{"result":"Request will be processed","requestId":"d383c6e9","took":0.1}"#.to_owned(),
+      )
+    } else if path.starts_with("/incident_io/") {
+      (StatusCode::ACCEPTED, r#"{"status":"success"}"#.to_owned())
+    } else {
+      (StatusCode::OK, r#"{"result":{}}"#.to_owned())
+    }
+  }
+  let (vendor, log) = stand_in(answer).await;
+  let app = TestApp::with(pool, |config| {
+    config.vendor_test_base = Some(format!("http://{vendor}").parse().unwrap());
+  });
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let channels = [
+    json!({ "kind": "jsm", "apiKey": "jsm-integration-key" }),
+    json!({ "kind": "incident_io", "alertSourceConfigId": "01HABCDEF", "token": "iio-secret" }),
+    json!({ "kind": "servicenow", "instanceUrl": format!("http://{vendor}/servicenow"),
+            "username": "ferricheck", "password": "hunter2" }),
+    json!({ "kind": "jira", "siteUrl": format!("http://{vendor}/jira"), "email": "salama@example.com",
+            "apiToken": "jira-token", "projectKey": "OPS", "issueType": "Bug", "resolveTransitionId": "31" }),
+  ];
+  for config in channels {
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/channels"),
+        &cookie,
+        json!({ "name": config["kind"], "routeAll": true, "config": config }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let routes = app.get(&format!("/api/v1/orgs/{org}/alert-routes"), &cookie).await;
+    let route = routes.body.as_array().unwrap().last().unwrap()["id"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    app
+      .request(
+        Method::PUT,
+        &format!("/api/v1/orgs/{org}/alert-routes/{route}"),
+        Some(&cookie),
+        Some(json!({ "channelId": created.body["id"], "events": ["opened", "acknowledged", "resolved"] })),
+      )
+      .await;
+  }
+  let opened = app
+    .post(
+      &format!("/api/v1/orgs/{org}/incidents"),
+      &cookie,
+      json!({ "title": "Checkout is down", "severity": "critical" }),
+    )
+    .await;
+  assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+  let incident = opened.body["id"].as_str().unwrap().to_owned();
+  for action in ["acknowledge", "resolve"] {
+    let changed = app
+      .post(
+        &format!("/api/v1/orgs/{org}/incidents/{incident}/{action}"),
+        &cookie,
+        json!({}),
+      )
+      .await;
+    assert!(changed.status.is_success(), "{action}: {}", changed.body);
+  }
+  drain(&app).await;
+  let received = log.lock().unwrap().clone();
+  let to = |prefix: &str| -> Vec<Received> {
+    received
+      .iter()
+      .filter(|r| r.path.starts_with(prefix))
+      .cloned()
+      .collect()
+  };
+
+  // Jira Service Management: create by alias, then acknowledge and close it.
+  let jsm = to("/jsm/");
+  let paths: Vec<&str> = jsm.iter().map(|r| r.path.as_str()).collect();
+  assert_eq!(
+    paths,
+    [
+      "/jsm/jsm/ops/integration/v2/alerts".to_owned(),
+      format!("/jsm/jsm/ops/integration/v2/alerts/{incident}/acknowledge?identifierType=alias"),
+      format!("/jsm/jsm/ops/integration/v2/alerts/{incident}/close?identifierType=alias"),
+    ]
+  );
+  assert!(
+    jsm
+      .iter()
+      .all(|r| r.header("authorization") == "GenieKey jsm-integration-key")
+  );
+  let alert = jsm[0].json();
+  assert_eq!(alert["alias"], incident.as_str());
+  assert_eq!(alert["priority"], "P1");
+  assert_eq!(alert["source"], "ferricheck");
+  assert_eq!(alert["message"], "Incident: Checkout is down");
+  assert!(alert["details"]["url"].as_str().unwrap().ends_with(&incident));
+  assert!(
+    alert["details"].as_object().unwrap().values().all(Value::is_string),
+    "details are strings"
+  );
+  assert_eq!(jsm[2].json()["source"], "ferricheck");
+
+  // incident.io: firing, then resolved, under the same key; no ack state.
+  let iio = to("/incident_io/");
+  assert_eq!(iio.len(), 2, "{iio:#?}");
+  assert!(
+    iio
+      .iter()
+      .all(|r| r.path == "/incident_io/v2/alert_events/http/01HABCDEF")
+  );
+  assert!(iio.iter().all(|r| r.header("authorization") == "Bearer iio-secret"));
+  assert_eq!(
+    iio
+      .iter()
+      .map(|r| r.json()["status"].as_str().unwrap().to_owned())
+      .collect::<Vec<_>>(),
+    ["firing", "resolved"]
+  );
+  assert!(iio.iter().all(|r| r.json()["deduplication_key"] == incident.as_str()));
+  assert!(iio[0].json()["source_url"].as_str().unwrap().ends_with(&incident));
+
+  // ServiceNow: one event per change under message_key; severity 0 clears.
+  let snow = to("/servicenow/");
+  assert_eq!(snow.len(), 2, "{snow:#?}");
+  assert!(snow.iter().all(|r| r.path == "/servicenow/api/global/em/jsonv2"));
+  let basic = format!("Basic {}", STANDARD.encode("ferricheck:hunter2"));
+  assert!(snow.iter().all(|r| r.header("authorization") == basic));
+  let first = &snow[0].json()["records"][0];
+  assert_eq!(first["message_key"], incident.as_str());
+  assert_eq!(first["severity"], "1");
+  assert_eq!(first["source"], "ferricheck");
+  assert!(
+    first["additional_info"]
+      .as_object()
+      .unwrap()
+      .values()
+      .all(Value::is_string)
+  );
+  let cleared = &snow[1].json()["records"][0];
+  assert_eq!(cleared["severity"], "0");
+  assert_eq!(cleared["resolution_state"], "Closing");
+  assert_eq!(cleared["message_key"], incident.as_str());
+
+  // Jira: one issue, commented on, then moved through the transition.
+  let jira = to("/jira/");
+  let paths: Vec<&str> = jira.iter().map(|r| r.path.as_str()).collect();
+  assert_eq!(
+    paths,
+    [
+      "/jira/rest/api/3/issue",
+      "/jira/rest/api/3/issue/OPS-24/comment",
+      "/jira/rest/api/3/issue/OPS-24/comment",
+      "/jira/rest/api/3/issue/OPS-24/transitions",
+    ]
+  );
+  let issue = jira[0].json();
+  assert_eq!(issue["fields"]["project"]["key"], "OPS");
+  assert_eq!(issue["fields"]["issuetype"]["name"], "Bug");
+  assert_eq!(issue["fields"]["description"]["type"], "doc");
+  assert_eq!(issue["fields"]["description"]["version"], 1);
+  assert_eq!(jira[3].json(), json!({ "transition": { "id": "31" } }));
+  let basic = format!("Basic {}", STANDARD.encode("salama@example.com:jira-token"));
+  assert!(jira.iter().all(|r| r.header("authorization") == basic));
+
+  // Acknowledgements a target has no use for are logged as not sent.
+  let log = app.get(&format!("/api/v1/orgs/{org}/notifications"), &cookie).await;
+  let skipped = log.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|d| d["channelName"] == "incident_io" && d["event"] == "acknowledged")
+    .unwrap()
+    .clone();
+  assert_eq!(skipped["status"], "sent");
+  assert!(skipped["responseStatus"].is_null());
+  assert!(
+    skipped["responseExcerpt"]
+      .as_str()
+      .unwrap()
+      .contains("no acknowledged state")
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn rate_limits_are_shared_and_say_so_in_headers(pool: PgPool) {
+  let one = TestApp::new(pool.clone());
+  let two = TestApp::new(pool);
+  let (cookie, org) = one.signup("salama@example.com", "Acme").await;
+  let (token, _) = key(&one, &cookie, &org, "viewer").await;
+  let path = format!("/api/v1/orgs/{org}/checks");
+
+  let (status, headers, _) = one.send_raw(Method::GET, &path, &token, None).await;
+  assert_eq!(status, StatusCode::OK);
+  assert_eq!(headers["ratelimit-policy"], r#""key";q=300;w=60, "org";q=600;w=60"#);
+  assert_eq!(
+    headers["ratelimit"]
+      .to_str()
+      .unwrap()
+      .split(", ")
+      .next()
+      .unwrap()
+      .split(';')
+      .nth(1)
+      .unwrap(),
+    "r=299"
+  );
+
+  // Two replicas draw on one budget: 300 requests a minute for the key, a
+  // fifth of a second's worth coming back each fifth of a second.
+  let started = std::time::Instant::now();
+  let mut allowed = 1_u128;
+  let refused = loop {
+    let app = if allowed.is_multiple_of(2) { &one } else { &two };
+    let (status, headers, body) = app.send_raw(Method::GET, &path, &token, None).await;
+    if status == StatusCode::TOO_MANY_REQUESTS {
+      break (headers, body);
+    }
+    assert_eq!(status, StatusCode::OK);
+    allowed += 1;
+    assert!(allowed < 1000, "never refused");
+  };
+  let returned = started.elapsed().as_millis() / 200 + 1;
+  assert!(
+    (300..=300 + returned).contains(&allowed),
+    "{allowed} allowed, {returned} returned"
+  );
+  let (headers, body) = refused;
+  let retry: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
+  assert!((1..=60).contains(&retry), "{retry}");
+  assert!(
+    headers["ratelimit"].to_str().unwrap().starts_with(r#""key";r=0;"#),
+    "{:?}",
+    headers["ratelimit"]
+  );
+  assert_eq!(
+    serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+    "rate_limited"
+  );
+
+  // Another key has its own budget, and shares the organization's, which
+  // the first key spent from.
+  let (other, _) = key(&one, &cookie, &org, "viewer").await;
+  let (status, headers, _) = one.send_raw(Method::GET, &path, &other, None).await;
+  assert_eq!(status, StatusCode::OK);
+  let org_left: u32 = headers["ratelimit"]
+    .to_str()
+    .unwrap()
+    .split(", ")
+    .find_map(|item| item.strip_prefix(r#""org";r="#))
+    .and_then(|rest| rest.split(';').next())
+    .unwrap()
+    .parse()
+    .unwrap();
+  assert!(org_left < 400, "{org_left}");
+
+  // People in the browser have a budget of their own.
+  let (_, headers, _) = one.send_raw(Method::GET, &path, &cookie, None).await;
+  assert_eq!(headers["ratelimit-policy"], r#""user";q=1200;w=60"#);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sign_in_attempts_are_capped_across_replicas(pool: PgPool) {
+  use ferricheck_server::limiter::{Quota, forget, take};
+  let quota = Quota::per_minute("test", 2);
+  let a = || vec![("a".to_owned(), quota)];
+  assert!(take(&pool, &a()).await.unwrap().allowed);
+  assert!(take(&pool, &a()).await.unwrap().allowed);
+  let refused = take(&pool, &a()).await.unwrap();
+  assert!(!refused.allowed);
+  assert!(refused.retry_after >= 1);
+  assert!(
+    take(&pool, &[("b".to_owned(), quota)]).await.unwrap().allowed,
+    "each key has its own"
+  );
+  forget(&pool, "a").await.unwrap();
+  assert!(take(&pool, &a()).await.unwrap().allowed);
+
+  let one = TestApp::with(pool.clone(), |config| config.auth_attempts = 3);
+  let two = TestApp::with(pool, |config| config.auth_attempts = 3);
+  one.signup("salama@example.com", "Acme").await;
+  let wrong = json!({ "email": "salama@example.com", "password": "wrong password" });
+  for (app, expected) in [
+    (&one, StatusCode::UNAUTHORIZED),
+    (&two, StatusCode::UNAUTHORIZED),
+    (&one, StatusCode::UNAUTHORIZED),
+    (&two, StatusCode::TOO_MANY_REQUESTS),
+  ] {
+    let answer = app
+      .request(Method::POST, "/api/v1/auth/login", None, Some(wrong.clone()))
+      .await;
+    assert_eq!(answer.status, expected, "{}", answer.body);
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn data_controls_bound_retention_and_capture_by_the_plan(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let controls = format!("/api/v1/orgs/{org}/data-controls");
+  let current = app.get(&controls, &cookie).await;
+  assert_eq!(current.body["plan"]["retentionDays"], 30);
+  assert_eq!(current.body["effective"]["auditDays"], 30);
+  assert_eq!(current.body["controls"]["runRetentionDays"], Value::Null);
+
+  let too_long = app
+    .request(
+      Method::PUT,
+      &controls,
+      Some(&cookie),
+      Some(json!({ "auditRetentionDays": 400 })),
+    )
+    .await;
+  assert_eq!(too_long.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(too_long.body["error"]["field"], "auditRetentionDays");
+  let more_video = app
+    .request(
+      Method::PUT,
+      &controls,
+      Some(&cookie),
+      Some(json!({ "videoCapture": "always" })),
+    )
+    .await;
+  assert_eq!(more_video.body["error"]["field"], "videoCapture");
+
+  // An artifact already kept expires by the shorter retention, counted from
+  // the job that made it.
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let made = chrono::Utc::now() - chrono::Duration::days(3);
+  let job = Uuid::new_v7(uuid::Timestamp::from_unix(
+    uuid::NoContext,
+    u64::try_from(made.timestamp()).unwrap(),
+    0,
+  ));
+  let artifact = format!("orgs/{org_id}/checks/{}/{job}/trace.zip", Uuid::now_v7());
+  sqlx::query("INSERT INTO artifact_expiry (key, expires_at) VALUES ($1, now() + interval '30 days')")
+    .bind(&artifact)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+  let set = app
+    .request(
+      Method::PUT,
+      &controls,
+      Some(&cookie),
+      Some(
+        json!({ "runRetentionDays": 7, "artifactRetentionDays": 5, "auditRetentionDays": 10,
+                   "traceCapture": "never" }),
+      ),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+  assert_eq!(set.body["effective"]["retentionDays"], 7);
+  assert_eq!(set.body["effective"]["trace"], "never");
+  let expires: chrono::DateTime<chrono::Utc> =
+    sqlx::query_scalar("SELECT expires_at FROM artifact_expiry WHERE key = $1")
+      .bind(&artifact)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  assert!(
+    (expires - (made + chrono::Duration::days(5))).num_seconds().abs() < 5,
+    "{expires}"
+  );
+  let audited = app
+    .get(
+      &format!("/api/v1/orgs/{org}/audit?action=organization.data_controls_updated"),
+      &cookie,
+    )
+    .await;
+  assert_eq!(
+    audited.body["items"][0]["data"]["changes"]["runRetentionDays"],
+    json!({ "before": null, "after": 7 })
+  );
+
+  // Capture the organization turned off is refused for every check.
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let browser = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
+              "locations": [location],
+              "config": { "script": "test('x', async () => {})", "capture": { "trace": "on_failure", "video": "never" } } }),
+    )
+    .await;
+  assert_eq!(browser.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", browser.body);
+  assert_eq!(
+    browser.body["error"]["message"],
+    "this organization does not keep traces"
+  );
+
+  // Maintenance enforces run and audit retention per organization.
+  let check = http_check(&app, &cookie, &org, "Backups").await;
+  for days in [20, 1] {
+    sqlx::query(
+      "INSERT INTO runs (id, org_id, check_id, trigger, status, started_at, duration_ms)
+       VALUES (uuid_floor(now() - make_interval(days => $3)), $1, $2::uuid, 'schedule', 'passed', now(), 1)",
+    )
+    .bind(org_id)
+    .bind(&check)
+    .bind(days)
+    .execute(&pool)
+    .await
+    .unwrap();
+  }
+  sqlx::query(
+    "INSERT INTO audit_log (id, org_id, action, created_at) VALUES (uuid_floor(now() - interval '20 days'), $1, 'old', now())",
+  )
+  .bind(org_id)
+  .execute(&pool)
+  .await
+  .unwrap();
+  ferricheck_server::engine::maintenance::apply_org_retention(&app.state)
+    .await
+    .unwrap();
+  let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE org_id = $1")
+    .bind(org_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(runs, 1, "only the run inside seven days is kept");
+  let old: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE org_id = $1 AND action = 'old'")
+    .bind(org_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(old, 0);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_organization_exports_everything_and_deletes_with_its_artifacts(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let check = http_check(&app, &cookie, &org, "Backups").await;
+  app
+    .post(
+      &format!("/api/v1/orgs/{org}/secrets"),
+      &cookie,
+      json!({ "name": "API_TOKEN", "value": "sup3r-s3cret" }),
+    )
+    .await;
+  app
+    .post(
+      &format!("/api/v1/orgs/{org}/channels"),
+      &cookie,
+      json!({ "name": "Hook", "routeAll": false,
+              "config": { "kind": "webhook", "url": "https://example.com/hook?token=t0k3n", "secret": "hook-secret" } }),
+    )
+    .await;
+  let (token, _) = key(&app, &cookie, &org, "admin").await;
+
+  let (status, headers, body) = app
+    .send_raw(Method::GET, &format!("/api/v1/orgs/{org}/data-export"), &cookie, None)
+    .await;
+  assert_eq!(status, StatusCode::OK);
+  assert!(
+    headers["content-disposition"]
+      .to_str()
+      .unwrap()
+      .starts_with("attachment")
+  );
+  let text = String::from_utf8(body.to_vec()).unwrap();
+  let records: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+  let kinds: std::collections::BTreeSet<&str> = records.iter().map(|r| r["type"].as_str().unwrap()).collect();
+  for kind in [
+    "organization",
+    "member",
+    "project",
+    "check",
+    "check_version",
+    "secret",
+    "channel",
+    "api_key",
+    "audit",
+  ] {
+    assert!(kinds.contains(kind), "no {kind} in {kinds:?}");
+  }
+  assert!(
+    records
+      .iter()
+      .any(|r| r["type"] == "check" && r["id"] == check.as_str())
+  );
+  for secret in [
+    "sup3r-s3cret",
+    "t0k3n",
+    "hook-secret",
+    "token_hash",
+    "ping_token",
+    &token,
+  ] {
+    assert!(!text.contains(secret), "{secret} leaked into the export");
+  }
+
+  // Deleting hides the organization at once and frees its slug.
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let artifact = format!("orgs/{org_id}/checks/{check}/{}/trace.zip", Uuid::now_v7());
+  app
+    .state
+    .storage
+    .put(&artifact, Bytes::from_static(b"zip"))
+    .await
+    .unwrap();
+  sqlx::query(
+    "INSERT INTO runs (org_id, check_id, trigger, status, started_at, duration_ms)
+     VALUES ($1, $2::uuid, 'schedule', 'passed', now(), 1)",
+  )
+  .bind(org_id)
+  .bind(&check)
+  .execute(&pool)
+  .await
+  .unwrap();
+  let deleted = app
+    .request(Method::DELETE, &format!("/api/v1/orgs/{org}"), Some(&cookie), None)
+    .await;
+  assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+  assert_eq!(
+    app.get(&format!("/api/v1/orgs/{org}"), &cookie).await.status,
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(app.get("/api/v1/whoami", &token).await.status, StatusCode::UNAUTHORIZED);
+  let me = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(me.body["organizations"], json!([]));
+  let again = app
+    .post("/api/v1/orgs", &cookie, json!({ "name": "Acme", "slug": org }))
+    .await;
+  assert_eq!(again.status, StatusCode::CREATED, "the slug is free: {}", again.body);
+
+  // The purge waits for the audit stream, then removes artifacts and rows.
+  sqlx::query(
+    "INSERT INTO notifications (org_id, channel_id, event, payload)
+     SELECT org_id, id, 'audit.recorded', '{}' FROM alert_channels WHERE org_id = $1",
+  )
+  .bind(org_id)
+  .execute(&pool)
+  .await
+  .unwrap();
+  assert_eq!(
+    ferricheck_server::engine::maintenance::purge_deleted_orgs(&app.state)
+      .await
+      .unwrap(),
+    0,
+    "a delivery is still pending"
+  );
+  sqlx::query("UPDATE notifications SET status = 'sent' WHERE org_id = $1")
+    .bind(org_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+  assert_eq!(
+    ferricheck_server::engine::maintenance::purge_deleted_orgs(&app.state)
+      .await
+      .unwrap(),
+    1
+  );
+  assert!(app.state.storage.get(&artifact).await.is_err(), "the artifact is gone");
+  let left: i64 = sqlx::query_scalar(
+    "SELECT (SELECT count(*) FROM organizations WHERE id = $1) + (SELECT count(*) FROM runs WHERE org_id = $1)",
+  )
+  .bind(org_id)
+  .fetch_one(&pool)
+  .await
+  .unwrap();
+  assert_eq!(left, 0);
+}

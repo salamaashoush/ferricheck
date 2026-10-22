@@ -1,6 +1,12 @@
 {
   "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-957c1995d346cb4542dc66e30ebdb84ba86a6252cdc132226e974d48a1090828.json
   "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+|||||||| parent of ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825.json
+  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+========
+  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.artifact_retention_days\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+>>>>>>>> ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-75d9e48631716e05572e9a7344c949d444822d7dd8e67cd4f28a2b343ded550a.json
   "describe": {
     "columns": [
       {
@@ -156,6 +162,7 @@
             "name": "plan"
           }
         }
+<<<<<<<< HEAD:.sqlx/query-957c1995d346cb4542dc66e30ebdb84ba86a6252cdc132226e974d48a1090828.json
       },
       {
         "ordinal": 14,
@@ -184,6 +191,20 @@
         "name": "otlp!",
         "type_info": "Bool",
         "origin": "Expression"
+|||||||| parent of ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825.json
+========
+      },
+      {
+        "ordinal": 14,
+        "name": "artifact_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "artifact_retention_days"
+          }
+        }
+>>>>>>>> ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-75d9e48631716e05572e9a7344c949d444822d7dd8e67cd4f28a2b343ded550a.json
       }
     ],
     "parameters": {
@@ -206,11 +227,24 @@
       true,
       false,
       false,
+<<<<<<<< HEAD:.sqlx/query-957c1995d346cb4542dc66e30ebdb84ba86a6252cdc132226e974d48a1090828.json
       false,
       false,
       false,
       null
+|||||||| parent of ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825.json
+      false
+========
+      false,
+      true
+>>>>>>>> ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-75d9e48631716e05572e9a7344c949d444822d7dd8e67cd4f28a2b343ded550a.json
     ]
   },
+<<<<<<<< HEAD:.sqlx/query-957c1995d346cb4542dc66e30ebdb84ba86a6252cdc132226e974d48a1090828.json
   "hash": "957c1995d346cb4542dc66e30ebdb84ba86a6252cdc132226e974d48a1090828"
+|||||||| parent of ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825.json
+  "hash": "e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825"
+========
+  "hash": "75d9e48631716e05572e9a7344c949d444822d7dd8e67cd4f28a2b343ded550a"
+>>>>>>>> ec7f01e (feat(server): per-organization retention, capture, export and deletion):.sqlx/query-75d9e48631716e05572e9a7344c949d444822d7dd8e67cd4f28a2b343ded550a.json
 }
