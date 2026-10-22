@@ -8,7 +8,7 @@ use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, ClaimRequest, ClaimResponse, HeartbeatRequest, HeartbeatResponse, Job, LiveStep,
   PresignedUpload, RunReport, UploadTarget,
 };
-use ferricheck_core::recording::RecordingOutcome;
+use ferricheck_core::session::SessionOutcome;
 use ferricheck_core::suite::{BlobRequest, EventAck, EventBatch, UnitOutcome};
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue};
 use uuid::Uuid;
@@ -20,7 +20,7 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_mins(15);
 #[derive(Clone)]
 pub struct ControlPlane {
   http: reqwest::Client,
-  /// The same, held to HTTP/1.1 for the recording socket: a WebSocket is
+  /// The same, held to HTTP/1.1 for the session socket: a WebSocket is
   /// an HTTP/1.1 upgrade.
   sockets: reqwest::Client,
   /// For uploads straight to the artifact store, which must not receive
@@ -265,19 +265,19 @@ impl ControlPlane {
     Ok(())
   }
 
-  /// The socket a recording's frames, steps and commands cross.
-  pub async fn recording_socket(
+  /// The socket a session's frames, steps, commands and streams cross.
+  pub async fn session_socket(
     &self,
     job: Uuid,
   ) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
-    let url = self.url(&format!("runner/v1/recordings/{job}/socket"))?;
+    let url = self.url(&format!("runner/v1/sessions/{job}/socket"))?;
     ferricheck_core::recording::websocket(self.authed(self.sockets.get(url))).await
   }
 
-  /// Reports how a recording ended, retrying transient failures: the spec
-  /// exists nowhere else.
-  pub async fn finish_recording(&self, job: Uuid, outcome: &RecordingOutcome) -> anyhow::Result<()> {
-    let url = self.url(&format!("runner/v1/recordings/{job}/finish"))?;
+  /// Reports how a session ended, retrying transient failures: a
+  /// recording's spec exists nowhere else.
+  pub async fn finish_session(&self, job: Uuid, outcome: &SessionOutcome) -> anyhow::Result<()> {
+    let url = self.url(&format!("runner/v1/sessions/{job}/finish"))?;
     let mut delay = Duration::from_millis(500);
     for attempt in 1..=5 {
       let result = self
@@ -290,17 +290,17 @@ impl ControlPlane {
         Ok(response) if response.status().is_success() => return Ok(()),
         Ok(response) if response.status().is_client_error() => {
           bail!(
-            "the control plane refused how the recording ended: {}",
+            "the control plane refused how the session ended: {}",
             response.text().await.unwrap_or_default()
           )
         },
-        Ok(response) => tracing::warn!(attempt, status = %response.status(), "reporting a recording failed"),
-        Err(error) => tracing::warn!(attempt, %error, "reporting a recording failed"),
+        Ok(response) => tracing::warn!(attempt, status = %response.status(), "reporting a session failed"),
+        Err(error) => tracing::warn!(attempt, %error, "reporting a session failed"),
       }
       tokio::time::sleep(delay).await;
       delay *= 2;
     }
-    bail!("gave up reporting the recording after 5 attempts")
+    bail!("gave up reporting the session after 5 attempts")
   }
 
   /// The manifest of the tree a suite unit runs in, as stored.

@@ -6,8 +6,8 @@ pub mod client;
 pub mod environment;
 pub mod exec;
 pub mod health;
-pub mod recorder;
 pub mod secrets;
+pub mod session;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -160,7 +160,7 @@ impl Runner {
     let environment = self.environment.read();
     let free = |pool: &Semaphore| u32::try_from(pool.available_permits()).unwrap_or(0);
     Capabilities {
-      kinds: JobKind::ALL.to_vec(),
+      kinds: JobKind::CURRENT.to_vec(),
       browsers: environment.browsers.clone(),
       browsers_probed: environment.probed,
       ferridriver: environment.ferridriver.clone(),
@@ -295,7 +295,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
   tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
   tokio::spawn({
     let runner = runner.clone();
-    async move { recorder::sweep(&runner.ctx).await }
+    async move { session::sweep(&runner.ctx).await }
   });
   tokio::spawn({
     let runner = runner.clone();
@@ -476,7 +476,7 @@ fn browser_of(task: &Task) -> Option<BrowserName> {
     },
     Task::Explore { browser, .. } => Some(*browser),
     Task::Suite(task) => Some(task.browser),
-    Task::Record(_) => None,
+    Task::Session(_) => None,
   }
 }
 
@@ -497,7 +497,7 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
       CheckConfig::Browser(config) => !config.trace_hosts.is_empty() && !outcome.detail.tests.is_empty(),
       _ => false,
     },
-    Task::Explore { .. } | Task::Record(_) | Task::Suite(_) => false,
+    Task::Explore { .. } | Task::Session(_) | Task::Suite(_) => false,
   }
 }
 
@@ -534,7 +534,7 @@ fn take_offer(runner: &Arc<Runner>, offer: &Offer) {
 
 fn needs_browser(task: &Task) -> bool {
   matches!(task, Task::Check { spec } if spec.config.kind().uses_browser())
-    || matches!(task, Task::Explore { .. } | Task::Record(_) | Task::Suite(_))
+    || matches!(task, Task::Explore { .. } | Task::Session(_) | Task::Suite(_))
 }
 
 async fn run_job(
@@ -647,12 +647,12 @@ fn attach(results: &mut UnitResults, uploaded: &[(Artifact, Option<exec::Owner>)
 }
 
 async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
-  if let Task::Record(task) = &job.task {
-    // A recording that is taken away ends at once; its socket and session
-    // go with it, as before acknowledging existed.
+  if let Task::Session(task) = &job.task {
+    // A session that is taken away ends at once; its socket and browser go
+    // with it.
     tokio::select! {
-      () = recorder::record(&runner.ctx, plane, job.id, task) => {},
-      () = stop.cancelled() => tracing::info!(job = %job.id, "recording stopped"),
+      () = session::host(&runner.ctx, plane, job.id, task) => {},
+      () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
     }
     return;
   }

@@ -1,38 +1,30 @@
-//! Recording a browser check for a person in the web app. The runner opens
-//! a headless browser as a ferridriver session listening on loopback,
-//! streams its screencast and recorder up a socket to the control plane,
-//! and dispatches the person's input that comes back down. When the person
-//! stops, or a limit is reached, it reports the spec the recorder wrote.
+//! A `ferridriver` session: a headless browser opened as a ferridriver
+//! session listening on loopback, whose screencast streams up to the
+//! control plane and whose input comes back down; with the recorder on, the
+//! steps it records go up too and its spec is reported at the end.
 //!
 //! ferridriver's session socket answers a connection's commands in order
 //! and a stream holds its connection, so the screencast, the recorder and
 //! the commands each get a connection of their own.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use ferricheck_core::Viewport;
-use ferricheck_core::recording::{
-  RecordTask, RecordedStep, RecorderCommand, RecorderMode, RecordingEnd, RecordingOutcome, RunnerEvent, encode_frame,
-};
-use futures::{SinkExt as _, StreamExt as _};
-use parking_lot::Mutex;
+use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
+use ferricheck_core::session::{SessionTask, encode_tagged_frame};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::client::ControlPlane;
+use super::{Driver, Live, Shared, registry};
 use crate::exec::Context;
-use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::browser::{command, first_lines, job_dir, run_child};
 use crate::secrets::Secrets;
 
 /// Time for `session open` to launch the browser and publish it.
@@ -45,56 +37,13 @@ const SCREENCAST_QUALITY: u8 = 70;
 /// The largest frame the session may send; a screencast JPEG is far below.
 const MAX_SESSION_FRAME: usize = 32 * 1024 * 1024;
 const MAX_LOG: usize = 16 * 1024;
-/// The file in a session's registry naming the runner process that opened
-/// it.
-const OWNER: &str = "runner.pid";
-
-/// Records `task` and reports how it ended.
-pub async fn record(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &RecordTask) {
-  let (outcome, session) = run(ctx, plane, job, task).await;
-  // The spec goes up before the browser is closed, so the person sees it
-  // as soon as possible.
-  if outcome.end != RecordingEnd::Cancelled
-    && let Err(error) = plane.finish_recording(job, &outcome).await
-  {
-    tracing::error!(%job, error = %format!("{error:#}"), "could not report the recording");
-  }
-  if let Some(session) = session {
-    session.close().await;
-  }
-  tracing::info!(%job, end = outcome.end.as_str(), "recording ended");
-}
-
-fn failed(error: impl Into<String>) -> RecordingOutcome {
-  RecordingOutcome {
-    end: RecordingEnd::Error,
-    spec: None,
-    actions: Vec::new(),
-    error: Some(error.into()),
-  }
-}
-
-async fn run(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &RecordTask) -> (RecordingOutcome, Option<Session>) {
-  if let Err(error) = allowed_target(&task.url, ctx).await {
-    return (failed(error), None);
-  }
-  let session = match Session::open(ctx, job, task).await {
-    Ok(session) => session,
-    Err(error) => return (failed(format!("{error:#}")), None),
-  };
-  let outcome = match drive(plane, job, task, &session).await {
-    Ok(outcome) => outcome,
-    Err(error) => failed(format!("{error:#}")),
-  };
-  (outcome, Some(session))
-}
 
 // ── the ferridriver session ──
 
 /// A ferridriver session this runner opened, or tried to. Dropped without
-/// [`Session::close`] (the job was taken away mid-recording, or it never
+/// [`Session::close`] (the job was taken away mid-session, or it never
 /// fully started), it closes itself in the background.
-struct Session {
+pub(crate) struct Session {
   ctx: Context,
   /// The session's registry: one per job, so ids never collide and
   /// nothing else on the machine sees it.
@@ -114,9 +63,9 @@ struct Descriptor {
   pid: u32,
 }
 
-/// The run's ferridriver config: a headless browser in the recording's
+/// The run's ferridriver config: a headless browser in the session's
 /// viewport, with the emulated device's user agent.
-fn session_config(task: &RecordTask) -> serde_json::Value {
+fn session_config(task: &SessionTask) -> serde_json::Value {
   let mut browser = json!({ "headless": true });
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
@@ -129,7 +78,7 @@ fn session_config(task: &RecordTask) -> serde_json::Value {
 
 /// A token for the session's socket: letters and digits, which an endpoint
 /// string carries as they are.
-fn session_token() -> String {
+pub(crate) fn session_token() -> String {
   format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
@@ -151,18 +100,16 @@ impl Session {
     command
   }
 
-  async fn open(ctx: &Context, job: Uuid, task: &RecordTask) -> anyhow::Result<Self> {
+  pub(crate) async fn open(ctx: &Context, job: Uuid, task: &SessionTask) -> anyhow::Result<Self> {
     let dir = job_dir(ctx, job);
-    let registry = ctx.work_dir.join("sessions").join(job.to_string());
+    let registry = registry(ctx, job).await?;
     tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::create_dir_all(&registry).await?;
-    tokio::fs::write(registry.join(OWNER), std::process::id().to_string()).await?;
     tokio::fs::write(dir.join("ferridriver.json"), session_config(task).to_string()).await?;
     let mut session = Self {
       ctx: ctx.clone(),
       registry,
       dir,
-      id: format!("recording-{}", job.simple()),
+      id: format!("session-{}", job.simple()),
       pid: 0,
       address: String::new(),
       token: session_token(),
@@ -182,6 +129,10 @@ impl Session {
       "--port",
       "0",
     ]);
+    // The recorder opens the page itself, so the spec starts with it.
+    if let Some(url) = task.url.as_deref().filter(|_| !task.recorder) {
+      open.arg(url);
+    }
     let opened = run_child(open, STARTUP, MAX_LOG)
       .await
       .map_err(|(_, error)| anyhow::anyhow!("could not start the browser: {error}"))?;
@@ -211,8 +162,41 @@ impl Session {
     Connection::open(&self.address, &self.token).await
   }
 
+  /// The live view over the session: the screencast, the commands
+  /// connection and, for a recording, the recorder.
+  pub(crate) async fn live(&self, task: &SessionTask) -> anyhow::Result<Live> {
+    let commands = self.connect().await?;
+    let (frames_tx, frames) = watch::channel(None);
+    tokio::spawn(screencast(self.connect().await?, frames_tx));
+    let history = Shared::default();
+    let (updates_tx, updates) = mpsc::unbounded_channel();
+    let notices = updates_tx.clone();
+    let done = if task.recorder {
+      let (done_tx, done) = oneshot::channel();
+      tokio::spawn(recorder(
+        self.connect().await?,
+        task.clone(),
+        history.clone(),
+        updates_tx,
+        done_tx,
+      ));
+      Some(done)
+    } else {
+      None
+    };
+    Ok(Live::new(
+      task,
+      frames,
+      history,
+      (notices, updates),
+      Driver::Session(commands),
+      done,
+      None,
+    ))
+  }
+
   /// Closes the browser, killing the session's host if it does not go.
-  async fn close(mut self) {
+  pub(crate) async fn close(mut self) {
     self.closed = true;
     self.shut().await;
   }
@@ -231,83 +215,30 @@ impl Session {
         pid = self.pid,
         "the browser's session did not close; killing it"
       );
-      kill(self.pid).await;
+      super::kill(self.pid).await;
     }
     let _ = tokio::fs::remove_dir_all(&self.registry).await;
   }
 }
 
-/// Closes the sessions a runner that is no longer running left behind. A
-/// session's host outlives the runner that opened it, so one that was
-/// killed leaves its browsers open until a runner sharing its work
-/// directory starts. Sessions of a runner still running are left alone.
-pub async fn sweep(ctx: &Context) {
-  let Ok(mut registries) = tokio::fs::read_dir(ctx.work_dir.join("sessions")).await else {
-    return;
-  };
-  while let Ok(Some(entry)) = registries.next_entry().await {
-    let registry = entry.path();
-    let owner = tokio::fs::read_to_string(registry.join(OWNER))
-      .await
-      .ok()
-      .and_then(|pid| pid.trim().parse::<u32>().ok());
-    if let Some(owner) = owner
-      && alive(owner).await
-    {
-      continue;
-    }
-    let mut command = command(ctx, &ctx.work_dir, &Secrets::default());
-    command
-      .env("FERRIDRIVER_SESSION_DIR", &registry)
-      .args(["session", "close-all"]);
-    match run_child(command, Duration::from_secs(60), MAX_LOG).await {
-      Ok(finished) if finished.success => {
-        tracing::info!(registry = %registry.display(), "closed the recording sessions a previous runner left");
-        let _ = tokio::fs::remove_dir_all(&registry).await;
-      },
-      Ok(finished) => {
-        tracing::warn!(registry = %registry.display(), output = %first_lines(&finished.stderr, 5), "could not close a previous runner's sessions");
-      },
-      Err((_, error)) => {
-        tracing::warn!(registry = %registry.display(), error, "could not close a previous runner's sessions");
-      },
-    }
+/// Closes the ferridriver sessions in a registry a runner no longer running
+/// left behind; `false` when they would not close.
+pub(crate) async fn close_left(ctx: &Context, registry: &Path) -> bool {
+  let mut command = command(ctx, &ctx.work_dir, &Secrets::default());
+  command
+    .env("FERRIDRIVER_SESSION_DIR", registry)
+    .args(["session", "close-all"]);
+  match run_child(command, Duration::from_secs(60), MAX_LOG).await {
+    Ok(finished) if finished.success => true,
+    Ok(finished) => {
+      tracing::warn!(registry = %registry.display(), output = %first_lines(&finished.stderr, 5), "could not close a previous runner's sessions");
+      false
+    },
+    Err((_, error)) => {
+      tracing::warn!(registry = %registry.display(), error, "could not close a previous runner's sessions");
+      false
+    },
   }
-}
-
-#[cfg(unix)]
-async fn alive(pid: u32) -> bool {
-  tokio::process::Command::new("kill")
-    .args(["-0", &pid.to_string()])
-    .stderr(std::process::Stdio::null())
-    .status()
-    .await
-    .is_ok_and(|status| status.success())
-}
-
-#[cfg(not(unix))]
-async fn alive(pid: u32) -> bool {
-  tokio::process::Command::new("tasklist")
-    .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-    .output()
-    .await
-    .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
-}
-
-#[cfg(unix)]
-async fn kill(pid: u32) {
-  let _ = tokio::process::Command::new("kill")
-    .args(["-KILL", &pid.to_string()])
-    .status()
-    .await;
-}
-
-#[cfg(not(unix))]
-async fn kill(pid: u32) {
-  let _ = tokio::process::Command::new("taskkill")
-    .args(["/F", "/PID", &pid.to_string()])
-    .status()
-    .await;
 }
 
 impl Drop for Session {
@@ -371,7 +302,7 @@ enum EventPayload {
   Other,
 }
 
-struct Connection {
+pub(crate) struct Connection {
   reader: BufReader<OwnedReadHalf>,
   writer: OwnedWriteHalf,
   next: u64,
@@ -444,10 +375,40 @@ impl Connection {
       }
     }
   }
+
+  /// Carries out a person's command on the page.
+  pub(crate) async fn dispatch(&mut self, command: &RecorderCommand) -> anyhow::Result<()> {
+    let Some((verb, args)) = session_call(command) else {
+      return Ok(());
+    };
+    let reply = tokio::time::timeout(COMMAND_TIMEOUT, self.call(verb, args))
+      .await
+      .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
+    if reply.ok {
+      Ok(())
+    } else {
+      Err(anyhow::anyhow!(
+        "{}",
+        reply.error.unwrap_or_else(|| format!("{verb} failed"))
+      ))
+    }
+  }
+
+  /// Stops the recorder and returns the spec and actions it wrote.
+  pub(crate) async fn stop_recorder(&mut self) -> anyhow::Result<(String, Vec<serde_json::Value>)> {
+    let reply = tokio::time::timeout(STOP_TIMEOUT, self.call("recorder.stop", json!({})))
+      .await
+      .map_err(|_| anyhow::anyhow!("the recorder did not hand back the spec in time"))??;
+    if !reply.ok {
+      anyhow::bail!("the recorder could not finish: {}", reply.error.unwrap_or_default());
+    }
+    let result: RecorderResult = serde_json::from_str(&reply.text)?;
+    Ok((result.source, result.actions))
+  }
 }
 
 /// The session call that carries out `command`; `None` for the ones the
-/// recording loop handles itself.
+/// session loop handles itself.
 fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::Value)> {
   let input = |args: serde_json::Value| Some(("input", args));
   match command {
@@ -476,19 +437,6 @@ fn session_call(command: &RecorderCommand) -> Option<(&'static str, serde_json::
   }
 }
 
-// ── the recording ──
-
-/// What was recorded so far, numbered so a reconnected socket's snapshot
-/// and the updates queued behind it never repeat a step.
-#[derive(Default)]
-struct History {
-  steps: Vec<RecordedStep>,
-  mode: RecorderMode,
-  sequence: u64,
-}
-
-type Shared = Arc<Mutex<History>>;
-
 /// Reads the screencast, keeping only the newest frame.
 async fn screencast(mut connection: Connection, frames: watch::Sender<Option<Vec<u8>>>) {
   if connection
@@ -512,7 +460,7 @@ async fn screencast(mut connection: Connection, frames: watch::Sender<Option<Vec
         width: viewport_width,
         height: viewport_height,
       };
-      frames.send_replace(Some(encode_frame(viewport, &jpeg)));
+      frames.send_replace(Some(encode_tagged_frame(viewport, &jpeg)));
     }
   }
 }
@@ -521,7 +469,7 @@ async fn screencast(mut connection: Connection, frames: watch::Sender<Option<Vec
 /// with its end: an error, when it ended without being asked to.
 async fn recorder(
   mut connection: Connection,
-  task: RecordTask,
+  task: SessionTask,
   history: Shared,
   updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
   done: oneshot::Sender<anyhow::Result<()>>,
@@ -582,265 +530,6 @@ async fn recorder(
   let _ = done.send(result);
 }
 
-/// One connection's sender: the step list first, then every update and the
-/// newest frame whenever the socket can take one. Hands the update queue
-/// back when the connection ends, for the next one.
-async fn upload(
-  mut sink: futures::stream::SplitSink<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, Message>,
-  mut frames: watch::Receiver<Option<Vec<u8>>>,
-  mut updates: mpsc::UnboundedReceiver<(u64, RunnerEvent)>,
-  history: Shared,
-  stop: CancellationToken,
-) -> mpsc::UnboundedReceiver<(u64, RunnerEvent)> {
-  let (snapshot, seen) = {
-    let history = history.lock();
-    (
-      RunnerEvent::Steps {
-        steps: history.steps.clone(),
-        mode: history.mode,
-      },
-      history.sequence,
-    )
-  };
-  let text = |event: &RunnerEvent| Message::Text(serde_json::to_string(event).unwrap_or_default().into());
-  if sink.send(text(&snapshot)).await.is_err() {
-    return updates;
-  }
-  frames.mark_changed();
-  let mut ping = tokio::time::interval(Duration::from_secs(20));
-  loop {
-    let message = tokio::select! {
-      biased;
-      () = stop.cancelled() => break,
-      update = updates.recv() => match update {
-        Some((sequence, event)) if sequence > seen => text(&event),
-        Some(_) => continue,
-        None => break,
-      },
-      changed = frames.changed() => {
-        if changed.is_err() {
-          break;
-        }
-        let frame = frames.borrow_and_update().clone();
-        match frame {
-          Some(frame) => Message::Binary(frame.into()),
-          None => continue,
-        }
-      },
-      _ = ping.tick() => Message::Ping(bytes::Bytes::new()),
-    };
-    if sink.send(message).await.is_err() {
-      break;
-    }
-  }
-  let _ = sink.close().await;
-  updates
-}
-
-/// Why the loop stopped.
-enum Ending {
-  End(RecordingEnd),
-  Failed(anyhow::Error),
-}
-
-/// A recording under way: the browser's streams running, the limits
-/// counting down.
-struct Live {
-  commands: Connection,
-  frames: watch::Receiver<Option<Vec<u8>>>,
-  history: Shared,
-  notices: mpsc::UnboundedSender<(u64, RunnerEvent)>,
-  /// Held by the uploader of the connection in use, if there is one.
-  updates: Option<mpsc::UnboundedReceiver<(u64, RunnerEvent)>>,
-  done: oneshot::Receiver<anyhow::Result<()>>,
-  limit: Instant,
-  idle: Instant,
-  idle_for: Duration,
-}
-
-impl Live {
-  async fn start(session: &Session, task: &RecordTask) -> anyhow::Result<Self> {
-    let commands = session.connect().await?;
-    let (frames_tx, frames) = watch::channel(None);
-    tokio::spawn(screencast(session.connect().await?, frames_tx));
-    let history = Shared::default();
-    let (updates_tx, updates) = mpsc::unbounded_channel();
-    let notices = updates_tx.clone();
-    let (done_tx, done) = oneshot::channel();
-    tokio::spawn(recorder(
-      session.connect().await?,
-      task.clone(),
-      history.clone(),
-      updates_tx,
-      done_tx,
-    ));
-    let now = Instant::now();
-    let idle_for = Duration::from_secs(u64::from(task.idle_seconds));
-    Ok(Self {
-      commands,
-      frames,
-      history,
-      notices,
-      updates: Some(updates),
-      done,
-      limit: now + Duration::from_secs(u64::from(task.max_seconds)),
-      idle: now + idle_for,
-      idle_for,
-    })
-  }
-
-  /// Resolves when a limit is reached or the recorder ends on its own.
-  async fn ended(&mut self) -> Ending {
-    tokio::select! {
-      () = tokio::time::sleep_until(self.limit) => Ending::End(RecordingEnd::TimeLimit),
-      () = tokio::time::sleep_until(self.idle) => Ending::End(RecordingEnd::Idle),
-      result = &mut self.done => match result {
-        Ok(Err(error)) => Ending::Failed(error),
-        Ok(Ok(())) | Err(_) => Ending::Failed(anyhow::anyhow!("the recorder stopped on its own")),
-      },
-    }
-  }
-
-  /// Relays over one connection to the control plane until it drops
-  /// (`None`) or the recording ends.
-  async fn relay(&mut self, socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>) -> Option<Ending> {
-    let (sink, mut stream) = socket.split();
-    let stop = CancellationToken::new();
-    let Some(queue) = self.updates.take() else {
-      return Some(Ending::Failed(anyhow::anyhow!("the update queue was lost")));
-    };
-    let uploader = tokio::spawn(upload(
-      sink,
-      self.frames.clone(),
-      queue,
-      self.history.clone(),
-      stop.clone(),
-    ));
-    let ending = loop {
-      let message = tokio::select! {
-        ending = self.ended() => break Some(ending),
-        message = stream.next() => message,
-      };
-      let text = match message {
-        Some(Ok(Message::Text(text))) => text,
-        Some(Ok(Message::Close(_)) | Err(_)) | None => break None,
-        Some(Ok(_)) => continue,
-      };
-      let Ok(command) = serde_json::from_str::<RecorderCommand>(&text) else {
-        continue;
-      };
-      self.idle = Instant::now() + self.idle_for;
-      match command {
-        RecorderCommand::Stop => break Some(Ending::End(RecordingEnd::Stopped)),
-        RecorderCommand::Cancel => break Some(Ending::End(RecordingEnd::Cancelled)),
-        command => {
-          if let Err(error) = dispatch(&mut self.commands, &command).await {
-            self.notice(format!("{error:#}"));
-          }
-        },
-      }
-    };
-    stop.cancel();
-    match uploader.await {
-      Ok(queue) => self.updates = Some(queue),
-      Err(error) => return Some(Ending::Failed(anyhow::anyhow!("the uploader failed: {error}"))),
-    }
-    ending
-  }
-
-  /// Tells whoever watches that a command failed. Delivered on the current
-  /// connection or lost with it: a notice is about the moment it happened,
-  /// and no snapshot holds it.
-  fn notice(&self, message: String) {
-    let sequence = {
-      let mut history = self.history.lock();
-      history.sequence += 1;
-      history.sequence
-    };
-    let _ = self.notices.send((sequence, RunnerEvent::Notice { message }));
-  }
-
-  /// The outcome: for a recording that ran its course, what the recorder
-  /// wrote.
-  async fn finish(mut self, ending: Ending) -> anyhow::Result<RecordingOutcome> {
-    let end = match ending {
-      Ending::End(RecordingEnd::Cancelled) => {
-        return Ok(RecordingOutcome {
-          end: RecordingEnd::Cancelled,
-          spec: None,
-          actions: Vec::new(),
-          error: None,
-        });
-      },
-      Ending::End(end) => end,
-      Ending::Failed(error) => return Err(error),
-    };
-    let reply = tokio::time::timeout(STOP_TIMEOUT, self.commands.call("recorder.stop", json!({})))
-      .await
-      .map_err(|_| anyhow::anyhow!("the recorder did not hand back the spec in time"))??;
-    if !reply.ok {
-      anyhow::bail!("the recorder could not finish: {}", reply.error.unwrap_or_default());
-    }
-    let result: RecorderResult = serde_json::from_str(&reply.text)?;
-    Ok(RecordingOutcome {
-      end,
-      spec: Some(result.source),
-      actions: result.actions,
-      error: None,
-    })
-  }
-}
-
-async fn drive(
-  plane: &ControlPlane,
-  job: Uuid,
-  task: &RecordTask,
-  session: &Session,
-) -> anyhow::Result<RecordingOutcome> {
-  let mut live = Live::start(session, task).await?;
-  let mut backoff = Duration::from_millis(250);
-  let ending = loop {
-    let socket = tokio::select! {
-      socket = plane.recording_socket(job) => socket,
-      ending = live.ended() => break ending,
-    };
-    match socket {
-      Ok(socket) => {
-        backoff = Duration::from_millis(250);
-        if let Some(ending) = live.relay(socket).await {
-          break ending;
-        }
-      },
-      Err(error) => {
-        tracing::warn!(%job, error = %format!("{error:#}"), retry_in = ?backoff, "recording socket failed");
-        tokio::select! {
-          () = tokio::time::sleep(backoff) => {},
-          ending = live.ended() => break ending,
-        }
-        backoff = (backoff * 2).min(Duration::from_secs(10));
-      },
-    }
-  };
-  live.finish(ending).await
-}
-
-async fn dispatch(connection: &mut Connection, command: &RecorderCommand) -> anyhow::Result<()> {
-  let Some((verb, args)) = session_call(command) else {
-    return Ok(());
-  };
-  let reply = tokio::time::timeout(COMMAND_TIMEOUT, connection.call(verb, args))
-    .await
-    .map_err(|_| anyhow::anyhow!("the browser did not answer in time"))??;
-  if reply.ok {
-    Ok(())
-  } else {
-    Err(anyhow::anyhow!(
-      "{}",
-      reply.error.unwrap_or_else(|| format!("{verb} failed"))
-    ))
-  }
-}
-
 #[derive(Deserialize)]
 struct RecorderResult {
   source: String,
@@ -851,6 +540,7 @@ struct RecorderResult {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use ferricheck_core::SessionKind;
   use ferricheck_core::recording::{MouseButton, PageAssertion};
 
   #[test]
@@ -950,9 +640,11 @@ mod tests {
 
   #[test]
   fn the_session_config_carries_the_device() {
-    let task = RecordTask {
-      recording_id: Uuid::nil(),
-      url: "https://example.com".into(),
+    let task = SessionTask {
+      session_id: Uuid::nil(),
+      kind: SessionKind::Ferridriver,
+      url: Some("https://example.com".into()),
+      recorder: true,
       title: "recorded on example.com".into(),
       viewport: Some(Viewport {
         width: 390,
