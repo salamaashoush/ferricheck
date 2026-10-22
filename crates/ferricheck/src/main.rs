@@ -4,6 +4,7 @@ mod deploy;
 mod output;
 mod remote;
 mod skills;
+mod telemetry;
 mod trial;
 mod trigger;
 
@@ -15,7 +16,6 @@ use ferricheck_runner::RunnerConfig;
 use ferricheck_server::ServerConfig;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
-use tracing_subscriber::EnvFilter;
 
 use crate::output::{Format, Output};
 
@@ -93,22 +93,10 @@ enum Command {
   Skills(skills::SkillsArgs),
 }
 
-fn init_logging(json: bool, format: Format) {
-  let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_http=info"));
-  let builder = tracing_subscriber::fmt().with_env_filter(filter);
-  // Under `--output json` stdout holds only the result document.
-  match (json, format) {
-    (true, Format::Json) => builder.json().with_writer(std::io::stderr).init(),
-    (true, Format::Human) => builder.json().init(),
-    (false, Format::Json) => builder.with_writer(std::io::stderr).init(),
-    (false, Format::Human) => builder.init(),
-  }
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
   let cli = Cli::parse();
-  init_logging(cli.log_json, cli.output);
+  let _telemetry = telemetry::init(cli.log_json, matches!(cli.output, Format::Json));
   let out = Output::new(cli.output);
   out.finish(&run(cli.command, out).await)
 }
@@ -133,6 +121,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
           ferridriver,
           work_dir: None,
           allow_private_targets: true,
+          ca_file: None,
+          listen: None,
         };
         let shutdown = CancellationToken::new();
         let runner_shutdown = shutdown.clone();

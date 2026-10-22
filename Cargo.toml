@@ -58,7 +58,7 @@ hex = "0.4"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
 jsonschema = { version = "0.55", default-features = false }
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring", "pool"] }
@@ -92,6 +92,10 @@ tower = { version = "0.5", features = ["util", "limit", "timeout"] }
 tower-http = { version = "0.7", features = ["trace", "compression-full", "decompression-full", "request-id", "propagate-header", "cors", "limit", "timeout", "sensitive-headers", "fs", "set-header", "catch-panic"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 url = { version = "2", features = ["serde"] }
 webpki-roots = "1"
 x509-parser = "0.18"

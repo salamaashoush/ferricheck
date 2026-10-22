@@ -804,6 +804,7 @@ async fn attempt(setup: &Setup, status: RunStatus, attempt: u16, retry_of: Optio
       attempt,
       retry_of,
       judged_location_id: None,
+      runner_id: None,
       report: RunReport {
         status,
         started_at: Utc::now(),
@@ -812,6 +813,8 @@ async fn attempt(setup: &Setup, status: RunStatus, attempt: u16, retry_of: Optio
           .is_failure()
           .then(|| "Expected status code equals 200, got 503".to_owned()),
         cause: None,
+        trace: None,
+        browser: None,
         detail: RunDetail::default(),
         artifacts: Vec::new(),
       },
