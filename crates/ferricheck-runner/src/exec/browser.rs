@@ -276,7 +276,13 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
       command.env(key, value);
     }
   }
+  // The control plane refuses these names; a runner does not trust that,
+  // since a value under one would replace what the child loads with.
   for var in secrets.vars() {
+    if ferricheck_core::protocol::reserved_env_name(&var.name) {
+      tracing::warn!(name = %var.name, "ignoring a job value under a name the runner reserves");
+      continue;
+    }
     command.env(&var.name, &var.value);
   }
   command

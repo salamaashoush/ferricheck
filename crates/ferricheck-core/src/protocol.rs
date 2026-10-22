@@ -131,6 +131,64 @@ pub struct CheckSpec {
   pub degraded_ms: Option<u32>,
 }
 
+/// Names a job's values may not take, because the runner's child process
+/// reads them as its own: where binaries and libraries load from, where the
+/// browser and its caches live, how traffic leaves the machine. A value
+/// under one of them would replace the runner's, which on a shared runner
+/// is a way around ferridriver's sandbox.
+#[must_use]
+pub fn reserved_env_name(name: &str) -> bool {
+  const EXACT: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "DISPLAY",
+    "SHELL",
+    "USER",
+    "LOGNAME",
+    "PWD",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "NO_COLOR",
+    "IFS",
+    "ENV",
+    "BASH_ENV",
+  ];
+  const PREFIXES: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "LC_",
+    "XDG_",
+    "FERRIDRIVER_",
+    "FERRICHECK_",
+    "PLAYWRIGHT_",
+    "NODE_",
+    "BUN_",
+    "DENO_",
+    "RUST_",
+    "CARGO_",
+    "SSL_",
+    "OPENSSL_",
+    "CURL_",
+    "GIT_",
+    "CHROME_",
+    "GOOGLE_",
+    "MOZ_",
+    "WEBKIT_",
+    "GTK_",
+    "GIO_",
+    "DBUS_",
+  ];
+  EXACT.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct EnvVar {
@@ -418,6 +476,23 @@ impl Artifact {
 mod tests {
   use super::*;
   use crate::check::TcpConfig;
+
+  #[test]
+  fn names_the_child_reads_are_reserved() {
+    for name in [
+      "PATH",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+      "NODE_OPTIONS",
+      "FERRIDRIVER_NO_INHERIT",
+      "HTTPS_PROXY",
+    ] {
+      assert!(reserved_env_name(name), "{name}");
+    }
+    for name in ["API_TOKEN", "BASE_URL", "PATHNAME", "HOMEPAGE_URL", "MFA_SECRET"] {
+      assert!(!reserved_env_name(name), "{name}");
+    }
+  }
 
   #[test]
   fn job_wire_shape_is_flat() {

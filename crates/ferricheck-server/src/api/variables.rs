@@ -11,6 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::Role;
+use ferricheck_core::protocol::reserved_env_name;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -134,6 +135,9 @@ pub(crate) fn validate_values(field: &str, values: &BTreeMap<String, String>) ->
       format!("`{name}` must be a name like BASE_URL: capitals, digits and underscores"),
     ));
   }
+  if let Some(name) = values.keys().find(|name| reserved_env_name(name)) {
+    return Err(reserved(field, name));
+  }
   if let Some((name, _)) = values.iter().find(|(_, value)| value.len() > MAX_VALUE_BYTES) {
     return Err(ApiError::invalid(
       field,
@@ -147,6 +151,14 @@ pub(crate) fn validate_values(field: &str, values: &BTreeMap<String, String>) ->
 /// it at `scope` when the other kind already has it there: a name is a
 /// secret or a variable at one scope, never both. The lock makes two
 /// replicas creating one of each wait for each other.
+/// The error for a name the runner keeps for itself.
+pub(crate) fn reserved(field: &str, name: &str) -> ApiError {
+  ApiError::invalid(
+    field,
+    format!("`{name}` is reserved: the runner's browser reads it as its own setting; choose another name"),
+  )
+}
+
 pub(crate) async fn claim_name(
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
@@ -154,6 +166,9 @@ pub(crate) async fn claim_name(
   name: &str,
   secret: bool,
 ) -> ApiResult<()> {
+  if reserved_env_name(name) {
+    return Err(reserved("name", name));
+  }
   sqlx::query_scalar!(
     r#"SELECT true AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#,
     format!("values:{org}:{name}"),

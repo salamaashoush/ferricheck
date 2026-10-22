@@ -776,3 +776,34 @@ async fn one_declaration_deploys_to_each_environment_and_exports_back(pool: PgPo
     ]
   );
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn names_the_runner_reads_are_refused(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  for (path, name) in [
+    ("secrets", "LD_PRELOAD"),
+    ("variables", "PATH"),
+    ("variables", "NODE_OPTIONS"),
+  ] {
+    let refused = app
+      .post(
+        &format!("{base}/{path}"),
+        &cookie,
+        json!({ "name": name, "value": "/tmp/x" }),
+      )
+      .await;
+    assert_eq!(
+      refused.status,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "{path} {name}: {}",
+      refused.body
+    );
+    assert!(
+      refused.body["error"]["message"].as_str().unwrap().contains("reserved"),
+      "{}",
+      refused.body
+    );
+  }
+}

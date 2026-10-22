@@ -1309,6 +1309,9 @@ fn validate_env(env: &[EnvOverride]) -> ApiResult<()> {
         format!("`{}` must be a name like API_TOKEN, given once", var.name),
       ));
     }
+    if ferricheck_core::protocol::reserved_env_name(&var.name) {
+      return Err(crate::api::variables::reserved("env", &var.name));
+    }
     if var.value.len() > MAX_ENV_VALUE_BYTES {
       return Err(ApiError::invalid(
         "env",
