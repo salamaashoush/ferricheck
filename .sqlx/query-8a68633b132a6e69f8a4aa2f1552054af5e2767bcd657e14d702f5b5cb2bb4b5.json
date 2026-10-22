@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT test_id) AS \"n!\" FROM test_results\n       WHERE suite_run_id = $1 AND final AND status IN ('failed', 'timed_out')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8a68633b132a6e69f8a4aa2f1552054af5e2767bcd657e14d702f5b5cb2bb4b5"
+}

@@ -6,6 +6,7 @@ pub mod locations;
 pub mod maintenance;
 pub mod record;
 pub mod scheduler;
+pub mod suites;
 
 use crate::state::AppState;
 

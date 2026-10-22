@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT artifacts FROM test_results WHERE id = $1 AND suite_run_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "artifacts",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "artifacts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dece74e2ca184d5f13ecc0f02c858f18278d29c3f7739e8d5fd9ee867bf40af1"
+}

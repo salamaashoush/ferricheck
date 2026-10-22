@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM manifests WHERE used_at < now() - interval '30 days' RETURNING org_id, digest",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "manifests",
+            "name": "digest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "bf23017dcd55323f37eb518665465a3cbb4c9895ad109a9f90b630e523e31386"
+}

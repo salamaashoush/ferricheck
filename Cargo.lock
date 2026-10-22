@@ -1304,6 +1304,7 @@ name = "ferricheck"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
  "ferricheck-core",
  "ferricheck-runner",
@@ -1333,12 +1334,15 @@ name = "ferricheck-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "chrono",
+ "hex",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
  "serde_json_path",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio-tungstenite",
  "url",

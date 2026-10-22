@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.stable_id, t.config_project, t.file, t.title_path, t.repeat_index\n       FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, n) JOIN tests t ON t.id = u.id\n       ORDER BY u.n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stable_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "stable_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "config_project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "config_project"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title_path",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "title_path"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "repeat_index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "repeat_index"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1c03d56439656f3c4252e7494d76b1842a5e474459142d7dd940945f6978a089"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_units SET status = $2, cause = $3, error = $4, exit_code = $5, finished_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4636fae080abbe72c09aaee656d6a655a69d18a3a007f42d7eb93b3b274570f"
+}

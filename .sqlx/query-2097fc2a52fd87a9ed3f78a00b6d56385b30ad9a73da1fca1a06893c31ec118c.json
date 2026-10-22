@@ -1,0 +1,308 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.project_id, p.slug AS project,\n              (SELECT e.name FROM environments e WHERE e.id = r.environment_id) AS environment,\n              l.slug AS location, r.mode, r.source,\n              r.ci_provider, r.repository, r.branch, r.commit_sha, r.build_id, r.build_attempt, r.build_url, r.status,\n              r.reason, r.total, r.passed, r.failed, r.flaky, r.skipped, r.created_at, r.started_at, r.finished_at,\n              coalesce((SELECT coalesce(u.name, u.email) FROM users u WHERE u.id = r.created_by),\n                       (SELECT k.name FROM api_keys k WHERE k.id = r.api_key_id)) AS created_by\n       FROM unnest($1::uuid[]) WITH ORDINALITY AS x(id, n)\n       JOIN suite_runs r ON r.id = x.id\n       JOIN projects p ON p.id = r.project_id\n       JOIN locations l ON l.id = r.location_id\n       WHERE r.org_id = $2 AND ($3::uuid[] IS NULL OR r.project_id = ANY($3))\n       ORDER BY x.n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "environment",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "location",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "ci_provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "ci_provider"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "repository",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "repository"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "build_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "build_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "build_attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "build_attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "build_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "build_url"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "total",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "passed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "passed"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "failed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "failed"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "flaky",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "flaky"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "skipped",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "skipped"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "created_by",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "2097fc2a52fd87a9ed3f78a00b6d56385b30ad9a73da1fca1a06893c31ec118c"
+}

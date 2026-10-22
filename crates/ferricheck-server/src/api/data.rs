@@ -245,6 +245,11 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
            SELECT (jsonb_build_object('type', 'run') || (to_jsonb(r) - 'org_id'))::text
            FROM runs r WHERE r.org_id = $1
            UNION ALL
+           SELECT (jsonb_build_object('type', 'suite_run') || (to_jsonb(s) - 'org_id'))::text FROM suite_runs s WHERE s.org_id = $1
+           UNION ALL SELECT (jsonb_build_object('type', 'test') || (to_jsonb(t) - 'org_id'))::text FROM tests t WHERE t.org_id = $1
+           UNION ALL SELECT (jsonb_build_object('type', 'test_result') || (to_jsonb(tr) - 'org_id'))::text
+           FROM test_results tr WHERE tr.org_id = $1
+           UNION ALL
            SELECT (jsonb_build_object('type', 'audit') || audit_entry_json(a))::text
            FROM audit_log a WHERE a.org_id = $1
          ) export"#,

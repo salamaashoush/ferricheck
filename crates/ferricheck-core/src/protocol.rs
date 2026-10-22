@@ -28,6 +28,13 @@
 //!   `/runner/v1/recordings/{job}/socket` while it runs, and
 //!   `POST /runner/v1/recordings/{job}/finish` with
 //!   [`crate::recording::RecordingOutcome`] at the end, instead of a report.
+//! - For a [`Task::Suite`] job, `GET /runner/v1/jobs/{job}/manifest` for its
+//!   [`crate::suite::Manifest`] and `POST /runner/v1/jobs/{job}/blobs` with
+//!   [`crate::suite::BlobRequest`] for the files the worker lacks, answered
+//!   as a pack; `POST /runner/v1/jobs/{job}/events` with
+//!   [`crate::suite::EventBatch`] as tests finish; and
+//!   `POST /runner/v1/jobs/{job}/outcome` with [`crate::suite::UnitOutcome`]
+//!   at the end, instead of a report.
 //!
 //! A runner of the first protocol advertises nothing, gets [`Job`]s leased
 //! at once in [`ClaimResponse::jobs`], renews them by listing them in its
@@ -345,6 +352,8 @@ pub enum Task {
   /// Open a page for a person to record a check on, relayed through the
   /// control plane (see [`crate::recording`]).
   Record(crate::recording::RecordTask),
+  /// Run a unit of a suite run (see [`crate::suite`]).
+  Suite(Box<crate::suite::SuiteTask>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t AS \"t!\" FROM suite_units u, unnest(u.tests) WITH ORDINALITY AS x(t, n)\n       WHERE u.id = $1 AND NOT EXISTS (\n         SELECT 1 FROM test_results r WHERE r.suite_unit_id = u.id AND r.test_id = x.t AND r.final)\n       ORDER BY x.n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "t!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3504bdf1ccc3171482491370e7b2e6009081b9eb16808ed2d4d4abe01e13fcf9"
+}

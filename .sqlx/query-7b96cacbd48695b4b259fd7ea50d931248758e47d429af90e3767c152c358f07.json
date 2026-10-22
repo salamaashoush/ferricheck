@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO suite_unit_events (suite_unit_id, seq, line) SELECT $1, * FROM unnest($2::bigint[], $3::text[])\n       ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b96cacbd48695b4b259fd7ea50d931248758e47d429af90e3767c152c358f07"
+}

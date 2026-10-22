@@ -183,7 +183,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()
-           AND (delivery >= $1 OR kind = 'recording') AND kind <> 'run'
+           AND (delivery >= $1 OR kind = 'recording') AND kind NOT IN ('run', 'suite')
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, org_id, draft_id, recording_id"#,
@@ -196,7 +196,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   let unclaimed = sqlx::query!(
     r#"UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text
        WHERE id IN (
-         SELECT id FROM jobs WHERE status = 'queued' AND kind <> 'run'
+         SELECT id FROM jobs WHERE status = 'queued' AND kind NOT IN ('run', 'suite')
            AND scheduled_at < now() - make_interval(secs => $1)
          FOR UPDATE SKIP LOCKED
        )
@@ -331,8 +331,11 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
                        scheduled_at = now()
        WHERE id IN (
          -- A recording's browser and everything done in it went with its
-         -- runner, so it ends rather than starting over elsewhere.
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1 AND kind <> 'recording'
+         -- runner, so it ends rather than starting over elsewhere. A suite
+         -- unit's finished tests stay finished: only the rest go out again,
+         -- as a new unit.
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1
+           AND kind NOT IN ('recording', 'suite')
          FOR UPDATE SKIP LOCKED
        )
        RETURNING location_id"#,
@@ -379,6 +382,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   tx.commit().await?;
   call_off_trials(state).await?;
   settle_unrunnable(state).await?;
+  crate::engine::suites::reap(state).await?;
 
   for job in late {
     record_run(
@@ -491,18 +495,22 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
          FOR UPDATE OF j SKIP LOCKED
        )
        RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,
-                 draft_id, recording_id, browser, labels, isolation"#,
+                 draft_id, recording_id, suite_unit_id, browser, labels, isolation"#,
     UNRUNNABLE_GRACE.as_secs_f64(),
     crate::api::checks::TRIAL_ENV,
   )
   .fetch_all(&mut *tx)
   .await?;
   let mut ended = Vec::new();
+  let mut units = Vec::new();
   for job in &stuck {
     if job.kind == "run" {
       continue;
     }
     let reason = unmet(job.browser.as_deref(), &job.labels, &job.isolation);
+    if let Some(unit) = job.suite_unit_id {
+      units.push((unit, reason.clone()));
+    }
     sqlx::query!(
       "UPDATE jobs SET result = $2 WHERE id = $1",
       job.id,
@@ -534,6 +542,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
     }
   }
   crate::api::recordings::end_all(state, &recordings).await?;
+  crate::engine::suites::give_up(state, &units).await?;
 
   for job in stuck {
     let Some(check_id) = job.check_id.filter(|_| job.kind == "run") else {

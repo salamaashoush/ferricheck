@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_units SET status = 'error', cause = 'platform', error = $2, finished_at = now()\n       WHERE id = $1 AND status IN ('queued', 'running') RETURNING suite_run_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "suite_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "suite_run_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2ba6ebde360f3b7bd877cb3cddec1ee3ec25939d09588d6ad836e8b9f7605641"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL\n     WHERE suite_unit_id IN (SELECT id FROM suite_units WHERE suite_run_id = $1)\n       AND status IN ('queued', 'offered', 'leased')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "47e8025f2ed685edb81e283b78220dc4751499094e47247ce72f81d0ccb00533"
+}

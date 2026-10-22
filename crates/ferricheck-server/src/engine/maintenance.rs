@@ -25,14 +25,19 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   delete_expired_artifacts(state).await?;
   apply_org_retention(state).await?;
   crate::limiter::sweep(&state.db).await?;
+  sweep_blobs(state).await?;
   let trials = sqlx::query!(
     "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'
-     RETURNING id, org_id, check_id"
+     RETURNING id, org_id, check_id, kind"
   )
   .fetch_all(&state.db)
   .await?;
-  // A test's evidence belongs to its job, so it goes with it.
-  for job in trials.into_iter().filter(|job| job.check_id.is_none()) {
+  // A test's evidence belongs to its job, so it goes with it. A suite unit's
+  // belongs to its run, which outlives the job.
+  for job in trials
+    .into_iter()
+    .filter(|job| job.check_id.is_none() && job.kind != "suite")
+  {
     let prefix = crate::storage::Storage::artifact_key(job.org_id, None, job.id, "");
     if let Err(error) = state.storage.delete_prefix(&prefix).await {
       tracing::warn!(%error, prefix, "deleting a test's artifacts failed");
@@ -96,6 +101,8 @@ pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
       )
       .await?;
     }
+    let suite_days = limits.retention_days.min(state.config.retention_days);
+    delete_suite_runs_before(state, org.id, Utc::now() - chrono::Days::new(u64::from(suite_days))).await?;
     delete_audit_before(
       state,
       org.id,
@@ -141,6 +148,68 @@ pub async fn delete_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Ut
     tx.commit().await?;
     deleted += manifests.len();
   }
+}
+
+/// Deletes an organization's suite runs from before `cutoff`, their units,
+/// results and events with them, and their artifacts.
+pub async fn delete_suite_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+  let mut deleted = 0;
+  loop {
+    let runs = sqlx::query_scalar!(
+      "DELETE FROM suite_runs WHERE id IN (
+         SELECT id FROM suite_runs WHERE org_id = $1 AND created_at < $2 AND status <> 'running'
+         LIMIT 100 FOR UPDATE SKIP LOCKED
+       ) RETURNING id",
+      org,
+      cutoff,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    if runs.is_empty() {
+      return Ok(deleted);
+    }
+    for run in &runs {
+      let prefix = crate::storage::Storage::suite_prefix(org, *run);
+      if let Err(error) = state.storage.delete_prefix(&prefix).await {
+        tracing::warn!(%error, prefix, "deleting a suite run's artifacts failed");
+      }
+    }
+    deleted += runs.len();
+  }
+}
+
+/// Shipped files and trees nobody has named for 30 days: a suite pushed
+/// again names them, which keeps them.
+async fn sweep_blobs(state: &AppState) -> anyhow::Result<()> {
+  loop {
+    let blobs = sqlx::query!(
+      "DELETE FROM blobs WHERE (org_id, digest) IN (
+         SELECT org_id, digest FROM blobs WHERE used_at < now() - interval '30 days' LIMIT 1000 FOR UPDATE SKIP LOCKED
+       ) RETURNING org_id, digest"
+    )
+    .fetch_all(&state.db)
+    .await?;
+    for blob in &blobs {
+      let key = crate::storage::Storage::blob_key(blob.org_id, &blob.digest);
+      if let Err(error) = state.storage.delete(&key).await {
+        tracing::warn!(%error, key, "deleting a blob failed");
+      }
+    }
+    if blobs.len() < 1000 {
+      break;
+    }
+  }
+  let manifests =
+    sqlx::query!("DELETE FROM manifests WHERE used_at < now() - interval '30 days' RETURNING org_id, digest")
+      .fetch_all(&state.db)
+      .await?;
+  for manifest in manifests {
+    let key = crate::storage::Storage::manifest_key(manifest.org_id, &manifest.digest);
+    if let Err(error) = state.storage.delete(&key).await {
+      tracing::warn!(%error, key, "deleting a manifest failed");
+    }
+  }
+  Ok(())
 }
 
 async fn delete_audit_before(state: &AppState, org: Uuid, cutoff: DateTime<Utc>) -> sqlx::Result<u64> {

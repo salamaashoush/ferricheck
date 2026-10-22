@@ -422,6 +422,62 @@ pub struct TriggerChecks {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct StartSuiteRun {
+  /// The project's slug or id.
+  pub project: String,
+  /// Runs the files and tests of this earlier suite run again. Without it,
+  /// `manifest` and `listing` name what `ferricheck run` uploaded.
+  pub rerun_of: Option<String>,
+  /// With `rerun_of`: only the tests that did not pass there.
+  #[serde(default)]
+  pub only_failed: bool,
+  /// The digest of an uploaded manifest of the suite's files.
+  pub manifest: Option<String>,
+  /// The digest of the uploaded blob holding ferridriver's listing.
+  pub listing: Option<String>,
+  /// `test` for specs, `bdd` for Cucumber features.
+  pub mode: Option<String>,
+  /// The suite's directory inside the manifest.
+  pub workdir: Option<String>,
+  /// One of the project's environments, by name.
+  pub environment: Option<String>,
+  /// The pool, by location slug.
+  pub location: Option<String>,
+  #[serde(default)]
+  pub labels: Vec<String>,
+  /// Stop once this many tests have failed.
+  pub max_failures: Option<u32>,
+  /// Retries per test.
+  pub retries: Option<u32>,
+  /// ferridriver workers per unit.
+  pub workers: Option<u16>,
+  /// Secrets and variables the suite reads, by name.
+  #[serde(default)]
+  pub env: Vec<String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the run is not started twice.
+  pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSuiteRuns {
+  /// A project's id.
+  pub project: Option<String>,
+  pub branch: Option<String>,
+  /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
+  pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FailingTests {
+  /// The suite run's id.
+  pub id: String,
+  /// Also list tests that failed and then passed on a retry.
+  #[serde(default)]
+  pub include_flaky: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitFor {
   pub id: String,
   /// The most seconds to wait, 1 to 120; 30 when left out.
@@ -584,6 +640,15 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ("list_variables", Method::GET, "/api/v1/orgs/{org}/variables"),
   ("set_variable", Method::POST, "/api/v1/orgs/{org}/variables"),
   ("deploy", Method::POST, "/api/v1/orgs/{org}/deploy"),
+  ("start_suite_run", Method::POST, "/api/v1/orgs/{org}/suite-runs"),
+  ("list_suite_runs", Method::GET, "/api/v1/orgs/{org}/suite-runs"),
+  ("get_suite_run", Method::GET, "/api/v1/orgs/{org}/suite-runs/{id}"),
+  ("wait_for_suite_run", Method::GET, "/api/v1/orgs/{org}/suite-runs/{id}"),
+  (
+    "list_failing_tests",
+    Method::GET,
+    "/api/v1/orgs/{org}/suite-runs/{id}/tests",
+  ),
 ];
 
 /// Whether a key holding `scopes` may call the tool.
@@ -1357,6 +1422,129 @@ impl Mcp {
   }
 
   #[tool(
+    description = "Start a suite run: a ferridriver suite (JS/TS specs or Cucumber features) run across a pool's workers. Rerun an earlier run with rerun_of (only_failed for just the tests that did not pass), or name the manifest and listing `ferricheck run` uploaded. wait_for_suite_run returns the verdict.",
+    output_schema = output("SuiteRun"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn start_suite_run(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<StartSuiteRun>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let body = json!({ "project": p.project, "rerunOf": p.rerun_of, "onlyFailed": p.only_failed,
+                           "manifest": p.manifest, "listing": p.listing, "mode": p.mode, "workdir": p.workdir,
+                           "environment": p.environment, "location": p.location, "labels": p.labels,
+                           "maxFailures": p.max_failures, "retries": p.retries, "workers": p.workers, "env": p.env });
+        self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/suite-runs"),
+            Some(body),
+            p.idempotency_key.as_deref(),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Recent suite runs, newest first, with their verdicts and counts; filter by project id, branch or status.",
+    output_schema = output_items("SuiteRunSummary"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_suite_runs(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListSuiteRuns>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!(
+          "/api/v1/orgs/{org}/suite-runs{}",
+          query(&[
+            ("project", p.project.as_deref()),
+            ("branch", p.branch.as_deref()),
+            ("status", p.status.as_deref())
+          ])
+        );
+        let page = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A suite run at once: `running` until every unit settles, then `passed`, `failed`, `not_judged` (the platform could not run some tests) or `cancelled`, with counts and units. To wait for it, use wait_for_suite_run.",
+    output_schema = output("SuiteRun"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_suite_run(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/suite-runs/{}", p.id);
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Wait until a suite run has its verdict, up to timeout_seconds (30 by default, at most 120), and return it as get_suite_run does. The server answers the moment the last unit settles; if `status` is still `running`, call again. list_failing_tests then says what failed.",
+    output_schema = output("SuiteRun"),
+    annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn wait_for_suite_run(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<WaitFor>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/suite-runs/{}", p.id);
+        self
+          .wait(&parts, &path, p.timeout_seconds, |run| run["status"] != "running")
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "The tests of a suite run that failed (and, with include_flaky, those that passed only on a retry), each with every attempt's status, error and artifact names.",
+    output_schema = output_items("SuiteTest"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_failing_tests(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<FailingTests>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let outcomes = if p.include_flaky { "failed,flaky" } else { "failed" };
+        let path = format!("/api/v1/orgs/{org}/suite-runs/{}/tests?outcome={outcomes}", p.id);
+        let tests = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(items(tests))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "The organization's projects, with their ids and slugs.",
     output_schema = output_items("Project"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -1559,7 +1747,9 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
   update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
-  organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. Tools that \
+  organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
+  start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
+  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. Tools that \
   start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
@@ -1658,6 +1848,10 @@ mod tests {
     assert!(tool_allowed("list_incidents", triage));
     assert!(!tool_allowed("list_checks", triage));
     assert!(!tool_allowed("deploy", triage));
+    let ci = Scopes::of(&[Scope::SuitesRun]);
+    assert!(tool_allowed("start_suite_run", ci));
+    assert!(tool_allowed("list_failing_tests", ci));
+    assert!(!tool_allowed("start_suite_run", Scopes::of(&[Scope::ChecksRead])));
     let runner = Scopes::of(&[Scope::RunsTrigger]);
     assert!(tool_allowed("run_check", runner));
     assert!(tool_allowed("trigger_checks", runner));

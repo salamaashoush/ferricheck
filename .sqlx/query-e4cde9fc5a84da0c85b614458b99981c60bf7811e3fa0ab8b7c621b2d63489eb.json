@@ -1,0 +1,222 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.seq, r.test_id, t.stable_id, t.title_path, t.file, t.line, u.ordinal, r.delivery, r.attempt,\n                r.final, r.status, r.duration_ms, r.error, r.artifacts, r.runner_name, r.created_at\n         FROM test_results r JOIN tests t ON t.id = r.test_id JOIN suite_units u ON u.id = r.suite_unit_id\n         WHERE r.suite_run_id = $1 AND r.seq > $2 ORDER BY r.seq LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "stable_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "stable_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "title_path",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "title_path"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "line",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "line"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "ordinal",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "ordinal"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "delivery",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "attempt",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "final",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "final"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "duration_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "artifacts",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "artifacts"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "runner_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "runner_name"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "e4cde9fc5a84da0c85b614458b99981c60bf7811e3fa0ab8b7c621b2d63489eb"
+}

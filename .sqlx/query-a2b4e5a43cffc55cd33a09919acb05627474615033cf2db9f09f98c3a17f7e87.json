@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_runs SET started_at = coalesce(started_at, now()) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a2b4e5a43cffc55cd33a09919acb05627474615033cf2db9f09f98c3a17f7e87"
+}

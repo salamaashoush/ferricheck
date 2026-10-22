@@ -1,0 +1,85 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.status, r.org_id, r.project_id, r.reason,\n              EXISTS (SELECT 1 FROM suite_units u WHERE u.suite_run_id = r.id AND u.status IN ('queued', 'running'))\n                AS \"open!\",\n              (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error' AND u.cause = 'check'\n               ORDER BY u.ordinal LIMIT 1) AS suite_error,\n              (SELECT u.error FROM suite_units u WHERE u.suite_run_id = r.id AND u.status = 'error'\n                 AND u.cause = 'platform' ORDER BY u.ordinal LIMIT 1) AS platform_error\n       FROM suite_runs r WHERE r.id = $1 FOR UPDATE OF r",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "open!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "suite_error",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "platform_error",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "722c89d6bd9828d766fcc72df9c0672b96283b56c99c82b72485cb098efcc4fd"
+}

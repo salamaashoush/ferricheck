@@ -30,7 +30,7 @@ pub const HEADER: HeaderName = HeaderName::from_static("idempotency-key");
 pub const REPLAYED: HeaderName = HeaderName::from_static("idempotent-replayed");
 
 /// The `POST` routes that honour a key, as the router names them.
-pub const ROUTES: [&str; 7] = [
+pub const ROUTES: [&str; 8] = [
   "/api/v1/orgs/{org}/checks",
   "/api/v1/orgs/{org}/checks/{id}/run",
   "/api/v1/orgs/{org}/checks/test",
@@ -38,6 +38,7 @@ pub const ROUTES: [&str; 7] = [
   "/api/v1/orgs/{org}/drafts",
   "/api/v1/orgs/{org}/deploy",
   "/api/v1/orgs/{org}/incidents",
+  "/api/v1/orgs/{org}/suite-runs",
 ];
 
 const MAX_KEY_LENGTH: usize = 255;

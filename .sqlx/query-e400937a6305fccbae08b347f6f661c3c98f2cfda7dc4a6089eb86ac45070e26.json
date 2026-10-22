@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO test_results (org_id, test_id, suite_run_id, suite_unit_id, seq, delivery, attempt, final, status,\n                                duration_ms, started_at, error, error_stack, steps, artifacts, worker_index,\n                                runner_id, runner_name, location_id)\n       SELECT $1, r.test, $2, $3, r.seq, $4, r.attempt, r.final, r.status, r.duration, r.started, r.error, r.stack,\n              r.steps, r.artifacts, r.worker, $5, $6, $7\n       FROM unnest($8::uuid[], $9::bigint[], $10::smallint[], $11::boolean[], $12::text[], $13::int[],\n                   $14::timestamptz[], $15::text[], $16::text[], $17::jsonb[], $18::jsonb[], $19::int[])\n            AS r(test, seq, attempt, final, status, duration, started, error, stack, steps, artifacts, worker)\n       ON CONFLICT (suite_unit_id, test_id, attempt) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "UuidArray",
+        "Int8Array",
+        "Int2Array",
+        "BoolArray",
+        "TextArray",
+        "Int4Array",
+        "TimestamptzArray",
+        "TextArray",
+        "TextArray",
+        "JsonbArray",
+        "JsonbArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e400937a6305fccbae08b347f6f661c3c98f2cfda7dc4a6089eb86ac45070e26"
+}

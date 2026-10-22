@@ -107,6 +107,29 @@ impl Storage {
     }
   }
 
+  /// `orgs/{org}/suites/{run}/{job}/{name}`: a suite run's evidence goes
+  /// with the run, not with its jobs, which are deleted days earlier.
+  #[must_use]
+  pub fn suite_artifact_key(org: Uuid, run: Uuid, job: Uuid, name: &str) -> String {
+    format!("orgs/{org}/suites/{run}/{job}/{name}")
+  }
+
+  #[must_use]
+  pub fn suite_prefix(org: Uuid, run: Uuid) -> String {
+    format!("orgs/{org}/suites/{run}/")
+  }
+
+  /// A file a suite run shipped, by its content's digest.
+  #[must_use]
+  pub fn blob_key(org: Uuid, digest: &str) -> String {
+    format!("orgs/{org}/blobs/{}/{digest}", &digest[..2.min(digest.len())])
+  }
+
+  #[must_use]
+  pub fn manifest_key(org: Uuid, digest: &str) -> String {
+    format!("orgs/{org}/manifests/{digest}")
+  }
+
   pub async fn put(&self, key: &str, bytes: bytes::Bytes) -> anyhow::Result<()> {
     self
       .store

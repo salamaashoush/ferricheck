@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.kind, j.attempt, j.delivery, j.trigger,\n              j.retry_of, j.judged_location_id, j.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, j.recording_id, l.tls AS location_tls\n       FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id\n       LEFT JOIN org_observability ob ON ob.org_id = j.org_id\n       WHERE j.id = ANY($1)\n       ORDER BY j.id",
+  "query": "SELECT j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.kind, j.attempt, j.delivery, j.trigger,\n              j.retry_of, j.judged_location_id, j.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, j.recording_id, j.suite_unit_id, l.tls AS location_tls\n       FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id\n       LEFT JOIN org_observability ob ON ob.org_id = j.org_id\n       WHERE j.id = ANY($1)\n       ORDER BY j.id",
   "describe": {
     "columns": [
       {
@@ -287,6 +287,17 @@
       },
       {
         "ordinal": 27,
+        "name": "suite_unit_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "suite_unit_id"
+          }
+        }
+      },
+      {
+        "ordinal": 28,
         "name": "location_tls",
         "type_info": "Jsonb",
         "origin": {
@@ -330,8 +341,9 @@
       true,
       true,
       true,
+      true,
       false
     ]
   },
-  "hash": "3861f2d679f12d9ef8f441060d8c817e3de11791a4817db7ad8cf2a0a8a53c5c"
+  "hash": "80bca618fc157b4a0c824778163af812a84a432057ff3ab617f4da49aa9abf41"
 }

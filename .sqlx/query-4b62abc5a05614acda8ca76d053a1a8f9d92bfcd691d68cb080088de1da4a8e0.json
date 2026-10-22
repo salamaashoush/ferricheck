@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (org_id, location_id, kind, trigger, suite_unit_id, resource, browser, labels, created_by)\n     VALUES ($1, $2, 'suite', 'api', $3, 'browser', $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4b62abc5a05614acda8ca76d053a1a8f9d92bfcd691d68cb080088de1da4a8e0"
+}

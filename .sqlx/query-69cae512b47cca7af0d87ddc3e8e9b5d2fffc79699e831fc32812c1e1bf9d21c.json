@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'queued' AND kind <> 'run'\n           AND scheduled_at < now() - make_interval(secs => $1)\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, recording_id",
+  "query": "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'\n     RETURNING id, org_id, check_id, kind",
   "describe": {
     "columns": [
       {
@@ -27,40 +27,36 @@
       },
       {
         "ordinal": 2,
-        "name": "draft_id",
+        "name": "check_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "jobs",
-            "name": "draft_id"
+            "name": "check_id"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "recording_id",
-        "type_info": "Uuid",
+        "name": "kind",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "jobs",
-            "name": "recording_id"
+            "name": "kind"
           }
         }
       }
     ],
     "parameters": {
-      "Left": [
-        "Float8",
-        "Jsonb",
-        "Text"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
       false,
       true,
-      true
+      false
     ]
   },
-  "hash": "3e8fe753ebffa33a59bec0a1347aca6d8c2aab208a6638b692a06151781a4b1c"
+  "hash": "69cae512b47cca7af0d87ddc3e8e9b5d2fffc79699e831fc32812c1e1bf9d21c"
 }

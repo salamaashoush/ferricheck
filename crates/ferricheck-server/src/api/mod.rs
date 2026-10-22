@@ -8,6 +8,7 @@ pub mod auth;
 pub mod authorize;
 pub mod batches;
 pub mod billing;
+pub mod blobs;
 pub mod channels;
 pub mod check_edits;
 pub mod checks;
@@ -41,6 +42,7 @@ pub mod secrets;
 pub mod sso;
 pub mod stats;
 pub mod status_pages;
+pub mod suites;
 pub mod trace_viewer;
 pub mod types;
 pub mod variables;
@@ -83,7 +85,7 @@ use crate::state::AppState;
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "audit"),
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "suites"), (name = "audit"),
     (name = "sso"), (name = "scim")
   )
 )]
@@ -129,6 +131,8 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(deploy::router())
     .merge(runs::router())
     .merge(batches::router())
+    .merge(blobs::router())
+    .merge(suites::router())
     .merge(jobs::router())
     .merge(stats::router())
     .merge(reports::router())

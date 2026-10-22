@@ -22,6 +22,10 @@ pub enum Scope {
   /// Run checks now, alone or in batches, and cancel their jobs.
   #[serde(rename = "runs:trigger")]
   RunsTrigger,
+  /// Ship a suite's files, start suite runs and cancel them: what CI needs
+  /// for `ferricheck run`.
+  #[serde(rename = "suites:run")]
+  SuitesRun,
   #[serde(rename = "incidents:read")]
   IncidentsRead,
   /// Open, acknowledge, resolve and comment on incidents; diagnose runs.
@@ -47,10 +51,11 @@ pub enum Scope {
 }
 
 impl Scope {
-  pub const ALL: [Self; 11] = [
+  pub const ALL: [Self; 12] = [
     Self::ChecksRead,
     Self::ChecksWrite,
     Self::RunsTrigger,
+    Self::SuitesRun,
     Self::IncidentsRead,
     Self::IncidentsWrite,
     Self::AlertingRead,
@@ -67,6 +72,7 @@ impl Scope {
       Self::ChecksRead => "checks:read",
       Self::ChecksWrite => "checks:write",
       Self::RunsTrigger => "runs:trigger",
+      Self::SuitesRun => "suites:run",
       Self::IncidentsRead => "incidents:read",
       Self::IncidentsWrite => "incidents:write",
       Self::AlertingRead => "alerting:read",
@@ -86,7 +92,7 @@ impl Scope {
   /// reading it, and triggering a run means seeing the check.
   const fn implied(self) -> u16 {
     let also = match self {
-      Self::ChecksWrite | Self::RunsTrigger => Self::ChecksRead.bit(),
+      Self::ChecksWrite | Self::RunsTrigger | Self::SuitesRun => Self::ChecksRead.bit(),
       Self::IncidentsWrite => Self::IncidentsRead.bit(),
       Self::AlertingWrite => Self::AlertingRead.bit(),
       Self::StatusPagesWrite => Self::StatusPagesRead.bit(),
@@ -101,6 +107,7 @@ impl Scope {
       self,
       Self::ChecksWrite
         | Self::RunsTrigger
+        | Self::SuitesRun
         | Self::IncidentsWrite
         | Self::AlertingWrite
         | Self::StatusPagesWrite
@@ -149,6 +156,7 @@ impl Scopes {
       Role::Member => Self::of(&[
         Scope::ChecksWrite,
         Scope::RunsTrigger,
+        Scope::SuitesRun,
         Scope::IncidentsWrite,
         Scope::AlertingWrite,
         Scope::StatusPagesWrite,
@@ -226,7 +234,7 @@ pub enum Need {
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
     Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
-    SecretsWrite, StatusPagesRead, StatusPagesWrite,
+    SecretsWrite, StatusPagesRead, StatusPagesWrite, SuitesRun,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
@@ -236,6 +244,9 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     [] if read => Need::Nothing,
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
+    // Uploading a suite's files is part of running it; nothing reads them back.
+    ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
+    ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
     // Opening a recording's socket drives its browser.
     ["recordings", "{id}", "socket"] => Need::Scope(ChecksWrite),
     // Export also marks the project's checks as managed by deploy.
@@ -337,6 +348,18 @@ mod tests {
     assert_eq!(
       need(Method::GET, "/api/v1/orgs/{org}/recordings/{id}/socket"),
       Some(Need::Scope(Scope::ChecksWrite))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/suite-runs"),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/blobs/missing"),
+      Some(Need::Scope(Scope::SuitesRun))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/suite-runs/{id}/tests"),
+      Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
   }

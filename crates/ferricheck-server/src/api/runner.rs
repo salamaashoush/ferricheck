@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::routing::{post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep};
 use ferricheck_core::protocol::{
@@ -63,15 +63,28 @@ pub fn router() -> Router<AppState> {
       "/runner/v1/recordings/{job}/finish",
       post(crate::api::recordings::finish).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
     )
+    .route("/runner/v1/jobs/{job}/manifest", get(suite_manifest))
+    .route(
+      "/runner/v1/jobs/{job}/events",
+      post(suite_events).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+    )
+    .route("/runner/v1/jobs/{job}/outcome", post(suite_outcome))
 }
 
 /// Artifact bodies, streamed into storage. Outside the bounded routes: a
 /// large video on a slow link takes longer than an API request may.
 pub fn uploads() -> Router<AppState> {
-  Router::new().route(
-    "/runner/v1/jobs/{job}/artifacts/{name}",
-    put(upload).layer(DefaultBodyLimit::disable()),
-  )
+  Router::new()
+    .route(
+      "/runner/v1/jobs/{job}/artifacts/{name}",
+      put(upload).layer(DefaultBodyLimit::disable()),
+    )
+    // A cold cache downloads a suite's whole tree, node_modules included,
+    // for longer than an API request may take.
+    .route(
+      "/runner/v1/jobs/{job}/blobs",
+      post(suite_blobs).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+    )
 }
 
 /// The steps of a test someone is watching, replacing the last update.
@@ -319,7 +332,7 @@ fn first_protocol_capabilities(capacity: u32) -> Capabilities {
     free: capacity,
   };
   Capabilities {
-    kinds: JobKind::ALL.to_vec(),
+    kinds: JobKind::FIRST_PROTOCOL.to_vec(),
     browsers: BrowserName::ALL
       .into_iter()
       .map(|name| BrowserBuild {
@@ -665,6 +678,7 @@ struct Claimed {
   trace_capture: Option<String>,
   video_capture: Option<String>,
   recording_id: Option<Uuid>,
+  suite_unit_id: Option<Uuid>,
   location_tls: serde_json::Value,
 }
 
@@ -684,7 +698,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
-              o.trace_capture, o.video_capture, j.recording_id, l.tls AS location_tls
+              o.trace_capture, o.video_capture, j.recording_id, j.suite_unit_id, l.tls AS location_tls
        FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id
        LEFT JOIN checks c ON c.id = j.check_id
        LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id
@@ -754,6 +768,10 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
       let reason = format!("The recording could not be started: {error:#}");
       crate::api::recordings::end_all(state, &[(recording, RecordingEnd::Error, reason.as_str())]).await?;
     }
+    if let Some(unit) = row.suite_unit_id {
+      let reason = format!("The tests could not be handed to a worker: {error:#}");
+      crate::engine::suites::give_up(state, &[(unit, reason)]).await?;
+    }
   }
   Ok(())
 }
@@ -777,9 +795,9 @@ fn new_trace(state: Option<&str>) -> TraceContext {
   }
 }
 
-async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
-  let kind: JobKind = row.kind.parse()?;
-  let (mut task, values) = match kind {
+/// What the job runs and where its values come from, by kind.
+async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Result<(Task, Values)> {
+  Ok(match kind {
     JobKind::Run => {
       let check_kind: CheckKind = row
         .check_kind
@@ -803,6 +821,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
           .transpose()?
           .unwrap_or_default(),
         overrides: Vec::new(),
+        names: Vec::new(),
       };
       (Task::Check { spec: Box::new(spec) }, values)
     },
@@ -827,6 +846,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
         environment: id("environmentId"),
         variables: serde_json::from_value(payload["variables"].clone()).unwrap_or_default(),
         overrides: crate::api::checks::trial_env(state, payload)?,
+        names: Vec::new(),
       };
       (Task::Check { spec: Box::new(spec) }, values)
     },
@@ -849,7 +869,27 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
       let task = crate::api::recordings::task(state, recording).await?;
       (Task::Record(task), Values::default())
     },
-  };
+    JobKind::Suite => {
+      let unit = row
+        .suite_unit_id
+        .ok_or_else(|| anyhow::anyhow!("suite job without a unit"))?;
+      let (task, values) = crate::engine::suites::task(state, unit, row.runner_id).await?;
+      (
+        Task::Suite(Box::new(task)),
+        Values {
+          project: Some(values.project),
+          environment: values.environment,
+          names: values.names,
+          ..Values::default()
+        },
+      )
+    },
+  })
+}
+
+async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
+  let kind: JobKind = row.kind.parse()?;
+  let (mut task, values) = task_for(state, kind, row).await?;
   // A private location's CA bundle and client certificate fill in what the
   // check leaves unset, before values are chosen, so the ones they name
   // travel with the job.
@@ -903,7 +943,7 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
         since_baseline: seconds(row.since_baseline),
       })
     }),
-    Task::Explore { .. } | Task::Record(_) => None,
+    Task::Explore { .. } | Task::Record(_) | Task::Suite(_) => None,
   };
   // Held to the organization's data controls as they stand now, tests
   // included: a check saved before they tightened keeps no more than they
@@ -931,6 +971,9 @@ struct Values {
   variables: BTreeMap<String, String>,
   /// A test's own values, which stand in for secrets of the same name.
   overrides: Vec<EnvOverride>,
+  /// The names a suite run asked for: its code is not a definition the
+  /// control plane can read for mentions.
+  names: Vec<String>,
 }
 
 /// Only the secrets and variables the definition mentions by name: a runner
@@ -939,6 +982,9 @@ struct Values {
 /// test's own values, the check's variables, its environment, its project,
 /// the organization.
 async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) -> anyhow::Result<Vec<EnvVar>> {
+  if let Task::Suite(_) = task {
+    return named_values(state, org, values).await;
+  }
   let Task::Check { spec } = task else {
     return Ok(Vec::new());
   };
@@ -983,6 +1029,32 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
   Ok(env)
 }
 
+/// Exactly the secrets and variables a suite run named, each from the most
+/// specific place that defines it. A name the runner reserves never goes,
+/// whatever was saved before it was reserved.
+async fn named_values(state: &AppState, org: Uuid, values: Values) -> anyhow::Result<Vec<EnvVar>> {
+  if values.names.is_empty() {
+    return Ok(Vec::new());
+  }
+  let mut env = Vec::new();
+  for row in crate::api::variables::resolve(&state.db, org, values.project, values.environment).await? {
+    if !values.names.contains(&row.name) || ferricheck_core::protocol::reserved_env_name(&row.name) {
+      continue;
+    }
+    let value = match (row.value, row.ciphertext) {
+      (Some(value), _) => value,
+      (None, Some(sealed)) => String::from_utf8(state.crypto.open(&sealed)?)?,
+      _ => continue,
+    };
+    env.push(EnvVar {
+      name: row.name,
+      value,
+      secret: row.secret,
+    });
+  }
+  Ok(env)
+}
+
 /// `NAME` as a whole identifier, so `TOKEN` does not match `API_TOKEN_2`.
 fn mentions(text: &str, name: &str) -> bool {
   let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -996,6 +1068,8 @@ fn mentions(text: &str, name: &str) -> bool {
 struct LeasedJob {
   org_id: Uuid,
   check_id: Option<Uuid>,
+  suite_unit_id: Option<Uuid>,
+  suite_run_id: Option<Uuid>,
   location_id: Uuid,
   runner_id: Option<Uuid>,
   kind: String,
@@ -1010,9 +1084,13 @@ struct LeasedJob {
 async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<LeasedJob> {
   sqlx::query_as!(
     LeasedJob,
-    "SELECT org_id, check_id, location_id, runner_id, kind, trigger, attempt, delivery, draft_id, retry_of,
-            judged_location_id
-     FROM jobs WHERE id = $1 AND status = 'leased' AND ((runner_id = $2 AND token_hash IS NULL) OR token_hash = $3)",
+    r#"SELECT j.org_id, j.check_id, j.suite_unit_id,
+              (SELECT u.suite_run_id FROM suite_units u WHERE u.id = j.suite_unit_id) AS suite_run_id,
+              j.location_id, j.runner_id, j.kind, j.trigger, j.attempt, j.delivery, j.draft_id, j.retry_of,
+              j.judged_location_id
+       FROM jobs j
+       WHERE j.id = $1 AND j.status = 'leased'
+         AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)"#,
     job,
     caller.runner(),
     caller.token_hash(),
@@ -1020,6 +1098,30 @@ async fn leased_job(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<L
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::Conflict("the job is not leased to this caller".to_owned()))
+}
+
+impl LeasedJob {
+  /// Where the job's artifact `name` is stored: with its suite run, its
+  /// check, or the job itself.
+  fn artifact_key(&self, job: Uuid, name: &str) -> String {
+    match self.suite_run_id {
+      Some(run) => Storage::suite_artifact_key(self.org_id, run, job, name),
+      None => Storage::artifact_key(self.org_id, self.check_id, job, name),
+    }
+  }
+
+  /// The suite unit this job runs; anything else is refused.
+  fn unit(&self, job: Uuid) -> ApiResult<crate::engine::suites::UnitJob> {
+    match (self.suite_unit_id, self.suite_run_id) {
+      (Some(unit), Some(run)) => Ok(crate::engine::suites::UnitJob {
+        job,
+        org: self.org_id,
+        unit,
+        run,
+      }),
+      _ => Err(ApiError::BadRequest("this job does not run suite tests".to_owned())),
+    }
+  }
 }
 
 fn too_large(name: &str) -> ApiError {
@@ -1045,7 +1147,7 @@ async fn upload_target(
   if upload.size > MAX_ARTIFACT {
     return Err(too_large(&upload.name));
   }
-  let key = Storage::artifact_key(leased.org_id, leased.check_id, job, &upload.name);
+  let key = leased.artifact_key(job, &upload.name);
   let presigned = state
     .storage
     .presign_put(&key, &upload.content_type, PRESIGN_TTL)
@@ -1090,7 +1192,7 @@ async fn upload(
     .and_then(|v| v.to_str().ok())
     .unwrap_or("application/octet-stream")
     .to_owned();
-  let key = Storage::artifact_key(leased.org_id, leased.check_id, job, &name);
+  let key = leased.artifact_key(job, &name);
   let mut writer = state.storage.writer(&key)?;
   let mut stream = body.into_data_stream();
   let mut size = 0u64;
@@ -1173,7 +1275,7 @@ async fn report(
 ) -> ApiResult<StatusCode> {
   let leased = leased_job(&state, &caller, job).await?;
   // Artifacts must be ones this job uploaded.
-  let prefix = Storage::artifact_key(leased.org_id, leased.check_id, job, "");
+  let prefix = leased.artifact_key(job, "");
   if report.artifacts.iter().any(|a| !a.key.starts_with(&prefix)) {
     return Err(ApiError::BadRequest("artifact from another job".to_owned()));
   }
@@ -1215,6 +1317,11 @@ async fn report(
         "a recording reports how it ended through its finish endpoint".to_owned(),
       ));
     },
+    JobKind::Suite => {
+      return Err(ApiError::BadRequest(
+        "a suite unit reports how it ended through its outcome endpoint".to_owned(),
+      ));
+    },
     JobKind::Trial | JobKind::Explore => {
       let mut tx = state.db.begin().await?;
       sqlx::query!(
@@ -1238,6 +1345,100 @@ async fn report(
       }
     },
   }
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// The tree a suite unit runs in.
+async fn suite_manifest(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+) -> ApiResult<axum::response::Response> {
+  let leased = leased_job(&state, &caller, job).await?;
+  let unit = leased.unit(job)?;
+  let digest = sqlx::query_scalar!("SELECT manifest FROM suite_runs WHERE id = $1", unit.run)
+    .fetch_one(&state.db)
+    .await?;
+  let object = state
+    .storage
+    .get(&Storage::manifest_key(unit.org, &digest))
+    .await
+    .map_err(|_| ApiError::NotFound("manifest"))?;
+  axum::response::Response::builder()
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from_stream(object.into_stream()))
+    .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// The blobs a worker lacks, as one pack, in the order asked. Any blob of
+/// the job's organization may be asked for: a digest is its content's, so
+/// naming one means already knowing what it holds.
+async fn suite_blobs(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  Json(request): Json<ferricheck_core::suite::BlobRequest>,
+) -> ApiResult<axum::response::Response> {
+  let leased = leased_job(&state, &caller, job).await?;
+  let unit = leased.unit(job)?;
+  if request.digests.len() > ferricheck_core::suite::MAX_MANIFEST_FILES {
+    return Err(ApiError::BadRequest("too many blobs in one request".to_owned()));
+  }
+  let sizes: std::collections::HashMap<String, i64> = sqlx::query!(
+    "SELECT digest, size FROM blobs WHERE org_id = $1 AND digest = ANY($2)",
+    unit.org,
+    &request.digests,
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|row| (row.digest, row.size))
+  .collect();
+  if let Some(missing) = request.digests.iter().find(|digest| !sizes.contains_key(*digest)) {
+    return Err(ApiError::Unprocessable(format!("no blob {missing}")));
+  }
+  let storage = state.storage.clone();
+  let org = unit.org;
+  let body: std::pin::Pin<Box<dyn futures::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> =
+    Box::pin(async_stream::try_stream! {
+      for digest in request.digests {
+        let size = u64::try_from(sizes[&digest]).unwrap_or(0);
+        yield bytes::Bytes::from(ferricheck_core::suite::pack_header(&digest, size));
+        let object = storage.get(&Storage::blob_key(org, &digest)).await.map_err(std::io::Error::other)?;
+        let mut chunks = object.into_stream();
+        while let Some(chunk) = chunks.next().await {
+          yield chunk.map_err(std::io::Error::other)?;
+        }
+      }
+    });
+  axum::response::Response::builder()
+    .header(header::CONTENT_TYPE, "application/octet-stream")
+    .body(Body::from_stream(body))
+    .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// A batch of the stream events a suite unit's ferridriver wrote.
+async fn suite_events(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  Json(batch): Json<ferricheck_core::suite::EventBatch>,
+) -> ApiResult<Json<ferricheck_core::suite::EventAck>> {
+  let leased = leased_job(&state, &caller, job).await?;
+  let unit = leased.unit(job)?;
+  Ok(Json(crate::engine::suites::ingest(&state, unit, batch).await?))
+}
+
+/// How a suite unit ended.
+async fn suite_outcome(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  Json(outcome): Json<ferricheck_core::suite::UnitOutcome>,
+) -> ApiResult<StatusCode> {
+  let leased = leased_job(&state, &caller, job).await?;
+  let unit = leased.unit(job)?;
+  crate::engine::suites::finish(&state, unit, &outcome).await?;
   Ok(StatusCode::NO_CONTENT)
 }
 

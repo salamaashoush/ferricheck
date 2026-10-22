@@ -112,7 +112,27 @@ text_enum!(Trigger { Schedule = "schedule", Manual = "manual", Api = "api", Retr
 
 text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolved = "resolved" });
 
-text_enum!(JobKind { Run = "run", Trial = "trial", Explore = "explore", Recording = "recording" });
+text_enum!(JobKind {
+  Run = "run",
+  Trial = "trial",
+  Explore = "explore",
+  Recording = "recording",
+  /// One unit of a suite run: a group of a CI suite's tests.
+  Suite = "suite",
+});
+
+impl JobKind {
+  /// What a runner of the first protocol, which advertises nothing, can
+  /// run: everything that existed before it stopped being current.
+  pub const FIRST_PROTOCOL: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Recording];
+}
+
+text_enum!(
+  /// Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
+  /// for Cucumber features.
+  #[derive(Default)]
+  SuiteMode { #[default] Test = "test", Bdd = "bdd" }
+);
 
 text_enum!(
   /// The slot a job holds on its runner while it runs. Every job holds a

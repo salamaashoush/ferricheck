@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_runs SET results_seq = results_seq + $2 WHERE id = $1 RETURNING results_seq",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "results_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "results_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8806b643340556c0e1c6add74f495b18e30c04e038353f13311e9e3e800ed68f"
+}

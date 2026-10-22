@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO suite_units (suite_run_id, ordinal, tests, expected_ms, timeout_ms, delivery, replaces)\n     VALUES ($1, (SELECT coalesce(max(ordinal), 0) + 1 FROM suite_units WHERE suite_run_id = $1), $2, $3, $4, $5, $6)\n     RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int4",
+        "Int4",
+        "Int2",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cf7ef8a37bd80309ace1efacafde956ebfcca959d7bdc7a84c6271622df62895"
+}
