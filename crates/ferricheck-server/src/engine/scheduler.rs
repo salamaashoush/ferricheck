@@ -181,7 +181,8 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
 async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let lost = sqlx::query!(
-    r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text
+    r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text,
+                       platform_error = true
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()
            AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')

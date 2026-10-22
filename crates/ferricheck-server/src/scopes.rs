@@ -263,7 +263,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["sessions", ..] => pick(ChecksRead, SessionsRun),
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
-    ["overview" | "usage" | "runs" | "events"] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
+    ["overview" | "runs" | "events"] | ["usage", ..] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
       Need::Scope(ChecksRead)
     },
     ["projects" | "locations" | "runners", ..] => pick(ChecksRead, Admin),

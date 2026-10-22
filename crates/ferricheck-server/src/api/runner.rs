@@ -760,7 +760,8 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
     .await?;
   } else {
     sqlx::query!(
-      "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text WHERE id = $1",
+      "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text, platform_error = true
+       WHERE id = $1",
       row.id,
       serde_json::to_value(&report).map_err(anyhow::Error::from)?,
       TRIAL_ENV,

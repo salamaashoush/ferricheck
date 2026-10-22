@@ -97,6 +97,18 @@ impl CheckFacts {
   }
 }
 
+/// The run's job is done; one the platform failed is never billed.
+async fn finish_job(tx: &mut Transaction<'_, Postgres>, job: Uuid, platform: bool) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = $2 WHERE id = $1",
+    job,
+    platform
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
 pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
   let mut tx = state.db.begin().await?;
   let Some(check) = sqlx::query_as!(
@@ -152,9 +164,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   }
 
   if let Some(job) = input.job_id {
-    sqlx::query!("UPDATE jobs SET status = 'done', lease_until = NULL WHERE id = $1", job)
-      .execute(&mut *tx)
-      .await?;
+    finish_job(&mut tx, job, platform).await?;
   }
 
   if retry_left || platform {

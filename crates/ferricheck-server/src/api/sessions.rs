@@ -925,9 +925,10 @@ pub(crate) async fn finish_row(
   .is_some();
   // A leased job the runner no longer finds renewed is one it stops.
   sqlx::query!(
-    "UPDATE jobs SET status = 'cancelled', lease_until = NULL
+    "UPDATE jobs SET status = 'cancelled', lease_until = NULL, platform_error = $2
      WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
     id,
+    status_for(end) == "failed",
   )
   .execute(&mut *tx)
   .await?;
@@ -1053,9 +1054,13 @@ pub async fn finish(
   )
   .fetch_optional(&mut *tx)
   .await?;
-  sqlx::query!("UPDATE jobs SET status = 'done', lease_until = NULL WHERE id = $1", job)
-    .execute(&mut *tx)
-    .await?;
+  sqlx::query!(
+    "UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = $2 WHERE id = $1",
+    job,
+    status_for(outcome.end) == "failed",
+  )
+  .execute(&mut *tx)
+  .await?;
   if let Some(status) = status {
     publish(
       &mut *tx,

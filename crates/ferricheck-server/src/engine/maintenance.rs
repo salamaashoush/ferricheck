@@ -19,6 +19,27 @@ pub async fn run_maintenance(state: AppState) {
   }
 }
 
+/// Usage is kept as long as the hourly rollups; tokens CI exchanged and
+/// hours already closed only until nobody will look them up.
+async fn sweep_usage(state: &AppState) -> sqlx::Result<()> {
+  sqlx::query!("DELETE FROM usage_hourly WHERE hour < now() - interval '400 days'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM usage_pool_hourly WHERE hour < now() - interval '400 days'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM usage_org_hourly WHERE hour < now() - interval '400 days'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM usage_hours WHERE closed_at IS NOT NULL AND hour < now() - interval '7 days'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM api_keys WHERE oidc_claims IS NOT NULL AND expires_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
+  Ok(())
+}
+
 pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   ensure_partitions(state).await?;
   drop_expired_partitions(state).await?;
@@ -28,6 +49,7 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sweep_blobs(state).await?;
   let trials = sqlx::query!(
     "DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND scheduled_at < now() - interval '2 days'
+       AND (metered_at IS NOT NULL OR finished_at IS NULL OR scheduled_at < now() - interval '7 days')
      RETURNING id, org_id, check_id, kind"
   )
   .fetch_all(&state.db)
@@ -74,6 +96,7 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'")
     .execute(&state.db)
     .await?;
+  sweep_usage(state).await?;
   crate::api::idempotency::sweep(state).await?;
   crate::api::authorize::sweep(state).await?;
   Ok(())
