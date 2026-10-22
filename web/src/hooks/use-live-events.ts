@@ -16,7 +16,13 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
   const check = data.checkId ? [keys.check(org, data.checkId)] : [];
   switch (type) {
     case "run.completed":
-      return [keys.checks(org), keys.runs(org), [...keys.org(org), "overview"], ...check];
+      return [
+        keys.checks(org),
+        keys.runs(org),
+        [...keys.org(org), "overview"],
+        [...keys.org(org), "reports"],
+        ...check,
+      ];
     case "run.diagnosed":
       return [keys.runs(org), keys.incidents(org)];
     case "incident.opened":

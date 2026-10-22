@@ -129,7 +129,7 @@ export function describeScope(window: Schemas["Window"], checkName: (id: string)
   return parts.join("; ");
 }
 
-function TimeZonePicker({
+export function TimeZonePicker({
   value,
   onChange,
   invalid,

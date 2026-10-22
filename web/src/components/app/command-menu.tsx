@@ -21,6 +21,7 @@ const PAGES = [
   { label: "New check", to: "/$org/checks/new" },
   { label: "Incidents", to: "/$org/incidents" },
   { label: "Runs", to: "/$org/runs" },
+  { label: "Reports", to: "/$org/reports" },
   { label: "AI drafts", to: "/$org/drafts" },
   { label: "Status pages", to: "/$org/status-pages" },
   { label: "Maintenance", to: "/$org/maintenance" },

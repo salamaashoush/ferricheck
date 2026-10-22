@@ -29,6 +29,7 @@ import { Route as AppOrgChecksRouteRouteImport } from './routes/_app/$org/checks
 import { Route as AppOrgDraftsRouteRouteImport } from './routes/_app/$org/drafts/route'
 import { Route as AppOrgIncidentsRouteRouteImport } from './routes/_app/$org/incidents/route'
 import { Route as AppOrgMaintenanceRouteRouteImport } from './routes/_app/$org/maintenance/route'
+import { Route as AppOrgReportsRouteImport } from './routes/_app/$org/reports'
 import { Route as AppOrgRunsRouteRouteImport } from './routes/_app/$org/runs/route'
 import { Route as AppOrgSettingsRouteRouteImport } from './routes/_app/$org/settings/route'
 import { Route as AppOrgStatusPagesRouteRouteImport } from './routes/_app/$org/status-pages/route'
@@ -152,6 +153,11 @@ const AppOrgIncidentsRouteRoute = AppOrgIncidentsRouteRouteImport.update({
 const AppOrgMaintenanceRouteRoute = AppOrgMaintenanceRouteRouteImport.update({
   id: '/maintenance',
   path: '/maintenance',
+  getParentRoute: () => AppOrgRoute,
+} as any)
+const AppOrgReportsRoute = AppOrgReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AppOrgRunsRouteRoute = AppOrgRunsRouteRouteImport.update({
@@ -310,6 +316,7 @@ export interface FileRoutesByFullPath {
   '/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
+  '/$org/reports': typeof AppOrgReportsRoute
   '/$org/': typeof AppOrgIndexRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
   '/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -348,6 +355,7 @@ export interface FileRoutesByTo {
   '/status/$slug': typeof StatusSlugRoute
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
+  '/$org/reports': typeof AppOrgReportsRoute
   '/$org': typeof AppOrgIndexRoute
   '/$org/checks/new': typeof AppOrgChecksNewRoute
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
@@ -396,6 +404,7 @@ export interface FileRoutesById {
   '/_app/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
   '/_app/$org/account': typeof AppOrgAccountRoute
   '/_app/$org/admin': typeof AppOrgAdminRoute
+  '/_app/$org/reports': typeof AppOrgReportsRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -444,6 +453,7 @@ export interface FileRouteTypes {
     | '/$org/status-pages'
     | '/$org/account'
     | '/$org/admin'
+    | '/$org/reports'
     | '/$org/'
     | '/$org/checks/$checkId'
     | '/$org/checks/new'
@@ -482,6 +492,7 @@ export interface FileRouteTypes {
     | '/status/$slug'
     | '/$org/account'
     | '/$org/admin'
+    | '/$org/reports'
     | '/$org'
     | '/$org/checks/new'
     | '/$org/drafts/$draftId'
@@ -529,6 +540,7 @@ export interface FileRouteTypes {
     | '/_app/$org/status-pages'
     | '/_app/$org/account'
     | '/_app/$org/admin'
+    | '/_app/$org/reports'
     | '/_app/$org/'
     | '/_app/$org/checks/$checkId'
     | '/_app/$org/checks/new'
@@ -703,6 +715,13 @@ declare module '@tanstack/react-router' {
       path: '/maintenance'
       fullPath: '/$org/maintenance'
       preLoaderRoute: typeof AppOrgMaintenanceRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
+    '/_app/$org/reports': {
+      id: '/_app/$org/reports'
+      path: '/reports'
+      fullPath: '/$org/reports'
+      preLoaderRoute: typeof AppOrgReportsRouteImport
       parentRoute: typeof AppOrgRoute
     }
     '/_app/$org/runs': {
@@ -1028,6 +1047,7 @@ interface AppOrgRouteChildren {
   AppOrgStatusPagesRouteRoute: typeof AppOrgStatusPagesRouteRouteWithChildren
   AppOrgAccountRoute: typeof AppOrgAccountRoute
   AppOrgAdminRoute: typeof AppOrgAdminRoute
+  AppOrgReportsRoute: typeof AppOrgReportsRoute
   AppOrgIndexRoute: typeof AppOrgIndexRoute
 }
 
@@ -1041,6 +1061,7 @@ const AppOrgRouteChildren: AppOrgRouteChildren = {
   AppOrgStatusPagesRouteRoute: AppOrgStatusPagesRouteRouteWithChildren,
   AppOrgAccountRoute: AppOrgAccountRoute,
   AppOrgAdminRoute: AppOrgAdminRoute,
+  AppOrgReportsRoute: AppOrgReportsRoute,
   AppOrgIndexRoute: AppOrgIndexRoute,
 }
 
