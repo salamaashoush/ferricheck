@@ -5,6 +5,7 @@
 //! browser work it can start. Each browser is launched once at startup to
 //! find out, and again hourly.
 
+use std::path::Path;
 use std::time::Duration;
 
 use ferricheck_core::BrowserName;
@@ -44,9 +45,10 @@ impl Environment {
 }
 
 /// What `ferridriver --version` prints, without the program name; `None`
-/// when ferridriver cannot be run.
-pub async fn ferridriver_version(ctx: &Context) -> Option<String> {
-  let mut child = command(ctx, &ctx.work_dir, &Secrets::default());
+/// when ferridriver cannot be run. It runs from `dir`, which a sandbox must
+/// share.
+pub async fn ferridriver_version(ctx: &Context, dir: &Path) -> Option<String> {
+  let mut child = command(ctx, dir, &Secrets::default());
   child.arg("--version");
   let finished = run_child(child, VERSION_TIMEOUT, 4096).await.ok()?;
   if !finished.success {
@@ -67,14 +69,14 @@ struct Ran {
   value: Option<serde_json::Value>,
 }
 
-/// Launches the browser once and reads the version it reports; `None`
-/// when it is not installed or will not start.
-pub async fn browser_version(ctx: &Context, name: BrowserName) -> Option<String> {
+/// Launches the browser once from `dir` and reads the version it reports;
+/// `None` when it is not installed or will not start.
+pub async fn browser_version(ctx: &Context, dir: &Path, name: BrowserName) -> Option<String> {
   let script = format!(
     "const browser = await {}().launch({{ headless: true }}); const version = browser.version(); await browser.close(); return version",
     name.as_str()
   );
-  let mut child = command(ctx, &ctx.work_dir, &Secrets::default());
+  let mut child = command(ctx, dir, &Secrets::default());
   child.args(["run", "--no-inherit", "--json", "-e", &script]);
   let finished = run_child(child, BROWSER_TIMEOUT, 64 * 1024).await.ok()?;
   if !finished.success {

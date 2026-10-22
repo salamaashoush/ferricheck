@@ -155,9 +155,21 @@ pub struct Context {
   /// The job's egress proxy, when its traffic leaves through one: its
   /// tunnel's, or the runner's policy enforced on every connection.
   pub egress: Option<crate::egress::Settings>,
+  /// The job's sandbox, when ferridriver runs in one rather than as a
+  /// child of the runner's.
+  pub sandbox: Option<std::sync::Arc<crate::sandbox::Container>>,
 }
 
 impl Context {
+  /// This context for a job whose ferridriver runs in `container`.
+  #[must_use]
+  pub fn in_sandbox(&self, container: std::sync::Arc<crate::sandbox::Container>) -> Self {
+    Self {
+      sandbox: Some(container),
+      ..self.clone()
+    }
+  }
+
   /// This runner's context for a job whose connections all leave through
   /// `egress`: HTTP-family checks dial it as their proxy, and browsers and
   /// scripts are pointed at it. The proxy applies the reachability policy

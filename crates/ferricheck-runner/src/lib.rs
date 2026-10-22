@@ -7,6 +7,7 @@ pub mod egress;
 pub mod environment;
 pub mod exec;
 pub mod health;
+pub mod sandbox;
 pub mod secrets;
 pub mod session;
 pub mod tunnel;
@@ -21,6 +22,7 @@ use ferricheck_core::protocol::{
   Artifact, BrowserBuild, Capabilities, ClaimRequest, HeartbeatRequest, Job, Offer, PROTOCOL_VERSION, ResourceSlots,
   RunReport, Slot, Task, valid_label,
 };
+use ferricheck_core::session::{SessionEnd, SessionOutcome};
 use ferricheck_core::suite::{AttachedArtifact, UnitResults};
 use ferricheck_core::{BrowserName, CheckConfig, ErrorCause, Isolation, JobKind, Resource};
 use futures::StreamExt as _;
@@ -36,6 +38,7 @@ use crate::client::{ControlPlane, UploadError};
 use crate::environment::Environment;
 use crate::exec::{Context, LocalFile, Outcome, Policy};
 use crate::health::{Health, Slots};
+use crate::sandbox::Mount;
 use crate::secrets::Secrets;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -95,6 +98,9 @@ pub struct RunnerConfig {
   /// always leave through the tunnel instead.
   #[arg(long, env = "FERRICHECK_EGRESS_PROXY", default_value_t = false)]
   pub egress_proxy: bool,
+
+  #[command(flatten)]
+  pub sandbox: sandbox::SandboxConfig,
 }
 
 /// How often the runner asks ferridriver and its browsers for their
@@ -105,6 +111,10 @@ const LONG_POLL_MS: u32 = 20_000;
 /// How long a job taken away may take to stop before the runner abandons
 /// it, killing whatever it left running.
 const STOP_BOUND: Duration = Duration::from_secs(10);
+/// How long the sandbox that finds ferridriver and its browsers may live.
+const PROBE_LIMIT: Duration = Duration::from_mins(5);
+/// How soon a probe that could not start a sandbox is tried again.
+const PROBE_RETRY: Duration = Duration::from_mins(1);
 
 /// When each browser was last asked for its version, one lock per browser
 /// so a job never waits on another browser's launch.
@@ -164,6 +174,8 @@ struct Runner {
   health: Arc<Health>,
   suites: exec::suite::Cache,
   egress_proxy: bool,
+  /// Set when browser jobs run each in a sandbox of their own.
+  sandbox: Option<Arc<sandbox::Runtime>>,
 }
 
 impl Runner {
@@ -188,7 +200,11 @@ impl Runner {
         },
       },
       labels: self.labels.clone(),
-      isolation: Isolation::Process,
+      isolation: if self.sandbox.is_some() {
+        Isolation::Sandbox
+      } else {
+        Isolation::Process
+      },
       tunnels: true,
     }
   }
@@ -241,6 +257,16 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   tokio::fs::create_dir_all(&work_dir)
     .await
     .with_context(|| format!("creating {}", work_dir.display()))?;
+  // A sandbox shares each job's directory at the same path, which must be
+  // absolute and free of links the runtime would resolve differently.
+  let work_dir = if config.sandbox.runtime.is_some() {
+    tokio::fs::canonicalize(&work_dir)
+      .await
+      .with_context(|| format!("resolving {}", work_dir.display()))?
+  } else {
+    work_dir
+  };
+  let sandbox = sandbox::Runtime::new(&config.sandbox, &work_dir).await?;
   let roots = extra_roots(config.ca_file.as_deref())?;
   let concurrency = config.concurrency.max(1);
   let browser_slots = config.browsers.max(1);
@@ -269,6 +295,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       ferridriver: config.ferridriver.clone(),
       work_dir: work_dir.clone(),
       egress: None,
+      sandbox: None,
     },
     slots,
     browsers,
@@ -284,6 +311,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     health,
     suites: exec::suite::Cache::new(&work_dir),
     egress_proxy: config.egress_proxy,
+    sandbox,
   };
   tracing::info!(
     url = %config.url,
@@ -292,6 +320,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     proxies = ?runner.ctx.proxies,
     extra_roots = roots.len(),
     egress_proxy = config.egress_proxy,
+    sandbox = runner.sandbox.as_ref().map(|runtime| runtime.image()),
     "runner started"
   );
   Ok(runner)
@@ -308,10 +337,12 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     });
   }
   tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
-  tokio::spawn({
+  // A sandbox's processes end with its container, which a crash takes with
+  // it, so only sessions run as processes can be left behind.
+  if runner.sandbox.is_none() {
     let runner = runner.clone();
-    async move { session::sweep(&runner.ctx).await }
-  });
+    tokio::spawn(async move { session::sweep(&runner.ctx).await });
+  }
   tokio::spawn({
     let runner = runner.clone();
     async move { runner.suites.sweep().await }
@@ -432,43 +463,90 @@ async fn heartbeats(runner: Arc<Runner>, stop: CancellationToken) {
 /// work as each browser turns up.
 async fn probe_environment(runner: Arc<Runner>, shutdown: CancellationToken) {
   loop {
-    let found = environment::ferridriver_version(&runner.ctx).await;
-    tracing::info!(ferridriver = found.as_deref().unwrap_or("not found"), "environment");
-    let present = found.is_some();
-    runner.environment.write().ferridriver = found;
-    runner.advertised.notify_one();
-    if present {
-      futures::future::join_all(BrowserName::ALL.map(|name| {
-        let runner = runner.clone();
-        async move {
-          browser_build(&runner, name).await;
-          runner.advertised.notify_one();
+    let again = match probe_context(&runner).await {
+      Ok((ctx, container)) => {
+        probe_with(&runner, &ctx).await;
+        if let Some(container) = container {
+          container.destroy().await;
         }
-      }))
-      .await;
-    } else {
-      for name in BrowserName::ALL {
-        runner.environment.write().set_browser(name, None);
-      }
-    }
-    if !runner.environment.read().probed {
-      runner.environment.write().probed = true;
-      runner.advertised.notify_one();
-    }
+        REPROBE
+      },
+      Err(error) => {
+        tracing::error!(error = %format!("{error:#}"), "could not start a sandbox to find ferridriver and its browsers");
+        PROBE_RETRY
+      },
+    };
     tokio::select! {
-      () = tokio::time::sleep(REPROBE) => {},
+      () = tokio::time::sleep(again) => {},
       () = shutdown.cancelled() => return,
     }
   }
 }
 
-/// The build of a browser a job is about to use, asking the browser when
-/// it has not been asked within the hour. Jobs for the same browser wait
-/// for one answer rather than each starting a browser to ask.
-async fn browser_build(runner: &Runner, name: BrowserName) -> Option<BrowserBuild> {
+/// Where the runner asks ferridriver about itself: as a process of its own,
+/// or in a sandbox with no network, run from a directory of its own.
+async fn probe_context(runner: &Runner) -> anyhow::Result<(Context, Option<Arc<sandbox::Container>>)> {
+  let Some(runtime) = &runner.sandbox else {
+    return Ok((runner.ctx.clone(), None));
+  };
+  let dir = runner.ctx.work_dir.join("probe");
+  tokio::fs::create_dir_all(&dir).await?;
+  let plan = sandbox::Plan {
+    runtime: runtime.clone(),
+    job: Uuid::now_v7(),
+    egress: None,
+    limit: PROBE_LIMIT,
+    workers: 1,
+  };
+  let container = plan
+    .start(&[Mount {
+      path: dir.clone(),
+      writable: true,
+    }])
+    .await?;
+  let ctx = Context {
+    work_dir: dir,
+    ..runner.ctx.in_sandbox(container.clone())
+  };
+  Ok((ctx, Some(container)))
+}
+
+async fn probe_with(runner: &Arc<Runner>, ctx: &Context) {
+  let found = environment::ferridriver_version(ctx, &ctx.work_dir).await;
+  tracing::info!(ferridriver = found.as_deref().unwrap_or("not found"), "environment");
+  let present = found.is_some();
+  runner.environment.write().ferridriver = found;
+  runner.advertised.notify_one();
+  if present {
+    futures::future::join_all(BrowserName::ALL.map(|name| async move {
+      browser_build(runner, ctx, &ctx.work_dir, name).await;
+      runner.advertised.notify_one();
+    }))
+    .await;
+  } else {
+    for name in BrowserName::ALL {
+      runner.environment.write().set_browser(name, None);
+    }
+  }
+  if !runner.environment.read().probed {
+    runner.environment.write().probed = true;
+    runner.advertised.notify_one();
+  }
+}
+
+/// The build of a browser a job is about to use, asking the browser (run
+/// from `dir` with `ctx`) when it has not been asked within the hour. Jobs
+/// for the same browser wait for one answer rather than each starting a
+/// browser to ask.
+async fn browser_build(
+  runner: &Runner,
+  ctx: &Context,
+  dir: &std::path::Path,
+  name: BrowserName,
+) -> Option<BrowserBuild> {
   let mut asked = runner.probed.of(name).lock().await;
   if asked.is_none_or(|at| at.elapsed() > REPROBE) {
-    let version = environment::browser_version(&runner.ctx, name).await;
+    let version = environment::browser_version(ctx, dir, name).await;
     tracing::info!(
       browser = name.as_str(),
       version = version.as_deref().unwrap_or("not available"),
@@ -663,11 +741,12 @@ fn attach(results: &mut UnitResults, uploaded: &[(Artifact, Option<exec::Owner>)
 
 /// The job's egress proxy, when its connections leave through one: the
 /// tunnel it names, or the runner's policy for a browser job on a runner
-/// that enforces it there.
+/// that enforces it there or runs it in a sandbox, whose only way out the
+/// proxy is.
 async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io::Result<Option<egress::Egress>> {
   let upstream = if job.tunnel.is_some() {
     egress::Upstream::Tunnel(egress::TunnelSocket::new(plane.clone(), job.id))
-  } else if runner.egress_proxy && needs_browser(&job.task) {
+  } else if (runner.egress_proxy || runner.sandbox.is_some()) && needs_browser(&job.task) {
     egress::Upstream::Direct(runner.ctx.clone())
   } else {
     return Ok(None);
@@ -685,12 +764,27 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
       return;
     },
   };
-  let ctx = egress
+  let mut ctx = egress
     .as_ref()
     .map_or_else(|| runner.ctx.clone(), |egress| runner.ctx.through(egress.settings()));
   if let Some(tunnel) = &job.tunnel {
     tracing::info!(job = %job.id, tunnel = %tunnel.name, "the job's connections leave through its tunnel");
   }
+  // A suite unit starts its own, once its files are in place.
+  let sandbox = if runner.sandbox.is_some() && needs_browser(&job.task) && !matches!(job.task, Task::Suite(_)) {
+    match start_sandbox(runner, &ctx, job).await {
+      Ok(container) => {
+        ctx = ctx.in_sandbox(container.clone());
+        Some(container)
+      },
+      Err(error) => {
+        unstarted(plane, job, &format!("could not start the job's sandbox: {error:#}")).await;
+        return;
+      },
+    }
+  } else {
+    None
+  };
   match &job.task {
     // A session that is taken away ends at once; its socket and browser go
     // with it.
@@ -701,11 +795,101 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
     Task::Check { .. } | Task::Explore { .. } => run_check(runner, &ctx, plane, job, stop).await,
   }
+  if let Some(container) = sandbox {
+    container.destroy().await;
+  }
+}
+
+/// A job's sandbox, sharing its directory and, for a session, the
+/// session's bookkeeping.
+async fn start_sandbox(runner: &Runner, ctx: &Context, job: &Job) -> anyhow::Result<Arc<sandbox::Container>> {
+  let dir = exec::browser::job_dir(ctx, job.id);
+  tokio::fs::create_dir_all(&dir).await?;
+  let mut mounts = vec![Mount {
+    path: dir,
+    writable: true,
+  }];
+  if matches!(job.task, Task::Session(_)) {
+    let registry = session::registry_dir(ctx, job.id);
+    tokio::fs::create_dir_all(&registry).await?;
+    mounts.push(Mount {
+      path: registry,
+      writable: true,
+    });
+  }
+  plan(runner, ctx, job, 1)
+    .context("this runner has no sandbox")?
+    .start(&mounts)
+    .await
+}
+
+/// What a job's sandbox is started from, on a runner that has them.
+fn plan(runner: &Runner, ctx: &Context, job: &Job, workers: u32) -> Option<sandbox::Plan> {
+  runner.sandbox.as_ref().map(|runtime| sandbox::Plan {
+    runtime: runtime.clone(),
+    job: job.id,
+    egress: ctx.egress.as_ref().map(|egress| egress.address),
+    limit: sandbox::job_limit(&job.task),
+    workers,
+  })
+}
+
+/// Says a job could not be started on this machine, as a platform error,
+/// so the control plane runs it elsewhere rather than waiting out its lease.
+async fn unstarted(plane: &ControlPlane, job: &Job, error: &str) {
+  tracing::error!(job = %job.id, error, "job not started");
+  let sent = match &job.task {
+    Task::Session(_) => {
+      plane
+        .finish_session(
+          job.id,
+          &SessionOutcome {
+            end: SessionEnd::Error,
+            spec: None,
+            actions: Vec::new(),
+            error: Some(error.to_owned()),
+          },
+        )
+        .await
+    },
+    Task::Suite(_) | Task::Check { .. } | Task::Explore { .. } => {
+      let outcome = Outcome::platform_error(0, error.to_owned());
+      let report = RunReport {
+        status: outcome.status,
+        started_at: chrono::Utc::now(),
+        duration_ms: 0,
+        error: outcome.error,
+        cause: outcome.cause,
+        detail: outcome.detail,
+        artifacts: Vec::new(),
+        trace: None,
+        browser: None,
+        results: None,
+      };
+      plane.report(job.id, &report).await
+    },
+  };
+  if let Err(error) = sent {
+    tracing::error!(job = %job.id, error = %format!("{error:#}"), "could not say the job did not start; its lease will expire");
+  }
+}
+
+/// Where a job asks a browser for its build: in its sandbox from its own
+/// directory, or as a process of the runner's from the work directory.
+fn probe_place<'a>(runner: &'a Runner, ctx: &'a Context, job: Uuid) -> (&'a Context, PathBuf) {
+  if ctx.sandbox.is_some() {
+    (ctx, exec::browser::job_dir(ctx, job))
+  } else {
+    (&runner.ctx, runner.ctx.work_dir.clone())
+  }
 }
 
 async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
   let browser = match browser_of(&job.task) {
-    Some(name) => browser_build(runner, name).await,
+    Some(name) => {
+      let (probe_ctx, dir) = probe_place(runner, ctx, job.id);
+      browser_build(runner, probe_ctx, &dir, name).await
+    },
     None => None,
   };
   let secrets = Secrets::new(job.env.clone());
@@ -798,10 +982,15 @@ async fn run_unit(
     }
   }
   let workers = u16::try_from(extra.len() + 1).unwrap_or(1);
-  if let Some(name) = browser_of(&job.task) {
-    browser_build(runner, name).await;
+  // A sandboxed unit's browsers are asked hourly by the probe; the unit's
+  // own sandbox starts only once its files are in place.
+  if runner.sandbox.is_none()
+    && let Some(name) = browser_of(&job.task)
+  {
+    browser_build(runner, &runner.ctx, &runner.ctx.work_dir, name).await;
   }
   let secrets = Secrets::new(job.env.clone());
+  let plan = plan(runner, ctx, job, u32::from(workers));
   let outcome = exec::suite::run(exec::suite::Unit {
     ctx,
     cache: &runner.suites,
@@ -811,6 +1000,7 @@ async fn run_unit(
     secrets: &secrets,
     workers,
     stop,
+    sandbox: plan.as_ref(),
   })
   .await;
   drop(extra);

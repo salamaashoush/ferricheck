@@ -349,6 +349,7 @@ mod tests {
       ferridriver: "ferridriver".into(),
       work_dir: std::env::temp_dir(),
       egress: None,
+      sandbox: None,
     }
   }
 

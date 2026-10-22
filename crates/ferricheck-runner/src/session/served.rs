@@ -5,7 +5,6 @@
 //! a `DevTools` connection of the runner's own.
 
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 
 use ferricheck_core::SessionKind;
@@ -34,7 +33,8 @@ pub(crate) struct Served {
   registry: PathBuf,
   browser: Option<Child>,
   mcp: Option<Child>,
-  /// The browser's `DevTools` WebSocket, token included.
+  /// The browser's `DevTools` WebSocket, token included, as the runner
+  /// reaches it.
   cdp_url: String,
   endpoint: Endpoint,
   /// Answers the job's egress proxy for every page, when it has one.
@@ -148,14 +148,14 @@ impl Served {
       serve.arg("--arg=--proxy-bypass-list=<-loopback>");
     }
     let mut browser = serve
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .spawn()
+      .command()
+      .and_then(|mut command| command.spawn())
       .map_err(|error| anyhow::anyhow!("could not start ferridriver: {error}"))?;
     let mut output = lines(&mut browser);
     self.browser = Some(browser);
     self.remember().await;
-    self.cdp_url = wait_for(&mut output, "the browser", devtools_endpoint).await?;
+    let inside = wait_for(&mut output, "the browser", devtools_endpoint).await?;
+    self.cdp_url = reached(ctx, &inside).await?;
     if let Some(egress) = &ctx.egress {
       self.credentials = Some(super::credentials::arm(&self.cdp_url, &super::local_client()?, egress).await?);
     }
@@ -176,15 +176,17 @@ impl Served {
         "0",
         "--headless",
         "--connect",
-        &self.cdp_url,
+        &inside,
       ]);
       let mut child = mcp
-        .spawn()
+        .command()
+        .and_then(|mut command| command.spawn())
         .map_err(|error| anyhow::anyhow!("could not start ferridriver's MCP server: {error}"))?;
       let mut output = lines(&mut child);
       self.mcp = Some(child);
       self.remember().await;
       let url = wait_for(&mut output, "the MCP server", mcp_endpoint).await?;
+      let url = reached(ctx, &url).await?;
       self.endpoint = Endpoint::Mcp { url, token };
     }
     Ok(())
@@ -236,6 +238,15 @@ impl Served {
       stop(child).await;
     }
     let _ = tokio::fs::remove_dir_all(&self.registry).await;
+  }
+}
+
+/// An endpoint the session's processes printed, as the runner reaches it:
+/// through the sandbox when they run in one.
+async fn reached(ctx: &Context, inside: &str) -> anyhow::Result<String> {
+  match &ctx.sandbox {
+    Some(container) => container.reach(inside).await,
+    None => Ok(inside.to_owned()),
   }
 }
 

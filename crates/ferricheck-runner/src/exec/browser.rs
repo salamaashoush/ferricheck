@@ -2,8 +2,9 @@
 //! or hung browser takes down one run, never the runner, and the child's
 //! environment holds only the secrets this job was given.
 //!
-//! The child can reach any address the runner's network allows, so a
-//! public runner must sit in a network that cannot reach anything private.
+//! Run as a process of the runner's, the child can reach any address the
+//! runner's network allows unless its egress proxy is on; in a sandbox it
+//! reaches nothing but that proxy (see `crate::sandbox`).
 //!
 //! A check's script runs the way a suite unit's tests do: ferridriver lists
 //! it for the tests' stable ids, then runs them with its `stream` reporter,
@@ -16,9 +17,11 @@
 //! what leaves the machine is decided afterwards by the job's capture
 //! directive.
 
+use std::ffi::{OsStr, OsString};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferricheck_core::capture::{CaptureDirective, Keep};
@@ -38,6 +41,7 @@ use crate::exec::http::elapsed_ms;
 use crate::exec::live;
 use crate::exec::stream::{self, Attachment, Events, Tail};
 use crate::exec::{Context, LocalFile, Outcome, Owner};
+use crate::sandbox::Container;
 use crate::secrets::Secrets;
 
 /// Time for the browser to start and the report to be written, beyond the
@@ -274,30 +278,95 @@ const PROXY_VARIABLES: [&str; 6] = [
   "all_proxy",
 ];
 
-pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
-  let mut command = Command::new(&ctx.ferridriver);
-  command
-    .current_dir(dir)
-    .env_clear()
-    .env("NO_COLOR", "1")
-    .env("FERRIDRIVER_NO_INHERIT", "1")
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
+/// ferridriver as a job runs it: a child of the runner's, or, for a job in a
+/// sandbox, a process in the job's container started through the runtime.
+pub(crate) struct Ferridriver {
+  program: PathBuf,
+  dir: PathBuf,
+  args: Vec<OsString>,
+  env: Vec<(OsString, OsString)>,
+  sandbox: Option<Arc<Container>>,
+}
+
+impl Ferridriver {
+  fn new(program: impl Into<PathBuf>, dir: &Path) -> Self {
+    Self {
+      program: program.into(),
+      dir: dir.to_path_buf(),
+      args: Vec::new(),
+      env: Vec::new(),
+      sandbox: None,
+    }
+  }
+
+  pub(crate) fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+    self.args.push(arg.as_ref().to_owned());
+    self
+  }
+
+  pub(crate) fn args<I, S>(&mut self, args: I) -> &mut Self
+  where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+  {
+    self.args.extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
+    self
+  }
+
+  pub(crate) fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
+    let key = key.as_ref().to_owned();
+    self.env.retain(|(name, _)| *name != key);
+    self.env.push((key, value.as_ref().to_owned()));
+    self
+  }
+
+  /// The process to spawn, its output piped and its input closed.
+  pub(crate) fn command(&self) -> std::io::Result<Command> {
+    if let Some(container) = &self.sandbox {
+      return container.exec(&self.dir, &self.env, "ferridriver", &self.args);
+    }
+    let mut command = Command::new(&self.program);
+    command
+      .current_dir(&self.dir)
+      .env_clear()
+      .envs(self.env.iter().map(|(key, value)| (key, value)))
+      .args(&self.args)
+      .stdin(Stdio::null())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .kill_on_drop(true);
+    Ok(command)
+  }
+
+  /// The exit status as ferridriver gave it. In a sandbox the runtime
+  /// reports its own failures (125 to 127) and a process a signal ended (128
+  /// and above) in the status, which a process of the runner's would have
+  /// had no status for.
+  fn code(&self, status: std::process::ExitStatus) -> Option<i32> {
+    status.code().filter(|code| self.sandbox.is_none() || *code < 125)
+  }
+}
+
+pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Ferridriver {
+  let mut command = Ferridriver::new(&ctx.ferridriver, dir);
+  command.sandbox.clone_from(&ctx.sandbox);
+  command.env("NO_COLOR", "1").env("FERRIDRIVER_NO_INHERIT", "1");
   // What the browser itself needs to start; nothing else of the runner's.
-  for key in [
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    "LANG",
-    "XDG_CACHE_HOME",
-    "PLAYWRIGHT_BROWSERS_PATH",
-    "FERRIDRIVER_BROWSERS_PATH",
-    "DISPLAY",
-  ] {
-    if let Some(value) = std::env::var_os(key) {
-      command.env(key, value);
+  // A sandbox's image supplies its own.
+  if ctx.sandbox.is_none() {
+    for key in [
+      "PATH",
+      "HOME",
+      "TMPDIR",
+      "LANG",
+      "XDG_CACHE_HOME",
+      "PLAYWRIGHT_BROWSERS_PATH",
+      "FERRIDRIVER_BROWSERS_PATH",
+      "DISPLAY",
+    ] {
+      if let Some(value) = std::env::var_os(key) {
+        command.env(key, value);
+      }
     }
   }
   // A script's own requests go where the job's connections go: through its
@@ -342,13 +411,14 @@ pub(crate) struct Finished {
 /// A child that overruns, or whose job the control plane takes away, is
 /// asked to stop and killed if it has not within [`super::STOP_GRACE`].
 pub(crate) async fn run_child(
-  mut command: Command,
+  ferridriver: Ferridriver,
   limit: Duration,
   max_stdout: usize,
 ) -> Result<Finished, (ErrorCause, String)> {
   let platform = |message: String| (ErrorCause::Platform, message);
-  let mut child = command
-    .spawn()
+  let mut child = ferridriver
+    .command()
+    .and_then(|mut command| command.spawn())
     .map_err(|e| platform(format!("could not start ferridriver: {e}")))?;
   let mut stdout = child.stdout.take().ok_or_else(|| platform("no stdout".to_owned()))?;
   let mut stderr = child.stderr.take().ok_or_else(|| platform("no stderr".to_owned()))?;
@@ -375,7 +445,7 @@ pub(crate) async fn run_child(
   match ended {
     Ok((Ok((out, err)), Ok(status))) => Ok(Finished {
       success: status.success(),
-      code: status.code(),
+      code: ferridriver.code(status),
       stdout: tail(&String::from_utf8_lossy(&out), max_stdout),
       stderr: tail(&String::from_utf8_lossy(&err), MAX_LOG),
     }),
@@ -1087,14 +1157,15 @@ mod tests {
 
   #[tokio::test]
   async fn blames_the_runner_for_ferridriver_it_cannot_start_and_the_check_for_its_time() {
-    let missing = Command::new("/nonexistent/ferridriver");
+    let here = std::env::temp_dir();
+    let missing = Ferridriver::new("/nonexistent/ferridriver", &here);
     let Err((cause, _)) = run_child(missing, Duration::from_secs(5), MAX_LOG).await else {
       panic!("a missing binary cannot run");
     };
     assert_eq!(cause, ErrorCause::Platform);
 
-    let mut slow = Command::new("sleep");
-    slow.arg("5").stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut slow = Ferridriver::new("sleep", &here);
+    slow.arg("5");
     let Err((cause, message)) = run_child(slow, Duration::from_millis(100), MAX_LOG).await else {
       panic!("it outlives its limit");
     };

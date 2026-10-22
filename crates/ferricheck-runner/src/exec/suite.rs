@@ -29,8 +29,9 @@ use uuid::Uuid;
 
 use crate::client::{ControlPlane, ForwardError};
 use crate::exec::Context;
-use crate::exec::browser::{Finished, command, first_lines, job_dir, run_child};
+use crate::exec::browser::{Ferridriver, Finished, command, first_lines, job_dir, run_child};
 use crate::exec::stream::{self, Events, Tail};
+use crate::sandbox::Mount;
 use crate::secrets::Secrets;
 
 /// Blobs asked for in one request, and the bytes they may add up to.
@@ -276,6 +277,9 @@ pub struct Unit<'a> {
   pub workers: u16,
   /// Cancelled when the control plane takes the job away.
   pub stop: &'a CancellationToken,
+  /// The unit's sandbox, started once its files are in place, since the
+  /// suite's tree is shared into it.
+  pub sandbox: Option<&'a crate::sandbox::Plan>,
 }
 
 fn platform(started: Instant, error: String, seq: u64) -> UnitOutcome {
@@ -314,7 +318,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     },
   };
   let cwd = if unit.task.workdir.is_empty() {
-    tree
+    tree.clone()
   } else {
     tree.join(&unit.task.workdir)
   };
@@ -332,7 +336,34 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
   if let Err(error) = prepared.await {
     return Some(platform(started, format!("could not prepare the unit: {error}"), 0));
   }
-  let child = ferridriver(&unit, &cwd, &paths);
+  let (ctx, sandbox) = match unit.sandbox {
+    // The tree is read-only inside: its files are links into the cache
+    // every later run of the same code shares.
+    Some(plan) => match plan
+      .start(&[
+        Mount {
+          path: dir.clone(),
+          writable: true,
+        },
+        Mount {
+          path: tree,
+          writable: false,
+        },
+      ])
+      .await
+    {
+      Ok(container) => (unit.ctx.in_sandbox(container.clone()), Some(container)),
+      Err(error) => {
+        return Some(platform(
+          started,
+          format!("could not start the unit's sandbox: {error:#}"),
+          0,
+        ));
+      },
+    },
+    None => (unit.ctx.clone(), None),
+  };
+  let child = ferridriver(&unit, &ctx, &cwd, &paths);
   let (done, finished) = tokio::sync::watch::channel(false);
   let forwarder = Forwarder::new(
     unit.plane.clone(),
@@ -347,6 +378,9 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
   let ended = run_child(child, limit, MAX_LOG).await;
   let _ = done.send(true);
   let progress = follow.await.unwrap_or(Forwarded { seq: 0, lost: true });
+  if let Some(sandbox) = sandbox {
+    sandbox.destroy().await;
+  }
   if unit.stop.is_cancelled() || progress.lost {
     return None;
   }
@@ -356,9 +390,9 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
 /// `ferridriver test` (or `bdd`) for the unit's tests in the suite's own
 /// config, its output kept out of the shared tree, the job's values
 /// readable from `process.env` and redacted by ferridriver too.
-fn ferridriver(unit: &Unit<'_>, cwd: &Path, paths: &Paths) -> tokio::process::Command {
+fn ferridriver(unit: &Unit<'_>, ctx: &Context, cwd: &Path, paths: &Paths) -> Ferridriver {
   let task = unit.task;
-  let mut child = command(unit.ctx, cwd, unit.secrets);
+  let mut child = command(ctx, cwd, unit.secrets);
   child.arg(task.mode.as_str());
   if let Some(config) = &task.config {
     child.args(["-c", config]);
@@ -384,7 +418,7 @@ fn ferridriver(unit: &Unit<'_>, cwd: &Path, paths: &Paths) -> tokio::process::Co
     }
   }
   child.env("FERRIDRIVER_TEST__OUTPUT_DIR", &paths.out);
-  if let Some(egress) = &unit.ctx.egress {
+  if let Some(egress) = &ctx.egress {
     child.env(
       "FERRIDRIVER_TEST__BROWSER__USE__PROXY",
       egress.browser(task.browser).to_string(),

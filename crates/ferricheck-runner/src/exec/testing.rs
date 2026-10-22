@@ -65,6 +65,7 @@ pub fn ctx(allow_private: bool, proxies: Proxies) -> Context {
     ferridriver: "ferridriver".into(),
     work_dir: std::env::temp_dir(),
     egress: None,
+    sandbox: None,
   }
 }
 

@@ -138,10 +138,17 @@ pub(crate) fn local_client() -> anyhow::Result<reqwest::Client> {
   )
 }
 
-/// The directory for a session's bookkeeping, outside its job's directory
-/// so it outlives it, naming the runner that opened it.
+/// Where a session keeps its bookkeeping: outside its job's directory, so
+/// it outlives it.
+#[must_use]
+pub fn registry_dir(ctx: &Context, job: Uuid) -> PathBuf {
+  ctx.work_dir.join("sessions").join(job.to_string())
+}
+
+/// The directory for a session's bookkeeping, naming the runner that
+/// opened it.
 async fn registry(ctx: &Context, job: Uuid) -> anyhow::Result<PathBuf> {
-  let registry = ctx.work_dir.join("sessions").join(job.to_string());
+  let registry = registry_dir(ctx, job);
   tokio::fs::create_dir_all(&registry).await?;
   tokio::fs::write(registry.join(OWNER), std::process::id().to_string()).await?;
   Ok(registry)

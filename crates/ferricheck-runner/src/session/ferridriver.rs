@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::{Driver, Live, Shared, registry};
 use crate::exec::Context;
-use crate::exec::browser::{command, first_lines, job_dir, run_child};
+use crate::exec::browser::{Ferridriver, command, first_lines, job_dir, run_child};
 use crate::secrets::Secrets;
 
 /// Time for `session open` to launch the browser and publish it.
@@ -96,7 +96,7 @@ fn endpoint_address(endpoint: &str) -> Option<&str> {
 impl Session {
   /// `ferridriver` in `cwd`, with the same environment as a browser check's:
   /// nothing of the runner's beyond what the browser needs to start.
-  fn command(&self, cwd: &Path) -> tokio::process::Command {
+  fn command(&self, cwd: &Path) -> Ferridriver {
     let mut command = command(&self.ctx, cwd, &Secrets::default());
     command
       .env("FERRIDRIVER_SESSION_DIR", &self.registry)
@@ -160,9 +160,12 @@ impl Session {
       .and_then(|all| all.into_iter().find(|descriptor| descriptor.id == session.id))
       .ok_or_else(|| anyhow::anyhow!("the browser's session was not published"))?;
     session.pid = descriptor.pid;
-    endpoint_address(&descriptor.endpoint)
-      .ok_or_else(|| anyhow::anyhow!("the browser's session has no TCP endpoint"))?
-      .clone_into(&mut session.address);
+    let address = endpoint_address(&descriptor.endpoint)
+      .ok_or_else(|| anyhow::anyhow!("the browser's session has no TCP endpoint"))?;
+    session.address = match &ctx.sandbox {
+      Some(container) => container.reach_address(address).await?,
+      None => address.to_owned(),
+    };
     Ok(session)
   }
 
@@ -217,7 +220,9 @@ impl Session {
     let closed = run_child(command, Duration::from_secs(20), MAX_LOG)
       .await
       .is_ok_and(|finished| finished.success);
-    if !closed && self.pid != 0 {
+    // In a sandbox the pid is the container's own, naming some other
+    // process here; the container's removal ends the session there.
+    if !closed && self.pid != 0 && self.ctx.sandbox.is_none() {
       tracing::warn!(
         session = self.id,
         pid = self.pid,
