@@ -35,7 +35,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: ferridriver and Chromium for the browser tests
         run: |
-          cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev b1f23f0bb9a00eaa9fa318b896557499ef580648 ferridriver-cli
+          cargo install --locked --git https://github.com/salamaashoush/ferridriver --rev 5235a169a93ad4214946e13c01e8657857fc88ae ferridriver-cli
           ferridriver install --with-deps chromium
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: cargo test --workspace
