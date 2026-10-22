@@ -4484,6 +4484,48 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/locations/{id}/queue": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "What is waiting at a location for a runner, by requirement. At a public\nlocation, only this organization's work.",
+        "operationId": "locations_queue",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QueueDepth"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/locations/{id}/runners": {
       "get": {
         "tags": [
@@ -8151,6 +8193,64 @@
               "format": "uuid"
             },
             "description": "`run`: the queued jobs."
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "description": "What a runner can do and has room for, sent with every claim and\nheartbeat; the control plane keeps the latest.",
+        "required": [
+          "kinds",
+          "os",
+          "arch",
+          "slots"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobKind"
+            },
+            "description": "The kinds of job it runs."
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserBuild"
+            },
+            "description": "The browsers that launched when asked, with their versions."
+          },
+          "browsersProbed": {
+            "type": "boolean",
+            "description": "Whether every browser has been asked yet; until then one missing from\n`browsers` may still turn up."
+          },
+          "ferridriver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What `ferridriver --version` printed, once the runner has asked."
+          },
+          "os": {
+            "type": "string",
+            "description": "`linux`, `macos`, `windows`."
+          },
+          "arch": {
+            "type": "string",
+            "description": "`x86_64`, `aarch64`."
+          },
+          "slots": {
+            "$ref": "#/components/schemas/ResourceSlots"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the runner's operator says about it (`gpu`, `region:eu`)."
+          },
+          "isolation": {
+            "$ref": "#/components/schemas/Isolation"
           }
         }
       },
@@ -12248,6 +12348,23 @@
           }
         }
       },
+      "Isolation": {
+        "type": "string",
+        "description": "How a runner separates jobs: as processes on a machine its owner\ntrusts, or each in a fresh sandbox. A sandbox runner can take work\nthat asks only for processes, never the other way round.",
+        "enum": [
+          "process",
+          "sandbox"
+        ]
+      },
+      "JobKind": {
+        "type": "string",
+        "enum": [
+          "run",
+          "trial",
+          "explore",
+          "recording"
+        ]
+      },
       "JobView": {
         "type": "object",
         "required": [
@@ -12267,7 +12384,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`queued`, `leased`, `done`, `cancelled`."
+            "description": "`queued`, `offered` (handed to a runner that has not started it),\n`leased`, `done`, `cancelled`."
           },
           "locationId": {
             "type": "string",
@@ -14537,6 +14654,68 @@
           "best_practices"
         ]
       },
+      "QueueDepth": {
+        "type": "object",
+        "description": "Due work waiting at a location, grouped by what it needs: the signal an\nautoscaler reads, per pool and requirement.",
+        "required": [
+          "kind",
+          "resource",
+          "labels",
+          "isolation",
+          "priority",
+          "queued",
+          "satisfiable"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/Resource"
+          },
+          "browser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserName"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "isolation": {
+            "$ref": "#/components/schemas/Isolation"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Higher is taken first: 30 for monitors, 20 for work a person waits\non, 10 for runs triggered from CI."
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jobs due and not yet taken."
+          },
+          "oldestDueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the longest-waiting of them fell due."
+          },
+          "satisfiable": {
+            "type": "boolean",
+            "description": "Whether any runner here has said it can run this work, or one of the\nfirst protocol, which takes anything, is online. Work no runner can\nrun is settled as unrunnable shortly after it falls due."
+          }
+        }
+      },
       "Queued": {
         "type": "object",
         "required": [
@@ -15233,6 +15412,30 @@
               "null"
             ],
             "description": "What fixed it, recorded on the timeline."
+          }
+        }
+      },
+      "Resource": {
+        "type": "string",
+        "description": "The slot a job holds on its runner while it runs. Every job holds a\nCPU slot; a browser job holds a browser slot as well.",
+        "enum": [
+          "cpu",
+          "browser"
+        ]
+      },
+      "ResourceSlots": {
+        "type": "object",
+        "description": "Slots per resource. Every job takes a CPU slot; a browser job takes a\nbrowser slot too.",
+        "required": [
+          "cpu",
+          "browser"
+        ],
+        "properties": {
+          "cpu": {
+            "$ref": "#/components/schemas/Slot"
+          },
+          "browser": {
+            "$ref": "#/components/schemas/Slot"
           }
         }
       },
@@ -16197,7 +16400,8 @@
           "slots",
           "inFlight",
           "online",
-          "createdAt"
+          "createdAt",
+          "protocol"
         ],
         "properties": {
           "id": {
@@ -16258,6 +16462,22 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "capabilities": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Capabilities",
+                "description": "What it last said it can do: job kinds, browsers, slots per resource,\nlabels, isolation, platform. Absent for a runner of the first\nprotocol, which takes any job."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protocol": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The runner protocol it speaks."
           }
         }
       },
@@ -16608,6 +16828,25 @@
             "items": {
               "$ref": "#/components/schemas/TagSla"
             }
+          }
+        }
+      },
+      "Slot": {
+        "type": "object",
+        "required": [
+          "total",
+          "free"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },

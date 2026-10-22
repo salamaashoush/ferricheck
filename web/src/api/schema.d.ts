@@ -1611,6 +1611,26 @@ export interface paths {
         patch: operations["locations_update"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/locations/{id}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is waiting at a location for a runner, by requirement. At a public
+         *     location, only this organization's work.
+         */
+        get: operations["locations_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/locations/{id}/runners": {
         parameters: {
             query?: never;
@@ -2748,6 +2768,31 @@ export interface components {
             checks: string[];
             /** @description `run`: the queued jobs. */
             jobs: string[];
+        };
+        /**
+         * @description What a runner can do and has room for, sent with every claim and
+         *     heartbeat; the control plane keeps the latest.
+         */
+        Capabilities: {
+            /** @description The kinds of job it runs. */
+            kinds: components["schemas"]["JobKind"][];
+            /** @description The browsers that launched when asked, with their versions. */
+            browsers?: components["schemas"]["BrowserBuild"][];
+            /**
+             * @description Whether every browser has been asked yet; until then one missing from
+             *     `browsers` may still turn up.
+             */
+            browsersProbed?: boolean;
+            /** @description What `ferridriver --version` printed, once the runner has asked. */
+            ferridriver?: string | null;
+            /** @description `linux`, `macos`, `windows`. */
+            os: string;
+            /** @description `x86_64`, `aarch64`. */
+            arch: string;
+            slots: components["schemas"]["ResourceSlots"];
+            /** @description What the runner's operator says about it (`gpu`, `region:eu`). */
+            labels?: string[];
+            isolation?: components["schemas"]["Isolation"];
         };
         /**
          * @description When to keep an artifact, as a check's owner chooses it.
@@ -4026,11 +4071,23 @@ export interface components {
             email: string;
             role: components["schemas"]["Role"];
         };
+        /**
+         * @description How a runner separates jobs: as processes on a machine its owner
+         *     trusts, or each in a fresh sandbox. A sandbox runner can take work
+         *     that asks only for processes, never the other way round.
+         * @enum {string}
+         */
+        Isolation: "process" | "sandbox";
+        /** @enum {string} */
+        JobKind: "run" | "trial" | "explore" | "recording";
         JobView: {
             /** Format: uuid */
             id: string;
             kind: string;
-            /** @description `queued`, `leased`, `done`, `cancelled`. */
+            /**
+             * @description `queued`, `offered` (handed to a runner that has not started it),
+             *     `leased`, `done`, `cancelled`.
+             */
             status: string;
             /** Format: uuid */
             locationId: string;
@@ -4811,6 +4868,39 @@ export interface components {
         };
         /** @enum {string} */
         QualityCategory: "seo" | "best_practices";
+        /**
+         * @description Due work waiting at a location, grouped by what it needs: the signal an
+         *     autoscaler reads, per pool and requirement.
+         */
+        QueueDepth: {
+            kind: components["schemas"]["JobKind"];
+            resource: components["schemas"]["Resource"];
+            browser?: components["schemas"]["BrowserName"] | null;
+            labels: string[];
+            isolation: components["schemas"]["Isolation"];
+            /**
+             * Format: int32
+             * @description Higher is taken first: 30 for monitors, 20 for work a person waits
+             *     on, 10 for runs triggered from CI.
+             */
+            priority: number;
+            /**
+             * Format: int64
+             * @description Jobs due and not yet taken.
+             */
+            queued: number;
+            /**
+             * Format: date-time
+             * @description When the longest-waiting of them fell due.
+             */
+            oldestDueAt?: string | null;
+            /**
+             * @description Whether any runner here has said it can run this work, or one of the
+             *     first protocol, which takes anything, is online. Work no runner can
+             *     run is settled as unrunnable shortly after it falls due.
+             */
+            satisfiable: boolean;
+        };
         Queued: {
             jobs: string[];
         };
@@ -5022,6 +5112,20 @@ export interface components {
         ResolveRequest: {
             /** @description What fixed it, recorded on the timeline. */
             note?: string | null;
+        };
+        /**
+         * @description The slot a job holds on its runner while it runs. Every job holds a
+         *     CPU slot; a browser job holds a browser slot as well.
+         * @enum {string}
+         */
+        Resource: "cpu" | "browser";
+        /**
+         * @description Slots per resource. Every job takes a CPU slot; a browser job takes a
+         *     browser slot too.
+         */
+        ResourceSlots: {
+            cpu: components["schemas"]["Slot"];
+            browser: components["schemas"]["Slot"];
         };
         ResponseSummary: {
             /** Format: int32 */
@@ -5336,6 +5440,12 @@ export interface components {
             lastSeenAt?: string | null;
             /** Format: date-time */
             createdAt: string;
+            capabilities?: components["schemas"]["Capabilities"] | null;
+            /**
+             * Format: int32
+             * @description The runner protocol it speaks.
+             */
+            protocol: number;
         };
         RunnerCreated: {
             runner: components["schemas"]["Runner"];
@@ -5459,6 +5569,12 @@ export interface components {
             overall: components["schemas"]["Figures"];
             checks: components["schemas"]["CheckSla"][];
             tags: components["schemas"]["TagSla"][];
+        };
+        Slot: {
+            /** Format: int32 */
+            total: number;
+            /** Format: int32 */
+            free: number;
         };
         /** @enum {string} */
         Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol" | "response" | "response_bytes" | "connect_time";
@@ -8797,6 +8913,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Location"];
+                };
+            };
+        };
+    };
+    locations_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueDepth"][];
                 };
             };
         };

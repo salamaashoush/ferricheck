@@ -47,12 +47,56 @@ function load(busy: number, total: number): string {
   return total > 0 ? `${busy} of ${total}` : "None";
 }
 
+/** The browsers a runner launches, versions on hover, or why it has none to show. */
+function RunnerBrowsers({ runner }: { runner: Runner }) {
+  const probing = runner.capabilities && !runner.capabilities.browsersProbed;
+  if (runner.browsers.length === 0) {
+    const reason = probing ? "Checking…" : runner.ferridriverVersion ? "None found" : "No ferridriver";
+    return <span className="type-meta text-faint">{reason}</span>;
+  }
+  const builds = runner.browsers.map((b) => `${BROWSERS[b.name] ?? b.name} ${b.version}`);
+  if (runner.ferridriverVersion) builds.push(`ferridriver ${runner.ferridriverVersion}`);
+  const slots = runner.online ? runner.capabilities?.slots.browser : undefined;
+  return (
+    <span className="flex flex-col" title={builds.join("\n")}>
+      <span className="type-meta text-muted-foreground">
+        {runner.browsers.map((b) => BROWSERS[b.name] ?? b.name).join(", ")}
+        {probing && <span className="text-faint">, checking others…</span>}
+      </span>
+      {slots && (
+        <span className="type-meta tabular-nums text-faint">{load(slots.total - slots.free, slots.total)} running</span>
+      )}
+    </span>
+  );
+}
+
+/** The labels its operator gave the runner, which work that asks for them must find. */
+function RunnerLabels({ runner }: { runner: Runner }) {
+  const labels = runner.capabilities?.labels ?? [];
+  if (labels.length === 0) return null;
+  const text = labels.join(", ");
+  return (
+    <span className="truncate font-mono type-meta text-muted-foreground" title={text}>
+      {text}
+    </span>
+  );
+}
+
 function RunnerVersion({ runner }: { runner: Runner }) {
   if (!runner.version) return <span className="type-meta text-faint">Never connected</span>;
+  const capabilities = runner.capabilities;
   return (
-    <span className="flex items-center gap-2">
-      <span className="font-mono type-meta text-muted-foreground">v{runner.version}</span>
-      {runner.outdated && <Badge variant="outline">Outdated</Badge>}
+    <span className="flex flex-col">
+      <span className="flex items-center gap-2">
+        <span className="font-mono type-meta text-muted-foreground">v{runner.version}</span>
+        {runner.outdated && <Badge variant="outline">Outdated</Badge>}
+      </span>
+      {capabilities && (
+        <span className="type-meta text-faint">
+          {capabilities.os} {capabilities.arch}
+          {capabilities.isolation === "sandbox" && ", sandboxed"}
+        </span>
+      )}
     </span>
   );
 }
@@ -121,7 +165,10 @@ ferricheck runner`}
             cell: (runner) => (
               <span className="flex min-w-0 items-center gap-2">
                 <Server className="size-4 shrink-0 text-faint" />
-                <span className="truncate font-medium">{runner.name}</span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium">{runner.name}</span>
+                  <RunnerLabels runner={runner} />
+                </span>
               </span>
             ),
           },
@@ -152,19 +199,7 @@ ferricheck runner`}
             id: "browsers",
             header: "Browsers",
             hideBelow: "lg",
-            cell: (runner) =>
-              runner.browsers.length > 0 ? (
-                <span
-                  className="type-meta text-muted-foreground"
-                  title={runner.ferridriverVersion ? `ferridriver ${runner.ferridriverVersion}` : undefined}
-                >
-                  {runner.browsers.map((b) => `${BROWSERS[b.name] ?? b.name} ${b.version}`).join(", ")}
-                </span>
-              ) : (
-                <span className="type-meta text-faint">
-                  {runner.ferridriverVersion ? "None used yet" : "No ferridriver"}
-                </span>
-              ),
+            cell: (runner) => <RunnerBrowsers runner={runner} />,
           },
           {
             id: "seen",
