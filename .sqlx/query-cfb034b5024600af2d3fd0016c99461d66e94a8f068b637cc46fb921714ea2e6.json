@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO recordings (org_id, project_id, location_id, url, device, viewport, max_seconds, idle_seconds, created_by)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n     RETURNING id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, actions,\n               max_seconds, idle_seconds, stop_requested_at, created_at, started_at, ended_at",
+  "query": "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, actions,\n            max_seconds, idle_seconds, stop_requested_at, created_at, started_at, ended_at\n     FROM browser_sessions\n     WHERE org_id = $1 AND recorder AND id < $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))\n     ORDER BY id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "project_id"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "location_id"
           }
         }
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "url"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "device"
           }
         }
@@ -64,7 +64,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "viewport"
           }
         }
@@ -75,7 +75,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "status"
           }
         }
@@ -86,7 +86,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "ended_reason"
           }
         }
@@ -97,7 +97,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "error"
           }
         }
@@ -108,7 +108,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "spec"
           }
         }
@@ -119,7 +119,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "actions"
           }
         }
@@ -130,7 +130,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "max_seconds"
           }
         }
@@ -141,7 +141,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "idle_seconds"
           }
         }
@@ -152,7 +152,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "stop_requested_at"
           }
         }
@@ -163,7 +163,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "created_at"
           }
         }
@@ -174,7 +174,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "started_at"
           }
         }
@@ -185,7 +185,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "ended_at"
           }
         }
@@ -195,20 +195,15 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Uuid",
-        "Text",
-        "Text",
-        "Jsonb",
-        "Int4",
-        "Int4",
-        "Uuid"
+        "Int8",
+        "UuidArray"
       ]
     },
     "nullable": [
       false,
       false,
       false,
-      false,
+      true,
       true,
       true,
       false,
@@ -224,5 +219,5 @@
       true
     ]
   },
-  "hash": "3bf33f87b03698147370638a380b570f8df689b638258a42e3664e71012005ab"
+  "hash": "cfb034b5024600af2d3fd0016c99461d66e94a8f068b637cc46fb921714ea2e6"
 }

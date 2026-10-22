@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM recordings WHERE status IN ('starting', 'recording')\n       AND coalesce(started_at, created_at) < now() - make_interval(secs => max_seconds + $1)",
+  "query": "UPDATE browser_sessions SET touched_at = now() WHERE id = $1 AND status = ANY($2) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "id"
           }
         }
@@ -17,12 +17,13 @@
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Uuid",
+        "TextArray"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "bb237cc045f300483eb8d2a79343e93910603794d7770417787fac26ddb0dfbb"
+  "hash": "f211482a436a7f990cc14840872c21a40bc030862a1a3f6275c347ab9f56cea5"
 }

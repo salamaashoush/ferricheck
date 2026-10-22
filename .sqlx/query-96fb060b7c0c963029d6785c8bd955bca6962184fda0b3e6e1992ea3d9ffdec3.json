@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT j.org_id, j.browser_session_id AS \"session_id!\",\n              (SELECT s.kind FROM browser_sessions s WHERE s.id = j.browser_session_id) AS kind\n       FROM jobs j\n       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)\n         AND j.status = 'leased' AND j.kind = 'session' AND j.browser_session_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "session_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser_session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "96fb060b7c0c963029d6785c8bd955bca6962184fda0b3e6e1992ea3d9ffdec3"
+}

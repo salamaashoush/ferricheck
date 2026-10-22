@@ -15,7 +15,7 @@ use ferricheck_core::protocol::{
   HeartbeatRequest, HeartbeatResponse, Job, LiveStep, MAX_LABELS, MAX_LIVE_STEPS, Offer, PROTOCOL_VERSION,
   Requirements, ResourceSlots, RunReport, Slot, Task, UploadTarget, valid_label,
 };
-use ferricheck_core::recording::RecordingEnd;
+use ferricheck_core::session::SessionEnd;
 use ferricheck_core::{
   BrowserName, CheckConfig, CheckKind, ErrorCause, Isolation, JobKind, Resource, TlsOptions, TraceContext, Trigger,
 };
@@ -62,8 +62,8 @@ pub fn router() -> Router<AppState> {
       put(progress).layer(DefaultBodyLimit::max(512 * 1024)),
     )
     .route(
-      "/runner/v1/recordings/{job}/finish",
-      post(crate::api::recordings::finish).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+      "/runner/v1/sessions/{job}/finish",
+      post(crate::api::sessions::finish).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
     )
     .route("/runner/v1/jobs/{job}/manifest", get(suite_manifest))
     .route(
@@ -679,7 +679,7 @@ struct Claimed {
   trace_state: Option<String>,
   trace_capture: Option<String>,
   video_capture: Option<String>,
-  recording_id: Option<Uuid>,
+  browser_session_id: Option<Uuid>,
   suite_unit_id: Option<Uuid>,
   location_tls: serde_json::Value,
 }
@@ -700,7 +700,7 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
-              o.trace_capture, o.video_capture, j.recording_id, j.suite_unit_id, l.tls AS location_tls
+              o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls
        FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id
        LEFT JOIN checks c ON c.id = j.check_id
        LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id
@@ -767,9 +767,9 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
     )
     .execute(&state.db)
     .await?;
-    if let Some(recording) = row.recording_id {
-      let reason = format!("The recording could not be started: {error:#}");
-      crate::api::recordings::end_all(state, &[(recording, RecordingEnd::Error, reason.as_str())]).await?;
+    if let Some(session) = row.browser_session_id {
+      let reason = format!("The session could not be started: {error:#}");
+      crate::api::sessions::end_all(state, &[(session, SessionEnd::Error, reason.as_str())]).await?;
     }
     if let Some(unit) = row.suite_unit_id {
       let reason = format!("The tests could not be handed to a worker: {error:#}");
@@ -865,13 +865,14 @@ async fn task_for(state: &AppState, kind: JobKind, row: &Claimed) -> anyhow::Res
       let browser: BrowserName = serde_json::from_value(payload["browser"].clone()).unwrap_or_default();
       (Task::Explore { url, browser }, Values::default())
     },
-    JobKind::Recording => {
-      let recording = row
-        .recording_id
-        .ok_or_else(|| anyhow::anyhow!("recording job without a recording"))?;
-      let task = crate::api::recordings::task(state, recording).await?;
-      (Task::Record(task), Values::default())
+    JobKind::Session => {
+      let session = row
+        .browser_session_id
+        .ok_or_else(|| anyhow::anyhow!("session job without a session"))?;
+      let task = crate::api::sessions::task(state, session).await?;
+      (Task::Session(task), Values::default())
     },
+    JobKind::Recording => anyhow::bail!("recordings are queued as sessions"),
     JobKind::Suite => {
       let unit = row
         .suite_unit_id
@@ -946,7 +947,7 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
         since_baseline: seconds(row.since_baseline),
       })
     }),
-    Task::Explore { .. } | Task::Record(_) | Task::Suite(_) => None,
+    Task::Explore { .. } | Task::Session(_) | Task::Suite(_) => None,
   };
   // Held to the organization's data controls as they stand now, tests
   // included: a check saved before they tightened keeps no more than they
@@ -1315,9 +1316,9 @@ async fn report(
         });
       }
     },
-    JobKind::Recording => {
+    JobKind::Session | JobKind::Recording => {
       return Err(ApiError::BadRequest(
-        "a recording reports how it ended through its finish endpoint".to_owned(),
+        "a session reports how it ended through its finish endpoint".to_owned(),
       ));
     },
     JobKind::Suite => {

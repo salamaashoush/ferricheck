@@ -35,7 +35,7 @@ pub struct Event {
   #[serde(skip_serializing)]
   pub org_id: Uuid,
   /// `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
-  /// `incident.resolved`, `check.updated`, `draft.updated`, `recording.updated`,
+  /// `incident.resolved`, `check.updated`, `draft.updated`, `session.updated`,
   /// `location.updated`, `observability.updated`, `config.updated` (secrets,
   /// variables and environments), `agent.updated`, `suite.updated` (a suite
   /// run started, recorded results, or got its verdict).

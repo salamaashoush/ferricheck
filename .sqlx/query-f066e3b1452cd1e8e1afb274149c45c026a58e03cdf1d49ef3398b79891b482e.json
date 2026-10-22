@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f066e3b1452cd1e8e1afb274149c45c026a58e03cdf1d49ef3398b79891b482e"
+}

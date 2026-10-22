@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE recordings SET stop_requested_at = coalesce(stop_requested_at, now())\n     WHERE id = $1 AND status IN ('starting', 'recording') RETURNING status",
+  "query": "UPDATE browser_sessions SET relay_replica = NULL, relay_url = NULL\n     WHERE id = $1 AND relay_replica = $2 RETURNING status",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "status"
           }
         }
@@ -17,6 +17,7 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid"
       ]
     },
@@ -24,5 +25,5 @@
       false
     ]
   },
-  "hash": "28c088514c3c71cf35bb71b2845b1e8f98aeb0cc0e37a55f266078a21196fdbf"
+  "hash": "063aefec113fa0f823b7799bbb74cf04a3ddc516244cab29e3a873829a02cac1"
 }

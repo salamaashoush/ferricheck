@@ -35,6 +35,14 @@ pub enum ApiError {
   /// Over a rate limit; retry after this many seconds.
   #[error("rate limit exceeded, retry in {0} s")]
   RateLimited(u64),
+  /// Refused rather than queued: a quota is reached or nothing can serve
+  /// the request now; retry after `retry_after` seconds.
+  #[error("{message}")]
+  Busy {
+    code: &'static str,
+    message: String,
+    retry_after: u64,
+  },
   #[error("{0}")]
   Unavailable(String),
   /// A destructive or wide change made with an API key: nothing was done,
@@ -102,6 +110,7 @@ impl ApiError {
       Self::Gone(_) => (StatusCode::GONE, "gone"),
       Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
       Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+      Self::Busy { code, .. } => (StatusCode::TOO_MANY_REQUESTS, code),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
       Self::ConfirmationRequired { .. } => (StatusCode::PRECONDITION_REQUIRED, "confirmation_required"),
       Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
@@ -120,7 +129,10 @@ impl IntoResponse for ApiError {
       other => other.to_string(),
     };
     let retry_after = match &self {
-      Self::RateLimited(seconds) => Some(*seconds),
+      Self::RateLimited(seconds)
+      | Self::Busy {
+        retry_after: seconds, ..
+      } => Some(*seconds),
       _ => None,
     };
     let (field, confirmation) = match self {

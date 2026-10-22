@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM browser_sessions WHERE status IN ('starting', 'active')\n       AND coalesce(started_at, created_at) < now() - make_interval(secs => max_seconds + $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "78e86b7450f431e0b4d01c46750392c681658de657ab59829e717b5dbd66f84a"
+}

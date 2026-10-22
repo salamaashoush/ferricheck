@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE recordings SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n     RETURNING org_id, url, device, viewport, max_seconds, idle_seconds",
+  "query": "UPDATE browser_sessions SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n     RETURNING org_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds",
   "describe": {
     "columns": [
       {
@@ -9,62 +9,84 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "org_id"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "url",
+        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
-            "name": "url"
+            "table": "browser_sessions",
+            "name": "kind"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "device",
-        "type_info": "Text",
+        "name": "recorder",
+        "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "recordings",
-            "name": "device"
+            "table": "browser_sessions",
+            "name": "recorder"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "viewport",
-        "type_info": "Jsonb",
+        "name": "url",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
-            "name": "viewport"
+            "table": "browser_sessions",
+            "name": "url"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "max_seconds",
-        "type_info": "Int4",
+        "name": "device",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
-            "name": "max_seconds"
+            "table": "browser_sessions",
+            "name": "device"
           }
         }
       },
       {
         "ordinal": 5,
+        "name": "viewport",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "viewport"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "max_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "max_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "idle_seconds",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "idle_seconds"
           }
         }
@@ -78,11 +100,13 @@
     "nullable": [
       false,
       false,
+      false,
+      true,
       true,
       true,
       false,
       false
     ]
   },
-  "hash": "c122bd2986755b21195a989b4e2d5767276ee9695189c566f5eaf9cdfa0614b3"
+  "hash": "1b666fe9bf06904f5f9dfb02d8cddcb8989aaa65bc9ef65d9ec42bb8d7a561d2"
 }

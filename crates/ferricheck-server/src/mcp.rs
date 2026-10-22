@@ -69,6 +69,35 @@ pub struct RunCheck {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateSession {
+  /// `cdp` for a Chrome `DevTools` Protocol endpoint (Playwright's
+  /// `connectOverCDP`, `ferridriver test --connect`, any CDP client), or
+  /// `mcp` for ferridriver's MCP tools driving the browser.
+  pub kind: String,
+  /// Where the browser runs: a location id from `list_locations`.
+  pub location_id: String,
+  /// The project it belongs to, from `list_projects`.
+  pub project_id: String,
+  /// The page the browser opens on.
+  pub url: Option<String>,
+  /// What it is for, shown to people on the sessions page.
+  pub name: Option<String>,
+  /// How long it may go unused before it ends, in seconds.
+  pub idle_seconds: Option<u32>,
+  /// The most it may run, in seconds, up to the plan's limit.
+  pub max_seconds: Option<u32>,
+  /// How long to wait for the browser to be ready (default 30 seconds).
+  pub timeout_seconds: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListSessions {
+  /// Only sessions still open (queued, starting or active).
+  #[serde(default)]
+  pub open: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListIncidents {
   /// `open` or `resolved`; omit for all.
   pub status: Option<String>,
@@ -649,6 +678,9 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     Method::GET,
     "/api/v1/orgs/{org}/suite-runs/{id}/tests",
   ),
+  ("create_session", Method::POST, "/api/v1/orgs/{org}/sessions"),
+  ("list_sessions", Method::GET, "/api/v1/orgs/{org}/sessions"),
+  ("end_session", Method::POST, "/api/v1/orgs/{org}/sessions/{id}/end"),
 ];
 
 /// Whether a key holding `scopes` may call the tool.
@@ -1681,6 +1713,95 @@ impl Mcp {
       .await,
     )
   }
+
+  #[tool(
+    description = "Open a browser on one of the organization's runners and get a URL to drive it with: `connect.url` is a CDP WebSocket (kind `cdp`) or an MCP endpoint (kind `mcp`) that needs no other credentials until `connect.expiresAt`. Waits until the browser is ready. Refused when the plan's sessions are all in use or no runner has room; end_session releases it, and it ends on its own when unused for its idle timeout. Anyone in the project can watch it live on the web app's sessions page.",
+    output_schema = output("BrowserSession"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn create_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateSession>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let body = json!({ "kind": p.kind, "locationId": p.location_id, "projectId": p.project_id, "url": p.url,
+                           "name": p.name, "idleSeconds": p.idle_seconds, "maxSeconds": p.max_seconds });
+        let created = self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/sessions"),
+            Some(body),
+          )
+          .await?;
+        let id = created["id"].as_str().unwrap_or_default().to_owned();
+        let mut ready = self
+          .wait(
+            &parts,
+            &format!("/api/v1/orgs/{org}/sessions/{id}"),
+            Some(p.timeout_seconds.unwrap_or(30)),
+            |session| !matches!(session["status"].as_str(), Some("queued" | "starting")),
+          )
+          .await?;
+        // The URL is minted once, with the answer that created the session.
+        ready["connect"] = created["connect"].clone();
+        Ok(ready)
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "The organization's browser sessions, newest first: who started each, its kind, status and why it ended.",
+    output_schema = output_items("BrowserSession"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_sessions(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListSessions>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let open = if p.open { "?open=true" } else { "" };
+        let page = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/sessions{open}"), None)
+          .await?;
+        Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "End a browser session and free its runner's browser. Connections to it close.",
+    output_schema = output("BrowserSession"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn end_session(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/sessions/{}/end", p.id),
+            Some(json!({})),
+          )
+          .await
+      }
+      .await,
+    )
+  }
 }
 
 /// Resource links arrived in protocol 2025-06-18; an older client is not
@@ -1749,7 +1870,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   set_variable), each name from the check's environment (list_environments) first, then its project, then the \
   organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
   start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
-  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. Tools that \
+  workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. create_session opens a \
+  browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. Tools that \
   start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
@@ -1856,5 +1978,11 @@ mod tests {
     assert!(tool_allowed("run_check", runner));
     assert!(tool_allowed("trigger_checks", runner));
     assert!(!tool_allowed("create_check", runner));
+    let agent = Scopes::of(&[Scope::SessionsRun]);
+    assert!(tool_allowed("create_session", agent));
+    assert!(tool_allowed("end_session", agent));
+    assert!(tool_allowed("list_sessions", agent));
+    assert!(!tool_allowed("create_session", Scopes::of(&[Scope::ChecksWrite])));
+    assert!(tool_allowed("list_sessions", Scopes::of(&[Scope::ChecksRead])));
   }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (delivery >= $1 OR kind = 'recording') AND kind NOT IN ('run', 'suite')\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, recording_id",
+  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, browser_session_id",
   "describe": {
     "columns": [
       {
@@ -38,12 +38,12 @@
       },
       {
         "ordinal": 3,
-        "name": "recording_id",
+        "name": "browser_session_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "jobs",
-            "name": "recording_id"
+            "name": "browser_session_id"
           }
         }
       }
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "3d90d5509fefa836c4796bfc10ce8134468ce19c558d2edcd8274eb56c9a4e5e"
+  "hash": "3b863cc42708669bc6d9124d5da63489d8d120bdbce106f266609372ecfe77a4"
 }

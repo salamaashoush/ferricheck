@@ -1,17 +1,21 @@
-//! The live half of a recording: frames and recorded steps from the runner
-//! to whoever watches, input from them back to the runner.
+//! The live half of a session: frames and recorded steps from the runner
+//! to whoever watches, input from them back to the runner, and the byte
+//! streams of the clients connected to the session's endpoint.
 //!
-//! The replica a recording's runner connected to holds its [`Session`]. A
-//! person's socket that reached the same replica attaches to the session
-//! directly; one that reached another replica is proxied to it, through the
-//! address the holding replica wrote on the recording row. Frames never
-//! queue: each viewer is sent the newest frame when its socket is ready for
-//! one, so a slow viewer sees fewer frames rather than older ones.
+//! The replica a session's runner connected to holds its [`Session`]. A
+//! client that reached the same replica attaches to the session directly;
+//! one that reached another replica is proxied to it, through the address
+//! the holding replica wrote on the session's row. Frames never queue: each
+//! viewer is sent the newest frame when its socket is ready for one, so a
+//! slow viewer sees fewer frames rather than older ones. Streams are flow
+//! controlled each on their own (`ferricheck_core::session`).
 
 use std::sync::Arc;
 
 use bytes::Bytes;
+use ferricheck_core::SessionKind;
 use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RecorderUpdate, RunnerEvent};
+use ferricheck_core::session::{Control, HttpRequestHead, Outgoing, StreamReceiver, StreamSender, Streams};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -24,16 +28,26 @@ const COMMAND_QUEUE: usize = 256;
 /// Updates a viewer may fall behind by before it is sent the whole list
 /// again instead.
 const UPDATE_QUEUE: usize = 256;
+/// Stream messages waiting for the runner's socket, across every stream;
+/// each stream's own window keeps any one from filling it.
+const STREAM_QUEUE: usize = 256;
 
-/// The sessions this replica holds, by recording.
+/// The sessions this replica holds, by session.
 pub struct Relay {
-  /// This process, as recording rows name it. Fresh on every start, so a
-  /// row naming a replica that restarted names none that is running.
+  /// This process, as session rows name it. Fresh on every start, so a row
+  /// naming a replica that restarted names none that is running.
   pub replica: Uuid,
-  /// For sockets to other replicas. HTTP/1.1 only: a WebSocket is an
-  /// HTTP/1.1 upgrade.
+  /// For sockets and requests to other replicas. HTTP/1.1 only: a
+  /// WebSocket is an HTTP/1.1 upgrade.
   pub http: reqwest::Client,
   sessions: Mutex<FxHashMap<Uuid, Arc<Session>>>,
+}
+
+/// What the runner's socket writer sends: recorder commands, and the
+/// streams' messages.
+pub struct Outbox {
+  pub commands: mpsc::Receiver<RecorderCommand>,
+  pub streams: mpsc::Receiver<Outgoing>,
 }
 
 impl Relay {
@@ -48,40 +62,50 @@ impl Relay {
     })
   }
 
-  /// A session for a runner that just connected, and the commands meant
-  /// for it. A session the recording already had here (the runner's
-  /// previous connection, not yet noticed as gone) is ended.
-  pub fn open(&self, recording: Uuid) -> (Arc<Session>, mpsc::Receiver<RecorderCommand>) {
-    let (commands, receiver) = mpsc::channel(COMMAND_QUEUE);
+  /// A session for a runner that just connected, and what is to be sent
+  /// to it. A session already held here (the runner's previous
+  /// connection, not yet noticed as gone) is ended.
+  pub fn open(&self, id: Uuid, kind: SessionKind) -> (Arc<Session>, Outbox) {
+    let (commands, command_receiver) = mpsc::channel(COMMAND_QUEUE);
+    let (stream_sender, stream_receiver) = mpsc::channel(STREAM_QUEUE);
     let session = Arc::new(Session {
-      recording,
+      id,
+      kind,
       commands,
+      streams: Streams::new(stream_sender),
       frames: watch::channel(None).0,
       updates: broadcast::channel(UPDATE_QUEUE).0,
       state: Mutex::default(),
       ended: CancellationToken::new(),
     });
-    if let Some(previous) = self.sessions.lock().insert(recording, session.clone()) {
+    if let Some(previous) = self.sessions.lock().insert(id, session.clone()) {
       previous.ended.cancel();
     }
-    (session, receiver)
+    (
+      session,
+      Outbox {
+        commands: command_receiver,
+        streams: stream_receiver,
+      },
+    )
   }
 
   #[must_use]
-  pub fn get(&self, recording: Uuid) -> Option<Arc<Session>> {
-    self.sessions.lock().get(&recording).cloned()
+  pub fn get(&self, id: Uuid) -> Option<Arc<Session>> {
+    self.sessions.lock().get(&id).cloned()
   }
 
-  /// Ends `session` and forgets it, unless a newer one for the recording
-  /// has taken its place.
+  /// Ends `session` and forgets it, unless a newer one for the same
+  /// session has taken its place.
   pub fn close(&self, session: &Arc<Session>) {
     session.ended.cancel();
+    session.streams.close_all();
     let mut sessions = self.sessions.lock();
     if sessions
-      .get(&session.recording)
+      .get(&session.id)
       .is_some_and(|current| Arc::ptr_eq(current, session))
     {
-      sessions.remove(&session.recording);
+      sessions.remove(&session.id);
     }
   }
 }
@@ -92,11 +116,14 @@ struct Steps {
   mode: RecorderMode,
 }
 
-/// One recording's relay while its runner is connected here.
+/// One session's relay while its runner is connected here.
 pub struct Session {
-  pub recording: Uuid,
+  pub id: Uuid,
+  pub kind: SessionKind,
   commands: mpsc::Sender<RecorderCommand>,
-  /// The newest frame message, as the runner sent it.
+  /// The streams of the clients connected to the session's endpoint.
+  pub streams: Arc<Streams>,
+  /// The newest frame message, as viewers are sent it.
   frames: watch::Sender<Option<Bytes>>,
   updates: broadcast::Sender<RecorderUpdate>,
   state: Mutex<Steps>,
@@ -172,6 +199,33 @@ impl Session {
       () = self.ended.cancelled() => false,
     }
   }
+
+  /// Tells the runner someone wants the session kept; one lost to a full
+  /// queue is followed by the next.
+  pub fn touch(&self) {
+    let _ = self.streams_out().try_send(Outgoing::Control(Control::Touch));
+  }
+
+  fn streams_out(&self) -> &mpsc::Sender<Outgoing> {
+    self.streams.sender()
+  }
+
+  /// A stream to the session's endpoint for a client, opened on the
+  /// runner's side as well; `None` when the session carries all the
+  /// streams it may or the runner is gone.
+  pub async fn open_stream(&self, request: Option<HttpRequestHead>) -> Option<(StreamSender, StreamReceiver)> {
+    let id = self.streams.next_id();
+    let (sender, receiver) = self.streams.open(id)?;
+    sender
+      .announce(Control::StreamOpen {
+        stream: id,
+        endpoint: self.kind,
+        request,
+      })
+      .await
+      .ok()?;
+    Some((sender, receiver))
+  }
 }
 
 #[cfg(test)]
@@ -188,7 +242,7 @@ mod tests {
   #[tokio::test]
   async fn a_viewer_gets_the_newest_frame_and_never_a_backlog() {
     let relay = Relay::new().unwrap();
-    let (session, _commands) = relay.open(Uuid::now_v7());
+    let (session, _outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
     session.frame(Bytes::from_static(b"first"));
     let (mut frames, _) = session.watch();
     for n in 0..100 {
@@ -202,7 +256,7 @@ mod tests {
   #[tokio::test]
   async fn steps_reach_viewers_and_the_snapshot() {
     let relay = Relay::new().unwrap();
-    let (session, _commands) = relay.open(Uuid::now_v7());
+    let (session, _outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
     let (_, mut updates) = session.watch();
     session.runner_event(RunnerEvent::Steps {
       steps: vec![step("goto")],
@@ -238,7 +292,7 @@ mod tests {
   #[tokio::test]
   async fn a_full_queue_drops_pointer_moves_and_holds_the_rest() {
     let relay = Relay::new().unwrap();
-    let (session, mut commands) = relay.open(Uuid::now_v7());
+    let (session, mut outbox) = relay.open(Uuid::now_v7(), SessionKind::Ferridriver);
     for _ in 0..COMMAND_QUEUE {
       assert!(session.command(RecorderCommand::MouseMove { x: 1.0, y: 1.0 }).await);
     }
@@ -252,10 +306,10 @@ mod tests {
     };
     tokio::task::yield_now().await;
     assert!(!press.is_finished(), "a key press waits for room");
-    commands.recv().await.unwrap();
+    outbox.commands.recv().await.unwrap();
     assert!(press.await.unwrap());
     let mut last = None;
-    while let Ok(command) = commands.try_recv() {
+    while let Ok(command) = outbox.commands.try_recv() {
       last = Some(command);
     }
     assert_eq!(last, Some(RecorderCommand::KeyDown { key: "a".into() }));
@@ -264,14 +318,37 @@ mod tests {
   #[tokio::test]
   async fn a_reconnected_runner_replaces_its_old_session() {
     let relay = Relay::new().unwrap();
-    let recording = Uuid::now_v7();
-    let (old, _) = relay.open(recording);
-    let (new, _) = relay.open(recording);
+    let id = Uuid::now_v7();
+    let (old, _) = relay.open(id, SessionKind::Cdp);
+    let (new, _) = relay.open(id, SessionKind::Cdp);
     assert!(old.ended.is_cancelled());
     relay.close(&old);
-    assert!(relay.get(recording).is_some_and(|current| Arc::ptr_eq(&current, &new)));
+    assert!(relay.get(id).is_some_and(|current| Arc::ptr_eq(&current, &new)));
     relay.close(&new);
-    assert!(relay.get(recording).is_none());
+    assert!(relay.get(id).is_none());
     assert!(!new.command(RecorderCommand::Stop).await, "nobody is listening");
+  }
+
+  #[tokio::test]
+  async fn a_client_stream_opens_on_the_runner_s_side_and_ends_with_its_socket() {
+    let relay = Relay::new().unwrap();
+    let (session, mut outbox) = relay.open(Uuid::now_v7(), SessionKind::Cdp);
+    let (_sender, mut receiver) = session.open_stream(None).await.unwrap();
+    let Some(Outgoing::Control(Control::StreamOpen { endpoint, request, .. })) = outbox.streams.recv().await else {
+      panic!("the runner is told about the stream first");
+    };
+    assert_eq!(endpoint, SessionKind::Cdp);
+    assert!(request.is_none());
+    session.touch();
+    assert!(matches!(
+      outbox.streams.recv().await,
+      Some(Outgoing::Control(Control::Touch))
+    ));
+    relay.close(&session);
+    assert_eq!(
+      receiver.recv().await,
+      None,
+      "the runner's socket took the stream with it"
+    );
   }
 }

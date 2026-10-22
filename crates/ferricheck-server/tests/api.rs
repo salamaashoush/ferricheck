@@ -2340,7 +2340,20 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &org).await;
-  let (location, _) = app.location(&cookie, &org).await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  // A recording is refused unless a runner there could start it, so one
+  // says it has browsers free; it never takes the work.
+  let advertised = app
+    .post(
+      "/runner/v1/heartbeat",
+      &runner,
+      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+        "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 8, "free": 8 } } } }),
+    )
+    .await;
+  assert_eq!(advertised.status, StatusCode::OK, "{}", advertised.body);
   let base = format!("/api/v1/orgs/{org}/recordings");
   let input = |extra: serde_json::Value| {
     let mut body = json!({ "projectId": project, "locationId": location, "url": "https://shop.example.com/" });
@@ -2370,12 +2383,12 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
   assert_eq!(created.body["maxSeconds"], 900);
   let id = created.body["id"].as_str().unwrap().to_owned();
   let job: (String, Option<uuid::Uuid>) =
-    sqlx::query_as("SELECT kind, recording_id FROM jobs WHERE recording_id = $1::uuid")
+    sqlx::query_as("SELECT kind, browser_session_id FROM jobs WHERE browser_session_id = $1::uuid")
       .bind(&id)
       .fetch_one(&pool)
       .await
       .unwrap();
-  assert_eq!(job.0, "recording");
+  assert_eq!(job.0, "session", "a recording is a session with the recorder on");
 
   // A key that only reads sees recordings and can neither start one nor
   // open one's socket, which drives its browser.
@@ -2432,7 +2445,8 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     StatusCode::NOT_FOUND
   );
 
-  // Five may be open at once.
+  // Five may be open at once on the free plan; a sixth is refused, not
+  // queued.
   for _ in 0..4 {
     assert_eq!(
       app.post(&base, &cookie, input(json!({}))).await.status,
@@ -2440,7 +2454,8 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     );
   }
   let sixth = app.post(&base, &cookie, input(json!({}))).await;
-  assert_eq!(sixth.status, StatusCode::CONFLICT, "{}", sixth.body);
+  assert_eq!(sixth.status, StatusCode::TOO_MANY_REQUESTS, "{}", sixth.body);
+  assert_eq!(sixth.body["error"]["code"], "quota_exceeded");
 
   // Stopping one no runner has started cancels it.
   let stopped = app.post(&format!("{base}/{id}/stop"), &cookie, json!({})).await;
@@ -2449,7 +2464,7 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
   assert_eq!(stopped.body["endedReason"], "cancelled");
   let again = app.post(&format!("{base}/{id}/cancel"), &cookie, json!({})).await;
   assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
-  let job: (String,) = sqlx::query_as("SELECT status FROM jobs WHERE recording_id = $1::uuid")
+  let job: (String,) = sqlx::query_as("SELECT status FROM jobs WHERE browser_session_id = $1::uuid")
     .bind(&id)
     .fetch_one(&pool)
     .await
@@ -2459,7 +2474,7 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
   // One no runner takes ends with the reason.
   let waiting = app.post(&base, &cookie, input(json!({}))).await;
   let waiting = waiting.body["id"].as_str().unwrap().to_owned();
-  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '3 minutes' WHERE recording_id = $1::uuid")
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '3 minutes' WHERE browser_session_id = $1::uuid")
     .bind(&waiting)
     .execute(&pool)
     .await

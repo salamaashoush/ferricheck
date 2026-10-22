@@ -26,6 +26,11 @@ pub enum Scope {
   /// for `ferricheck run`.
   #[serde(rename = "suites:run")]
   SuitesRun,
+  /// Open browser sessions, connect to their CDP and MCP endpoints, watch
+  /// and drive them, and end them: what remote browsers for CI and agents
+  /// need.
+  #[serde(rename = "sessions:run")]
+  SessionsRun,
   #[serde(rename = "incidents:read")]
   IncidentsRead,
   /// Open, acknowledge, resolve and comment on incidents; diagnose runs.
@@ -51,11 +56,12 @@ pub enum Scope {
 }
 
 impl Scope {
-  pub const ALL: [Self; 12] = [
+  pub const ALL: [Self; 13] = [
     Self::ChecksRead,
     Self::ChecksWrite,
     Self::RunsTrigger,
     Self::SuitesRun,
+    Self::SessionsRun,
     Self::IncidentsRead,
     Self::IncidentsWrite,
     Self::AlertingRead,
@@ -73,6 +79,7 @@ impl Scope {
       Self::ChecksWrite => "checks:write",
       Self::RunsTrigger => "runs:trigger",
       Self::SuitesRun => "suites:run",
+      Self::SessionsRun => "sessions:run",
       Self::IncidentsRead => "incidents:read",
       Self::IncidentsWrite => "incidents:write",
       Self::AlertingRead => "alerting:read",
@@ -92,7 +99,7 @@ impl Scope {
   /// reading it, and triggering a run means seeing the check.
   const fn implied(self) -> u16 {
     let also = match self {
-      Self::ChecksWrite | Self::RunsTrigger | Self::SuitesRun => Self::ChecksRead.bit(),
+      Self::ChecksWrite | Self::RunsTrigger | Self::SuitesRun | Self::SessionsRun => Self::ChecksRead.bit(),
       Self::IncidentsWrite => Self::IncidentsRead.bit(),
       Self::AlertingWrite => Self::AlertingRead.bit(),
       Self::StatusPagesWrite => Self::StatusPagesRead.bit(),
@@ -108,6 +115,7 @@ impl Scope {
       Self::ChecksWrite
         | Self::RunsTrigger
         | Self::SuitesRun
+        | Self::SessionsRun
         | Self::IncidentsWrite
         | Self::AlertingWrite
         | Self::StatusPagesWrite
@@ -157,6 +165,7 @@ impl Scopes {
         Scope::ChecksWrite,
         Scope::RunsTrigger,
         Scope::SuitesRun,
+        Scope::SessionsRun,
         Scope::IncidentsWrite,
         Scope::AlertingWrite,
         Scope::StatusPagesWrite,
@@ -234,7 +243,7 @@ pub enum Need {
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
     Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
-    SecretsWrite, StatusPagesRead, StatusPagesWrite, SuitesRun,
+    SecretsWrite, SessionsRun, StatusPagesRead, StatusPagesWrite, SuitesRun,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
@@ -249,6 +258,9 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
     // Opening a recording's socket drives its browser.
     ["recordings", "{id}", "socket"] => Need::Scope(ChecksWrite),
+    // Connecting to a session, whatever the method, drives its browser.
+    ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
+    ["sessions", ..] => pick(ChecksRead, SessionsRun),
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     ["overview" | "usage" | "runs" | "events"] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
@@ -362,6 +374,32 @@ mod tests {
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/sessions"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/sessions"),
+      Some(Need::Scope(Scope::SessionsRun))
+    );
+    for path in ["cdp", "mcp", "socket"] {
+      assert_eq!(
+        need(Method::GET, &format!("/api/v1/orgs/{{org}}/sessions/{{id}}/{path}")),
+        Some(Need::Scope(Scope::SessionsRun)),
+        "reading {path} drives the browser"
+      );
+    }
+  }
+
+  #[test]
+  fn running_sessions_is_its_own_scope() {
+    let sessions = Scopes::of(&[Scope::SessionsRun]);
+    assert!(sessions.allows(Scope::ChecksRead));
+    assert!(!sessions.allows(Scope::ChecksWrite));
+    assert!(!Scopes::of(&[Scope::SuitesRun]).allows(Scope::SessionsRun));
+    assert_eq!(sessions.role(), Role::Member);
+    assert!(Scopes::for_role(Role::Member).allows(Scope::SessionsRun));
+    assert!(!Scopes::for_role(Role::Viewer).allows(Scope::SessionsRun));
   }
 
   /// Every organization route in the API has a scope; one missing would be

@@ -7,7 +7,7 @@ use std::time::Duration;
 use chrono::Utc;
 use ferricheck_core::detail::HeartbeatMiss;
 use ferricheck_core::protocol::{RunDetail, RunReport};
-use ferricheck_core::recording::RecordingEnd;
+use ferricheck_core::session::SessionEnd;
 use ferricheck_core::{ErrorCause, HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
@@ -184,10 +184,10 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()
-           AND (delivery >= $1 OR kind = 'recording') AND kind NOT IN ('run', 'suite')
+           AND (delivery >= $1 OR kind = 'session') AND kind NOT IN ('run', 'suite')
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, recording_id"#,
+       RETURNING id, org_id, draft_id, browser_session_id"#,
     MAX_DELIVERIES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -201,20 +201,38 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND scheduled_at < now() - make_interval(secs => $1)
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id, recording_id"#,
+       RETURNING id, org_id, draft_id, browser_session_id"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
     crate::api::checks::TRIAL_ENV,
   )
   .fetch_all(&mut *tx)
   .await?;
-  let mut recordings: Vec<(Uuid, RecordingEnd, &str)> = lost
+  // A session is wanted now or not at all: one no runner started by its
+  // deadline ends rather than waiting for a slot.
+  let unstarted = sqlx::query!(
+    r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $1
+       WHERE id IN (
+         SELECT id FROM jobs WHERE status IN ('queued', 'offered') AND kind = 'session' AND deadline <= now()
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, org_id, browser_session_id"#,
+    crate::api::jobs::not_run(UNSTARTED_SESSION),
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let mut sessions: Vec<(Uuid, SessionEnd, &str)> = lost
     .iter()
-    .filter_map(|job| Some((job.recording_id?, RecordingEnd::RunnerLost, LOST_RECORDING_RUNNER)))
+    .filter_map(|job| Some((job.browser_session_id?, SessionEnd::RunnerLost, LOST_SESSION_RUNNER)))
     .chain(
       unclaimed
         .iter()
-        .filter_map(|job| Some((job.recording_id?, RecordingEnd::NoRunner, NO_RECORDING_RUNNER))),
+        .filter_map(|job| Some((job.browser_session_id?, SessionEnd::NoRunner, NO_SESSION_RUNNER))),
+    )
+    .chain(
+      unstarted
+        .iter()
+        .filter_map(|job| Some((job.browser_session_id?, SessionEnd::NoRunner, UNSTARTED_SESSION))),
     )
     .collect();
   let ended: Vec<_> = lost
@@ -224,6 +242,11 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
       unclaimed
         .into_iter()
         .map(|job| (job.id, job.org_id, job.draft_id, NO_RUNNER)),
+    )
+    .chain(
+      unstarted
+        .into_iter()
+        .map(|job| (job.id, job.org_id, None, UNSTARTED_SESSION)),
     )
     .collect();
   for (id, org, _, _) in &ended {
@@ -243,20 +266,16 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     }
   }
 
-  // The runner enforces a recording's limits; this is for one that did not.
+  // The runner enforces a session's limits; this is for one that did not.
   let overdue = sqlx::query_scalar!(
-    "SELECT id FROM recordings WHERE status IN ('starting', 'recording')
+    "SELECT id FROM browser_sessions WHERE status IN ('starting', 'active')
        AND coalesce(started_at, created_at) < now() - make_interval(secs => max_seconds + $1)",
-    RECORDING_GRACE,
+    SESSION_GRACE,
   )
   .fetch_all(&state.db)
   .await?;
-  recordings.extend(
-    overdue
-      .into_iter()
-      .map(|id| (id, RecordingEnd::Error, OVERDUE_RECORDING)),
-  );
-  crate::api::recordings::end_all(state, &recordings).await?;
+  sessions.extend(overdue.into_iter().map(|id| (id, SessionEnd::Error, OVERDUE_SESSION)));
+  crate::api::sessions::end_all(state, &sessions).await?;
   Ok(())
 }
 
@@ -265,13 +284,15 @@ const TRIAL_WAIT: Duration = Duration::from_secs(120);
 const NO_RUNNER: &str =
   "No runner at this location picked the test up within two minutes. Check that the location has a runner online.";
 const LOST_RUNNER: &str = "The runner stopped responding while running this test.";
-const NO_RECORDING_RUNNER: &str =
-  "No runner at this location picked the recording up within two minutes. Check that the location has a runner online.";
-const LOST_RECORDING_RUNNER: &str = "The runner stopped responding during the recording.";
-const OVERDUE_RECORDING: &str = "The runner did not end the recording at its time limit.";
-/// How far past its time limit, in seconds, a recording may run before the
-/// control plane ends it: time to start the browser and to report the spec.
-const RECORDING_GRACE: i32 = 5 * 60;
+const NO_SESSION_RUNNER: &str =
+  "No runner at this location picked the session up within two minutes. Check that the location has a runner online.";
+const UNSTARTED_SESSION: &str =
+  "No runner at this location started the session in time; its browser slots were taken. Try again shortly.";
+const LOST_SESSION_RUNNER: &str = "The runner stopped responding during the session.";
+const OVERDUE_SESSION: &str = "The runner did not end the session at its time limit.";
+/// How far past its time limit, in seconds, a session may run before the
+/// control plane ends it: time to start the browser and to report a spec.
+const SESSION_GRACE: i32 = 5 * 60;
 
 pub async fn run_offers(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(2));
@@ -331,12 +352,12 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
     r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,
                        scheduled_at = now()
        WHERE id IN (
-         -- A recording's browser and everything done in it went with its
+         -- A session's browser and everything done in it went with its
          -- runner, so it ends rather than starting over elsewhere. A suite
          -- unit's finished tests stay finished: only the rest go out again,
          -- as a new unit.
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1
-           AND kind NOT IN ('recording', 'suite')
+           AND kind NOT IN ('session', 'suite')
          FOR UPDATE SKIP LOCKED
        )
        RETURNING location_id"#,
@@ -497,7 +518,7 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
          FOR UPDATE OF j SKIP LOCKED
        )
        RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,
-                 draft_id, recording_id, suite_unit_id, browser, labels, isolation"#,
+                 draft_id, browser_session_id, suite_unit_id, browser, labels, isolation"#,
     UNRUNNABLE_GRACE.as_secs_f64(),
     crate::api::checks::TRIAL_ENV,
   )
@@ -527,23 +548,23 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
       serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
     )
     .await?;
-    ended.push((job.draft_id, job.recording_id, reason));
+    ended.push((job.draft_id, job.browser_session_id, reason));
   }
   tx.commit().await?;
   if !stuck.is_empty() {
     metrics::counter!("ferricheck_jobs_unrunnable_total").increment(stuck.len() as u64);
   }
 
-  let mut recordings = Vec::new();
-  for (draft, recording, reason) in &ended {
+  let mut sessions = Vec::new();
+  for (draft, session, reason) in &ended {
     if let Some(draft) = draft {
       crate::api::drafts::fail(state, *draft, reason).await?;
     }
-    if let Some(recording) = recording {
-      recordings.push((*recording, RecordingEnd::NoRunner, reason.as_str()));
+    if let Some(session) = session {
+      sessions.push((*session, SessionEnd::NoRunner, reason.as_str()));
     }
   }
-  crate::api::recordings::end_all(state, &recordings).await?;
+  crate::api::sessions::end_all(state, &sessions).await?;
   crate::engine::suites::give_up(state, &units).await?;
 
   for job in stuck {

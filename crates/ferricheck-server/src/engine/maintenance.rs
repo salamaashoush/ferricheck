@@ -44,7 +44,10 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
     }
   }
   // What a recording made is kept in the check saved from it.
-  sqlx::query!("DELETE FROM recordings WHERE ended_at < now() - interval '30 days'")
+  sqlx::query!("DELETE FROM browser_sessions WHERE ended_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM browser_session_tokens WHERE expires_at < now()")
     .execute(&state.db)
     .await?;
   sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")

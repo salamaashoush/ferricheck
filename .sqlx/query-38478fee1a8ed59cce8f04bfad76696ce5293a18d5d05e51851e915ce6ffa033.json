@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,\n                       payload = payload - $2::text\n       WHERE id IN (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND EXISTS (SELECT 1 FROM runners r\n                       WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n           AND NOT EXISTS (\n             SELECT 1 FROM runners r\n             WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n               AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'\n                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END)\n         FOR UPDATE OF j SKIP LOCKED\n       )\n       RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,\n                 draft_id, recording_id, suite_unit_id, browser, labels, isolation",
+  "query": "UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,\n                       payload = payload - $2::text\n       WHERE id IN (\n         SELECT j.id FROM jobs j\n         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)\n           AND EXISTS (SELECT 1 FROM runners r\n                       WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)\n           AND NOT EXISTS (\n             SELECT 1 FROM runners r\n             WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n               AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'\n                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END)\n         FOR UPDATE OF j SKIP LOCKED\n       )\n       RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,\n                 draft_id, browser_session_id, suite_unit_id, browser, labels, isolation",
   "describe": {
     "columns": [
       {
@@ -126,12 +126,12 @@
       },
       {
         "ordinal": 11,
-        "name": "recording_id",
+        "name": "browser_session_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "jobs",
-            "name": "recording_id"
+            "name": "browser_session_id"
           }
         }
       },
@@ -205,5 +205,5 @@
       false
     ]
   },
-  "hash": "f918eb77f4f4551bbec5bd673496a658af31f2d4fe80e707f5e4f31b13bbebad"
+  "hash": "38478fee1a8ed59cce8f04bfad76696ce5293a18d5d05e51851e915ce6ffa033"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE recordings SET status = $2, ended_reason = $3, error = $4, ended_at = now(),\n            relay_replica = NULL, relay_url = NULL\n     WHERE id = $1 AND status = ANY($5) RETURNING id",
+  "query": "UPDATE browser_sessions SET status = $2, ended_reason = $3, error = $4, ended_at = now(),\n            relay_replica = NULL, relay_url = NULL\n     WHERE id = $1 AND status = ANY($5) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "id"
           }
         }
@@ -28,5 +28,5 @@
       false
     ]
   },
-  "hash": "05e68b989532f8378fcfc4042e720885d51d498ff121237af1c52597f62f13e5"
+  "hash": "ac09ed7978ecbbdf4260fce675d2178d9e3074bdc489afc0620de8073a0dfbbb"
 }

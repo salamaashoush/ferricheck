@@ -113,7 +113,7 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
 }
 
 /// The project an event is about, for callers limited to some projects.
-/// Checks, incidents, drafts and recordings keep their project, so those
+/// Checks, incidents, drafts and browser sessions keep their project, so those
 /// answers are kept; jobs come and go and are looked up each time.
 #[derive(Default)]
 struct ProjectCache {
@@ -134,8 +134,8 @@ impl ProjectCache {
     if let Some(draft) = id("draftId") {
       return self.cached(draft, draft_project(state, draft)).await;
     }
-    if let Some(recording) = id("recordingId") {
-      return self.cached(recording, recording_project(state, recording)).await;
+    if let Some(session) = id("sessionId") {
+      return self.cached(session, session_project(state, session)).await;
     }
     if let Some(job) = id("jobId") {
       return job_project(state, job).await;
@@ -183,8 +183,8 @@ async fn draft_project(state: &AppState, draft: Uuid) -> Option<Uuid> {
     .flatten()
 }
 
-async fn recording_project(state: &AppState, recording: Uuid) -> Option<Uuid> {
-  sqlx::query_scalar!("SELECT project_id FROM recordings WHERE id = $1", recording)
+async fn session_project(state: &AppState, session: Uuid) -> Option<Uuid> {
+  sqlx::query_scalar!("SELECT project_id FROM browser_sessions WHERE id = $1", session)
     .fetch_optional(&state.db)
     .await
     .ok()

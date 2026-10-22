@@ -1893,9 +1893,20 @@ struct Viewer {
 
 impl Viewer {
   async fn connect(base: SocketAddr, org: &str, recording: &str, cookie: &str, origin: &str) -> Self {
+    Self::open(
+      base,
+      &format!("/api/v1/orgs/{org}/recordings/{recording}/socket"),
+      cookie,
+      origin,
+    )
+    .await
+  }
+
+  /// The live view at `path`: a recording's, or any session's.
+  async fn open(base: SocketAddr, path: &str, cookie: &str, origin: &str) -> Self {
     let client = reqwest::Client::builder().http1_only().build().unwrap();
     let request = client
-      .get(format!("http://{base}/api/v1/orgs/{org}/recordings/{recording}/socket"))
+      .get(format!("http://{base}{path}"))
       .header("cookie", cookie)
       .header("origin", origin);
     Self {
@@ -2076,11 +2087,12 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     assert_eq!(viewer.viewport, Some((800, 600)), "frames depict the chosen viewport");
     let row = app.get(&format!("/api/v1/orgs/{org}/recordings/{id}"), &cookie).await;
     assert_eq!(row.body["status"], "recording", "{}", row.body);
-    let relayed_by: (Option<uuid::Uuid>,) = sqlx::query_as("SELECT relay_replica FROM recordings WHERE id = $1::uuid")
-      .bind(&id)
-      .fetch_one(&pool)
-      .await
-      .unwrap();
+    let relayed_by: (Option<uuid::Uuid>,) =
+      sqlx::query_as("SELECT relay_replica FROM browser_sessions WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(
       relayed_by.0,
       Some(app.state.relay.replica),
@@ -2407,6 +2419,439 @@ test('waits', async ({ page }) => {
       "the slow check gave its slot back once stopped, not when it finished: {:?}",
       taken.elapsed()
     );
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Where a connect URL leads on one replica itself rather than through the
+/// web app: the CDP socket's `/sockets/...` path is the web app's.
+fn on_replica(url: &str, replica: SocketAddr) -> String {
+  let parsed = url::Url::parse(url).unwrap();
+  let query = parsed.query().unwrap();
+  let segments: Vec<&str> = parsed.path_segments().unwrap().collect();
+  match segments.as_slice() {
+    ["sockets", "sessions", org, id, endpoint] => {
+      format!("ws://{replica}/api/v1/orgs/{org}/sessions/{id}/{endpoint}?{query}")
+    },
+    _ => format!("http://{replica}{}?{query}", parsed.path()),
+  }
+}
+
+/// A session waited for until it is no longer queued or starting.
+async fn settled(app: &TestApp, org: &str, id: &str, auth: &str) -> Value {
+  let path = format!("/api/v1/orgs/{org}/sessions/{id}?waitSeconds=25");
+  eventually("the session to start", || async {
+    let session = app.get(&path, auth).await.body;
+    (!matches!(session["status"].as_str(), Some("queued" | "starting"))).then_some(session)
+  })
+  .await
+}
+
+/// A session waited for until it has ended.
+async fn ended(app: &TestApp, org: &str, id: &str, auth: &str) -> Value {
+  let path = format!("/api/v1/orgs/{org}/sessions/{id}");
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+  loop {
+    let session = app.get(&path, auth).await.body;
+    if session["endedAt"].is_string() {
+      return session;
+    }
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "the session never ended: {session}"
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  }
+}
+
+/// A CDP client's socket to `url`, holding the connection open.
+async fn cdp_client(url: &str) -> tokio_tungstenite::WebSocketStream<reqwest::Upgraded> {
+  let client = reqwest::Client::builder().http1_only().build().unwrap();
+  ferricheck_core::recording::websocket(client.get(url.replacen("ws://", "http://", 1)))
+    .await
+    .unwrap()
+}
+
+/// Waits for the server to close a client's socket.
+async fn closed(socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>, what: &str) {
+  use futures::StreamExt as _;
+  let (_, mut stream) = socket.split();
+  let closed = tokio::time::timeout(Duration::from_secs(20), async {
+    loop {
+      match stream.next().await {
+        Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_)) | Err(_)) | None => break,
+        Some(Ok(_)) => {},
+      }
+    }
+  })
+  .await;
+  assert!(closed.is_ok(), "{what}");
+}
+
+/// One MCP request over streamable HTTP, answered as JSON or as an event
+/// stream; returns the session id the server named and the answer.
+async fn mcp_call(url: &str, session: Option<&str>, message: Value) -> (Option<String>, Value) {
+  let mut request = reqwest::Client::new()
+    .post(url)
+    .header("content-type", "application/json")
+    .header("accept", "application/json, text/event-stream")
+    .json(&message);
+  if let Some(session) = session {
+    request = request.header("mcp-session-id", session);
+  }
+  let response = request.send().await.unwrap();
+  assert!(response.status().is_success(), "{}", response.status());
+  let id = response
+    .headers()
+    .get("mcp-session-id")
+    .map(|value| value.to_str().unwrap().to_owned());
+  let text = response.text().await.unwrap();
+  if message.get("id").is_none() {
+    return (id, Value::Null);
+  }
+  let answer = text
+    .lines()
+    .filter_map(|line| line.strip_prefix("data:"))
+    .chain(std::iter::once(text.as_str()))
+    .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+    .find(|value| value.get("id") == message.get("id"))
+    .unwrap_or_else(|| panic!("no answer to {message} in {text}"));
+  (id, answer)
+}
+
+/// Runs a `ferridriver run` script with `args`, returning its report.
+async fn script(source: &str, args: &[&str]) -> String {
+  let mut command = tokio::process::Command::new(ferridriver());
+  command.args(["run", "--no-inherit", "--format", "json", "-e", source, "--"]);
+  command.args(args);
+  let output = command.output().await.unwrap();
+  let report = String::from_utf8_lossy(&output.stdout).into_owned();
+  assert!(
+    output.status.success(),
+    "{report}{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  report
+}
+
+/// Two replicas share the database; the runner connects to the first and
+/// every client reaches the second. A CDP client drives a page, a
+/// ferridriver suite runs on the session with `test --connect`, the owner
+/// takes over through the live view, an MCP client drives the session's
+/// browser, and releasing a session lets its clients go.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let (first_listener, first) = listen().await;
+    let (second_listener, second) = listen().await;
+    let replica = |address: SocketAddr| {
+      TestApp::with(pool.clone(), move |config| {
+        config.internal_url = Some(format!("http://{address}").parse().unwrap());
+      })
+    };
+    let app = replica(first);
+    let other = replica(second);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    ferricheck_server::engine::spawn_hub(&other.state);
+    serve_on(first_listener, app.router.clone());
+    serve_on(second_listener, other.router.clone());
+    let (agents_tx, mut agents) = mpsc::unbounded_channel::<String>();
+    let site = serve(Router::new().route(
+      "/",
+      get(move |headers: HeaderMap| {
+        let agents_tx = agents_tx.clone();
+        async move {
+          if let Some(agent) = headers.get("user-agent").and_then(|value| value.to_str().ok()) {
+            let _ = agents_tx.send(agent.to_owned());
+          }
+          axum::response::Html(SIGNUP_PAGE)
+        }
+      }),
+    ))
+    .await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let key = app
+      .post(
+        &format!("/api/v1/orgs/{org}/api-keys"),
+        &cookie,
+        json!({ "name": "ci", "scopes": ["sessions:run"] }),
+      )
+      .await;
+    let key = key.body["token"].as_str().unwrap().to_owned();
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{first}").parse().unwrap(),
+        token,
+        concurrency: 4,
+        browsers: 3,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+      },
+      shutdown.clone(),
+    ));
+    let sessions = format!("/api/v1/orgs/{org}/sessions");
+
+    // A CDP session, asked for on the replica without the runner.
+    let created = other
+      .post(
+        &sessions,
+        &key,
+        json!({ "projectId": project, "locationId": location, "kind": "cdp", "url": format!("http://{site}/"),
+                "viewport": { "width": 800, "height": 600 }, "name": "remote browser for CI" }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), second);
+    let active = settled(&other, &org, &id, &key).await;
+    assert_eq!(active["status"], "active", "{active}");
+    let held: (Option<uuid::Uuid>,) = sqlx::query_as("SELECT relay_replica FROM browser_sessions WHERE id = $1::uuid")
+      .bind(&id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert_eq!(held.0, Some(app.state.relay.replica), "the runner's replica holds it");
+
+    // The owner watches the page the session opened and takes over.
+    let mut viewer = Viewer::open(second, &format!("{sessions}/{id}/socket"), &cookie, common::ORIGIN).await;
+    // Frames show the page the session opened, in its viewport.
+    viewer
+      .until("a frame of the session's page", |viewer| {
+        viewer.viewport == Some((800, 600))
+      })
+      .await;
+    viewer.click(100.0, 35.0).await;
+    viewer
+      .send(json!({ "type": "insert_text", "text": "taken over" }))
+      .await;
+    viewer.click(80.0, 100.0).await;
+    viewer.send(json!({ "type": "mode", "mode": "assertingText" })).await;
+    viewer
+      .until("the refusal of a recorder command", |viewer| !viewer.notices.is_empty())
+      .await;
+    let check = "const browser = await chromium().connectOverCDP(args[0]);
+for (let i = 0; i < 50; i++) {
+  for (const page of browser.contexts().flatMap((context) => context.pages())) {
+    const text = await page.textContent('#out').catch(() => null);
+    if (text === 'Signed up taken over') return text;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+return 'not taken over';";
+    let report = script(check, &[&cdp]).await;
+    assert!(
+      report.contains("Signed up taken over"),
+      "the person's input reached the page: {report}"
+    );
+
+    // A script dials the endpoint with connectOverCDP and drives a page.
+    let drive = "const browser = await chromium().connectOverCDP(args[0]);
+const context = await browser.newContext();
+const page = await context.newPage();
+await page.goto(args[1]);
+await page.fill('#email', 'salama@example.com');
+await page.click('#go');
+const text = await page.textContent('#out');
+await context.close();
+return text;";
+    let report = script(drive, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(report.contains("Signed up salama@example.com"), "{report}");
+
+    // A local suite runs on the session's browser.
+    let suite = std::env::temp_dir().join(format!("ferricheck-connect-{}", uuid::Uuid::now_v7()));
+    tokio::fs::create_dir_all(&suite).await.unwrap();
+    let spec = format!(
+      "import {{ test, expect }} from '@ferridriver/test';
+test('signs up on a remote browser', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await page.fill('#email', 'salama@example.com');
+  await page.click('#go');
+  await expect(page.locator('#out')).toHaveText('Signed up salama@example.com');
+}});
+"
+    );
+    tokio::fs::write(suite.join("remote.spec.ts"), spec).await.unwrap();
+    let tested = tokio::process::Command::new(ferridriver())
+      .args(["test", "--no-inherit", "--connect", &cdp, "remote.spec.ts"])
+      .current_dir(&suite)
+      .output()
+      .await
+      .unwrap();
+    let output = format!(
+      "{}{}",
+      String::from_utf8_lossy(&tested.stdout),
+      String::from_utf8_lossy(&tested.stderr)
+    );
+    assert!(tested.status.success(), "{output}");
+    assert!(output.contains("1 passed"), "{output}");
+
+    // Releasing it closes the browser and lets a connected client go.
+    let client = cdp_client(&cdp).await;
+    let released = other.post(&format!("{sessions}/{id}/end"), &key, json!({})).await;
+    assert_eq!(released.status, StatusCode::OK, "{}", released.body);
+    let finished = ended(&app, &org, &id, &key).await;
+    assert_eq!(
+      (finished["status"].as_str(), finished["endedReason"].as_str()),
+      (Some("finished"), Some("stopped")),
+      "{finished}"
+    );
+    closed(client, "the connected client was let go").await;
+
+    // An MCP session on a phone: ferridriver's tools drive the session's
+    // own browser, whose user agent the site sees.
+    let created = other
+      .post(
+        &sessions,
+        &key,
+        json!({ "projectId": project, "locationId": location, "kind": "mcp", "device": "iPhone 15" }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let mcp_id = created.body["id"].as_str().unwrap().to_owned();
+    let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), second);
+    assert_eq!(settled(&other, &org, &mcp_id, &key).await["status"], "active");
+    let (mcp_session, initialized) = mcp_call(
+      &mcp,
+      None,
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": { "name": "e2e", "version": "1" } } }),
+    )
+    .await;
+    assert_eq!(
+      initialized["result"]["serverInfo"]["name"], "ferridriver",
+      "{initialized}"
+    );
+    let mcp_session = mcp_session.expect("the MCP server names its session");
+    mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    let (_, tools) = mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    assert!(
+      tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool["name"] == "navigate"),
+      "{tools}"
+    );
+    while agents.try_recv().is_ok() {}
+    let (_, navigated) = mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+              "params": { "name": "navigate", "arguments": { "url": format!("http://{site}/") } } }),
+    )
+    .await;
+    assert!(navigated["result"]["isError"] != true, "{navigated}");
+    let mut seen = Vec::new();
+    while let Ok(agent) = agents.try_recv() {
+      seen.push(agent);
+    }
+    assert!(
+      seen.iter().any(|agent| agent.contains("iPhone")),
+      "the session's own browser loaded the page: {seen:?}"
+    );
+    let released = other.post(&format!("{sessions}/{mcp_id}/end"), &key, json!({})).await;
+    assert_eq!(released.status, StatusCode::OK, "{}", released.body);
+    ended(&app, &org, &mcp_id, &key).await;
+
+    let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &cookie).await;
+    let actions: Vec<&str> = audit.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter_map(|entry| entry["action"].as_str())
+      .collect();
+    for action in ["session.created", "session.connect_url", "session.ended"] {
+      assert!(actions.contains(&action), "{action} not audited: {actions:?}");
+    }
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A session nothing uses ends at its idle timeout; one a client stays
+/// connected to does not, and ends at its hard limit instead, letting the
+/// client go.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 4,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+      },
+      shutdown.clone(),
+    ));
+    let sessions = format!("/api/v1/orgs/{org}/sessions");
+    let open = |idle: u32, max: u32| {
+      app.post(
+        &sessions,
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "kind": "cdp", "idleSeconds": idle, "maxSeconds": max }),
+      )
+    };
+
+    let unused = open(10, 600).await;
+    assert_eq!(unused.status, StatusCode::CREATED, "{}", unused.body);
+    let held = open(10, 25).await;
+    assert_eq!(held.status, StatusCode::CREATED, "{}", held.body);
+    let unused = unused.body["id"].as_str().unwrap().to_owned();
+    let held_id = held.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(settled(&app, &org, &held_id, &cookie).await["status"], "active");
+    let client = cdp_client(&on_replica(held.body["connect"]["url"].as_str().unwrap(), plane)).await;
+
+    let idle = ended(&app, &org, &unused, &cookie).await;
+    assert_eq!(
+      (idle["status"].as_str(), idle["endedReason"].as_str()),
+      (Some("finished"), Some("idle")),
+      "{idle}"
+    );
+    let limited = ended(&app, &org, &held_id, &cookie).await;
+    assert_eq!(
+      limited["endedReason"], "time_limit",
+      "a connected client keeps it from idling: {limited}"
+    );
+    closed(client, "the client was let go at the limit").await;
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();

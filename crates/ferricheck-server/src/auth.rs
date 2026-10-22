@@ -159,9 +159,10 @@ impl FromRequestParts<AppState> for Auth {
     }
     let (actor, buckets) = if let Some(token) = bearer(parts) {
       if token.starts_with(AGENT_TOKEN_PREFIX) {
-        // An access token's audience is the MCP endpoint alone, so only
-        // the requests it forwards in-process may carry one.
-        if parts.extensions.get::<McpClient>().is_none() {
+        // An access token's audience is the MCP endpoint, so only the
+        // requests it forwards in-process may carry one, and the session
+        // endpoints its tools hand the agent.
+        if parts.extensions.get::<McpClient>().is_none() && parts.extensions.get::<AgentAudience>().is_none() {
           return Err(ApiError::Unauthenticated);
         }
         agent(state, token).await?
@@ -714,6 +715,13 @@ fn route_scope(parts: &Parts, scopes: Scopes) -> Result<(), ApiError> {
 /// claim one.
 #[derive(Debug, Clone)]
 pub struct McpClient(pub Option<String>);
+
+/// Marks a route beside `/mcp` that an MCP client's access token reaches:
+/// a session's CDP and MCP endpoints, which the session tools hand an
+/// agent to drive the browser with directly. Set by the route, never by a
+/// caller.
+#[derive(Debug, Clone, Copy)]
+pub struct AgentAudience;
 
 /// Where a request came from, as the audit log records it.
 #[derive(Debug, Clone, Default)]

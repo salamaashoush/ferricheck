@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, relay_replica, relay_url FROM recordings WHERE id = $1",
+  "query": "SELECT status, relay_replica, relay_url FROM browser_sessions WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "status"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "relay_replica"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "recordings",
+            "table": "browser_sessions",
             "name": "relay_url"
           }
         }
@@ -48,5 +48,5 @@
       true
     ]
   },
-  "hash": "89fe3f2434a0d4dcf866549e53981a768ae05c528b084415e751e5284fd5835f"
+  "hash": "69e31b6db36abd7c71aaa96d0d1f86ebabbcb84aee2c61555f8ab773b5eff8dd"
 }

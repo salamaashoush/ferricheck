@@ -105,10 +105,10 @@ pub struct ServerConfig {
   pub dns_resolver: Option<String>,
 
   /// How the other replicas reach this one directly, such as
-  /// `http://10.0.3.7:8080`. A recording's live view is relayed by the
-  /// replica its runner connected to, and a person whose browser reached
-  /// another replica is proxied there through this address. Unset for a
-  /// single replica, which relays everything itself.
+  /// `http://10.0.3.7:8080`. A browser session (its live view, CDP and MCP
+  /// endpoints) is relayed by the replica its runner connected to, and a
+  /// client that reached another replica is proxied there through this
+  /// address. Unset for a single replica, which relays everything itself.
   #[arg(long, env = "FERRICHECK_INTERNAL_URL")]
   pub internal_url: Option<url::Url>,
 
@@ -116,8 +116,9 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_RECORDING_MAX_MINUTES", default_value_t = 15)]
   pub recording_max_minutes: u32,
 
-  /// How long a recording may go without input from the person recording
-  /// before the runner stops it, in seconds.
+  /// How long a browser session may go unused (no input, no client
+  /// connected) before the runner ends it, in seconds, unless the session
+  /// asks for another; for a recording, without input from the person.
   #[arg(long, env = "FERRICHECK_RECORDING_IDLE_SECONDS", default_value_t = 300)]
   pub recording_idle_seconds: u32,
 

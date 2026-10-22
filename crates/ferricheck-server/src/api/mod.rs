@@ -39,6 +39,7 @@ pub mod runner;
 pub mod runs;
 pub mod scim;
 pub mod secrets;
+pub mod sessions;
 pub mod sso;
 pub mod stats;
 pub mod status_pages;
@@ -85,7 +86,7 @@ use crate::state::AppState;
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "suites"), (name = "audit"),
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "sessions"), (name = "suites"), (name = "audit"),
     (name = "sso"), (name = "scim")
   )
 )]
@@ -112,7 +113,15 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// Every documented route.
 #[must_use]
 pub fn openapi_router() -> OpenApiRouter<AppState> {
-  request_router().merge(recordings::sockets())
+  request_router().merge(socket_router())
+}
+
+/// The documented routes that stay open as long as their client: live
+/// views, CDP sockets and MCP streams.
+fn socket_router() -> OpenApiRouter<AppState> {
+  recordings::sockets()
+    .merge(sessions::sockets())
+    .merge(sessions::endpoints())
 }
 
 /// The documented routes that answer a request and are done, as opposed to
@@ -150,6 +159,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(status_pages::router())
     .merge(drafts::router())
     .merge(recordings::router())
+    .merge(sessions::router())
     .merge(editor::router())
     .merge(audit::router())
     .merge(data::router())
@@ -200,7 +210,7 @@ fn name_operations(doc: &mut utoipa::openapi::OpenApi) {
 
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let (api, mut doc) = request_router().split_for_parts();
-  let (sockets, socket_doc) = recordings::sockets().split_for_parts();
+  let (sockets, socket_doc) = socket_router().split_for_parts();
   doc.merge(socket_doc);
   name_operations(&mut doc);
   idempotency::document(&mut doc);
@@ -270,7 +280,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(uploads)
     .merge(events::router())
     .merge(sockets)
-    .merge(recordings::streams())
+    .merge(sessions::streams())
     .merge(mcp)
     .with_state(state)
     .layer(

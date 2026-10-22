@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'queued' AND kind NOT IN ('run', 'suite')\n           AND scheduled_at < now() - make_interval(secs => $1)\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, recording_id",
+  "query": "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'queued' AND kind NOT IN ('run', 'suite')\n           AND scheduled_at < now() - make_interval(secs => $1)\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, browser_session_id",
   "describe": {
     "columns": [
       {
@@ -38,12 +38,12 @@
       },
       {
         "ordinal": 3,
-        "name": "recording_id",
+        "name": "browser_session_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "jobs",
-            "name": "recording_id"
+            "name": "browser_session_id"
           }
         }
       }
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "a8e55158b733f394d25145cac53d40d5a9072204de2131fe223ccb56474b5822"
+  "hash": "4a14a03887da6653718152874ddd3d06accca79f69bddcef77f1f056b702dee6"
 }

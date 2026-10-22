@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (coalesce((\n               SELECT sum(least((r.capabilities->'slots'->'browser'->>'free')::int,\n                                (r.capabilities->'slots'->'cpu'->>'free')::int))\n               FROM runners r\n               WHERE r.location_id = $1 AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL\n                 AND r.last_seen_at > now() - interval '1 minute'\n                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', 'process', true)), 0)\n             - (SELECT count(*) FROM jobs j\n                WHERE j.location_id = $1 AND j.status IN ('queued', 'offered') AND j.resource = 'browser'\n                  AND j.scheduled_at <= now()))::bigint AS \"room!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "room!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "551ea08ddfa49afd8fb8ffbf4ae9387ba73e1e4b7b841f3a73eda064620c3c71"
+}

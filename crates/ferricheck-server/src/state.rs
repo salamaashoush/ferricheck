@@ -24,7 +24,7 @@ pub struct Inner {
   pub egress: reqwest::Client,
   pub ai: Option<Ai>,
   pub status_cache: crate::api::status_pages::StatusCache,
-  /// Recordings whose runner is connected to this replica.
+  /// Sessions whose runner is connected to this replica.
   pub relay: crate::relay::Relay,
   /// Cancelled on shutdown, so long-lived streams end and the server can drain.
   pub shutdown: tokio_util::sync::CancellationToken,

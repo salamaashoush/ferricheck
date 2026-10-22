@@ -1,12 +1,12 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM recordings WHERE org_id = $1 AND status = ANY($2)",
+  "query": "SELECT status = ANY($2) AS \"open!\" FROM browser_sessions WHERE id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "count!",
-        "type_info": "Int8",
+        "name": "open!",
+        "type_info": "Bool",
         "origin": "Expression"
       }
     ],
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "a675a1e225f7d17a3816183bdcaae0ec7a27ae72337ce140966886451cc1d13e"
+  "hash": "686f5a052239ca40a69a776487403c3ab9f2c190af40563f98f904f74b1bcb54"
 }

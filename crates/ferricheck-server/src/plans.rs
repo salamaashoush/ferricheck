@@ -27,6 +27,11 @@ pub struct Limits {
   pub trace: Allowance,
   pub video: Allowance,
   pub ai: bool,
+  /// Browser sessions (recordings, remote browsers, agents' browsers) open
+  /// at once; each holds a browser on a runner.
+  pub max_sessions: i64,
+  /// The longest one session may be kept, in seconds.
+  pub max_session_seconds: u32,
 }
 
 /// How far a plan lets a check keep an artifact.
@@ -57,6 +62,8 @@ pub fn limits(plan: &str) -> Limits {
       trace: Allowance::Always,
       video: Allowance::OnFailure,
       ai: true,
+      max_sessions: 20,
+      max_session_seconds: 4 * 3600,
     },
     "enterprise" => Limits {
       max_checks: 100_000,
@@ -73,6 +80,8 @@ pub fn limits(plan: &str) -> Limits {
       trace: Allowance::Always,
       video: Allowance::Always,
       ai: true,
+      max_sessions: 200,
+      max_session_seconds: 12 * 3600,
     },
     _ => Limits {
       max_checks: 20,
@@ -89,6 +98,8 @@ pub fn limits(plan: &str) -> Limits {
       trace: Allowance::OnFailure,
       video: Allowance::Never,
       ai: true,
+      max_sessions: 5,
+      max_session_seconds: 3600,
     },
   }
 }
@@ -297,6 +308,15 @@ mod tests {
         .capture_refusal(policy(CaptureMode::Always, CaptureMode::Always))
         .is_none()
     );
+  }
+
+  #[test]
+  fn session_quotas_grow_with_the_plan() {
+    let (free, team, enterprise) = (limits("free"), limits("team"), limits("enterprise"));
+    assert!(free.max_sessions < team.max_sessions && team.max_sessions < enterprise.max_sessions);
+    assert!(free.max_session_seconds < team.max_session_seconds);
+    assert!(team.max_session_seconds < enterprise.max_session_seconds);
+    assert_eq!(limits("unknown").max_sessions, free.max_sessions);
   }
 
   #[test]
