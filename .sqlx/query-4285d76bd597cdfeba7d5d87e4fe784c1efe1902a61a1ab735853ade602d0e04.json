@@ -1,12 +1,6 @@
 {
   "db_name": "PostgreSQL",
-<<<<<<<< HEAD:.sqlx/query-5ad3169ff324f5be565b041b516f2b9e9eab84b5fd7b6f179746b2da1859627b.json
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.id = $1 AND r.org_id = $2",
-|||||||| parent of e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-c4bfa490bbb9dbebb1777ed9ef4e7bb17df80b5fae51071b21b3b16e6bfa17ca.json
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.id = $1 AND r.org_id = $2",
-========
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of, r.runner_id, r.runner_name, r.runner_version, r.ferridriver_version,\n              r.browser_name, r.browser_version, r.trace_id, r.span_id,\n              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.id = $1 AND r.org_id = $2",
->>>>>>>> e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-0378c8d11ce08d4da142ec1461735033792606d28932c3829f46cba6a5615429.json
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,\n              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,\n              r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,\n              r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,\n              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.id = $1 AND r.org_id = $2",
   "describe": {
     "columns": [
       {
@@ -206,7 +200,6 @@
             "name": "retry_of"
           }
         }
-<<<<<<<< HEAD:.sqlx/query-5ad3169ff324f5be565b041b516f2b9e9eab84b5fd7b6f179746b2da1859627b.json
       },
       {
         "ordinal": 18,
@@ -218,11 +211,9 @@
             "name": "flaky"
           }
         }
-|||||||| parent of e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-c4bfa490bbb9dbebb1777ed9ef4e7bb17df80b5fae51071b21b3b16e6bfa17ca.json
-========
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "runner_id",
         "type_info": "Uuid",
         "origin": {
@@ -233,7 +224,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "runner_name",
         "type_info": "Text",
         "origin": {
@@ -244,7 +235,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "runner_version",
         "type_info": "Text",
         "origin": {
@@ -255,7 +246,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "ferridriver_version",
         "type_info": "Text",
         "origin": {
@@ -266,7 +257,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "browser_name",
         "type_info": "Text",
         "origin": {
@@ -277,7 +268,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "browser_version",
         "type_info": "Text",
         "origin": {
@@ -288,7 +279,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "trace_id",
         "type_info": "Text",
         "origin": {
@@ -299,7 +290,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "span_id",
         "type_info": "Text",
         "origin": {
@@ -310,11 +301,10 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "trace_url_template",
         "type_info": "Text",
         "origin": "Expression"
->>>>>>>> e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-0378c8d11ce08d4da142ec1461735033792606d28932c3829f46cba6a5615429.json
       }
     ],
     "parameters": {
@@ -341,13 +331,8 @@
       false,
       true,
       true,
-<<<<<<<< HEAD:.sqlx/query-5ad3169ff324f5be565b041b516f2b9e9eab84b5fd7b6f179746b2da1859627b.json
       true,
-      false
-|||||||| parent of e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-c4bfa490bbb9dbebb1777ed9ef4e7bb17df80b5fae51071b21b3b16e6bfa17ca.json
-      true
-========
-      true,
+      false,
       true,
       true,
       true,
@@ -357,14 +342,7 @@
       true,
       true,
       null
->>>>>>>> e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-0378c8d11ce08d4da142ec1461735033792606d28932c3829f46cba6a5615429.json
     ]
   },
-<<<<<<<< HEAD:.sqlx/query-5ad3169ff324f5be565b041b516f2b9e9eab84b5fd7b6f179746b2da1859627b.json
-  "hash": "5ad3169ff324f5be565b041b516f2b9e9eab84b5fd7b6f179746b2da1859627b"
-|||||||| parent of e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-c4bfa490bbb9dbebb1777ed9ef4e7bb17df80b5fae51071b21b3b16e6bfa17ca.json
-  "hash": "c4bfa490bbb9dbebb1777ed9ef4e7bb17df80b5fae51071b21b3b16e6bfa17ca"
-========
-  "hash": "0378c8d11ce08d4da142ec1461735033792606d28932c3829f46cba6a5615429"
->>>>>>>> e8c2e15 (feat(server): keep run provenance, export spans, watch locations):.sqlx/query-0378c8d11ce08d4da142ec1461735033792606d28932c3829f46cba6a5615429.json
+  "hash": "4285d76bd597cdfeba7d5d87e4fe784c1efe1902a61a1ab735853ade602d0e04"
 }
