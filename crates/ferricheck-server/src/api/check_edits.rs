@@ -416,8 +416,8 @@ async fn bulk(
 }
 
 /// Holds a delete, or a pause that would stop more than ten checks, made
-/// with an API key until it comes back with a confirmation for exactly
-/// those checks.
+/// with an API key or by an agent until it comes back with a confirmation
+/// for exactly those checks.
 async fn confirm_bulk(
   state: &AppState,
   access: &OrgAccess,
@@ -425,7 +425,7 @@ async fn confirm_bulk(
   ids: &[Uuid],
   tags: &[String],
 ) -> ApiResult<()> {
-  if access.actor.key_id().is_none() || !matches!(request.action, BulkAction::Delete | BulkAction::Pause) {
+  if access.actor.credential().is_none() || !matches!(request.action, BulkAction::Delete | BulkAction::Pause) {
     return Ok(());
   }
   let affected = sqlx::query!(

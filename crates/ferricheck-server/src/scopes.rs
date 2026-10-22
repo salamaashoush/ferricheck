@@ -173,6 +173,12 @@ impl Scopes {
     self.0 & other.0 == other.0
   }
 
+  /// What both sets allow.
+  #[must_use]
+  pub const fn intersection(self, other: Self) -> Self {
+    Self(self.0 & other.0)
+  }
+
   /// The role handlers check for a key holding these scopes. Channels,
   /// secrets and status page layout are admin work for a person, so a key
   /// allowed to write them acts as an admin; the route table still keeps it
@@ -245,8 +251,8 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
     []
     | [
-      "members" | "invitations" | "api-keys" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens" | "audit"
-      | "data-controls" | "data-export" | "observability",
+      "members" | "invitations" | "api-keys" | "agents" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens"
+      | "audit" | "data-controls" | "data-export" | "observability",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,
@@ -274,6 +280,12 @@ mod tests {
     assert!(!write.allows(Scope::IncidentsRead));
     assert!(Scopes::of(&[Scope::Admin]).contains(Scopes::for_role(Role::Member)));
     assert!(!Scopes::of(&[Scope::IncidentsRead]).allows(Scope::IncidentsWrite));
+    let viewer = Scopes::for_role(Role::Viewer);
+    let granted = Scopes::of(&[Scope::ChecksWrite, Scope::IncidentsRead]);
+    assert_eq!(
+      granted.intersection(viewer).list(),
+      vec![Scope::ChecksRead, Scope::IncidentsRead]
+    );
   }
 
   #[test]

@@ -1,7 +1,8 @@
 //! An MCP endpoint (`/mcp`) for coding agents. It holds no logic of its
 //! own: every tool forwards to the HTTP API in-process with the caller's
-//! `Authorization` header, so an agent can do exactly what its API key
-//! could do over HTTP, and nothing else.
+//! `Authorization` header, so an agent can do exactly what its API key, or
+//! the OAuth access token a person granted it (`api/authorize.rs`), could
+//! do over HTTP, and nothing else.
 //!
 //! It keeps no state between requests, so any replica answers any call: a
 //! client on a protocol older than 2026-07-28 still sends `initialize`, is
@@ -480,11 +481,11 @@ impl Failure {
   fn advice(&self) -> String {
     let message = self.message.trim_end_matches('.');
     match self.code.as_str() {
-      "unauthenticated" => "The API key is missing, revoked or expired. Connect with an organization API key sent \
-                            as `Authorization: Bearer fck_...`."
+      "unauthenticated" => "The credentials are missing, revoked or expired. Connect with an organization API key \
+                            sent as `Authorization: Bearer fck_...`, or sign in again over OAuth."
         .to_owned(),
       "forbidden" => {
-        format!("{message}. This API key's role does not allow it; a person with a higher role can do it.")
+        format!("{message}. These credentials' role does not allow it; a person with a higher role can do it.")
       },
       "not_found" => format!("{message}. Check the id: the list_ tools return the ones that exist."),
       "invalid" => match &self.field {
@@ -620,9 +621,14 @@ impl Mcp {
         HeaderValue::from_str(key).map_err(|_| Failure::new("invalid", "idempotency_key must be printable ASCII"))?;
       request = request.header(crate::api::idempotency::HEADER, value);
     }
-    if let Some(client) = parts.extensions.get::<crate::auth::McpClient>() {
-      request = request.extension(client.clone());
-    }
+    // Always marked, so the API accepts the OAuth access tokens issued for
+    // this endpoint, and only on the requests it forwards.
+    let client = parts
+      .extensions
+      .get::<crate::auth::McpClient>()
+      .cloned()
+      .unwrap_or(crate::auth::McpClient(None));
+    request = request.extension(client);
     for name in [header::USER_AGENT, header::HeaderName::from_static("x-forwarded-for")] {
       if let Some(value) = parts.headers.get(&name) {
         request = request.header(name, value.clone());
@@ -673,20 +679,20 @@ impl Mcp {
     self.send(parts, method, path, body, None).await
   }
 
-  /// The scopes of the API key the request carries.
+  /// The scopes of the API key or agent token the request carries.
   async fn scopes(&self, parts: &http::request::Parts) -> Option<Scopes> {
     let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await.ok()?;
     let scopes: Vec<Scope> = serde_json::from_value(who["scopes"].clone()).ok()?;
     Some(Scopes::of(&scopes))
   }
 
-  /// The organization an API key belongs to.
+  /// The organization an API key or agent token acts in.
   async fn org(&self, parts: &http::request::Parts) -> Result<String, Failure> {
     let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await?;
     who["org"].as_str().map(str::to_owned).ok_or_else(|| {
       Failure::new(
         "forbidden",
-        "the MCP endpoint takes an organization API key, not a session",
+        "the MCP endpoint takes an organization API key or an OAuth access token, not a session",
       )
     })
   }
@@ -1557,8 +1563,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
-  fetch with the same API key. Authenticate with an organization API key as a bearer token; only the tools its \
-  scopes allow are listed.";
+  fetch with the same credentials. Authenticate with an organization API key as a bearer token, or sign in over \
+  OAuth and pick an organization and scopes; only the tools those scopes allow are listed.";
 
 /// Every tool as an agent lists it.
 #[must_use]

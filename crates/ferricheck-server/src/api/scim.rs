@@ -799,7 +799,8 @@ async fn update_user(
   Ok(())
 }
 
-/// Ends every session the person has and revokes the keys they made here.
+/// Ends every session the person has and revokes the keys they made and the
+/// agents they connected here, so reactivating them restores none of it.
 /// Sessions are not per organization, so the person signs in again for any
 /// other organization they belong to.
 async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> sqlx::Result<()> {
@@ -811,6 +812,13 @@ async fn cut_off(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> s
     .await?;
   sqlx::query!(
     "UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND created_by = $2 AND revoked_at IS NULL",
+    org,
+    user
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE oauth_grants SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL",
     org,
     user
   )

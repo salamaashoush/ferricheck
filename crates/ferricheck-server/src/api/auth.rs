@@ -47,21 +47,29 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WhoAmI {
-  /// `user` or `api_key`.
+  /// `user`, `api_key`, or `agent` for an MCP client's OAuth token.
   pub kind: &'static str,
-  /// For an API key: the organization it belongs to.
+  /// For an API key or agent: the organization it acts in.
   pub org: Option<String>,
   pub role: Option<String>,
-  /// For an API key: every scope it holds.
+  /// For an API key or agent: every scope it holds.
   pub scopes: Option<Vec<crate::scopes::Scope>>,
-  /// For an API key limited to some projects: their ids.
+  /// For an API key or agent limited to some projects: their ids.
   pub project_ids: Option<Vec<Uuid>>,
 }
 
-/// Who the credentials belong to; lets a tool holding only an API key find
-/// its organization and what it may do there.
+/// Who the credentials belong to; lets a tool holding only an API key or an
+/// agent's token find its organization and what it may do there.
 #[utoipa::path(get, path = "/api/v1/whoami", tag = "auth", responses((status = 200, body = WhoAmI)))]
 async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<WhoAmI>> {
+  let slug = |org_id: Uuid| {
+    let db = state.db.clone();
+    async move {
+      sqlx::query_scalar!("SELECT slug FROM organizations WHERE id = $1", org_id)
+        .fetch_one(&db)
+        .await
+    }
+  };
   Ok(Json(match auth.0 {
     crate::auth::Actor::User { .. } => WhoAmI {
       kind: "user",
@@ -76,17 +84,28 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       scopes,
       projects,
       ..
-    } => {
-      let slug = sqlx::query_scalar!("SELECT slug FROM organizations WHERE id = $1", org_id)
-        .fetch_one(&state.db)
-        .await?;
-      WhoAmI {
-        kind: "api_key",
-        org: Some(slug),
-        role: Some(role.as_str().to_owned()),
-        scopes: Some(scopes.list()),
-        project_ids: projects,
-      }
+    } => WhoAmI {
+      kind: "api_key",
+      org: Some(slug(org_id).await?),
+      role: Some(role.as_str().to_owned()),
+      scopes: Some(scopes.list()),
+      project_ids: projects,
+    },
+    crate::auth::Actor::Agent {
+      org_id,
+      role,
+      scopes,
+      projects,
+      ..
+    } => WhoAmI {
+      kind: "agent",
+      org: Some(slug(org_id).await?),
+      role: Some(role.as_str().to_owned()),
+      scopes: Some(scopes.list()),
+      project_ids: match projects {
+        crate::auth::Projects::All => None,
+        crate::auth::Projects::Only { ids, .. } => Some(ids),
+      },
     },
   }))
 }
@@ -761,8 +780,9 @@ pub struct ResetPassword {
   pub password: String,
 }
 
-/// Sets the password, verifies the email (the link reached it) and signs out
-/// every session.
+/// Sets the password, verifies the email (the link reached it), signs out
+/// every session and disconnects every agent the account authorized, since
+/// a reset may follow a stolen password.
 #[utoipa::path(post, path = "/api/v1/auth/reset-password", tag = "auth", request_body = ResetPassword, responses((status = 204)))]
 async fn reset_password(
   State(state): State<AppState>,
@@ -790,13 +810,20 @@ async fn reset_password(
   sqlx::query!("DELETE FROM sessions WHERE user_id = $1", user)
     .execute(&mut *tx)
     .await?;
+  let disconnected = sqlx::query!(
+    "UPDATE oauth_grants SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+    user
+  )
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
   audit::write(
     &mut *tx,
     Scope::MemberOrgs(user),
     person(user, "password", &client),
     "auth.password_reset",
     user,
-    json!({}),
+    json!({ "agentsDisconnected": disconnected }),
   )
   .await?;
   tx.commit().await?;
@@ -819,7 +846,7 @@ async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<J
   let user_id = auth.user()?;
   let current = match auth.0 {
     crate::auth::Actor::User { session_id, .. } => session_id,
-    crate::auth::Actor::ApiKey { .. } => Uuid::nil(),
+    crate::auth::Actor::ApiKey { .. } | crate::auth::Actor::Agent { .. } => Uuid::nil(),
   };
   let sessions = sqlx::query_as!(
     SessionInfo,

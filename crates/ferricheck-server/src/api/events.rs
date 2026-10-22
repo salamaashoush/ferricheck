@@ -97,6 +97,16 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
       .fetch_one(&state.db)
       .await
     },
+    Actor::Agent { grant_id, .. } => {
+      sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM oauth_grants g
+                          JOIN memberships m ON m.org_id = g.org_id AND m.user_id = g.user_id
+                          WHERE g.id = $1 AND g.revoked_at IS NULL AND m.suspended_at IS NULL) AS "e!""#,
+        grant_id,
+      )
+      .fetch_one(&state.db)
+      .await
+    },
   };
   // A database hiccup is not a revocation; the next check decides.
   result.unwrap_or(true)

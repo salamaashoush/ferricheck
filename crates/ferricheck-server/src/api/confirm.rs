@@ -1,15 +1,17 @@
-//! Destructive and wide changes made with an API key take two requests.
-//! The first changes nothing and answers `428 confirmation_required` with
-//! the plan (what the change would do) and a token; the same request sent
-//! again with the token as `confirmation` goes ahead. An agent or a CI job
-//! therefore cannot delete checks without the plan having been in front of
-//! whoever drives it. People in the web app confirm in its dialogs, so
-//! session requests are never held.
+//! Destructive and wide changes made with an API key, or by an agent a
+//! person authorized over OAuth, take two requests. The first changes
+//! nothing and answers `428 confirmation_required` with the plan (what the
+//! change would do) and a token; the same request sent again with the token
+//! as `confirmation` goes ahead. An agent or a CI job therefore cannot
+//! delete checks without the plan having been in front of whoever drives
+//! it. People in the web app confirm in its dialogs, so session requests
+//! are never held.
 //!
 //! The token is sealed with the server's secret key and names the
-//! organization, the API key, the request and its plan, so it works on any
-//! replica, for that key only, and only while the plan still holds: if the
-//! checks changed in between, the answer is a fresh plan and token.
+//! organization, the API key or agent grant, the request and its plan, so
+//! it works on any replica, for that credential only, and only while the
+//! plan still holds: if the checks changed in between, the answer is a
+//! fresh plan and token.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -19,7 +21,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::auth::{Actor, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult, Confirmation};
 use crate::state::AppState;
 
@@ -50,7 +52,7 @@ pub fn require(
   token: Option<&str>,
   summary: &str,
 ) -> ApiResult<()> {
-  let Actor::ApiKey { key_id, .. } = access.actor else {
+  let Some(key_id) = access.actor.credential() else {
     return Ok(());
   };
   let digest = digest(action, request, &plan);
