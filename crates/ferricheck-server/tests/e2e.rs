@@ -658,6 +658,95 @@ test('feels the latency', async ({{ page }}) => {{
   .await;
 }
 
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new()
+        .route("/", get(|| async { axum::response::Html("<title>Acme</title>") }))
+        .route(
+          "/api/echo",
+          get(|headers: HeaderMap| async move {
+            headers
+              .get("traceparent")
+              .and_then(|value| value.to_str().ok())
+              .unwrap_or("none")
+              .to_owned()
+          }),
+        ),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 1,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+      },
+      shutdown.clone(),
+    ));
+
+    // The page's own request reaches the target with the run's context.
+    let script = format!(
+      r"import {{ test, expect }} from '@ferridriver/test';
+test('carries the trace', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  const seen = await page.evaluate(async () => (await fetch('/api/echo')).text());
+  expect(seen).toMatch(/^00-[0-9a-f]{{32}}-[0-9a-f]{{16}}-01$/);
+}});
+"
+    );
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Traced", "kind": "browser", "intervalSeconds": 3600,
+                "locations": [location], "config": { "script": script, "traceHosts": ["127.0.0.1"] } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let url = format!(
+      "/api/v1/orgs/{org}/checks/{}/runs",
+      created.body["id"].as_str().unwrap()
+    );
+    let summary = eventually("a traced run", || async {
+      app.get(&url, &cookie).await.body["items"]
+        .as_array()
+        .and_then(|items| items.first().cloned())
+    })
+    .await;
+    assert_eq!(summary["status"], "passed", "{summary}");
+    let run = app
+      .get(
+        &format!("/api/v1/orgs/{org}/runs/{}", summary["id"].as_str().unwrap()),
+        &cookie,
+      )
+      .await;
+    assert!(
+      run.body["trace"]["traceId"].is_string(),
+      "the run records its trace: {}",
+      run.body
+    );
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 async fn fake_model(site: SocketAddr, calls: Arc<std::sync::atomic::AtomicUsize>) -> SocketAddr {
   let script = format!(
     "import {{ test, expect }} from '@ferridriver/test';\ntest('welcome', async ({{ page }}) => {{\n  await page.goto('http://{site}/');\n  await expect(page.getByRole('heading', {{ name: 'Welcome to Acme' }})).toBeVisible();\n}});\n"

@@ -316,6 +316,9 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
     Task::Check { spec } => match &spec.config {
       CheckConfig::Http(_) => sent(&outcome.detail.exchange),
       CheckConfig::Multistep(_) => outcome.detail.api_steps.iter().any(|step| sent(&step.exchange)),
+      // The extension sends the context with every request to a trace host
+      // once a test has run.
+      CheckConfig::Browser(config) => !config.trace_hosts.is_empty() && !outcome.detail.tests.is_empty(),
       _ => false,
     },
     Task::Explore { .. } => false,

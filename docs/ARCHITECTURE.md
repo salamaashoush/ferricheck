@@ -222,7 +222,9 @@ control plane gives each job of an HTTP, multistep or browser check fresh
 W3C trace and span ids. The runner sends `traceparent` (and the
 organization's `tracestate`, if any) with every request the check makes,
 unless the check sets its own, and reports the ids back once a request went
-out; the run keeps them, and the run page links them through the
+out. A browser check adds them only to requests for its trace hosts,
+through a ferridriver extension the runner writes beside the script whose
+automatic fixture routes those requests; the run keeps them, and the run page links them through the
 organization's trace URL template. The span id stands for the run itself,
 so the target's spans become its children.
 

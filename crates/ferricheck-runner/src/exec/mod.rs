@@ -137,7 +137,10 @@ pub async fn execute(
       match &spec.config {
         CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx, trace).await,
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
-        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, capture, live).await,
+        CheckConfig::Browser(config) => {
+          let extras = browser::Extras { capture, live, trace };
+          browser::run(config, secrets, timeout, ctx, job, extras).await
+        },
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
         CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,

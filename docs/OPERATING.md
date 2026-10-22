@@ -93,6 +93,11 @@ their lowercase forms) once, at start, for two kinds of traffic:
   a plain HTTP target is requested from the proxy in absolute form. Only
   `http://` proxy URLs are supported for checks; credentials in the URL
   (`http://user:password@proxy:3128`) are sent as `Proxy-Authorization`.
+- Browser checks: the browser is launched with the proxy as Playwright's
+  `proxy` option (bypassing `NO_PROXY`), and the script's own requests see
+  the same variables. A browser does not use the runner's CA file or a
+  check's client certificate; a site signed by a private CA needs the CA in
+  the runner host's trust store, or the check's "Ignore HTTPS errors".
 
 `NO_PROXY` takes host names (matching subdomains too), IP addresses and
 CIDR ranges, comma separated, and `*` for everything. Both kinds of traffic
@@ -163,7 +168,8 @@ Under Settings, Observability:
 
 - Trace propagation (on by default) sends a W3C `traceparent` with a fresh
   trace id per run on every request of HTTP and multistep checks, with an
-  optional `tracestate`. A check that sets its own `traceparent` header
+  optional `tracestate`. A browser check sends it only to the hosts it names
+  under Trace hosts, so analytics and other third parties never see it. A check that sets its own `traceparent` header
   keeps it. The run page shows the trace id, linked through the trace link
   template you set (`https://tracing.example.com/trace/{traceId}`).
 - OpenTelemetry export sends one span per run to an OTLP/HTTP endpoint,

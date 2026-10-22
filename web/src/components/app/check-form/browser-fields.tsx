@@ -132,6 +132,28 @@ function summary(context: ContextValues): string {
   return parts.length > 0 ? parts.join(", ") : "Browser defaults";
 }
 
+/** Host names typed as one comma-separated line, kept as typed until it loses focus. */
+function HostList({ id, hosts, onChange }: { id: string; hosts: string[]; onChange: (hosts: string[]) => void }) {
+  const [text, setText] = useState(hosts.join(", "));
+  return (
+    <Input
+      id={id}
+      placeholder="api.example.com, *.example.com"
+      className="font-mono text-xs"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        const parsed = text
+          .split(/[\s,]+/)
+          .map((host) => host.trim())
+          .filter(Boolean);
+        onChange(parsed);
+        setText(parsed.join(", "));
+      }}
+    />
+  );
+}
+
 function numberOrUndefined(text: string): number | undefined {
   if (text.trim() === "") return undefined;
   const value = Number(text);
@@ -510,6 +532,21 @@ export const BrowserFields = withForm({
                     </div>
                   )}
                 </FieldSet>
+
+                <form.Field name="browser.traceHosts">
+                  {(field) => (
+                    <Field>
+                      <FieldLabel htmlFor="ctx-trace-hosts">Trace hosts</FieldLabel>
+                      <HostList id="ctx-trace-hosts" hosts={field.state.value} onChange={field.handleChange} />
+                      <FieldDescription>
+                        Requests to these hosts carry the run&apos;s <code>traceparent</code>, so a slow run can be
+                        found in your tracing backend. <code>*.example.com</code> covers subdomains; other sites never
+                        receive it.
+                      </FieldDescription>
+                      <Errors meta={field.state.meta} />
+                    </Field>
+                  )}
+                </form.Field>
 
                 <form.Field name="browser.context.ignoreHttpsErrors">
                   {(field) => (

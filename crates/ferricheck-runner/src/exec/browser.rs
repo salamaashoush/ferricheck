@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
-use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus};
+use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus, TraceContext};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
 use serde::Deserialize;
@@ -50,13 +50,16 @@ pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
 /// carries in `process.env`; ferridriver also redacts those from the trace,
 /// the report and the error context it writes. Written as JSON so values a
 /// check's owner typed (headers, a base URL) arrive escaped.
-fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, video: bool) -> serde_json::Value {
+fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, launch: &Launch) -> serde_json::Value {
   let names: Vec<&str> = secrets.vars().iter().map(|var| var.name.as_str()).collect();
   let mut browser = json!({
     "headless": true,
     "browser": config.browser.as_str(),
   });
-  let context = context_options(&config.context, secrets);
+  let mut context = context_options(&config.context, secrets);
+  if let Some(proxy) = &launch.proxy {
+    context.insert("proxy".to_owned(), proxy.clone());
+  }
   if !context.is_empty() {
     browser["use"] = serde_json::Value::Object(context);
   }
@@ -70,17 +73,88 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, vid
     "retries": 0,
     "browser": browser,
   });
-  if video {
+  if launch.video {
     test["video"] = json!({ "mode": "on", "width": 1280, "height": 720 });
   }
-  json!({
+  let mut settings = json!({
     "test": test,
     "scripting": {
       "allowEnv": names,
       "permissions": { "read": ["."], "write": ["./out"], "net": true, "sys": false },
     },
     "secrets": { "env": names },
-  })
+  });
+  if launch.trace {
+    settings["extensions"] = json!({ "paths": [format!("./{TRACE_EXTENSION}")] });
+  }
+  settings
+}
+
+/// How the child runs beyond the check's own definition.
+#[derive(Debug, Default)]
+struct Launch {
+  video: bool,
+  /// Whether the trace extension beside the script is loaded.
+  trace: bool,
+  /// Playwright's `proxy` option, from the runner's own environment.
+  proxy: Option<serde_json::Value>,
+}
+
+const TRACE_EXTENSION: &str = "ferricheck-trace.ts";
+
+/// The runner's proxy for the browser's traffic: `HTTPS_PROXY` (or
+/// `HTTP_PROXY`), bypassing `NO_PROXY`, as its own requests do.
+fn proxy_from_env() -> Option<serde_json::Value> {
+  let var = |names: &[&str]| {
+    names
+      .iter()
+      .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
+  };
+  let server = var(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"])?;
+  let mut proxy = json!({ "server": server });
+  if let Some(bypass) = var(&["NO_PROXY", "no_proxy"]) {
+    proxy["bypass"] = json!(bypass);
+  }
+  Some(proxy)
+}
+
+/// A ferridriver extension adding the run's trace context to requests for
+/// the check's trace hosts, through an automatic fixture so the script
+/// needs no change. Third-party requests are left alone.
+fn trace_extension(trace: &TraceContext, hosts: &[String]) -> String {
+  let mut headers = json!({ "traceparent": trace.traceparent() });
+  if let Some(state) = &trace.state {
+    headers["tracestate"] = json!(state);
+  }
+  let patterns: Vec<String> = hosts.iter().map(|host| host_pattern(host)).collect();
+  format!(
+    r"const headers = {headers};
+const hosts = {patterns}.map((source) => new RegExp(source));
+defineFixtures({{
+  ferricheckTrace: [
+    async ({{ context }}, use) => {{
+      await context.route(
+        (url) => hosts.some((host) => host.test(url.toString())),
+        (route) => route.continue({{ headers: {{ ...route.request().headers(), ...headers }} }}),
+      );
+      await use(undefined);
+    }},
+    {{ auto: true }},
+  ],
+}});
+",
+    patterns = serde_json::to_string(&patterns).unwrap_or_else(|_| "[]".to_owned()),
+  )
+}
+
+/// The start of a URL on `host`, at any port; `*.example.com` matches its
+/// subdomains and not the bare domain.
+fn host_pattern(host: &str) -> String {
+  let (subdomains, name) = match host.strip_prefix("*.") {
+    Some(name) => ("([a-z0-9-]+\\.)+", name),
+    None => ("", host),
+  };
+  format!("^https?://{subdomains}{}(:\\d+)?(/|$)", name.replace('.', "\\."))
 }
 
 /// Playwright's `use` options for the check's browser context, with
@@ -182,6 +256,13 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
     "XDG_CACHE_HOME",
     "PLAYWRIGHT_BROWSERS_PATH",
     "DISPLAY",
+    // A script's own requests go where the runner's do.
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
   ] {
     if let Some(value) = std::env::var_os(key) {
       command.env(key, value);
@@ -239,19 +320,34 @@ pub(crate) async fn run_child(
   }
 }
 
+/// What a browser run adds beyond the check itself.
+pub struct Extras<'a> {
+  pub capture: CaptureDirective,
+  /// Receives the steps as they run, for someone watching a test.
+  pub live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
+  pub trace: Option<&'a TraceContext>,
+}
+
 pub async fn run(
   config: &BrowserConfig,
   secrets: &Secrets,
   timeout: Duration,
   ctx: &Context,
   job: Uuid,
-  capture: CaptureDirective,
-  live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
+  extras: Extras<'_>,
 ) -> Outcome {
+  let Extras { capture, live, trace } = extras;
   let started = Instant::now();
   let dir = job_dir(ctx, job);
-  let settings = config_json(config, timeout, secrets, capture.video != Keep::Never);
-  if let Err(error) = prepare(&dir, &config.script, &settings.to_string()).await {
+  let trace = trace.filter(|_| !config.trace_hosts.is_empty());
+  let launch = Launch {
+    video: capture.video != Keep::Never,
+    trace: trace.is_some(),
+    proxy: proxy_from_env(),
+  };
+  let settings = config_json(config, timeout, secrets, &launch);
+  let extension = trace.map(|trace| trace_extension(trace, &config.trace_hosts));
+  if let Err(error) = prepare(&dir, &config.script, &settings.to_string(), extension.as_deref()).await {
     return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let mut command = command(ctx, &dir, secrets);
@@ -476,9 +572,12 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
     .collect()
 }
 
-async fn prepare(dir: &Path, script: &str, config: &str) -> std::io::Result<()> {
+async fn prepare(dir: &Path, script: &str, config: &str, extension: Option<&str>) -> std::io::Result<()> {
   tokio::fs::create_dir_all(dir).await?;
   tokio::fs::write(dir.join("check.test.ts"), script).await?;
+  if let Some(extension) = extension {
+    tokio::fs::write(dir.join(TRACE_EXTENSION), extension).await?;
+  }
   tokio::fs::write(dir.join("ferridriver.json"), config).await
 }
 
@@ -879,6 +978,57 @@ mod tests {
     assert!(tests[0].started_at.is_some());
   }
 
+  fn video(video: bool) -> Launch {
+    Launch {
+      video,
+      ..Launch::default()
+    }
+  }
+
+  #[test]
+  fn trace_hosts_match_their_urls_and_nothing_else() {
+    let matches = |host: &str, url: &str| regex::Regex::new(&host_pattern(host)).unwrap().is_match(url);
+    assert!(matches("api.example.com", "https://api.example.com/v1/cart"));
+    assert!(matches("api.example.com", "http://api.example.com:8443/"));
+    assert!(!matches("api.example.com", "https://api.example.com.evil.test/"));
+    assert!(!matches(
+      "api.example.com",
+      "https://cdn.example.net/?u=https://api.example.com/"
+    ));
+    assert!(matches("*.example.com", "https://shop.eu.example.com/"));
+    assert!(!matches("*.example.com", "https://example.com/"));
+  }
+
+  #[test]
+  fn a_trace_loads_the_extension_and_a_proxy_reaches_the_context() {
+    let secrets = Secrets::default();
+    let config = browser(&json!({}));
+    let launch = Launch {
+      video: false,
+      trace: true,
+      proxy: Some(json!({ "server": "http://proxy.internal:3128" })),
+    };
+    let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
+    assert_eq!(settings["extensions"]["paths"], json!(["./ferricheck-trace.ts"]));
+    assert_eq!(
+      settings["test"]["browser"]["use"]["proxy"]["server"],
+      "http://proxy.internal:3128"
+    );
+    let source = trace_extension(
+      &TraceContext {
+        trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
+        span_id: "00f067aa0ba902b7".into(),
+        state: None,
+      },
+      &["api.example.com".to_owned()],
+    );
+    assert!(
+      source.contains("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
+      "{source}"
+    );
+    assert!(source.contains("auto: true"));
+  }
+
   fn browser(context: &serde_json::Value) -> BrowserConfig {
     serde_json::from_value(json!({ "script": "x", "context": context })).unwrap()
   }
@@ -887,8 +1037,8 @@ mod tests {
   fn video_is_recorded_only_when_it_may_be_kept() {
     let secrets = Secrets::default();
     let config = browser(&json!({}));
-    let with = config_json(&config, Duration::from_secs(30), &secrets, true);
-    let without = config_json(&config, Duration::from_secs(30), &secrets, false);
+    let with = config_json(&config, Duration::from_secs(30), &secrets, &video(true));
+    let without = config_json(&config, Duration::from_secs(30), &secrets, &video(false));
     assert_eq!(with["test"]["video"]["mode"], "on");
     assert!(without["test"].get("video").is_none());
     assert_eq!(with["test"]["trace"], "on");
@@ -911,7 +1061,7 @@ mod tests {
       "extraHeaders": [{ "name": "X-Synthetic", "value": "ferricheck \"quoted\"" }],
       "httpCredentials": { "username": "salama", "password": "{{BASIC_PASSWORD}}" },
     }));
-    let options = &config_json(&config, Duration::from_secs(30), &secrets, false)["test"]["browser"]["use"];
+    let options = &config_json(&config, Duration::from_secs(30), &secrets, &video(false))["test"]["browser"]["use"];
     assert_eq!(options["device"], "iPhone 15");
     assert_eq!(options["timezoneId"], "Europe/Berlin");
     assert_eq!(options["permissions"], json!(["geolocation"]));
@@ -925,11 +1075,11 @@ mod tests {
   fn throttling_becomes_network_conditions_in_bytes() {
     let secrets = Secrets::default();
     let preset = browser(&json!({ "network": { "preset": "slow-4g" }, "cpuSlowdown": 4 }));
-    let options = &config_json(&preset, Duration::from_secs(30), &secrets, false)["test"]["browser"]["use"];
+    let options = &config_json(&preset, Duration::from_secs(30), &secrets, &video(false))["test"]["browser"]["use"];
     assert_eq!(options["networkConditions"], "slow-4g");
     assert_eq!(options["cpuThrottling"], 4);
     let custom = browser(&json!({ "network": { "latencyMs": 300, "downloadKbps": 1600 } }));
-    let options = &config_json(&custom, Duration::from_secs(30), &secrets, false)["test"]["browser"]["use"];
+    let options = &config_json(&custom, Duration::from_secs(30), &secrets, &video(false))["test"]["browser"]["use"];
     assert_eq!(
       options["networkConditions"],
       json!({ "latency": 300, "downloadThroughput": 200_000, "uploadThroughput": null })
