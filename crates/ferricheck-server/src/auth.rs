@@ -313,18 +313,20 @@ impl FromRequestParts<AppState> for OrgAccess {
   }
 }
 
-/// The MCP client a request was forwarded for, set by the `/mcp` endpoint
-/// on the in-process request. An extension, never a header, so no caller
-/// can claim one.
+/// Marks a request the `/mcp` endpoint forwarded, with the client's name
+/// when the request said it. An extension, never a header, so no caller can
+/// claim one.
 #[derive(Debug, Clone)]
-pub struct McpClient(pub String);
+pub struct McpClient(pub Option<String>);
 
 /// Where a request came from, as the audit log records it.
 #[derive(Debug, Clone, Default)]
 pub struct Client {
   pub ip: Option<std::net::IpAddr>,
   pub user_agent: Option<String>,
-  pub mcp: Option<String>,
+  /// Set when the request came through MCP; holds the client's name if it
+  /// gave one.
+  pub mcp: Option<McpClient>,
 }
 
 impl Client {
@@ -337,7 +339,7 @@ impl Client {
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .map(|agent| agent.chars().take(300).collect()),
-      mcp: parts.extensions.get::<McpClient>().map(|client| client.0.clone()),
+      mcp: parts.extensions.get::<McpClient>().cloned(),
     }
   }
 }

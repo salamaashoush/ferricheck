@@ -1332,11 +1332,12 @@ impl ServerHandler for Mcp {
     request: rmcp::model::CallToolRequestParams,
     mut context: rmcp::service::RequestContext<rmcp::RoleServer>,
   ) -> Result<CallToolResponse, ErrorData> {
-    // The audit log names the agent's client beside the key it used.
-    if let Some(info) = context.client_info()
-      && let Some(parts) = context.extensions.get_mut::<http::request::Parts>()
-    {
-      parts.extensions.insert(crate::auth::McpClient(info.name));
+    // The audit log names the agent's client beside the key it used. Only
+    // what the request itself carries counts: without sessions there is no
+    // handshake to fall back on, and rmcp's fallback names itself.
+    let client = context.meta.client_info().map(|info| info.name);
+    if let Some(parts) = context.extensions.get_mut::<http::request::Parts>() {
+      parts.extensions.insert(crate::auth::McpClient(client));
     }
     let version = context.protocol_version();
     let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);

@@ -146,7 +146,7 @@ where
     actor.user,
     actor.key,
     actor.method,
-    client.and_then(|c| c.mcp.as_deref()),
+    client.and_then(|c| c.mcp.as_ref()).and_then(|mcp| mcp.0.as_deref()),
     client.and_then(|c| c.user_agent.as_deref()),
     action,
     target.to_string(),

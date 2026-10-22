@@ -283,32 +283,16 @@ async fn agents_are_audited_with_their_mcp_client(pool: PgPool) {
       request.body(axum::body::Body::from(message.to_string())).unwrap(),
     )
   };
-  let opened = call(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+  // Stateless: with no session to remember the handshake, a client names
+  // itself in each request's metadata.
+  call(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
     "params": { "protocolVersion": "2025-06-18", "capabilities": {},
                 "clientInfo": { "name": "claude-code", "version": "2.1" } } }))
   .await
   .unwrap();
-  let session = opened.headers()["mcp-session-id"].to_str().unwrap().to_owned();
-  let with_session = |message: Value| {
-    let request = axum::http::Request::builder()
-      .method(Method::POST)
-      .uri("/mcp")
-      .header("host", "ferricheck.example.com")
-      .header("authorization", format!("Bearer {token}"))
-      .header("content-type", "application/json")
-      .header("accept", "application/json, text/event-stream")
-      .header("mcp-session-id", &session)
-      .header("mcp-protocol-version", "2025-06-18");
-    tower::ServiceExt::oneshot(
-      app.router.clone(),
-      request.body(axum::body::Body::from(message.to_string())).unwrap(),
-    )
-  };
-  with_session(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
-    .await
-    .unwrap();
-  let answer = with_session(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-    "params": { "name": "pause_check", "arguments": { "id": check } } }))
+  let answer = call(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    "params": { "name": "pause_check", "arguments": { "id": check },
+                "_meta": { "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "2.1" } } } }))
   .await
   .unwrap();
   let text = http_body_util::BodyExt::collect(answer.into_body())
@@ -331,6 +315,36 @@ async fn agents_are_audited_with_their_mcp_client(pool: PgPool) {
   assert_eq!(entry["authMethod"], "mcp", "{}", entries.body);
   assert_eq!(entry["mcpClient"], "claude-code");
   assert_eq!(entry["actorKey"], "member key");
+
+  // A client that does not say who it is is recorded as unknown, never as
+  // the server library's own name.
+  let answer = call(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+    "params": { "name": "resume_check", "arguments": { "id": check } } }))
+  .await
+  .unwrap();
+  let text = http_body_util::BodyExt::collect(answer.into_body())
+    .await
+    .unwrap()
+    .to_bytes();
+  let text = String::from_utf8_lossy(&text);
+  assert!(
+    !text.contains("\"error\"") && !text.contains("\"isError\":true"),
+    "{text}"
+  );
+  let entries = app
+    .get(
+      &format!("/api/v1/orgs/{org}/audit?target={check}&action=check.updated"),
+      &cookie,
+    )
+    .await;
+  let entry = entries.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|entry| entry["data"]["changes"]["enabled"]["after"] == true)
+    .unwrap_or_else(|| panic!("no audit entry for the resume: {}", entries.body));
+  assert_eq!(entry["authMethod"], "mcp");
+  assert!(entry["mcpClient"].is_null(), "{entry}");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
