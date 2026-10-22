@@ -15,6 +15,7 @@ export const keys = {
   incidents: (org: string) => ["org", org, "incidents"] as const,
   drafts: (org: string) => ["org", org, "drafts"] as const,
   recordings: (org: string) => ["org", org, "recordings"] as const,
+  sessions: (org: string) => ["org", org, "sessions"] as const,
   suites: (org: string) => ["org", org, "suites"] as const,
 };
 
@@ -427,6 +428,18 @@ export const recordingQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: [...keys.recordings(org), id],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/recordings/{id}", { params: { path: { org, id } } })),
+  });
+
+export const browserSessionsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "list"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/sessions", { params: { path: { org }, query: { limit: 50 } } })),
+  });
+
+export const browserSessionQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "detail", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/sessions/{id}", { params: { path: { org, id } } })),
   });
 
 export type SuiteRunFilter = { project?: string; branch?: string; status?: string };

@@ -5585,7 +5585,7 @@
         "tags": [
           "recordings"
         ],
-        "summary": "Starts a recording: a runner at the location opens the page, and the\nrecording's socket shows it and takes input.",
+        "summary": "Starts a recording: a runner at the location opens the page, and the\nrecording's socket shows it and takes input. Refused with 429 when the\nplan's quota of open sessions is reached or no runner there can start\nit within a few seconds.",
         "operationId": "recordings_create",
         "parameters": [
           {
@@ -5616,6 +5616,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Over the quota, or no runner has room"
           }
         }
       }
@@ -6595,6 +6598,446 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Recent sessions, newest first, recordings among them.",
+        "operationId": "sessions_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "description": "Only sessions still open: queued, starting or active.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BrowserSession"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Opens a session: a runner at the location starts the browser, and the\nsession's endpoint drives it. Refused with 429 when the plan's quota of\nopen sessions is reached or no runner there can start it within a few\nseconds; a `cdp` or `mcp` session comes with a connect URL.",
+        "operationId": "sessions_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over the quota, or no runner has room"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "A session; with `waitSeconds`, held until it has started or ended.",
+        "operationId": "sessions_get_session",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}/cdp": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client\n(`connectOverCDP`, `ferridriver test --connect`) dials, relayed message\nfor message to the browser. Takes the token of a connect URL as\n`?token=`, an API key or an MCP client's access token with\n`sessions:run`. A session not started yet is waited for.",
+        "operationId": "sessions_cdp",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switches to a WebSocket"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}/connect": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address\nwith a token for that endpoint alone, for clients that cannot send an\n`Authorization` header.",
+        "operationId": "sessions_connect",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectUrl"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}/end": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Ends a session: the runner closes the browser (a recording reports its\nspec first). One no runner has started yet is cancelled instead.",
+        "operationId": "sessions_end",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}/keepalive": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Keeps a session from ending idle while nothing is connected to it, for\na client between connections (`ferricheck session open` does it while it\nruns).",
+        "operationId": "sessions_keepalive",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}/mcp": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "The MCP endpoint's event stream for messages the server starts.",
+        "operationId": "sessions_mcp_get",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An event stream"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "An `mcp` session's MCP endpoint (streamable HTTP): each request is\nrelayed to ferridriver's MCP server for the session's browser, its\nanswer streamed back. Takes the token of a connect URL as `?token=`, an\nAPI key or an MCP client's access token with `sessions:run`.",
+        "operationId": "sessions_mcp_post",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The MCP server's answer, JSON or an event stream"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Ends the client's MCP session on the server; the browser session stays.",
+        "operationId": "sessions_mcp_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The MCP server's answer"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/sessions/{id}/socket": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "A session's live view: binary messages are screencast frames (an 8-byte\nheader holding the viewport's width and height as big-endian `u32`s,\nthen a JPEG), text messages are `RecorderUpdate`s. Whoever started the\nsession, or a project admin, takes control by sending\n`RecorderCommand`s as text; anyone else in the project watches.",
+        "operationId": "sessions_socket",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switches to a WebSocket"
+          }
         }
       }
     },
@@ -8879,6 +9322,144 @@
           "webkit"
         ]
       },
+      "BrowserSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "locationId",
+          "kind",
+          "recorder",
+          "status",
+          "maxSeconds",
+          "idleSeconds",
+          "stopRequested",
+          "startedBy",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SessionKind",
+            "description": "What the session offers: `ferridriver` (the live view, and the\nrecorder for a recording), `cdp` or `mcp`."
+          },
+          "recorder": {
+            "type": "boolean",
+            "description": "ferridriver's recorder runs on it: a recording."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page it opened on."
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `starting`, `active`, `finished`, `failed`, `cancelled`."
+          },
+          "endedReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The hard limit, from when it started."
+          },
+          "idleSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long it may go unused: no client connected, nothing sent to it."
+          },
+          "stopRequested": {
+            "type": "boolean",
+            "description": "Someone asked it to end; the runner is closing it."
+          },
+          "startedBy": {
+            "$ref": "#/components/schemas/StartedBy"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "touchedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When someone last asked to keep it alive."
+          },
+          "connect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectUrl",
+                "description": "A connect URL minted with this answer, when a `cdp` or `mcp` session\nis created."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Budget": {
         "type": "object",
         "required": [
@@ -10853,6 +11434,41 @@
           "plan": {
             "type": "object",
             "description": "What the request would change, in the shape of its normal result."
+          }
+        }
+      },
+      "ConnectInput": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the URL lets a client connect, in seconds (30 to 3600,\ndefault 3600); never past the session's own end.",
+            "minimum": 0
+          }
+        }
+      },
+      "ConnectUrl": {
+        "type": "object",
+        "description": "A connect URL: the endpoint's address with a token good for this one\nsession and endpoint until it expires, for clients that cannot send an\n`Authorization` header.",
+        "required": [
+          "endpoint",
+          "url",
+          "expiresAt"
+        ],
+        "properties": {
+          "endpoint": {
+            "$ref": "#/components/schemas/SessionKind"
+          },
+          "url": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -13222,7 +13838,8 @@
           "trial",
           "explore",
           "recording",
-          "suite"
+          "suite",
+          "session"
         ]
       },
       "JobView": {
@@ -13373,7 +13990,9 @@
           "orgRequestsPerMinute",
           "trace",
           "video",
-          "ai"
+          "ai",
+          "maxSessions",
+          "maxSessionSeconds"
         ],
         "properties": {
           "maxChecks": {
@@ -13439,6 +14058,17 @@
           },
           "ai": {
             "type": "boolean"
+          },
+          "maxSessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Browser sessions (recordings, remote browsers, agents' browsers) open\nat once; each holds a browser on a runner."
+          },
+          "maxSessionSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest one session may be kept, in seconds.",
+            "minimum": 0
           }
         }
       },
@@ -14860,6 +15490,162 @@
                 "createdAt": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_BrowserSession": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "locationId",
+                "kind",
+                "recorder",
+                "status",
+                "maxSeconds",
+                "idleSeconds",
+                "stopRequested",
+                "startedBy",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/SessionKind",
+                  "description": "What the session offers: `ferridriver` (the live view, and the\nrecorder for a recording), `cdp` or `mcp`."
+                },
+                "recorder": {
+                  "type": "boolean",
+                  "description": "ferridriver's recorder runs on it: a recording."
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The page it opened on."
+                },
+                "device": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "viewport": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Viewport"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`queued`, `starting`, `active`, `finished`, `failed`, `cancelled`."
+                },
+                "endedReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maxSeconds": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The hard limit, from when it started."
+                },
+                "idleSeconds": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How long it may go unused: no client connected, nothing sent to it."
+                },
+                "stopRequested": {
+                  "type": "boolean",
+                  "description": "Someone asked it to end; the runner is closing it."
+                },
+                "startedBy": {
+                  "$ref": "#/components/schemas/StartedBy"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "touchedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When someone last asked to keep it alive."
+                },
+                "connect": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectUrl",
+                      "description": "A connect URL minted with this answer, when a `cdp` or `mcp` session\nis created."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
@@ -17755,6 +18541,7 @@
           "checks:write",
           "runs:trigger",
           "suites:run",
+          "sessions:run",
           "incidents:read",
           "incidents:write",
           "alerting:read",
@@ -17886,6 +18673,87 @@
             "type": "boolean"
           }
         }
+      },
+      "SessionInput": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "locationId"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Where the browser runs: a location with a runner online."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SessionKind",
+            "description": "What the session offers: `cdp` for Playwright-compatible clients and\nagent frameworks, `mcp` for ferridriver's MCP tools on the browser,\n`ferridriver` for the live view alone."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page the browser opens on."
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A device from the editor's device list, whose viewport and user agent\nthe browser takes."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "The viewport, overriding the device's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for, shown on the sessions page."
+          },
+          "idleSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long it may go unused before it ends, in seconds.",
+            "minimum": 0
+          },
+          "maxSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most it may run, in seconds, up to the plan's limit.",
+            "minimum": 0
+          }
+        }
+      },
+      "SessionKind": {
+        "type": "string",
+        "description": "What a session offers whoever drives it: ferridriver's session\nprotocol (screencast, input and the recorder, through the session's\nsocket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible\nclients and agent frameworks, or ferridriver's MCP server over HTTP.",
+        "enum": [
+          "ferridriver",
+          "cdp",
+          "mcp"
+        ]
       },
       "SetupRequest": {
         "type": "object",
@@ -18145,6 +19013,53 @@
           "callbackUrl": {
             "type": "string",
             "description": "The redirect URI to register with the provider."
+          }
+        }
+      },
+      "StartedBy": {
+        "type": "object",
+        "description": "Who started a session and with what.",
+        "required": [
+          "via"
+        ],
+        "properties": {
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person, directly or through an agent they authorized."
+          },
+          "userName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apiKeyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "apiKeyName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "via": {
+            "type": "string",
+            "description": "`session` (the web app), `api_key` or `mcp`."
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The MCP client's name, or the client's user agent."
           }
         }
       },
@@ -20508,6 +21423,9 @@
     },
     {
       "name": "recordings"
+    },
+    {
+      "name": "sessions"
     },
     {
       "name": "suites"

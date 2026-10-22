@@ -12,20 +12,23 @@ export type Connection = "connecting" | "waiting" | "live" | "reconnecting";
 const MAX_RETRY_MS = 5_000;
 
 /**
- * The recording's live socket: frames go to `onFrame` as they arrive,
- * without a render each; steps, mode and notices are state. It reconnects
- * while `active`, and calls `onEnded` when the server says the recording is
- * over.
+ * A session's live socket (a recording's included): frames go to `onFrame`
+ * as they arrive, without a render each; steps, mode and notices are state.
+ * It reconnects while `active`, and calls `onEnded` when the server says the
+ * session is over.
  */
 export function useRecorderSocket({
   org,
   id,
+  kind = "recordings",
   active,
   onFrame,
   onEnded,
 }: {
   org: string;
   id: string;
+  /** Which of the API's routes the socket is: a recording's or any session's. */
+  kind?: "recordings" | "sessions";
   active: boolean;
   onFrame: (message: ArrayBuffer) => void;
   onEnded: () => void;
@@ -69,8 +72,8 @@ export function useRecorderSocket({
     };
     const connect = () => {
       const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-      // This app's own path for the API's /api/v1/orgs/{org}/recordings/{id}/socket.
-      const next = new WebSocket(`${scheme}://${window.location.host}/sockets/recordings/${org}/${id}`);
+      // This app's own path for the API's /api/v1/orgs/{org}/{kind}/{id}/socket.
+      const next = new WebSocket(`${scheme}://${window.location.host}/sockets/${kind}/${org}/${id}`);
       next.binaryType = "arraybuffer";
       socket.current = next;
       next.addEventListener("open", () => {
@@ -105,7 +108,7 @@ export function useRecorderSocket({
       socket.current?.close();
       socket.current = null;
     };
-  }, [org, id, active]);
+  }, [org, id, kind, active]);
 
   const send = useCallback((command: Command) => {
     const open = socket.current;

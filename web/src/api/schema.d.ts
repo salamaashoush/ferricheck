@@ -1952,7 +1952,9 @@ export interface paths {
         put?: never;
         /**
          * Starts a recording: a runner at the location opens the page, and the
-         *     recording's socket shows it and takes input.
+         *     recording's socket shows it and takes input. Refused with 429 when the
+         *     plan's quota of open sessions is reached or no runner there can start
+         *     it within a few seconds.
          */
         post: operations["recordings_create"];
         delete?: never;
@@ -2293,6 +2295,178 @@ export interface paths {
         put: operations["secrets_update"];
         post?: never;
         delete: operations["secrets_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent sessions, newest first, recordings among them. */
+        get: operations["sessions_list"];
+        put?: never;
+        /**
+         * Opens a session: a runner at the location starts the browser, and the
+         *     session's endpoint drives it. Refused with 429 when the plan's quota of
+         *     open sessions is reached or no runner there can start it within a few
+         *     seconds; a `cdp` or `mcp` session comes with a connect URL.
+         */
+        post: operations["sessions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A session; with `waitSeconds`, held until it has started or ended. */
+        get: operations["sessions_get_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}/cdp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A `cdp` session's `DevTools` endpoint: a WebSocket a CDP client
+         *     (`connectOverCDP`, `ferridriver test --connect`) dials, relayed message
+         *     for message to the browser. Takes the token of a connect URL as
+         *     `?token=`, an API key or an MCP client's access token with
+         *     `sessions:run`. A session not started yet is waited for.
+         */
+        get: operations["sessions_cdp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A fresh connect URL for a `cdp` or `mcp` session: its endpoint's address
+         *     with a token for that endpoint alone, for clients that cannot send an
+         *     `Authorization` header.
+         */
+        post: operations["sessions_connect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends a session: the runner closes the browser (a recording reports its
+         *     spec first). One no runner has started yet is cancelled instead.
+         */
+        post: operations["sessions_end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}/keepalive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps a session from ending idle while nothing is connected to it, for
+         *     a client between connections (`ferricheck session open` does it while it
+         *     runs).
+         */
+        post: operations["sessions_keepalive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The MCP endpoint's event stream for messages the server starts. */
+        get: operations["sessions_mcp_get"];
+        put?: never;
+        /**
+         * An `mcp` session's MCP endpoint (streamable HTTP): each request is
+         *     relayed to ferridriver's MCP server for the session's browser, its
+         *     answer streamed back. Takes the token of a connect URL as `?token=`, an
+         *     API key or an MCP client's access token with `sessions:run`.
+         */
+        post: operations["sessions_mcp_post"];
+        /** Ends the client's MCP session on the server; the browser session stays. */
+        delete: operations["sessions_mcp_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sessions/{id}/socket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A session's live view: binary messages are screencast frames (an 8-byte
+         *     header holding the viewport's width and height as big-endian `u32`s,
+         *     then a JPEG), text messages are `RecorderUpdate`s. Whoever started the
+         *     session, or a project admin, takes control by sending
+         *     `RecorderCommand`s as text; anyone else in the project watches.
+         */
+        get: operations["sessions_socket"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3026,6 +3200,59 @@ export interface components {
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
+        BrowserSession: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            locationId: string;
+            /**
+             * @description What the session offers: `ferridriver` (the live view, and the
+             *     recorder for a recording), `cdp` or `mcp`.
+             */
+            kind: components["schemas"]["SessionKind"];
+            /** @description ferridriver's recorder runs on it: a recording. */
+            recorder: boolean;
+            name?: string | null;
+            /** @description The page it opened on. */
+            url?: string | null;
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            /** @description `queued`, `starting`, `active`, `finished`, `failed`, `cancelled`. */
+            status: string;
+            /**
+             * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
+             *     `runner_lost` or `no_runner`.
+             */
+            endedReason?: string | null;
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description The hard limit, from when it started.
+             */
+            maxSeconds: number;
+            /**
+             * Format: int32
+             * @description How long it may go unused: no client connected, nothing sent to it.
+             */
+            idleSeconds: number;
+            /** @description Someone asked it to end; the runner is closing it. */
+            stopRequested: boolean;
+            startedBy: components["schemas"]["StartedBy"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            endedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When someone last asked to keep it alive.
+             */
+            touchedAt?: string | null;
+            connect?: components["schemas"]["ConnectUrl"] | null;
+        };
         Budget: {
             metric: components["schemas"]["Metric"];
             /**
@@ -3589,6 +3816,25 @@ export interface components {
             expiresAt: string;
             /** @description What the request would change, in the shape of its normal result. */
             plan: Record<string, never>;
+        };
+        ConnectInput: {
+            /**
+             * Format: int32
+             * @description How long the URL lets a client connect, in seconds (30 to 3600,
+             *     default 3600); never past the session's own end.
+             */
+            ttlSeconds?: number | null;
+        };
+        /**
+         * @description A connect URL: the endpoint's address with a token good for this one
+         *     session and endpoint until it expires, for clients that cannot send an
+         *     `Authorization` header.
+         */
+        ConnectUrl: {
+            endpoint: components["schemas"]["SessionKind"];
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
         };
         ConnectedAgent: {
             /** Format: uuid */
@@ -4396,7 +4642,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "explore" | "recording" | "suite";
+        JobKind: "run" | "trial" | "explore" | "recording" | "suite" | "session";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -4477,6 +4723,17 @@ export interface components {
             trace: components["schemas"]["Allowance"];
             video: components["schemas"]["Allowance"];
             ai: boolean;
+            /**
+             * Format: int64
+             * @description Browser sessions (recordings, remote browsers, agents' browsers) open
+             *     at once; each holds a browser on a runner.
+             */
+            maxSessions: number;
+            /**
+             * Format: int32
+             * @description The longest one session may be kept, in seconds.
+             */
+            maxSessionSeconds: number;
         };
         /** @description One test as ferridriver lists it. */
         ListedTest: {
@@ -4986,6 +5243,63 @@ export interface components {
                 userAgent?: string | null;
                 /** Format: date-time */
                 createdAt: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_BrowserSession: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                /** Format: uuid */
+                locationId: string;
+                /**
+                 * @description What the session offers: `ferridriver` (the live view, and the
+                 *     recorder for a recording), `cdp` or `mcp`.
+                 */
+                kind: components["schemas"]["SessionKind"];
+                /** @description ferridriver's recorder runs on it: a recording. */
+                recorder: boolean;
+                name?: string | null;
+                /** @description The page it opened on. */
+                url?: string | null;
+                device?: string | null;
+                viewport?: components["schemas"]["Viewport"] | null;
+                /** @description `queued`, `starting`, `active`, `finished`, `failed`, `cancelled`. */
+                status: string;
+                /**
+                 * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
+                 *     `runner_lost` or `no_runner`.
+                 */
+                endedReason?: string | null;
+                error?: string | null;
+                /**
+                 * Format: int32
+                 * @description The hard limit, from when it started.
+                 */
+                maxSeconds: number;
+                /**
+                 * Format: int32
+                 * @description How long it may go unused: no client connected, nothing sent to it.
+                 */
+                idleSeconds: number;
+                /** @description Someone asked it to end; the runner is closing it. */
+                stopRequested: boolean;
+                startedBy: components["schemas"]["StartedBy"];
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                startedAt?: string | null;
+                /** Format: date-time */
+                endedAt?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When someone last asked to keep it alive.
+                 */
+                touchedAt?: string | null;
+                connect?: components["schemas"]["ConnectUrl"] | null;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -5899,7 +6213,7 @@ export interface components {
             name: string;
         };
         /** @enum {string} */
-        Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "admin";
+        Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "sessions:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "admin";
         Secret: {
             /** Format: uuid */
             id: string;
@@ -5946,6 +6260,49 @@ export interface components {
             lastSeenAt: string;
             current: boolean;
         };
+        SessionInput: {
+            /** Format: uuid */
+            projectId: string;
+            /**
+             * Format: uuid
+             * @description Where the browser runs: a location with a runner online.
+             */
+            locationId: string;
+            /**
+             * @description What the session offers: `cdp` for Playwright-compatible clients and
+             *     agent frameworks, `mcp` for ferridriver's MCP tools on the browser,
+             *     `ferridriver` for the live view alone.
+             */
+            kind?: components["schemas"]["SessionKind"];
+            /** @description The page the browser opens on. */
+            url?: string | null;
+            /**
+             * @description A device from the editor's device list, whose viewport and user agent
+             *     the browser takes.
+             */
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            /** @description What it is for, shown on the sessions page. */
+            name?: string | null;
+            /**
+             * Format: int32
+             * @description How long it may go unused before it ends, in seconds.
+             */
+            idleSeconds?: number | null;
+            /**
+             * Format: int32
+             * @description The most it may run, in seconds, up to the plan's limit.
+             */
+            maxSeconds?: number | null;
+        };
+        /**
+         * @description What a session offers whoever drives it: ferridriver's session
+         *     protocol (screencast, input and the recorder, through the session's
+         *     socket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible
+         *     clients and agent frameworks, or ferridriver's MCP server over HTTP.
+         * @enum {string}
+         */
+        SessionKind: "ferridriver" | "cdp" | "mcp";
         SetupRequest: {
             /**
              * @description The account's password, when it has one: a borrowed session alone must
@@ -6042,6 +6399,22 @@ export interface components {
             connection?: components["schemas"]["SsoConnection"] | null;
             /** @description The redirect URI to register with the provider. */
             callbackUrl: string;
+        };
+        /** @description Who started a session and with what. */
+        StartedBy: {
+            /**
+             * Format: uuid
+             * @description The person, directly or through an agent they authorized.
+             */
+            userId?: string | null;
+            userName?: string | null;
+            /** Format: uuid */
+            apiKeyId?: string | null;
+            apiKeyName?: string | null;
+            /** @description `session` (the web app), `api_key` or `mcp`. */
+            via: string;
+            /** @description The MCP client's name, or the client's user agent. */
+            client?: string | null;
         };
         StatusCounts: {
             /** Format: int64 */
@@ -10419,6 +10792,13 @@ export interface operations {
                     "application/json": components["schemas"]["Recording"];
                 };
             };
+            /** @description Over the quota, or no runner has room */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     recordings_get_recording: {
@@ -10957,6 +11337,285 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description Only sessions still open: queued, starting or active. */
+                open?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BrowserSession"];
+                };
+            };
+        };
+    };
+    sessions_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            /** @description Over the quota, or no runner has room */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_get_session: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+        };
+    };
+    sessions_cdp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switches to a WebSocket */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_connect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectUrl"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_end: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_keepalive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_mcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An event stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_mcp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MCP server's answer, JSON or an event stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_mcp_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MCP server's answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_socket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switches to a WebSocket */
+            101: {
                 headers: {
                     [name: string]: unknown;
                 };

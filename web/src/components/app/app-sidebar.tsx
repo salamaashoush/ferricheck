@@ -14,6 +14,7 @@ import {
   LogOut,
   Megaphone,
   Monitor,
+  MonitorPlay,
   Moon,
   Plus,
   Settings,
@@ -70,6 +71,7 @@ const MONITOR: Item[] = [
   { to: "/$org/incidents", label: "Incidents", icon: CircleAlert },
   { to: "/$org/runs", label: "Runs", icon: Activity },
   { to: "/$org/suites", label: "Suites", icon: FlaskConical },
+  { to: "/$org/sessions", label: "Sessions", icon: MonitorPlay },
   { to: "/$org/reports", label: "Reports", icon: FileChartColumn },
   { to: "/$org/drafts", label: "AI drafts", icon: Sparkles },
 ];

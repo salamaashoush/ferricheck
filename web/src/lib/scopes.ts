@@ -10,6 +10,10 @@ export const SCOPE_GROUPS: { label: string; scopes: { value: Scope; description:
       { value: "checks:write", description: "Create, change and delete checks; deploy; test unsaved checks." },
       { value: "runs:trigger", description: "Run checks now, alone or in batches." },
       { value: "suites:run", description: "Ship a suite's files and start or cancel suite runs, as CI does." },
+      {
+        value: "sessions:run",
+        description: "Open browser sessions, connect to their CDP and MCP endpoints, watch, drive and end them.",
+      },
     ],
   },
   {
@@ -47,6 +51,7 @@ export function scopeSummary(scopes: Scope[]): Scope[] {
     if (!scope.endsWith(":read")) return true;
     const resource = scope.slice(0, -":read".length);
     if (scopes.includes(`${resource}:write` as Scope)) return false;
-    return !(resource === "checks" && (scopes.includes("runs:trigger") || scopes.includes("suites:run")));
+    const implied = ["runs:trigger", "suites:run", "sessions:run"] as const;
+    return !(resource === "checks" && implied.some((write) => scopes.includes(write)));
   });
 }

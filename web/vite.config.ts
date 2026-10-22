@@ -24,6 +24,16 @@ export default defineConfig(({ command }) => ({
         ws: true,
         rewrite: (path) => path.replace(/^\/sockets\/recordings\/([^/]+)\/([^/?]+)/, "/api/v1/orgs/$1/recordings/$2/socket"),
       },
+      // A session's live view, and a cdp session's DevTools endpoint.
+      "/sockets/sessions": {
+        target: api,
+        ws: true,
+        rewrite: (path) =>
+          path.replace(
+            /^\/sockets\/sessions\/([^/]+)\/([^/?]+)(\/cdp)?/,
+            (_, org: string, id: string, cdp?: string) => `/api/v1/orgs/${org}/sessions/${id}/${cdp ? "cdp" : "socket"}`,
+          ),
+      },
       "/ping": { target: api },
       "/mcp": { target: api },
       "/trace": { target: api },
@@ -37,14 +47,18 @@ export default defineConfig(({ command }) => ({
       // adapter of the runtime that serves it.
       preset: "bun",
       // The production proxy below is fetch-based and cannot carry a
-      // WebSocket, so the built server relays the recording socket itself,
+      // WebSocket, so the built server relays session sockets itself,
       // outside /api, whose proxy rule would answer the handshake first. Only
-      // there: in development the dev server's proxy above carries it, and a
-      // second upgrade handler would answer the handshake twice.
+      // there: in development the dev server's proxy above carries them, and
+      // a second upgrade handler would answer the handshake twice.
       features: { websocket: command === "build" },
       handlers:
         command === "build"
-          ? [{ route: "/sockets/recordings/:org/:id", handler: "./src/server/recording-socket.ts" }]
+          ? [
+              { route: "/sockets/recordings/:org/:id", handler: "./src/server/session-socket.ts" },
+              { route: "/sockets/sessions/:org/:id", handler: "./src/server/session-socket.ts" },
+              { route: "/sockets/sessions/:org/:id/cdp", handler: "./src/server/session-socket.ts" },
+            ]
           : [],
       // The proxy hands the browser's Accept-Encoding to the control plane
       // but drops the Content-Encoding it gets back, trusting fetch to have
