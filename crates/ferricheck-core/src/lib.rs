@@ -13,6 +13,7 @@ pub mod net;
 pub mod policy;
 pub mod protocol;
 pub mod recording;
+pub mod sandbox;
 pub mod session;
 pub mod stats;
 pub mod suite;

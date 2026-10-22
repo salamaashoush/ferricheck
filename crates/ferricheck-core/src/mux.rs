@@ -166,12 +166,14 @@ pub fn decode_data(message: &[u8]) -> Option<(u32, DataKind, &[u8])> {
 }
 
 #[cfg(feature = "websocket")]
+pub use streams::Tungstenite;
+#[cfg(feature = "streams")]
 pub use streams::{
-  Chunk, Closed, Frame, Handlers, Incoming, Outgoing, Pumped, StreamReceiver, StreamSender, Streams, Tungstenite, Wire,
-  drive, pump, splice,
+  Chunk, Closed, Frame, Handlers, Incoming, Outgoing, Pipe, PipeCodec, Piped, Pumped, StreamReceiver, StreamSender,
+  Streams, Wire, drive, piped, pump, splice,
 };
 
-#[cfg(feature = "websocket")]
+#[cfg(feature = "streams")]
 mod streams {
   use std::collections::HashMap;
   use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -288,10 +290,18 @@ mod streams {
     /// socket writer drains, at most `max` open at once.
     #[must_use]
     pub fn new(out: mpsc::Sender<Outgoing>, max: usize) -> Arc<Self> {
+      Self::numbered_from(out, max, 1)
+    }
+
+    /// Streams whose own ids count up from `first`, for a socket both of
+    /// whose sides open streams: each counts in a range of its own, so an
+    /// id never names two streams at once.
+    #[must_use]
+    pub fn numbered_from(out: mpsc::Sender<Outgoing>, max: usize, first: u32) -> Arc<Self> {
       Arc::new(Self {
         slots: Mutex::default(),
         out,
-        next: AtomicU32::new(1),
+        next: AtomicU32::new(first),
         max,
       })
     }
@@ -709,8 +719,10 @@ mod streams {
   }
 
   /// tokio-tungstenite's messages, as a client's socket carries them.
+  #[cfg(feature = "websocket")]
   pub struct Tungstenite;
 
+  #[cfg(feature = "websocket")]
   impl Wire for Tungstenite {
     type Message = tokio_tungstenite::tungstenite::Message;
 
@@ -735,6 +747,120 @@ mod streams {
         Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Frame::Other,
       }
     }
+  }
+
+  /// A message on a pipe, such as a sandbox's standard input and output,
+  /// which unlike a WebSocket has no framing of its own (see [`PipeCodec`]).
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Piped {
+    Text(String),
+    Binary(Bytes),
+    /// Sent where a WebSocket would ping: a pipe has no idle timeout to keep
+    /// open, so the reader passes over it.
+    Keepalive,
+  }
+
+  /// Messages framed for a pipe.
+  pub struct Pipe;
+
+  impl Wire for Pipe {
+    type Message = Piped;
+
+    fn text(text: String) -> Self::Message {
+      Piped::Text(text)
+    }
+
+    fn binary(data: Vec<u8>) -> Self::Message {
+      Piped::Binary(data.into())
+    }
+
+    fn ping() -> Self::Message {
+      Piped::Keepalive
+    }
+
+    fn frame(message: Self::Message) -> Frame {
+      match message {
+        Piped::Text(text) => Frame::Text(text),
+        Piped::Binary(data) => Frame::Binary(data),
+        Piped::Keepalive => Frame::Other,
+      }
+    }
+  }
+
+  /// The largest message a pipe carries; a stream's data travels in slices
+  /// far below it.
+  const MAX_PIPED: usize = 4 * 1024 * 1024;
+  const PIPED_HEADER: usize = 5;
+
+  /// Each message as its payload's length (a big-endian `u32`), a tag (0
+  /// text, 1 binary, 2 keepalive) and the payload.
+  #[derive(Debug, Clone, Copy, Default)]
+  pub struct PipeCodec;
+
+  fn invalid(what: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned())
+  }
+
+  impl tokio_util::codec::Decoder for PipeCodec {
+    type Item = Piped;
+    type Error = std::io::Error;
+
+    fn decode(&mut self, source: &mut bytes::BytesMut) -> Result<Option<Piped>, Self::Error> {
+      use bytes::Buf as _;
+      let Some(header) = source.get(..PIPED_HEADER) else {
+        return Ok(None);
+      };
+      let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+      let tag = header[4];
+      if length > MAX_PIPED {
+        return Err(invalid("a piped message is larger than any the other side sends"));
+      }
+      if source.len() < PIPED_HEADER + length {
+        source.reserve(PIPED_HEADER + length - source.len());
+        return Ok(None);
+      }
+      source.advance(PIPED_HEADER);
+      let payload = source.split_to(length).freeze();
+      match tag {
+        0 => String::from_utf8(payload.to_vec())
+          .map(|text| Some(Piped::Text(text)))
+          .map_err(|_| invalid("a piped text message is not UTF-8")),
+        1 => Ok(Some(Piped::Binary(payload))),
+        2 => Ok(Some(Piped::Keepalive)),
+        _ => Err(invalid("a piped message has an unknown tag")),
+      }
+    }
+  }
+
+  impl tokio_util::codec::Encoder<Piped> for PipeCodec {
+    type Error = std::io::Error;
+
+    fn encode(&mut self, message: Piped, target: &mut bytes::BytesMut) -> Result<(), Self::Error> {
+      use bytes::BufMut as _;
+      let (tag, payload): (u8, &[u8]) = match &message {
+        Piped::Text(text) => (0, text.as_bytes()),
+        Piped::Binary(data) => (1, data),
+        Piped::Keepalive => (2, &[]),
+      };
+      let length = u32::try_from(payload.len())
+        .ok()
+        .filter(|length| *length as usize <= MAX_PIPED)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "a message too large for the pipe"))?;
+      target.reserve(PIPED_HEADER + payload.len());
+      target.put_u32(length);
+      target.put_u8(tag);
+      target.put_slice(payload);
+      Ok(())
+    }
+  }
+
+  /// A pipe's two ends as one carrier of [`Piped`] messages, for [`drive`].
+  pub fn piped<R, W>(reader: R, writer: W) -> tokio_util::codec::Framed<tokio::io::Join<R, W>, PipeCodec>
+  where
+    R: AsyncRead,
+    W: AsyncWrite,
+  {
+    tokio_util::codec::Framed::new(tokio::io::join(reader, writer), PipeCodec)
   }
 
   /// What a socket that is only streams does with what is not stream data.
@@ -927,7 +1053,7 @@ mod tests {
 }
 
 #[cfg(test)]
-#[cfg(feature = "websocket")]
+#[cfg(feature = "streams")]
 mod stream_tests {
   use std::sync::Arc;
   use std::time::Duration;
@@ -1200,5 +1326,38 @@ mod stream_tests {
       .unwrap();
     assert_eq!(pumped.sent, u64::from(WINDOW_MESSAGES * 2) * 100);
     assert!(pumped.clean);
+  }
+
+  #[tokio::test]
+  async fn a_pipe_frames_messages_whole_and_refuses_garbage() {
+    use futures::{SinkExt as _, StreamExt as _};
+    use tokio_util::codec::Decoder as _;
+    let (near, far) = tokio::io::duplex(1024);
+    let (read, write) = tokio::io::split(near);
+    let mut sending = piped(read, write);
+    let (read, write) = tokio::io::split(far);
+    let mut receiving = piped(read, write);
+    let large = Bytes::from(vec![9u8; 200_000]);
+    let messages = [
+      Piped::Text(r#"{"type":"stream_fin","stream":1}"#.to_owned()),
+      Piped::Keepalive,
+      Piped::Binary(large),
+      Piped::Binary(Bytes::new()),
+    ];
+    let sent = messages.clone();
+    tokio::spawn(async move {
+      for message in sent {
+        sending.send(message).await.unwrap();
+      }
+    });
+    for message in messages {
+      assert_eq!(receiving.next().await.unwrap().unwrap(), message);
+    }
+    let mut garbage = bytes::BytesMut::from(&[0, 0, 0, 1, 7, 0][..]);
+    assert!(PipeCodec.decode(&mut garbage).is_err(), "an unknown tag");
+    let mut oversized = bytes::BytesMut::from(&[0xff, 0xff, 0xff, 0xff, 1][..]);
+    assert!(PipeCodec.decode(&mut oversized).is_err(), "past the largest message");
+    let mut partial = bytes::BytesMut::from(&[0, 0, 0, 3, 1, 1][..]);
+    assert_eq!(PipeCodec.decode(&mut partial).unwrap(), None, "waits for the rest");
   }
 }

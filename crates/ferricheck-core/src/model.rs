@@ -132,6 +132,22 @@ impl JobKind {
   pub const FIRST_PROTOCOL: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Recording];
   /// What a current runner runs.
   pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Suite, Self::Session];
+
+  /// Whether a job of this kind runs code its organization chose, and so
+  /// needs a sandbox on a pool shared between organizations. A suite runs
+  /// its specs; a session hands its browser to whoever drives it, over CDP
+  /// or MCP as freely as a script; every other job with a browser loads a
+  /// page the organization picked, whose JavaScript can read `file://`
+  /// URLs and open sockets (WebRTC) no proxy setting covers. The checks a
+  /// runner judges itself (HTTP, TCP, DNS, SSL, multistep) run nothing of
+  /// the organization's. `job_runs_customer_code` in SQL is the same rule.
+  #[must_use]
+  pub const fn runs_customer_code(self, uses_browser: bool) -> bool {
+    match self {
+      Self::Suite | Self::Session | Self::Recording | Self::Explore => true,
+      Self::Run | Self::Trial => uses_browser,
+    }
+  }
 }
 
 text_enum!(

@@ -508,10 +508,10 @@ pub fn entry_for_url(url: &url::Url) -> Option<String> {
   Some(format!("{host}:{port}"))
 }
 
-#[cfg(feature = "websocket")]
+#[cfg(feature = "streams")]
 pub use live::{Halves, OPEN_TIMEOUT, Refusal, answer, connect, refuse_open, unless_abandoned};
 
-#[cfg(feature = "websocket")]
+#[cfg(feature = "streams")]
 mod live {
   use std::sync::Arc;
   use std::time::Duration;

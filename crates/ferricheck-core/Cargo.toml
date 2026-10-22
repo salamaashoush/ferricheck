@@ -30,9 +30,13 @@ tokio.workspace = true
 
 [features]
 openapi = ["dep:utoipa"]
+# Byte streams multiplexed over one carrier, and the tunnel's opening of
+# connections over them, whatever carries them: a WebSocket, or a sandbox's
+# pipe.
+streams = ["dep:tokio", "dep:futures", "dep:tokio-util"]
 # The client half of the session and tunnel sockets and the streams they
 # carry, for the runner and for relaying between replicas.
-websocket = ["dep:anyhow", "dep:reqwest", "dep:tokio-tungstenite", "dep:tokio", "dep:futures", "dep:tokio-util"]
+websocket = ["streams", "dep:anyhow", "dep:reqwest", "dep:tokio-tungstenite"]
 
 [lints]
 workspace = true
