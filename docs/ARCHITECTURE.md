@@ -323,13 +323,15 @@ runner is a worker in the pool its location stands for.
   launched once at startup and hourly), its ferridriver build, OS and
   architecture, free and total slots per resource (CPU slots for every job,
   browser slots for browser work), the labels its operator gave it
-  (`--labels gpu,region:eu`) and its isolation (`process`; `sandbox` is the
-  public pools' later). `runners.capabilities` keeps the latest.
+  (`--labels gpu,region:eu`) and its isolation: `process`, or `sandbox`
+  when it runs each browser job in a container of its own (below).
+  `runners.capabilities` keeps the latest.
 - **Requirements and priority.** A `BEFORE INSERT` trigger fills each job's
   `resource`, `browser` and `priority` from the work, so every path that
   queues one gets them: browser checks need the browser they name,
   performance, accessibility, exploring and sessions need Chromium; `labels`
-  and `isolation` default to none and `process`. Scheduled runs and their
+  default to none, and `isolation` is the pool's own for work that runs
+  customer code (below) and `process` for the rest. Scheduled runs and their
   retries are priority 30, work a person waits on 20, runs triggered through
   the API 10. A test pins the trigger to `CheckKind::uses_browser`.
 - **Matching.** The claim hands a runner only jobs `job_fits` its
@@ -434,6 +436,64 @@ earlier close wrote. `GET /api/v1/orgs/{org}/usage/metered` sums them over
 whole days for the usage page: billed worker time on public pools,
 concurrency on the organization's own, sessions against the plan's
 `max_sessions`. Usage is kept 400 days and outlives the pool it ran on.
+
+### Sandboxes
+
+Work that runs code an organization chose needs a sandbox on a pool other
+organizations share. That is suites, sessions (whoever drives one over CDP,
+MCP or the live view controls the browser as a script would) and every job
+with a browser, since the page's JavaScript is the organization's to pick
+and can read `file://` URLs and open sockets no proxy setting covers. HTTP,
+TCP, DNS, SSL and multistep checks run in the runner's own code under its
+address policy. `job_runs_customer_code` in SQL and
+`JobKind::runs_customer_code` are the rule, pinned by a test.
+
+- **The pool holds the rule.** `locations.isolation` is the least a pool's
+  workers must give such work: `sandbox` on every public pool (an insert
+  trigger sets it, the API refuses less), `process` or `sandbox` on a
+  private pool, as its admins choose. The job trigger copies it onto each
+  job running customer code, and changing a pool's rule rewrites its
+  queued work, so the sweep of unrunnable work and the autoscaling signal
+  read it from the job; the claim checks the pool as it stands as well
+  (`pool_admits`). A worker advertising `process`, or nothing, at a public
+  pool is offered only the checks the runner judges itself. The pool
+  `serve --embedded-runner` registers, `local`, requires what its runner
+  gives: that runner shares the control plane's process, so nothing it runs
+  could be isolated from the control plane anyway.
+- **The runner stays outside** (`crates/ferricheck-runner/src/sandbox`). For
+  each browser job it creates a container of the job image through the
+  `docker` or `podman` command line, which take the same arguments for
+  everything used here and find a remote daemon as the operator's own
+  commands do; `sandbox::Backend` is the seam for a microVM backend. Every
+  ferridriver invocation of the job becomes `docker exec` of the image's
+  `ferricheck-sandbox exec`, which reads the job's environment on standard
+  input, so no value reaches a command line. The container sees no runner,
+  session or job token. The job's directory is shared at the same path
+  (a suite's tree read-only), so the executors follow ferridriver's stream
+  and upload its files exactly as without a sandbox.
+- **No network but the proxy.** The container has `--network none`. Its main
+  process, `ferricheck-sandbox bridge` under the runtime's init, listens on
+  the container's loopback at the job's egress proxy port and carries each
+  connection over its standard input and output, framed for a pipe by the
+  multiplexer sessions and tunnels use; the runner hands every one to the
+  job's egress proxy, whatever the bridge says, and the proxy applies the
+  tunnel or the private-address policy. A script that ignores its proxy
+  settings has no interface to leave by. For sessions the runner opens
+  streams the other way, forwarding a loopback port of its own to the
+  browser's endpoint inside, each side numbering its streams in a range of
+  its own.
+- **Limits.** CPUs, memory with no swap beyond it, processes, a size-limited
+  tmpfs for scratch and `$HOME`, `/dev/shm` sized from the memory, no core
+  files; read-only root, every capability dropped, no new privileges, the
+  runtime's seccomp profile (or the operator's), a non-root user. The job's
+  directory is measured every two seconds and the container killed past
+  the disk limit. The deadline is the job's own limit (the check's timeout,
+  the unit's, the session's) plus a grace: the bridge ends the container
+  then, and the runner removes it five seconds later if it has not gone.
+- **One per job.** Each container is removed when its job ends; the bridge
+  ends when the runner's pipe closes, so a crashed runner takes its
+  containers with it, and a runner starting again removes any left under
+  its label. One browser per job, never shared.
 
 ## Suites
 
@@ -987,7 +1047,10 @@ delivered the request.
   allowlists, assertion evaluation.
 - `ferricheck-server`: database, API, scheduler, engine, notifier, storage, AI.
 - `ferricheck-runner`: the runner agent and its executors, a job's egress
-  proxy, and the tunnel agent.
+  proxy, its sandbox, and the tunnel agent.
+- `ferricheck-sandbox`: the program inside a job's sandbox, the bridge to
+  the runner and the `exec` that starts ferridriver; built into the job
+  image only.
 - `ferricheck`: the binary (`serve`, `runner`, `tunnel`, `migrate`) and the CLI that
   drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
   `session`, `skills`), each with `--output json`.

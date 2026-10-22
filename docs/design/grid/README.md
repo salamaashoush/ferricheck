@@ -450,6 +450,61 @@ Tunnels landed as described above, with these differences:
 - **Metering**: worker-seconds by pool for ferricheck-operated pools,
   concurrent slots for customer pools, and results counted for analytics.
 
+### As built: sandbox isolation
+
+Sandboxes landed as described above, with these differences.
+
+- **Customer code is decided per kind.** Suites run their specs; sessions
+  hand the browser to whoever drives them, over CDP, MCP or the live view,
+  as freely as a script; every other job with a browser (browser checks,
+  performance and accessibility audits, the AI author's look at a page)
+  loads a page the organization picked, whose JavaScript reads `file://`
+  URLs and opens sockets (WebRTC) no proxy setting covers. All of them need
+  a sandbox on a public pool. HTTP, TCP, DNS, SSL and multistep checks run
+  in the runner's own code under its private-address policy, so a process
+  worker at a public pool still takes them.
+- **The pool holds the rule, and the claim checks it.** Each pool has an
+  isolation: `sandbox` on every public pool, never less through the API;
+  private pools choose. A job running customer code takes its pool's
+  isolation when queued, and again when the pool's changes, so the sweep of
+  unrunnable work and the autoscaling signal read it from the job; the
+  claim also checks the pool as it stands. The exception is `local`, the
+  pool `serve --embedded-runner` registers, which requires what its runner
+  gives: that runner lives in the control plane's process.
+- **Docker or Podman through their command line**, not an API: the two take
+  the same arguments for everything used, and the command line finds a
+  remote daemon or Podman machine as the operator's own commands do. A
+  `Backend` enum leaves the place for a microVM backend.
+- **The container gets no credential at all**, not even the job token: the
+  runner keeps every one, and files and events leave through it as for a
+  process job. The job's directory is shared at the same path (a suite's
+  tree read-only), and each ferridriver invocation is a `docker exec` of
+  the image's `ferricheck-sandbox exec`, the job's values passed on standard
+  input rather than a command line.
+- **No network, and a bridge.** The container has `--network none`. Its main
+  process listens on the container's loopback where the job's egress proxy
+  is expected and carries each connection over its standard input and
+  output, framed with the session and tunnel multiplexer; the runner hands
+  every one to the job's proxy whatever the bridge names, since the bridge
+  runs where the job could have replaced it. An internal Docker network
+  would need the proxy reachable inside it, a container of its own per
+  host; a Unix socket mounted in does not cross the VM of Colima or Docker
+  Desktop, nor reach a remote daemon. A pipe works with all of them, and
+  the same streams run the other way to reach a session's browser.
+- **The deadline is the job's own limit plus a grace** (60 seconds by
+  default): the check's timeout (30 seconds more for audits), the unit's,
+  the session's. The bridge ends the container then and the runner removes
+  it five seconds later. Scratch space is a sized tmpfs; the job's own
+  directory, on the host, is measured every two seconds and the container
+  killed past its limit, rather than held by a filesystem quota.
+- Starting a container takes 66 to 139 ms (median 77) from asking Docker on
+  Colima to the bridge listening, and removing it about 25 ms. A check that
+  opens a blank page measured a median of 540 ms sandboxed and 573 ms as a
+  process, the container starting before the run's own clock.
+- Podman shares the code path but only Docker ran the end-to-end tests;
+  rootless Podman's user namespace mapping is left to its defaults.
+  Firecracker is not built.
+
 ### As built: OIDC for CI, autoscaling signals and metering
 
 These three parts of operating pools landed as described in "Credentials"

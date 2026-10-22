@@ -12,7 +12,9 @@ TanStack Start with shadcn/ui). Read `docs/ARCHITECTURE.md` first.
 - `just check` is clippy with `-D warnings` plus the format check.
 - `just test` runs every Rust test. The database tests need `DATABASE_URL`
   (from `.env`); the browser and draft tests need ferridriver, found through
-  `FERRICHECK_FERRIDRIVER` or on `PATH`.
+  `FERRICHECK_FERRIDRIVER` or on `PATH`; the sandbox tests need Docker
+  (or `FERRICHECK_SANDBOX=podman`) and the job image named by
+  `FERRICHECK_SANDBOX_IMAGE`, which `just sandbox-image` builds.
 - `just prepare` regenerates `.sqlx/` after any change to a query. CI builds
   with `SQLX_OFFLINE=true`, so a stale `.sqlx/` fails the build.
 - `just openapi` regenerates `web/src/api/openapi.json`, which the web app's

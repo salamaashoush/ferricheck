@@ -51,9 +51,10 @@
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
 settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
 `FERRICHECK_RUNNER_LABELS`, `FERRICHECK_ALLOW_PRIVATE_TARGETS`,
-`FERRICHECK_EGRESS_PROXY`, `FERRICHECK_CA_FILE` and
-`FERRICHECK_RUNNER_LISTEN`; see the private location guide, the runners
-section and the security notes below. Tunnel agents take `FERRICHECK_URL`,
+`FERRICHECK_EGRESS_PROXY`, `FERRICHECK_CA_FILE`,
+`FERRICHECK_RUNNER_LISTEN` and the `FERRICHECK_SANDBOX*` settings; see the
+private location guide, the runners section, Sandboxes and public pools,
+and the security notes below. Tunnel agents take `FERRICHECK_URL`,
 `FERRICHECK_TUNNEL_TOKEN`, `FERRICHECK_TUNNEL_NAME`,
 `FERRICHECK_TUNNEL_CONNECTIONS`, `FERRICHECK_TUNNEL_ALLOW` and
 `FERRICHECK_CA_FILE`; see Tunnels.
@@ -248,6 +249,98 @@ so it is never offered labelled work. A newer runner against an older
 control plane logs that the control plane must be upgraded and takes no
 work.
 
+### Sandboxes and public pools
+
+Suites, browser sessions and every job with a browser (browser checks,
+performance and accessibility audits, the AI author's look at a page) run
+code an organization chose. On a public pool, which serves every
+organization, that work goes only to runners that sandbox it: each job in a
+fresh container of the job image, with no network but the job's own egress
+proxy, removed when the job ends. A runner without a sandbox at a public
+pool takes only HTTP, TCP, DNS, SSL and multistep checks, and browser work
+queued where no runner can take it is settled after 30 seconds as needing
+sandbox isolation. A private pool runs everything as processes unless its
+admins turn on "Run customer code only in sandboxes" under Settings,
+Locations (or `PATCH /api/v1/orgs/{org}/locations/{id}` with
+`{ "isolation": "sandbox" }`); public pools always require it.
+
+A sandboxed runner:
+
+```bash
+FERRICHECK_URL=https://ferricheck.example.com \
+FERRICHECK_RUNNER_TOKEN=fcr_... \
+FERRICHECK_SANDBOX=docker \
+FERRICHECK_SANDBOX_IMAGE=registry.example.com/ferricheck-job@sha256:... \
+FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \
+FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \
+ferricheck runner
+```
+
+| Variable | Purpose |
+| --- | --- |
+| `FERRICHECK_SANDBOX` | `docker` or `podman`: the runtime whose command line makes the containers |
+| `FERRICHECK_SANDBOX_CLI` | The runtime's command, when it is not on `PATH` |
+| `FERRICHECK_SANDBOX_IMAGE` | The job image, pinned by digest; the runner warns about a tag |
+| `FERRICHECK_SANDBOX_CPUS`, `FERRICHECK_SANDBOX_MEMORY_MB`, `FERRICHECK_SANDBOX_PIDS` | Per job (default 2 CPUs, 2048 MiB with no swap beyond it, 1024 processes); a suite unit with several workers gets that many times each |
+| `FERRICHECK_SANDBOX_DISK_MB` | The scratch tmpfs, and what the job's directory may hold before its container is killed (default 2048) |
+| `FERRICHECK_SANDBOX_GRACE` | Seconds past the job's own limit (the check's timeout, the unit's, the session's) before its container is killed (default 60) |
+| `FERRICHECK_SANDBOX_SECCOMP` | A seccomp profile in place of the runtime's default |
+| `FERRICHECK_SANDBOX_USER` | The `uid:gid` jobs run as; the runner's own by default, never root |
+
+- **Run sandboxed runners on hosts of their own.** Using the Docker socket
+  is root on the host, so a sandboxed runner belongs on a machine that runs
+  nothing else, never beside the control plane. Rootless Podman narrows
+  that.
+- **The work directory is shared at its own path.** The runtime mounts each
+  job's directory into its container at the same path, so a runner that is
+  itself a container mounts the host directory at the same path
+  (`-v /var/lib/ferricheck:/var/lib/ferricheck`), and on a Mac with Colima
+  or Docker Desktop it lives under the home directory. Avoid a path through
+  a directory named `target`: ferridriver never takes test files from one.
+  Jobs run as the runner's user, so the directory must be writable by it.
+- **What a job's container gets:** no network interface but loopback, where
+  the runner's bridge leads to the job's egress proxy (its tunnel, or out
+  under the private-address policy, so the sandbox reaches neither private
+  addresses nor the host); a read-only root, every capability dropped, no
+  new privileges and the runtime's seccomp profile; the limits above; its
+  own directory and nothing else of the runner's; no token or credential of
+  any kind, its files and events leaving through the runner. HTTP-family
+  checks run in the runner itself, under `FERRICHECK_ALLOW_PRIVATE_TARGETS`.
+- **Leftovers.** Containers are named `ferricheck-job-<job>` and labelled
+  `ferricheck.job` and `ferricheck.sandbox`. A runner that crashes takes its
+  containers with it (each ends when the runner's end of its pipe closes),
+  and one starting again removes any its last run left.
+- Starting a container adds about 80 ms to a job (Docker on Colima, eight
+  cores), and removing it about 25 ms.
+
+`serve --embedded-runner` takes the same settings. Without them its pool
+`local` runs every organization's browser jobs in the control plane's own
+process and says so at startup: an install for organizations its operator
+trusts.
+
+#### The job image
+
+`Dockerfile.sandbox` builds it: ferridriver at the commit the control plane
+pins, Chromium and axe-core (`--build-arg BROWSERS="chromium firefox webkit
+axe"` for more), and `ferricheck-sandbox`. Nothing of the control plane or
+the runner is in it.
+
+```bash
+docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.2.0 .
+docker push registry.example.com/ferricheck-job:0.2.0
+docker buildx imagetools inspect registry.example.com/ferricheck-job:0.2.0   # its digest
+```
+
+A ferridriver already built for the image's architecture replaces the stage
+that compiles one: `--build-context ferridriver=<dir holding ferridriver>`
+(`just sandbox-image` passes its arguments on). To update, build and push a
+new image, set `FERRICHECK_SANDBOX_IMAGE` to the new digest and restart the
+runners one at a time: a runner pulls a missing image before it takes work,
+and a job never pulls (`--pull never`), so every job of a runner runs the
+image it started with. Going back is the old digest. Keep `FERRIDRIVER_REV`
+in step with the `ferridriver-*` revision in `Cargo.toml`, which the
+runner's trace reading comes from.
+
 ### Proxies
 
 The runner reads `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (or
@@ -357,13 +450,14 @@ them after the run's job is deleted.
 ## Security notes
 
 - Leave `FERRICHECK_ALLOW_PRIVATE_TARGETS` off on runners in public
-  locations. HTTP and TCP checks then refuse private addresses. Set
-  `FERRICHECK_EGRESS_PROXY=true` there too: every browser job (checks,
-  performance and accessibility audits, suite units, sessions) then leaves
-  through a proxy of its own on loopback that resolves each name once and
-  refuses private, loopback and link-local addresses, so a page cannot reach
-  the runner's network by name or by address. Without it, a browser
-  reaches whatever the runner's network allows, and a public runner must sit
+  locations. HTTP and TCP checks then refuse private addresses. Public
+  locations run browser work only on sandboxed runners (see Sandboxes and
+  public pools), whose jobs leave through a proxy of their own that
+  resolves each name once and refuses private, loopback and link-local
+  addresses, and have no other way out. On a runner without a sandbox,
+  `FERRICHECK_EGRESS_PROXY=true` points every browser job at the same
+  proxy, but a page or script can still go around it (a socket the proxy
+  settings do not cover, a browser of its own), so such a runner must sit
   in a network with no route to anything private.
 - Webhooks are delivered through a client that refuses private addresses,
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
