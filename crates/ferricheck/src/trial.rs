@@ -12,7 +12,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::deploy::{Declared, read};
-use crate::remote::Remote;
+use crate::output::{Failure, Output};
+use crate::remote::{Idempotency, Remote};
+use crate::trigger::{LONG_POLL_SECONDS, MIN_POLL};
 
 #[derive(Debug, clap::Args)]
 pub struct TestArgs {
@@ -37,6 +39,8 @@ pub struct TestArgs {
   /// `KEY` alone takes the value from the environment variable `KEY`.
   #[arg(long = "env", value_name = "KEY=VALUE", value_parser = env_pair)]
   env: Vec<(String, String)>,
+  /// How results are printed; `--output json` replaces it with the result
+  /// document.
   #[arg(long, value_enum, default_value_t = Reporter::Human)]
   reporter: Reporter,
   /// How long to wait for every test before giving up.
@@ -44,6 +48,8 @@ pub struct TestArgs {
   timeout: u64,
   #[command(flatten)]
   remote: Remote,
+  #[command(flatten)]
+  idempotency: Idempotency,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -104,10 +110,9 @@ impl Outcome {
   }
 }
 
-const POLL: Duration = Duration::from_secs(1);
 const SKIPPED: &str = "skipped";
 
-pub async fn run(args: TestArgs) -> anyhow::Result<()> {
+pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
   let declaration = read(&args.file)?;
   let selected: Vec<&Declared> = declaration
     .checks
@@ -118,14 +123,17 @@ pub async fn run(args: TestArgs) -> anyhow::Result<()> {
     bail!("no check in {} matches", args.file.display());
   }
   let started = Instant::now();
-  let mut tests = queue(&args, &declaration.project, &selected).await?;
-  wait(&args, &mut tests).await?;
+  let mut tests = queue(&args, out, &declaration.project, &selected).await?;
+  wait(&args, out, &mut tests).await?;
 
   let elapsed = started.elapsed();
-  match args.reporter {
-    Reporter::Human => {},
-    Reporter::Json => println!("{}", serde_json::to_string_pretty(&to_json(&tests))?),
-    Reporter::Junit => print!("{}", junit(&declaration.project, &tests, elapsed)),
+  let report = to_json(&tests);
+  if out.human() {
+    match args.reporter {
+      Reporter::Human => {},
+      Reporter::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+      Reporter::Junit => print!("{}", junit(&declaration.project, &tests, elapsed)),
+    }
   }
   let count = |wanted: fn(&Outcome) -> bool| {
     tests
@@ -136,7 +144,8 @@ pub async fn run(args: TestArgs) -> anyhow::Result<()> {
   let failed = count(Outcome::failed);
   let total = tests.len();
   if failed > 0 {
-    bail!("{failed} of {total} {} failed", plural(total, "test"));
+    let message = format!("{failed} of {total} {} failed", plural(total, "test"));
+    return Err(Failure::new("tests_failed", message).with_data(report).into());
   }
   if args.reporter == Reporter::Human {
     let skipped = count(|o| o.status == SKIPPED);
@@ -145,26 +154,27 @@ pub async fn run(args: TestArgs) -> anyhow::Result<()> {
     } else {
       String::new()
     };
-    println!(
+    out.line(format!(
       "{} passed{note} in {:.1} s",
       plural_count(total - skipped, "test"),
       elapsed.as_secs_f64()
-    );
+    ));
   }
-  Ok(())
+  Ok(report)
 }
 
-fn show(args: &TestArgs, test: &Test) {
+fn show(args: &TestArgs, out: Output, test: &Test) {
   if args.reporter == Reporter::Human && test.outcome.is_some() {
-    println!("{}", line(test));
+    out.line(line(test));
   }
 }
 
 /// Queues a test of each selected check at each of its locations, or at
 /// `--location`. A check the control plane refuses becomes an error result.
-async fn queue(args: &TestArgs, project: &str, selected: &[&Declared]) -> anyhow::Result<Vec<Test>> {
+async fn queue(args: &TestArgs, out: Output, project: &str, selected: &[&Declared]) -> anyhow::Result<Vec<Test>> {
   let project = project_id(&args.remote, project).await?;
   let locations = location_ids(&args.remote).await?;
+  let invocation = args.idempotency.key();
   let env: Vec<Value> = args
     .env
     .iter()
@@ -208,20 +218,23 @@ async fn queue(args: &TestArgs, project: &str, selected: &[&Declared]) -> anyhow
           "timeoutMs": check["timeoutMs"],
           "env": env,
         });
-        match args.remote.send(Method::POST, "checks/test", Some(&body)).await {
+        let key = format!("{invocation}:{}:{}", test.key, test.location);
+        match args.remote.send_keyed(Method::POST, "checks/test", &body, &key).await {
           Ok(queued) => test.job = queued["id"].as_str().map(str::to_owned),
           Err(error) => test.outcome = Some(Outcome::not_run("error", format!("{error:#}"))),
         }
       }
-      show(args, &test);
+      show(args, out, &test);
       tests.push(test);
     }
   }
   Ok(tests)
 }
 
-/// Polls every queued test until it settles or `--timeout` runs out.
-async fn wait(args: &TestArgs, tests: &mut [Test]) -> anyhow::Result<()> {
+/// Reads every queued test, then waits on the first still running (the
+/// control plane answers the moment it finishes), until all have settled
+/// or `--timeout` runs out.
+async fn wait(args: &TestArgs, out: Output, tests: &mut [Test]) -> anyhow::Result<()> {
   let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
   loop {
     for test in tests.iter_mut().filter(|test| test.outcome.is_none()) {
@@ -229,31 +242,46 @@ async fn wait(args: &TestArgs, tests: &mut [Test]) -> anyhow::Result<()> {
       let view = args.remote.send(Method::GET, &format!("jobs/{job}"), None).await?;
       if let Some(outcome) = settled(&view) {
         test.outcome = Some(outcome);
-        show(args, test);
+        show(args, out, test);
       }
     }
     if tests.iter().all(|test| test.outcome.is_some()) {
       return Ok(());
     }
-    if tokio::time::Instant::now() >= deadline {
-      for test in tests.iter_mut().filter(|test| test.outcome.is_none()) {
-        if let Some(job) = &test.job {
-          // Withdraws a test still queued; one already running finishes unseen.
-          args
-            .remote
-            .send(Method::POST, &format!("jobs/{job}/cancel"), None)
-            .await
-            .ok();
-        }
-        test.outcome = Some(Outcome::not_run(
-          "timed_out",
-          format!("no result within {} seconds", args.timeout),
-        ));
-        show(args, test);
+    let now = tokio::time::Instant::now();
+    if now < deadline
+      && let Some(test) = tests.iter_mut().find(|test| test.outcome.is_none())
+      && let Some(job) = test.job.clone()
+    {
+      let seconds = (deadline - now).as_secs().clamp(1, LONG_POLL_SECONDS);
+      let view = args
+        .remote
+        .send(Method::GET, &format!("jobs/{job}?waitSeconds={seconds}"), None)
+        .await?;
+      if let Some(outcome) = settled(&view) {
+        test.outcome = Some(outcome);
+        show(args, out, test);
+      } else if now.elapsed() < MIN_POLL {
+        tokio::time::sleep(MIN_POLL).await;
       }
-      return Ok(());
+      continue;
     }
-    tokio::time::sleep(POLL).await;
+    for test in tests.iter_mut().filter(|test| test.outcome.is_none()) {
+      if let Some(job) = &test.job {
+        // Withdraws a test still queued; one already running finishes unseen.
+        args
+          .remote
+          .send(Method::POST, &format!("jobs/{job}/cancel"), None)
+          .await
+          .ok();
+      }
+      test.outcome = Some(Outcome::not_run(
+        "timed_out",
+        format!("no result within {} seconds", args.timeout),
+      ));
+      show(args, out, test);
+    }
+    return Ok(());
   }
 }
 

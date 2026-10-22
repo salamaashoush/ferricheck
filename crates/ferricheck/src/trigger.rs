@@ -5,11 +5,12 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::remote::Remote;
+use crate::output::{Failure, Output};
+use crate::remote::{Idempotency, Remote};
 
 #[derive(Debug, clap::Args)]
 pub struct TriggerArgs {
@@ -33,26 +34,36 @@ pub struct TriggerArgs {
   timeout: u64,
   #[command(flatten)]
   remote: Remote,
+  #[command(flatten)]
+  idempotency: Idempotency,
 }
 
-const POLL: Duration = Duration::from_secs(2);
+/// The longest the control plane holds a request open for an answer.
+pub const LONG_POLL_SECONDS: u64 = 25;
 
-pub async fn run(args: TriggerArgs) -> anyhow::Result<()> {
+/// A control plane that answers a long poll at once (one too old to know
+/// it) is asked again no sooner than this.
+pub const MIN_POLL: Duration = Duration::from_secs(1);
+
+pub async fn run(args: TriggerArgs, out: Output) -> anyhow::Result<Value> {
   let body = json!({
     "tags": args.tags,
     "checks": args.checks,
     "project": args.project,
     "locations": args.locations,
   });
-  let mut batch = args.remote.send(Method::POST, "batches", Some(&body)).await?;
+  let mut batch = args
+    .remote
+    .send_keyed(Method::POST, "batches", &body, &args.idempotency.key())
+    .await?;
   let id = batch["id"]
     .as_str()
     .context("the control plane returned no batch")?
     .to_owned();
   let total = runs(&batch).len();
-  println!("batch {id}: {total} {} queued", plural(total, "run"));
+  out.line(format!("batch {id}: {total} {} queued", plural(total, "run")));
   if !args.wait {
-    return Ok(());
+    return Ok(batch);
   }
 
   let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
@@ -61,28 +72,39 @@ pub async fn run(args: TriggerArgs) -> anyhow::Result<()> {
     for run in runs(&batch) {
       let job = run["jobId"].as_str().unwrap_or_default().to_owned();
       if !matches!(run["status"].as_str(), Some("queued" | "running")) && shown.insert(job) {
-        println!("{}", line(run));
+        out.line(line(run));
       }
     }
     let count = |field: &str| batch[field].as_u64().unwrap_or(0);
     match batch["status"].as_str() {
       Some("passed") => {
-        println!("{} passed", count("passed"));
-        return Ok(());
+        out.line(format!("{} passed", count("passed")));
+        return Ok(batch);
       },
-      Some("failed") => bail!("{} of {total} {} failed", count("failed"), plural(total, "run")),
+      Some("failed") => {
+        let message = format!("{} of {total} {} failed", count("failed"), plural(total, "run"));
+        return Err(Failure::new("runs_failed", message).with_data(batch).into());
+      },
       _ => {},
     }
-    if tokio::time::Instant::now() >= deadline {
-      bail!(
+    let now = tokio::time::Instant::now();
+    if now >= deadline {
+      let message = format!(
         "gave up after {} seconds with {} of {total} {} unfinished",
         args.timeout,
         count("pending"),
         plural(total, "run")
       );
+      return Err(Failure::new("timeout", message).with_data(batch).into());
     }
-    tokio::time::sleep(POLL).await;
-    batch = args.remote.send(Method::GET, &format!("batches/{id}"), None).await?;
+    let seconds = (deadline - now).as_secs().clamp(1, LONG_POLL_SECONDS);
+    batch = args
+      .remote
+      .send(Method::GET, &format!("batches/{id}?waitSeconds={seconds}"), None)
+      .await?;
+    if now.elapsed() < MIN_POLL && batch["status"] == "pending" {
+      tokio::time::sleep(MIN_POLL).await;
+    }
   }
 }
 

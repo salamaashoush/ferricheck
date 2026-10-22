@@ -1,0 +1,402 @@
+//! `ferricheck skills`: what a coding agent needs to drive ferricheck,
+//! printed as Markdown. The command and tool reference is read from the
+//! CLI's own definitions and the MCP server's tool list, and the prose is
+//! checked against both by the tests below, so it describes the binary
+//! that prints it.
+
+use std::fmt::Write as _;
+
+use clap::Command;
+use rmcp::model::Tool;
+use serde_json::{Value, json};
+
+use crate::output::Output;
+
+#[derive(Debug, clap::Args)]
+pub struct SkillsArgs {
+  /// Print one part only.
+  #[arg(value_enum)]
+  topic: Option<Topic>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Topic {
+  /// What ferricheck is and the rules every command and tool follows.
+  Overview,
+  /// Every CLI command with its options and examples.
+  Commands,
+  /// Every MCP tool with its arguments.
+  Mcp,
+  /// Step-by-step recipes for common jobs.
+  Workflows,
+}
+
+/// Commands that run ferricheck itself rather than drive it; listed without
+/// their many server and runner options.
+const OPERATING: [&str; 3] = ["serve", "runner", "migrate"];
+
+const OVERVIEW: &str = "\
+# ferricheck for agents
+
+ferricheck runs synthetic checks (HTTP, multistep, TCP, DNS, SSL, browser, performance, heartbeat) against
+websites and APIs on a schedule, opens incidents when they fail and notifies people. Drive it with the CLI
+from a repository or CI, or with the MCP server at `/mcp`.
+
+## Connecting
+
+- The CLI reads `FERRICHECK_URL`, `FERRICHECK_ORG` and `FERRICHECK_API_KEY` (an organization API key with the
+  member role or above). The MCP server takes the same key as `Authorization: Bearer fck_...`.
+- `ferricheck openapi` prints the HTTP API's OpenAPI document, including the full check schema.
+
+## Rules every command and tool follows
+
+- Output: with `--output json` every command prints one document on stdout,
+  `{ \"ok\": true, \"data\": ..., \"error\": null }` or
+  `{ \"ok\": false, \"data\": ..., \"error\": { \"code\": \"...\", \"message\": \"...\" } }`.
+  The exit code is 0 on success, 2 when the command needs confirming, 1 otherwise.
+- Retries: requests that start work carry an idempotency key. The CLI makes one per invocation and retries
+  with it; pass `--idempotency-key` (or `FERRICHECK_IDEMPOTENCY_KEY`) to keep it the same across reruns of a CI
+  step. MCP tools that start work take `idempotency_key`: send the same value when retrying a call that timed
+  out. Over HTTP it is the `Idempotency-Key` header: the same key and body within 24 hours returns the first
+  answer, a different body is refused with 422, and a request still running with 409.
+- Confirmation: a deploy that would delete checks, a bulk delete, and pausing more than ten checks at once,
+  made with an API key, change nothing and answer with the plan and a confirmation token. The CLI prints the
+  plan and exits with code 2 (`data.plan` under `--output json`); run it again with `--yes` once the plan is
+  approved. The MCP tool returns the plan and token as an error; pass the token back as `confirmation` only
+  after the user approves.
+- Waiting: never poll in a tight loop. `ferricheck trigger --wait` and `ferricheck test` wait on the server.
+  The MCP tools `wait_for_job` and `wait_for_batch` hold the call until the work settles (up to 120 seconds;
+  call again if it is still running). Over HTTP, add `?waitSeconds=25` to `GET .../jobs/{id}` or
+  `GET .../batches/{id}`.
+- Evidence: runs and tests keep traces, videos, screenshots and a network log. MCP results link to them; fetch
+  a link with the same API key.
+";
+
+const WORKFLOWS: &str = "\
+## Workflows
+
+### Write a check in a repository and ship it
+
+1. Declare it in `ferricheck.toml` (see `ferricheck export` for the format, and `ferricheck openapi` for every
+   field). Browser checks point `scriptFile` at a ferridriver test file.
+2. Run `ferricheck test` to run the declaration once without saving it; it exits non-zero when a check
+   fails and names the job holding the full report.
+3. Run `ferricheck deploy --dry-run` to see what would change, then `ferricheck deploy`. If it exits with
+   code 2 the deploy deletes checks: show the plan, and only with approval run `ferricheck deploy --yes`.
+
+### Write a check through MCP
+
+1. `list_projects` and `list_locations` give the ids a check needs.
+2. `test_check` runs the definition once without saving it; `wait_for_job` returns its result.
+3. `create_check` saves it, with an `idempotency_key` in case the call has to be retried; `update_check`
+   changes it later.
+
+### Investigate a failure
+
+1. `list_checks` (or `list_incidents` with status `open`) shows what is failing.
+2. `get_check` gives recent runs; `get_run` gives one run's error, assertions or steps, and links to its
+   trace and network log.
+3. `diagnose_run` asks the model whether users are affected, the check drifted, or it was the network or
+   flake.
+4. `acknowledge_incident` tells people someone is on it; `resolve_incident` closes it by hand.
+
+### Smoke-test a release from CI
+
+1. `ferricheck trigger --tag smoke --wait --timeout 300` runs every check tagged `smoke` and fails the step
+   if any run fails. Give `--idempotency-key` the pipeline's run id so rerunning the step reuses the batch.
+2. Through MCP, `trigger_checks` starts the batch and `wait_for_batch` returns its verdict.
+";
+
+pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
+  let tools = ferricheck_server::mcp::tools();
+  let markdown = render(args.topic, cli, &tools);
+  if out.human() {
+    print!("{markdown}");
+  }
+  json!({
+    "markdown": markdown,
+    "commands": agent_commands(cli).map(command_json).collect::<Vec<_>>(),
+    "tools": tools.iter().map(tool_json).collect::<Vec<_>>(),
+  })
+}
+
+#[must_use]
+pub fn render(topic: Option<Topic>, cli: &Command, tools: &[Tool]) -> String {
+  let mut out = String::new();
+  let wanted = |part: Topic| topic.is_none_or(|topic| topic == part);
+  if wanted(Topic::Overview) {
+    out.push_str(OVERVIEW);
+    out.push('\n');
+  }
+  if wanted(Topic::Commands) {
+    commands(&mut out, cli);
+  }
+  if wanted(Topic::Mcp) {
+    mcp(&mut out, tools);
+  }
+  if wanted(Topic::Workflows) {
+    out.push_str(WORKFLOWS);
+  }
+  out
+}
+
+fn agent_commands(cli: &Command) -> impl Iterator<Item = &Command> {
+  cli
+    .get_subcommands()
+    .filter(|command| !OPERATING.contains(&command.get_name()) && command.get_name() != "help")
+}
+
+fn commands(out: &mut String, cli: &Command) {
+  out.push_str("## Commands\n\n");
+  let global: Vec<String> = cli
+    .get_arguments()
+    .filter(|arg| arg.is_global_set() && !arg.is_hide_set())
+    .map(option_line)
+    .collect();
+  if !global.is_empty() {
+    let _ = writeln!(out, "Every command takes:\n\n{}\n", global.join("\n"));
+  }
+  for command in agent_commands(cli) {
+    let _ = writeln!(out, "### `ferricheck {}`\n", command.get_name());
+    if let Some(about) = command.get_long_about().or_else(|| command.get_about()) {
+      let _ = writeln!(out, "{about}\n");
+    }
+    let options: Vec<String> = command
+      .get_arguments()
+      .filter(|arg| !arg.is_hide_set() && !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help"))
+      .map(option_line)
+      .collect();
+    if !options.is_empty() {
+      let _ = writeln!(out, "{}\n", options.join("\n"));
+    }
+    if let Some(examples) = command.get_after_help() {
+      let _ = writeln!(out, "```\n{}\n```\n", examples.to_string().trim());
+    }
+  }
+  let operating: Vec<String> = cli
+    .get_subcommands()
+    .filter(|command| OPERATING.contains(&command.get_name()))
+    .map(|command| {
+      format!(
+        "- `ferricheck {}`: {}",
+        command.get_name(),
+        command.get_about().map(ToString::to_string).unwrap_or_default()
+      )
+    })
+    .collect();
+  let _ = writeln!(
+    out,
+    "Running ferricheck itself (see `--help` for their options):\n\n{}\n",
+    operating.join("\n")
+  );
+}
+
+/// `` - `--file <FILE>` (`-f`): The declaration. Default `ferricheck.toml`. ``
+fn option_line(arg: &clap::Arg) -> String {
+  let id = arg.get_id().as_str();
+  let mut name = match arg.get_long() {
+    Some(long) => format!("--{long}"),
+    None => format!("<{}>", id.to_uppercase()),
+  };
+  if arg.get_long().is_some() && arg.get_action().takes_values() {
+    let value = arg
+      .get_value_names()
+      .and_then(|names| names.first())
+      .map_or_else(|| id.to_uppercase(), ToString::to_string);
+    let _ = write!(name, " <{value}>");
+  }
+  let mut line = format!("- `{name}`");
+  if let Some(short) = arg.get_short() {
+    let _ = write!(line, " (`-{short}`)");
+  }
+  let help = arg.get_long_help().or_else(|| arg.get_help()).map(ToString::to_string);
+  if let Some(help) = help {
+    // clap drops a doc comment's closing full stop.
+    let help = help.replace('\n', " ");
+    let stop = if help.ends_with('.') { "" } else { "." };
+    let _ = write!(line, ": {help}{stop}");
+  }
+  let values: Vec<String> = arg
+    .get_possible_values()
+    .iter()
+    .filter(|value| !value.is_hide_set())
+    .map(|value| format!("`{}`", value.get_name()))
+    .collect();
+  if !values.is_empty() && arg.get_action().takes_values() {
+    let _ = write!(line, " One of {}.", values.join(", "));
+  }
+  let defaults: Vec<String> = arg
+    .get_default_values()
+    .iter()
+    .map(|value| value.to_string_lossy().into_owned())
+    .filter(|value| !value.is_empty() && value != "false")
+    .collect();
+  if !defaults.is_empty() {
+    let _ = write!(line, " Default `{}`.", defaults.join(" "));
+  }
+  if let Some(env) = arg.get_env() {
+    let _ = write!(line, " Env `{}`.", env.to_string_lossy());
+  }
+  line
+}
+
+fn mcp(out: &mut String, tools: &[Tool]) {
+  out.push_str(
+    "## MCP tools\n\nConnect with `claude mcp add --transport http ferricheck https://<host>/mcp --header \
+     \"Authorization: Bearer fck_...\"`. Each tool returns structured content matching its output schema.\n\n",
+  );
+  for tool in tools {
+    let _ = writeln!(out, "### `{}` ({})\n", tool.name, traits(tool).join(", "));
+    if let Some(description) = &tool.description {
+      let _ = writeln!(out, "{description}\n");
+    }
+    let schema = &tool.input_schema;
+    let required: Vec<&str> = schema
+      .get("required")
+      .and_then(Value::as_array)
+      .into_iter()
+      .flatten()
+      .filter_map(Value::as_str)
+      .collect();
+    let arguments: Vec<String> = schema
+      .get("properties")
+      .and_then(Value::as_object)
+      .into_iter()
+      .flatten()
+      .map(|(name, property)| {
+        let mut line = format!("- `{name}`");
+        if required.contains(&name.as_str()) {
+          line.push_str(" (required)");
+        }
+        if let Some(description) = property.get("description").and_then(Value::as_str) {
+          let _ = write!(line, ": {}", description.replace('\n', " "));
+        }
+        line
+      })
+      .collect();
+    if !arguments.is_empty() {
+      let _ = writeln!(out, "{}\n", arguments.join("\n"));
+    }
+  }
+}
+
+fn traits(tool: &Tool) -> Vec<&'static str> {
+  let hints = tool.annotations.as_ref();
+  let flag = |get: fn(&rmcp::model::ToolAnnotations) -> Option<bool>| hints.and_then(get);
+  if flag(|a| a.read_only_hint) == Some(true) {
+    return vec!["reads only"];
+  }
+  let mut traits = vec!["changes things"];
+  if flag(|a| a.destructive_hint) != Some(false) {
+    traits.push("destructive");
+  }
+  if flag(|a| a.idempotent_hint) == Some(true) {
+    traits.push("safe to repeat");
+  }
+  traits
+}
+
+fn command_json(command: &Command) -> Value {
+  let options: Vec<Value> = command
+    .get_arguments()
+    .filter(|arg| !arg.is_hide_set() && arg.get_id() != "help")
+    .map(|arg| {
+      json!({
+        "name": arg.get_long().map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}")),
+        "help": arg.get_help().map(ToString::to_string),
+        "env": arg.get_env().map(|env| env.to_string_lossy().into_owned()),
+      })
+    })
+    .collect();
+  json!({
+    "name": command.get_name(),
+    "about": command.get_about().map(ToString::to_string),
+    "options": options,
+    "examples": command.get_after_help().map(ToString::to_string),
+  })
+}
+
+fn tool_json(tool: &Tool) -> Value {
+  json!({
+    "name": tool.name,
+    "description": tool.description,
+    "annotations": tool.annotations,
+    "inputSchema": tool.input_schema,
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::CommandFactory;
+
+  use super::{OPERATING, OVERVIEW, Topic, WORKFLOWS, render};
+
+  fn cli() -> clap::Command {
+    crate::Cli::command()
+  }
+
+  /// Every `ferricheck <command>`, `--flag` and tool or argument name the
+  /// prose mentions exists, so it cannot drift from the code.
+  #[test]
+  fn the_prose_names_only_what_exists() {
+    let cli = cli();
+    let tools = ferricheck_server::mcp::tools();
+    let tool_names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
+    let arguments: Vec<String> = tools
+      .iter()
+      .filter_map(|tool| tool.input_schema.get("properties").and_then(|p| p.as_object()))
+      .flat_map(|properties| properties.keys().cloned())
+      .collect();
+    let flags: Vec<String> = std::iter::once(&cli)
+      .chain(cli.get_subcommands())
+      .flat_map(clap::Command::get_arguments)
+      .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
+      .collect();
+    let text = format!("{OVERVIEW}{WORKFLOWS}");
+    for span in text.split('`').skip(1).step_by(2) {
+      if let Some(rest) = span.strip_prefix("ferricheck ") {
+        let mut words = rest.split_whitespace();
+        let command = words.next().unwrap();
+        assert!(cli.find_subcommand(command).is_some(), "`{span}` names no command");
+        for flag in words.filter(|word| word.starts_with("--")) {
+          assert!(flags.contains(&flag.to_owned()), "`{span}` uses an unknown {flag}");
+        }
+      } else if span.starts_with("--") {
+        let flag = span.split_whitespace().next().unwrap();
+        assert!(flags.contains(&flag.to_owned()), "`{span}` is no flag");
+      } else if span.contains('_') && span.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+        assert!(
+          tool_names.contains(&span.to_owned()) || arguments.contains(&span.to_owned()),
+          "`{span}` is neither a tool nor a tool argument"
+        );
+      }
+    }
+    for name in OPERATING {
+      assert!(cli.find_subcommand(name).is_some(), "{name} is not a command");
+    }
+  }
+
+  #[test]
+  fn every_command_and_tool_is_described() {
+    let cli = cli();
+    let tools = ferricheck_server::mcp::tools();
+    let all = render(None, &cli, &tools);
+    for command in cli.get_subcommands() {
+      assert!(
+        all.contains(&format!("`ferricheck {}`", command.get_name())),
+        "{} is missing",
+        command.get_name()
+      );
+    }
+    for tool in &tools {
+      assert!(
+        all.contains(&format!("### `{}`", tool.name)),
+        "{} is missing",
+        tool.name
+      );
+    }
+    assert!(all.contains("`--yes`"), "deploy's confirmation flag is listed");
+    let commands = render(Some(Topic::Commands), &cli, &tools);
+    assert!(commands.starts_with("## Commands") && !commands.contains("## MCP tools"));
+  }
+}

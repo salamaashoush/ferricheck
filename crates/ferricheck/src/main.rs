@@ -1,16 +1,23 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
 
 mod deploy;
+mod output;
 mod remote;
+mod skills;
 mod trial;
 mod trigger;
 
+use std::process::ExitCode;
+
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use ferricheck_runner::RunnerConfig;
 use ferricheck_server::ServerConfig;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
+
+use crate::output::{Format, Output};
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -21,6 +28,11 @@ struct Cli {
   /// Log as JSON lines, for log shippers.
   #[arg(long, env = "FERRICHECK_LOG_JSON", global = true, default_value_t = false)]
   log_json: bool,
+
+  /// `json` prints one `{ ok, data, error }` document on stdout when the
+  /// command ends, for scripts and agents; logs go to stderr.
+  #[arg(long, env = "FERRICHECK_OUTPUT", global = true, value_enum, default_value_t = Format::Human)]
+  output: Format,
 
   #[command(subcommand)]
   command: Command,
@@ -50,33 +62,59 @@ enum Command {
     database_url: String,
   },
   /// Sync the checks declared in a file to a project.
+  #[command(after_help = "Examples:
+  ferricheck deploy --dry-run
+  ferricheck deploy --file monitoring/ferricheck.toml
+  ferricheck deploy --yes --output json")]
   Deploy(deploy::DeployArgs),
   /// Print a project's checks as a file `deploy` takes.
+  #[command(after_help = "Examples:
+  ferricheck export --project default > ferricheck.toml")]
   Export(deploy::ExportArgs),
   /// Run the checks a declaration describes once, without deploying them;
   /// fail when any fails.
+  #[command(after_help = "Examples:
+  ferricheck test
+  ferricheck test 'checks/*.test.ts' --env BASE_URL=https://staging.example.com
+  ferricheck test --tag smoke --reporter junit > ferricheck.xml")]
   Test(trial::TestArgs),
   /// Run checks now, by tag or id; with `--wait`, fail when any run fails.
+  #[command(after_help = "Examples:
+  ferricheck trigger --tag smoke --wait --timeout 300
+  ferricheck trigger --check 0192a3b4-0000-7000-8000-000000000000 --location eu-west")]
   Trigger(trigger::TriggerArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
+  /// Print what an agent needs to drive ferricheck: the rules, every command
+  /// and MCP tool, and recipes, as Markdown.
+  #[command(after_help = "Examples:
+  ferricheck skills > FERRICHECK.md
+  ferricheck skills mcp")]
+  Skills(skills::SkillsArgs),
 }
 
-fn init_logging(json: bool) {
+fn init_logging(json: bool, format: Format) {
   let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_http=info"));
   let builder = tracing_subscriber::fmt().with_env_filter(filter);
-  if json {
-    builder.json().init();
-  } else {
-    builder.init();
+  // Under `--output json` stdout holds only the result document.
+  match (json, format) {
+    (true, Format::Json) => builder.json().with_writer(std::io::stderr).init(),
+    (true, Format::Human) => builder.json().init(),
+    (false, Format::Json) => builder.with_writer(std::io::stderr).init(),
+    (false, Format::Human) => builder.init(),
   }
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> ExitCode {
   let cli = Cli::parse();
-  init_logging(cli.log_json);
-  match cli.command {
+  init_logging(cli.log_json, cli.output);
+  let out = Output::new(cli.output);
+  out.finish(&run(cli.command, out).await)
+}
+
+async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
+  match command {
     Command::Serve {
       server,
       embedded_runner,
@@ -110,10 +148,11 @@ async fn main() -> anyhow::Result<()> {
         let served = ferricheck_server::serve(*server, Some(metrics), Some(listening)).await;
         shutdown.cancel();
         runner_task.await??;
-        served
+        served?;
       } else {
-        ferricheck_server::serve(*server, Some(metrics), None).await
+        ferricheck_server::serve(*server, Some(metrics), None).await?;
       }
+      Ok(Value::Null)
     },
     Command::Runner { runner } => {
       let shutdown = CancellationToken::new();
@@ -122,7 +161,8 @@ async fn main() -> anyhow::Result<()> {
         ferricheck_server::shutdown_signal().await;
         signal.cancel();
       });
-      ferricheck_runner::run(runner, shutdown).await
+      ferricheck_runner::run(runner, shutdown).await?;
+      Ok(Value::Null)
     },
     Command::Migrate { database_url } => {
       let pool = sqlx::PgPool::connect(&database_url)
@@ -130,16 +170,23 @@ async fn main() -> anyhow::Result<()> {
         .context("connecting to Postgres")?;
       ferricheck_server::MIGRATOR.run(&pool).await?;
       tracing::info!("migrations applied");
-      Ok(())
+      let version = ferricheck_server::MIGRATOR.iter().map(|m| m.version).max();
+      Ok(json!({ "version": version }))
     },
-    Command::Deploy(args) => deploy::run(args).await,
-    Command::Export(args) => deploy::export(args).await,
-    Command::Test(args) => trial::run(args).await,
-    Command::Trigger(args) => trigger::run(args).await,
+    Command::Deploy(args) => deploy::run(args, out).await,
+    Command::Export(args) => deploy::export(args, out).await,
+    Command::Test(args) => trial::run(args, out).await,
+    Command::Trigger(args) => trigger::run(args, out).await,
     Command::Openapi => {
-      println!("{}", serde_json::to_string_pretty(&ferricheck_server::api::openapi())?);
-      Ok(())
+      let document = ferricheck_server::api::openapi();
+      if out.human() {
+        // Printed from the document itself, so its sections keep their order.
+        println!("{}", serde_json::to_string_pretty(&document)?);
+        return Ok(Value::Null);
+      }
+      Ok(serde_json::to_value(document)?)
     },
+    Command::Skills(args) => Ok(skills::run(&args, &Cli::command(), out)),
   }
 }
 

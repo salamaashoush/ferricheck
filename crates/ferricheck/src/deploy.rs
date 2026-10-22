@@ -30,9 +30,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use reqwest::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::remote::Remote;
+use crate::output::{CONFIRMATION_EXIT, Failure, Output};
+use crate::remote::{ApiFailure, Idempotency, Remote};
 
 #[derive(Debug, clap::Args)]
 pub struct DeployArgs {
@@ -47,6 +48,12 @@ pub struct DeployArgs {
   /// Keep checks the file no longer declares instead of deleting them.
   #[arg(long)]
   no_prune: bool,
+  /// Go ahead with a deploy that deletes checks. Without it, such a deploy
+  /// changes nothing, prints what it would delete and exits with code 2.
+  #[arg(long, short = 'y')]
+  yes: bool,
+  #[command(flatten)]
+  idempotency: Idempotency,
 }
 
 /// A declaration with its script files read.
@@ -104,11 +111,25 @@ pub fn load(file: &Path) -> anyhow::Result<Value> {
   Ok(serde_json::json!({ "project": declaration.project, "checks": checks }))
 }
 
-pub async fn run(args: DeployArgs) -> anyhow::Result<()> {
+pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   let mut body = load(&args.file)?;
   body["dryRun"] = Value::Bool(args.dry_run);
   body["prune"] = Value::Bool(!args.no_prune);
-  let result = args.remote.send(Method::POST, "deploy", Some(&body)).await?;
+  // One key for the plan and its confirmation: the token is not part of
+  // what the key covers, so a rerun after the deploy went through gets its
+  // answer back instead of a new plan.
+  let key = args.idempotency.key();
+  let result = match args.remote.send_keyed(Method::POST, "deploy", &body, &key).await {
+    Err(error) if confirmation(&error).is_some() => {
+      let confirmation = confirmation(&error).cloned().unwrap_or_default();
+      if !args.yes {
+        return Err(held(&confirmation, out).into());
+      }
+      body["confirmation"] = confirmation["token"].clone();
+      args.remote.send_keyed(Method::POST, "deploy", &body, &key).await?
+    },
+    other => other?,
+  };
   let list = |field: &str| -> Vec<String> {
     result[field]
       .as_array()
@@ -120,13 +141,76 @@ pub async fn run(args: DeployArgs) -> anyhow::Result<()> {
   };
   for (field, mark) in [("created", '+'), ("updated", '~'), ("deleted", '-'), ("unchanged", '=')] {
     for key in list(field) {
-      println!("{mark} {key}");
+      out.line(format!("{mark} {key}"));
     }
   }
   let (created, updated, deleted) = (list("created").len(), list("updated").len(), list("deleted").len());
   let verb = if args.dry_run { "would change" } else { "changed" };
-  println!("{verb}: {created} created, {updated} updated, {deleted} deleted");
-  Ok(())
+  out.line(format!(
+    "{verb}: {created} created, {updated} updated, {deleted} deleted"
+  ));
+  Ok(result)
+}
+
+/// The plan and token of a deploy the control plane held for confirming.
+fn confirmation(error: &anyhow::Error) -> Option<&Value> {
+  error
+    .downcast_ref::<ApiFailure>()
+    .filter(|api| api.code == "confirmation_required")
+    .map(|api| &api.body["error"]["confirmation"])
+}
+
+/// Shows what the held deploy would do and fails with code 2.
+fn held(confirmation: &Value, out: Output) -> Failure {
+  let plan = &confirmation["plan"];
+  let deleted: Vec<&str> = plan["deleted"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect();
+  for key in &deleted {
+    out.line(format!("- {key}"));
+  }
+  out.line(format!(
+    "This deploy deletes {} {} and {} runs. Nothing was changed.",
+    deleted.len(),
+    if deleted.len() == 1 { "check" } else { "checks" },
+    if deleted.len() == 1 { "its" } else { "their" },
+  ));
+  Failure {
+    exit: CONFIRMATION_EXIT,
+    ..Failure::new(
+      "confirmation_required",
+      "this deploy deletes checks; run it again with --yes to go ahead",
+    )
+    .with_data(json!({
+      "status": "confirmation_required",
+      "plan": plan,
+      "confirmCommand": confirm_command(std::env::args()),
+    }))
+  }
+}
+
+/// This invocation with `--yes`, leaving out any API key given as a flag.
+fn confirm_command(args: impl Iterator<Item = String>) -> String {
+  let mut kept = Vec::new();
+  let mut skip_next = false;
+  for arg in args {
+    if std::mem::take(&mut skip_next) {
+      continue;
+    }
+    if arg == "--api-key" {
+      skip_next = true;
+      continue;
+    }
+    if arg.starts_with("--api-key=") {
+      continue;
+    }
+    kept.push(arg);
+  }
+  kept.push("--yes".to_owned());
+  kept.join(" ")
 }
 
 #[derive(Debug, clap::Args)]
@@ -140,11 +224,13 @@ pub struct ExportArgs {
 
 /// Prints the project's checks as a declaration. The control plane gives
 /// every check a key on the way out, so deploying the file changes nothing.
-pub async fn export(args: ExportArgs) -> anyhow::Result<()> {
+pub async fn export(args: ExportArgs, out: Output) -> anyhow::Result<Value> {
   let body = serde_json::json!({ "project": args.project });
   let declaration = args.remote.send(Method::POST, "export", Some(&body)).await?;
-  print!("{}", to_toml(&declaration)?);
-  Ok(())
+  if out.human() {
+    print!("{}", to_toml(&declaration)?);
+  }
+  Ok(declaration)
 }
 
 /// Written first, in this order, so each check reads top-down; anything
@@ -208,6 +294,23 @@ fn toml_value(value: &Value) -> Option<toml::Value> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_confirm_command_leaves_out_the_api_key() {
+    let args = [
+      "ferricheck",
+      "deploy",
+      "--api-key",
+      "fck_secret",
+      "--org",
+      "acme",
+      "--api-key=fck_other",
+    ];
+    assert_eq!(
+      confirm_command(args.into_iter().map(str::to_owned)),
+      "ferricheck deploy --org acme --yes"
+    );
+  }
 
   #[test]
   fn inlines_script_files() {
