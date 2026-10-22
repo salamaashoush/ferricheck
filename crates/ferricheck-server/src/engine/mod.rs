@@ -8,12 +8,31 @@ pub mod scheduler;
 
 use crate::state::AppState;
 
+/// Starts every loop below. Each stops when the server shuts down, so a
+/// draining replica claims no new work and nothing outlives the server
+/// holding a database connection.
 pub fn spawn_all(state: &AppState) {
-  tokio::spawn(scheduler::run_scheduler(state.clone()));
-  tokio::spawn(scheduler::run_heartbeats(state.clone()));
-  tokio::spawn(scheduler::run_reaper(state.clone()));
-  tokio::spawn(maintenance::run_maintenance(state.clone()));
-  tokio::spawn(digest::run_digests(state.clone()));
-  tokio::spawn(crate::notify::run_notifier(state.clone()));
-  tokio::spawn(crate::notify::alerts::run_escalations(state.clone()));
+  until_shutdown(state, scheduler::run_scheduler(state.clone()));
+  until_shutdown(state, scheduler::run_heartbeats(state.clone()));
+  until_shutdown(state, scheduler::run_reaper(state.clone()));
+  until_shutdown(state, maintenance::run_maintenance(state.clone()));
+  until_shutdown(state, digest::run_digests(state.clone()));
+  until_shutdown(state, crate::notify::run_notifier(state.clone()));
+  until_shutdown(state, crate::notify::alerts::run_escalations(state.clone()));
+}
+
+/// Starts the listener that turns database notifications into events for
+/// this replica, until shutdown.
+pub fn spawn_hub(state: &AppState) {
+  until_shutdown(state, state.hub.clone().run(state.db.clone()));
+}
+
+fn until_shutdown(state: &AppState, task: impl Future<Output = ()> + Send + 'static) {
+  let stop = state.shutdown.clone();
+  tokio::spawn(async move {
+    tokio::select! {
+      () = stop.cancelled() => {},
+      () = task => {},
+    }
+  });
 }

@@ -10,6 +10,7 @@ use ferricheck_server::{AppState, api};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower::ServiceExt;
 
 pub const ORIGIN: &str = "http://localhost:3000";
@@ -60,6 +61,32 @@ pub struct Response {
   pub body: Value,
   pub set_cookie: Option<String>,
   pub headers: axum::http::HeaderMap,
+}
+
+/// Runs `test` against a pool of its own. A test of the whole system has a
+/// listener, a runner and background loops each holding a connection, and
+/// sqlx's test pools share 20 connections across the process, so a dozen
+/// such tests at once deadlock waiting on each other.
+pub async fn system<F, Fut>(connect: PgConnectOptions, test: F)
+where
+  F: FnOnce(PgPool) -> Fut,
+  Fut: std::future::Future<Output = ()>,
+{
+  let pool = PgPoolOptions::new()
+    .max_connections(10)
+    .connect_with(connect)
+    .await
+    .expect("connecting to the test database");
+  test(pool.clone()).await;
+  pool.close().await;
+}
+
+/// Ends the background loops and the event hub a test started, so none of
+/// them keeps the test's pool open after it returns.
+impl Drop for TestApp {
+  fn drop(&mut self) {
+    self.state.shutdown.cancel();
+  }
 }
 
 impl TestApp {

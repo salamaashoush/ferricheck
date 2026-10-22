@@ -1088,7 +1088,7 @@ fn initialize() -> serde_json::Value {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let app = TestApp::new(pool.clone());
-  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_hub(&app.state);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &org).await;
   let created = app
@@ -2227,7 +2227,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn waits_answer_when_work_settles(pool: PgPool) {
   let app = TestApp::new(pool.clone());
-  tokio::spawn(app.state.hub.clone().run(pool));
+  ferricheck_server::engine::spawn_hub(&app.state);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &org).await;
   let (location, runner) = app.location(&cookie, &org).await;

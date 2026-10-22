@@ -52,7 +52,7 @@ pub async fn serve(
   MIGRATOR.run(&pool).await.context("running migrations")?;
   let state = AppState::new(pool.clone(), config.clone())?;
   engine::maintenance::ensure_partitions(&state).await?;
-  tokio::spawn(state.hub.clone().run(pool));
+  engine::spawn_hub(&state);
   if config.role == config::Role::All {
     engine::spawn_all(&state);
   }
