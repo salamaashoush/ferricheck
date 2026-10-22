@@ -22,7 +22,7 @@ import { Switch } from "#/components/ui/switch";
 
 type Device = Schemas["DeviceDescriptor"];
 
-function DevicePicker({ value, onChange }: { value: string; onChange: (device: string) => void }) {
+export function DevicePicker({ value, onChange }: { value: string; onChange: (device: string) => void }) {
   const [open, setOpen] = useState(false);
   const { data: devices = [] } = useQuery(devicesQuery);
   const groups = useMemo(() => {
@@ -603,13 +603,21 @@ function ModeSelect({
   );
 }
 
-/** When a run keeps its trace and video, for browser and performance checks. */
+/** When a run keeps its trace and video, for browser, performance and accessibility checks. */
 export const CaptureFields = withForm({
   defaultValues: defaults("", []),
-  props: { kind: "browser" as "browser" | "performance" },
+  props: { kind: "browser" as "browser" | "performance" | "accessibility" },
   render: function CaptureFields({ form, kind }) {
     return (
-      <form.Field name={kind === "browser" ? "browser.capture" : "performance.capture"}>
+      <form.Field
+        name={
+          kind === "browser"
+            ? "browser.capture"
+            : kind === "performance"
+              ? "performance.capture"
+              : "accessibility.capture"
+        }
+      >
         {(field) => {
           const policy = field.state.value;
           const invalid = field.state.meta.errors.length > 0;
@@ -627,7 +635,9 @@ export const CaptureFields = withForm({
                   <FieldDescription>
                     {kind === "browser"
                       ? "Steps and their timings are read from every run either way."
-                      : "The DevTools performance trace."}
+                      : kind === "performance"
+                        ? "The DevTools performance trace."
+                        : "The page's Playwright trace, with the DOM the audit read."}
                   </FieldDescription>
                 </Field>
                 {kind === "browser" && (

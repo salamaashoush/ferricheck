@@ -1,4 +1,14 @@
-import { Gauge, Globe, Heart, ListOrdered, MonitorPlay, Network, ShieldCheck, Waypoints } from "lucide-react";
+import {
+  Accessibility,
+  Gauge,
+  Globe,
+  Heart,
+  ListOrdered,
+  MonitorPlay,
+  Network,
+  ShieldCheck,
+  Waypoints,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import { cn } from "cn";
@@ -153,6 +163,7 @@ const KIND: Record<CheckKind, { icon: LucideIcon; label: string }> = {
   dns: { icon: Waypoints, label: "DNS" },
   ssl: { icon: ShieldCheck, label: "SSL certificate" },
   multistep: { icon: ListOrdered, label: "Multistep API" },
+  accessibility: { icon: Accessibility, label: "Accessibility" },
 };
 
 export function KindIcon({ kind, className }: { kind: CheckKind; className?: string }) {

@@ -178,6 +178,50 @@ function Definition({ check }: { check: Check }) {
           <AssertionList assertions={check.config.assertions ?? []} />
         </div>
       );
+    case "accessibility": {
+      const limits = check.config.maxViolations;
+      const allowed = (["critical", "serious", "moderate", "minor"] as const)
+        .filter((impact) => limits?.[impact] != null)
+        .map((impact) => `${impact} at most ${limits?.[impact]}`)
+        .join(", ");
+      const quality = check.config.pageQuality;
+      return (
+        <KeyValue
+          columns={2}
+          items={[
+            { label: "Page", value: <span className="font-mono type-meta break-all">{check.config.url}</span> },
+            { label: "Device", value: check.config.device ?? "Desktop" },
+            {
+              label: "Standards",
+              value: (check.config.tags ?? []).length > 0 ? (check.config.tags ?? []).join(", ") : "Every rule",
+            },
+            { label: "Violations allowed", value: allowed || "Any number" },
+            ...((check.config.ignoreRules ?? []).length > 0
+              ? [
+                  {
+                    label: "Ignores",
+                    value: <span className="font-mono type-meta">{(check.config.ignoreRules ?? []).join(", ")}</span>,
+                  },
+                ]
+              : []),
+            ...(quality
+              ? [
+                  {
+                    label: "Page quality",
+                    value:
+                      [
+                        quality.seo != null && `SEO at least ${quality.seo}`,
+                        quality.bestPractices != null && `best practices at least ${quality.bestPractices}`,
+                      ]
+                        .filter(Boolean)
+                        .join(", ") || "Reported",
+                  },
+                ]
+              : []),
+          ]}
+        />
+      );
+    }
     case "multistep":
       return (
         <ol className="flex flex-col gap-2">

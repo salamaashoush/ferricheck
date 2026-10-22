@@ -12,6 +12,7 @@ import { HttpFields } from "#/components/app/check-form/http-fields";
 import { MultistepFields } from "#/components/app/check-form/multistep-fields";
 import { DnsFields, SslFields, TcpFields } from "#/components/app/check-form/network-fields";
 import { PerformanceFields } from "#/components/app/check-form/performance-fields";
+import { AccessibilityFields } from "#/components/app/check-form/accessibility-fields";
 import { Errors, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import { formField, inputFrom } from "#/components/app/check-form/values";
@@ -59,9 +60,23 @@ const TARGET: Record<CheckKind, { title: string; description: string }> = {
   dns: { title: "Query", description: "The name to resolve, and what the answer must contain." },
   ssl: { title: "Certificate", description: "The server to connect to, and what its certificate must satisfy." },
   multistep: { title: "Requests", description: "API calls in order, each able to use values earlier ones returned." },
+  accessibility: {
+    title: "Page",
+    description: "The page to audit with axe-core, the standards it must meet, and how many violations it may have.",
+  },
 };
 
-const KINDS = ["http", "multistep", "browser", "performance", "tcp", "dns", "ssl", "heartbeat"] as const;
+const KINDS = [
+  "http",
+  "multistep",
+  "browser",
+  "performance",
+  "accessibility",
+  "tcp",
+  "dns",
+  "ssl",
+  "heartbeat",
+] as const;
 
 export function CheckForm({
   org,
@@ -92,7 +107,7 @@ export function CheckForm({
   const secrets = useQuery(secretsQuery(org)).data;
   const limits = useQuery(usageQuery(org)).data?.limits;
   const minInterval = (kind: CheckKind) =>
-    kind === "browser" || kind === "performance"
+    kind === "browser" || kind === "performance" || kind === "accessibility"
       ? (limits?.minBrowserIntervalSeconds ?? 0)
       : (limits?.minIntervalSeconds ?? 0);
   const [error, setError] = useState<string>();
@@ -187,7 +202,10 @@ export function CheckForm({
                   clearServerErrors(form);
                   const floor = minInterval(value);
                   if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
-                  if ((value === "browser" || value === "performance") && form.getFieldValue("timeoutMs") < 30_000)
+                  if (
+                    (value === "browser" || value === "performance" || value === "accessibility") &&
+                    form.getFieldValue("timeoutMs") < 30_000
+                  )
                     form.setFieldValue("timeoutMs", 60_000);
                 },
               }}
@@ -275,6 +293,7 @@ export function CheckForm({
                   />
                 )}
                 {kind === "performance" && <PerformanceFields form={form} />}
+                {kind === "accessibility" && <AccessibilityFields form={form} />}
                 {kind === "dns" && <DnsFields form={form} />}
                 {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
                 {kind === "multistep" && <MultistepFields form={form} secretNames={secretNames} />}
@@ -301,7 +320,7 @@ export function CheckForm({
                   </div>
                 )}
               </FormSection>
-              {(kind === "browser" || kind === "performance") && (
+              {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
                 <FormSection
                   title="Evidence"
                   description="What a run keeps beyond its result. Failures always keep a screenshot."

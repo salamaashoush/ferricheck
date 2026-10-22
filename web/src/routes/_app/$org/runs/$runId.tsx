@@ -38,6 +38,7 @@ import {
   TlsDetails,
   contentTypeOf,
 } from "#/components/app/run/http";
+import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
@@ -255,6 +256,13 @@ function RunDetail() {
           )}
           {run.checkKind === "heartbeat" && <HeartbeatEvidence org={org} run={run} context={context} />}
           {run.checkKind === "performance" && <PerformanceEvidence run={run} />}
+          {run.checkKind === "accessibility" && detail.accessibility && (
+            <AccessibilityEvidence
+              audit={detail.accessibility}
+              diff={context.diff?.accessibility}
+              screenshot={screenshot && artifactUrl(screenshot.name)}
+            />
+          )}
 
           {network?.entries && network.entries.length > 0 && (
             <NetworkSection entries={network.entries} stepId={search.step} browser={browser} />

@@ -9,6 +9,7 @@ import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components
 import { ConsoleList, FramePlayer, NetworkWaterfall, StepList, stepAt } from "#/components/app/run/browser";
 import { Verdict, artifactKind } from "#/components/app/run/common";
 import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
+import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
@@ -271,6 +272,33 @@ export function TrialResult({
           )}
         </div>
       );
+    case "accessibility": {
+      const artifactUrl = (name: string) => `/api/v1/orgs/${org}/jobs/${job}/artifacts/${name}`;
+      const screenshot = report.artifacts.find((a) => artifactKind(a) === "screenshot");
+      const trace = report.artifacts.find((a) => artifactKind(a) === "trace");
+      return (
+        <div className="flex flex-col gap-3">
+          {report.error && <FailureText>{report.error}</FailureText>}
+          {report.detail.accessibility && (
+            <AccessibilityEvidence
+              audit={report.detail.accessibility}
+              screenshot={screenshot && artifactUrl(screenshot.name)}
+            />
+          )}
+          {trace && (
+            <Button variant="outline" size="sm" className="w-fit" asChild>
+              <a
+                href={`/trace/index.html?trace=${encodeURIComponent(artifactUrl(trace.name))}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open the trace <ArrowUpRight />
+              </a>
+            </Button>
+          )}
+        </div>
+      );
+    }
     case "dns":
     case "ssl":
     case "tcp":

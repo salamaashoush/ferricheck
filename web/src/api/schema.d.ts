@@ -2092,6 +2092,95 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What an accessibility run found. */
+        AccessibilityAudit: {
+            /** @description The engine and its version, such as `axe-core/4.12.1`. */
+            engine: string;
+            /** @description Where the page ended up, after redirects. */
+            url: string;
+            /** @description The tags the audit ran; empty when it ran every rule. */
+            tags?: string[];
+            counts: components["schemas"]["ImpactCounts"];
+            /** @description Worst first, then by how many elements failed. */
+            violations: components["schemas"]["AccessibilityViolation"][];
+            /** @description Rules the check ignores that the page violates. */
+            ignored?: string[];
+            needsReview?: components["schemas"]["AccessibilityReview"][];
+            pageQuality?: components["schemas"]["PageQualityResult"] | null;
+        };
+        /** @description Loads a page in Chromium and audits it with axe-core. */
+        AccessibilityConfig: {
+            url: string;
+            /** @description A name from Playwright's device registry (`GET /api/v1/editor/devices`). */
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            /**
+             * @description The axe-core rule tags to run, such as `wcag2aa` or `best-practice`.
+             *     Defaults to WCAG 2.1 A and AA; empty runs every rule axe-core has.
+             */
+            tags?: string[];
+            /** @description Rule ids whose violations are reported as ignored and never judged. */
+            ignoreRules?: string[];
+            /** @description Defaults to no critical and no serious violations. */
+            maxViolations?: components["schemas"]["ImpactLimits"];
+            pageQuality?: components["schemas"]["PageQualityMinimums"] | null;
+            /**
+             * @description Only `trace` applies: whether the page's Playwright trace is kept. A
+             *     failure whose trace is not kept keeps a screenshot.
+             */
+            capture?: components["schemas"]["CapturePolicy"];
+        };
+        /** @description What changed in the audit since the last pass. */
+        AccessibilityDiff: {
+            /** @description Rules violated now that the last pass did not violate. */
+            newRules: string[];
+            /** @description Rules the last pass violated that this run does not. */
+            fixedRules: string[];
+            /**
+             * @description Elements failing a rule both runs violate that the last pass did not
+             *     list. Only rules whose every element the last pass kept are compared,
+             *     so an element cut from its list is never mistaken for a new one.
+             */
+            newNodes: components["schemas"]["AccessibilityNodeRef"][];
+        };
+        /** @description One element a rule failed on. */
+        AccessibilityNode: {
+            /** @description CSS selectors locating the element, outermost frame first. */
+            target: string[];
+            /** @description The element's HTML, cut to its first characters. */
+            html: string;
+            /** @description What to fix, in axe-core's words. */
+            failureSummary?: string;
+        };
+        /** @description One element of one rule, as the run page marks it new. */
+        AccessibilityNodeRef: {
+            rule: string;
+            target: string[];
+        };
+        /** @description A rule axe-core could not settle without a person looking. */
+        AccessibilityReview: {
+            id: string;
+            impact?: components["schemas"]["Impact"] | null;
+            help: string;
+            helpUrl: string;
+            /** Format: int32 */
+            nodeCount: number;
+        };
+        /** @description A rule the page violates, with the elements behind it. */
+        AccessibilityViolation: {
+            id: string;
+            impact?: components["schemas"]["Impact"] | null;
+            help: string;
+            helpUrl: string;
+            /** @description The standards the rule belongs to (`wcag2a`, `best-practice`). */
+            tags?: string[];
+            /**
+             * Format: int32
+             * @description Every element that failed, of which `nodes` holds the first.
+             */
+            nodeCount: number;
+            nodes: components["schemas"]["AccessibilityNode"][];
+        };
         Aggregate: {
             /** Format: int64 */
             runs: number;
@@ -2683,6 +2772,10 @@ export interface components {
             config: components["schemas"]["MultistepConfig"];
             /** @enum {string} */
             kind: "multistep";
+        } | {
+            config: components["schemas"]["AccessibilityConfig"];
+            /** @enum {string} */
+            kind: "accessibility";
         };
         CheckInput: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
@@ -2714,7 +2807,7 @@ export interface components {
             version?: number | null;
         };
         /** @enum {string} */
-        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep";
+        CheckKind: "http" | "tcp" | "browser" | "performance" | "heartbeat" | "dns" | "ssl" | "multistep" | "accessibility";
         /** @description The fields to change; everything absent keeps its value. */
         CheckPatch: {
             /** Format: uuid */
@@ -3350,6 +3443,37 @@ export interface components {
             ][];
             body?: string | null;
         };
+        /**
+         * @description How badly a violation keeps people from using the page, in axe-core's
+         *     four levels.
+         * @enum {string}
+         */
+        Impact: "critical" | "serious" | "moderate" | "minor";
+        /** @description Violated rules at each impact, ignored rules left out. */
+        ImpactCounts: {
+            /** Format: int32 */
+            critical: number;
+            /** Format: int32 */
+            serious: number;
+            /** Format: int32 */
+            moderate: number;
+            /** Format: int32 */
+            minor: number;
+        };
+        /**
+         * @description The most violated rules a run may have at each impact; an impact left
+         *     out has no limit.
+         */
+        ImpactLimits: {
+            /** Format: int32 */
+            critical?: number | null;
+            /** Format: int32 */
+            serious?: number | null;
+            /** Format: int32 */
+            moderate?: number | null;
+            /** Format: int32 */
+            minor?: number | null;
+        };
         Incident: {
             /** Format: uuid */
             id: string;
@@ -3910,6 +4034,53 @@ export interface components {
             customDomain?: string | null;
             published?: boolean;
         };
+        /** @description One of Lighthouse's SEO or best-practices audits. */
+        PageQualityAudit: {
+            /** @description Lighthouse's own id, such as `meta-description`. */
+            id: string;
+            category: components["schemas"]["QualityCategory"];
+            /** @description Lighthouse's title for the state the audit is in. */
+            title: string;
+            passed: boolean;
+            explanation?: string | null;
+            /** Format: int32 */
+            itemCount: number;
+            items?: components["schemas"]["PageQualityItem"][];
+        };
+        /** @description One element a page-quality audit objected to. */
+        PageQualityItem: {
+            selector: string;
+            /** @description The element's opening tag. */
+            snippet: string;
+            /**
+             * @description The offending link text, the two aspect ratios, the size it should
+             *     have been.
+             */
+            detail?: string;
+        };
+        /**
+         * @description The lowest page-quality scores a run may have, each a percentage of the
+         *     category's audits that passed. One left out is reported, not judged.
+         */
+        PageQualityMinimums: {
+            /** Format: int32 */
+            seo?: number | null;
+            /** Format: int32 */
+            bestPractices?: number | null;
+        };
+        /**
+         * @description The page-quality audits and a score per category: the percentage of
+         *     the category's audits that applied to the page and passed. Lighthouse
+         *     weighs its audits; these are counted equally, so the two scores are
+         *     close but not the same number.
+         */
+        PageQualityResult: {
+            /** Format: int32 */
+            seo?: number | null;
+            /** Format: int32 */
+            bestPractices?: number | null;
+            audits: components["schemas"]["PageQualityAudit"][];
+        };
         Page_AuditEntry: {
             items: {
                 /** Format: uuid */
@@ -4152,6 +4323,8 @@ export interface components {
             /** Format: date-time */
             generatedAt: string;
         };
+        /** @enum {string} */
+        QualityCategory: "seo" | "best_practices";
         Queued: {
             jobs: string[];
         };
@@ -4373,12 +4546,14 @@ export interface components {
             certificate?: components["schemas"]["TlsDetails"] | null;
             /** @description Multistep checks: each request in order, up to the one that failed. */
             apiSteps?: components["schemas"]["ApiStepResult"][];
+            accessibility?: components["schemas"]["AccessibilityAudit"] | null;
         };
         RunDiff: {
             /** @description Top-level steps matched by position and title. */
             steps?: components["schemas"]["StepDiff"][];
             requests?: components["schemas"]["RequestDiff"] | null;
             http?: components["schemas"]["HttpDiff"] | null;
+            accessibility?: components["schemas"]["AccessibilityDiff"] | null;
         };
         RunNow: {
             /** @description Defaults to every location of the check. */

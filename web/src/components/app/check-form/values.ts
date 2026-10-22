@@ -55,6 +55,23 @@ export type ContextValues = {
   cpuSlowdown: number;
 };
 
+/** An accessibility check as the form edits it: blank limits and minimums mean none. */
+export type AccessibilityValues = {
+  url: string;
+  device: string;
+  viewportWidth: number | undefined;
+  viewportHeight: number | undefined;
+  tags: string[];
+  ignoreRules: string[];
+  maxViolations: Record<Schemas["Impact"], number | undefined>;
+  pageQuality: boolean;
+  minSeo: number | undefined;
+  minBestPractices: number | undefined;
+  capture: CapturePolicy;
+};
+
+export const DEFAULT_ACCESSIBILITY_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
 export type CheckValues = {
   kind: CheckKind;
   name: string;
@@ -99,6 +116,7 @@ export type CheckValues = {
   dns: { name: string; recordType: Schemas["RecordType"]; nameserver: string; assertions: Assertion[] };
   ssl: { host: string; port: number; serverName: string; assertions: Assertion[]; tls: TlsValues };
   multistep: { steps: StepValues[]; tls: TlsValues };
+  accessibility: AccessibilityValues;
 };
 
 export type StepValues = {
@@ -225,6 +243,19 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       tls: emptyTls(),
     },
     multistep: { steps: [newStep(0), newStep(1)], tls: emptyTls() },
+    accessibility: {
+      url: "https://",
+      device: "",
+      viewportWidth: undefined,
+      viewportHeight: undefined,
+      tags: DEFAULT_ACCESSIBILITY_TAGS,
+      ignoreRules: [],
+      maxViolations: { critical: 0, serious: 0, moderate: undefined, minor: undefined },
+      pageQuality: false,
+      minSeo: undefined,
+      minBestPractices: undefined,
+      capture: { trace: "on_failure", video: "never" },
+    },
   };
 }
 
@@ -338,6 +369,29 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       })),
       tls: tlsValues(check.config.tls),
     };
+  if (check.kind === "accessibility") {
+    const limits = check.config.maxViolations;
+    values.accessibility = {
+      url: check.config.url,
+      device: check.config.device ?? "",
+      viewportWidth: check.config.viewport?.width,
+      viewportHeight: check.config.viewport?.height,
+      tags: check.config.tags ?? DEFAULT_ACCESSIBILITY_TAGS,
+      ignoreRules: check.config.ignoreRules ?? [],
+      maxViolations: limits
+        ? {
+            critical: limits.critical ?? undefined,
+            serious: limits.serious ?? undefined,
+            moderate: limits.moderate ?? undefined,
+            minor: limits.minor ?? undefined,
+          }
+        : base.accessibility.maxViolations,
+      pageQuality: check.config.pageQuality != null,
+      minSeo: check.config.pageQuality?.seo ?? undefined,
+      minBestPractices: check.config.pageQuality?.bestPractices ?? undefined,
+      capture: check.config.capture ?? base.accessibility.capture,
+    };
+  }
   if (check.kind === "heartbeat")
     values.heartbeat = {
       periodSeconds: check.config.periodSeconds,
@@ -446,6 +500,33 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
           tls: tlsOf(values.ssl.tls),
         },
       };
+    case "accessibility": {
+      const a11y = values.accessibility;
+      const limit = (value: number | undefined) => value ?? null;
+      return {
+        kind: "accessibility",
+        config: {
+          url: a11y.url,
+          device: a11y.device.trim() || null,
+          viewport:
+            a11y.viewportWidth && a11y.viewportHeight
+              ? { width: a11y.viewportWidth, height: a11y.viewportHeight }
+              : null,
+          tags: a11y.tags,
+          ignoreRules: a11y.ignoreRules,
+          maxViolations: {
+            critical: limit(a11y.maxViolations.critical),
+            serious: limit(a11y.maxViolations.serious),
+            moderate: limit(a11y.maxViolations.moderate),
+            minor: limit(a11y.maxViolations.minor),
+          },
+          pageQuality: a11y.pageQuality
+            ? { seo: limit(a11y.minSeo), bestPractices: limit(a11y.minBestPractices) }
+            : null,
+          capture: a11y.capture,
+        },
+      };
+    }
     case "multistep":
       return {
         kind: "multistep",
@@ -506,6 +587,11 @@ const CONTEXT_FIELDS: Record<string, string> = {
   cpuSlowdown: "cpuSlowdown",
 };
 
+const ACCESSIBILITY_FIELDS: Record<string, string> = {
+  viewport: "viewportWidth",
+  pageQuality: "minSeo",
+};
+
 /**
  * The form field an API error's `field` (`config.url`,
  * `config.assertions.2`) belongs to, for a check of `kind`.
@@ -513,7 +599,9 @@ const CONTEXT_FIELDS: Record<string, string> = {
 export function formField(kind: CheckKind, field: string): string | undefined {
   const [head, key, rest] = field.split(".");
   if (head !== "config") return field;
-  if (key === "capture") return kind === "browser" || kind === "performance" ? `${kind}.capture` : undefined;
+  if (key === "capture")
+    return kind === "browser" || kind === "performance" || kind === "accessibility" ? `${kind}.capture` : undefined;
+  if (kind === "accessibility" && key && ACCESSIBILITY_FIELDS[key]) return `accessibility.${ACCESSIBILITY_FIELDS[key]}`;
   if (kind === "browser" && key === "context")
     return rest && CONTEXT_FIELDS[rest] ? `browser.context.${CONTEXT_FIELDS[rest]}` : undefined;
   if ((kind === "http" || kind === "dns" || kind === "ssl" || kind === "tcp") && key === "assertions")

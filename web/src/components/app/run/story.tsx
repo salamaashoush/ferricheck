@@ -150,6 +150,45 @@ export function differences(diff: RunDiff, versions: { now?: number | null; befo
     }
   }
 
+  const accessibility = diff.accessibility;
+  if (accessibility) {
+    for (const rule of accessibility.newRules) {
+      items.push({
+        kind: "added",
+        text: (
+          <>
+            New violation of <code className="font-mono type-meta">{rule}</code> since the last pass.
+          </>
+        ),
+      });
+    }
+    if (accessibility.newNodes.length > 0) {
+      const rules = [...new Set(accessibility.newNodes.map((node) => node.rule))];
+      items.push({
+        kind: "added",
+        tone: "warn",
+        text: (
+          <>
+            {accessibility.newNodes.length} more{" "}
+            {accessibility.newNodes.length === 1 ? "element fails" : "elements fail"}{" "}
+            <code className="font-mono type-meta">{rules.join(", ")}</code>, already violated at the last pass.
+          </>
+        ),
+      });
+    }
+    for (const rule of accessibility.fixedRules) {
+      items.push({
+        kind: "removed",
+        tone: "ok",
+        text: (
+          <>
+            <code className="font-mono type-meta">{rule}</code> is no longer violated.
+          </>
+        ),
+      });
+    }
+  }
+
   const http = diff.http;
   if (http) {
     const phases = [

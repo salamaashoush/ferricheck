@@ -6253,6 +6253,292 @@
   },
   "components": {
     "schemas": {
+      "AccessibilityAudit": {
+        "type": "object",
+        "description": "What an accessibility run found.",
+        "required": [
+          "engine",
+          "url",
+          "counts",
+          "violations"
+        ],
+        "properties": {
+          "engine": {
+            "type": "string",
+            "description": "The engine and its version, such as `axe-core/4.12.1`."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where the page ended up, after redirects."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags the audit ran; empty when it ran every rule."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ImpactCounts"
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityViolation"
+            },
+            "description": "Worst first, then by how many elements failed."
+          },
+          "ignored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rules the check ignores that the page violates."
+          },
+          "needsReview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityReview"
+            }
+          },
+          "pageQuality": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageQualityResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AccessibilityConfig": {
+        "type": "object",
+        "description": "Loads a page in Chromium and audits it with axe-core.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name from Playwright's device registry (`GET /api/v1/editor/devices`)."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "Overrides the device's viewport."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The axe-core rule tags to run, such as `wcag2aa` or `best-practice`.\nDefaults to WCAG 2.1 A and AA; empty runs every rule axe-core has."
+          },
+          "ignoreRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rule ids whose violations are reported as ignored and never judged."
+          },
+          "maxViolations": {
+            "$ref": "#/components/schemas/ImpactLimits",
+            "description": "Defaults to no critical and no serious violations."
+          },
+          "pageQuality": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageQualityMinimums",
+                "description": "Runs Lighthouse's SEO and best-practices audits too; absent leaves\nthem out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture": {
+            "$ref": "#/components/schemas/CapturePolicy",
+            "description": "Only `trace` applies: whether the page's Playwright trace is kept. A\nfailure whose trace is not kept keeps a screenshot."
+          }
+        }
+      },
+      "AccessibilityDiff": {
+        "type": "object",
+        "description": "What changed in the audit since the last pass.",
+        "required": [
+          "newRules",
+          "fixedRules",
+          "newNodes"
+        ],
+        "properties": {
+          "newRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rules violated now that the last pass did not violate."
+          },
+          "fixedRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rules the last pass violated that this run does not."
+          },
+          "newNodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNodeRef"
+            },
+            "description": "Elements failing a rule both runs violate that the last pass did not\nlist. Only rules whose every element the last pass kept are compared,\nso an element cut from its list is never mistaken for a new one."
+          }
+        }
+      },
+      "AccessibilityNode": {
+        "type": "object",
+        "description": "One element a rule failed on.",
+        "required": [
+          "target",
+          "html"
+        ],
+        "properties": {
+          "target": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "CSS selectors locating the element, outermost frame first."
+          },
+          "html": {
+            "type": "string",
+            "description": "The element's HTML, cut to its first characters."
+          },
+          "failureSummary": {
+            "type": "string",
+            "description": "What to fix, in axe-core's words."
+          }
+        }
+      },
+      "AccessibilityNodeRef": {
+        "type": "object",
+        "description": "One element of one rule, as the run page marks it new.",
+        "required": [
+          "rule",
+          "target"
+        ],
+        "properties": {
+          "rule": {
+            "type": "string"
+          },
+          "target": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AccessibilityReview": {
+        "type": "object",
+        "description": "A rule axe-core could not settle without a person looking.",
+        "required": [
+          "id",
+          "help",
+          "helpUrl",
+          "nodeCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "impact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Impact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "help": {
+            "type": "string"
+          },
+          "helpUrl": {
+            "type": "string"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "AccessibilityViolation": {
+        "type": "object",
+        "description": "A rule the page violates, with the elements behind it.",
+        "required": [
+          "id",
+          "help",
+          "helpUrl",
+          "nodeCount",
+          "nodes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "impact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Impact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "help": {
+            "type": "string"
+          },
+          "helpUrl": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The standards the rule belongs to (`wcag2a`, `best-practice`)."
+          },
+          "nodeCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Every element that failed, of which `nodes` holds the first.",
+            "minimum": 0
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNode"
+            }
+          }
+        }
+      },
       "Aggregate": {
         "type": "object",
         "required": [
@@ -8279,6 +8565,24 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "kind"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/AccessibilityConfig"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "accessibility"
+                ]
+              }
+            }
           }
         ]
       },
@@ -8389,7 +8693,8 @@
           "heartbeat",
           "dns",
           "ssl",
-          "multistep"
+          "multistep",
+          "accessibility"
         ]
       },
       "CheckPatch": {
@@ -10359,6 +10664,86 @@
           }
         }
       },
+      "Impact": {
+        "type": "string",
+        "description": "How badly a violation keeps people from using the page, in axe-core's\nfour levels.",
+        "enum": [
+          "critical",
+          "serious",
+          "moderate",
+          "minor"
+        ]
+      },
+      "ImpactCounts": {
+        "type": "object",
+        "description": "Violated rules at each impact, ignored rules left out.",
+        "required": [
+          "critical",
+          "serious",
+          "moderate",
+          "minor"
+        ],
+        "properties": {
+          "critical": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "serious": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "moderate": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "minor": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ImpactLimits": {
+        "type": "object",
+        "description": "The most violated rules a run may have at each impact; an impact left\nout has no limit.",
+        "properties": {
+          "critical": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "serious": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "moderate": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Incident": {
         "type": "object",
         "required": [
@@ -11975,6 +12360,124 @@
           }
         }
       },
+      "PageQualityAudit": {
+        "type": "object",
+        "description": "One of Lighthouse's SEO or best-practices audits.",
+        "required": [
+          "id",
+          "category",
+          "title",
+          "passed",
+          "itemCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Lighthouse's own id, such as `meta-description`."
+          },
+          "category": {
+            "$ref": "#/components/schemas/QualityCategory"
+          },
+          "title": {
+            "type": "string",
+            "description": "Lighthouse's title for the state the audit is in."
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "explanation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageQualityItem"
+            }
+          }
+        }
+      },
+      "PageQualityItem": {
+        "type": "object",
+        "description": "One element a page-quality audit objected to.",
+        "required": [
+          "selector",
+          "snippet"
+        ],
+        "properties": {
+          "selector": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "The element's opening tag."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The offending link text, the two aspect ratios, the size it should\nhave been."
+          }
+        }
+      },
+      "PageQualityMinimums": {
+        "type": "object",
+        "description": "The lowest page-quality scores a run may have, each a percentage of the\ncategory's audits that passed. One left out is reported, not judged.",
+        "properties": {
+          "seo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "bestPractices": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "PageQualityResult": {
+        "type": "object",
+        "description": "The page-quality audits and a score per category: the percentage of\nthe category's audits that applied to the page and passed. Lighthouse\nweighs its audits; these are counted equally, so the two scores are\nclose but not the same number.",
+        "required": [
+          "audits"
+        ],
+        "properties": {
+          "seo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "bestPractices": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "audits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageQualityAudit"
+            }
+          }
+        }
+      },
       "Page_AuditEntry": {
         "type": "object",
         "required": [
@@ -12744,6 +13247,13 @@
           }
         }
       },
+      "QualityCategory": {
+        "type": "string",
+        "enum": [
+          "seo",
+          "best_practices"
+        ]
+      },
       "Queued": {
         "type": "object",
         "required": [
@@ -13486,6 +13996,17 @@
               "$ref": "#/components/schemas/ApiStepResult"
             },
             "description": "Multistep checks: each request in order, up to the one that failed."
+          },
+          "accessibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilityAudit",
+                "description": "Accessibility checks: what axe-core and the page-quality audits found."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -13514,6 +14035,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/HttpDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessibilityDiff",
+                "description": "Accessibility checks: violations that are new since the last pass."
               },
               {
                 "type": "null"
