@@ -35,6 +35,7 @@ import { Route as AppOrgReportsRouteImport } from './routes/_app/$org/reports'
 import { Route as AppOrgRunsRouteRouteImport } from './routes/_app/$org/runs/route'
 import { Route as AppOrgSettingsRouteRouteImport } from './routes/_app/$org/settings/route'
 import { Route as AppOrgStatusPagesRouteRouteImport } from './routes/_app/$org/status-pages/route'
+import { Route as AppOrgSuitesRouteRouteImport } from './routes/_app/$org/suites/route'
 import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
 import { Route as AppOrgChecksIndexRouteImport } from './routes/_app/$org/checks/index'
 import { Route as AppOrgChecksCheckIdRouteRouteImport } from './routes/_app/$org/checks/$checkId/route'
@@ -64,9 +65,12 @@ import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/sett
 import { Route as AppOrgSettingsVariablesRouteImport } from './routes/_app/$org/settings/variables'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
 import { Route as AppOrgStatusPagesPageIdRouteImport } from './routes/_app/$org/status-pages/$pageId'
+import { Route as AppOrgSuitesIndexRouteImport } from './routes/_app/$org/suites/index'
+import { Route as AppOrgSuitesRunIdRouteImport } from './routes/_app/$org/suites/$runId'
 import { Route as AppOrgChecksCheckIdIndexRouteImport } from './routes/_app/$org/checks/$checkId/index'
 import { Route as AppOrgChecksCheckIdEditRouteImport } from './routes/_app/$org/checks/$checkId/edit'
 import { Route as AppOrgSettingsProjectsProjectIdRouteImport } from './routes/_app/$org/settings/projects/$projectId'
+import { Route as AppOrgSuitesTestsTestIdRouteImport } from './routes/_app/$org/suites/tests/$testId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -194,6 +198,11 @@ const AppOrgSettingsRouteRoute = AppOrgSettingsRouteRouteImport.update({
 const AppOrgStatusPagesRouteRoute = AppOrgStatusPagesRouteRouteImport.update({
   id: '/status-pages',
   path: '/status-pages',
+  getParentRoute: () => AppOrgRoute,
+} as any)
+const AppOrgSuitesRouteRoute = AppOrgSuitesRouteRouteImport.update({
+  id: '/suites',
+  path: '/suites',
   getParentRoute: () => AppOrgRoute,
 } as any)
 const AuthLoginMfaRoute = AuthLoginMfaRouteImport.update({
@@ -346,6 +355,16 @@ const AppOrgStatusPagesPageIdRoute = AppOrgStatusPagesPageIdRouteImport.update({
   path: '/$pageId',
   getParentRoute: () => AppOrgStatusPagesRouteRoute,
 } as any)
+const AppOrgSuitesIndexRoute = AppOrgSuitesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgSuitesRouteRoute,
+} as any)
+const AppOrgSuitesRunIdRoute = AppOrgSuitesRunIdRouteImport.update({
+  id: '/$runId',
+  path: '/$runId',
+  getParentRoute: () => AppOrgSuitesRouteRoute,
+} as any)
 const AppOrgChecksCheckIdIndexRoute =
   AppOrgChecksCheckIdIndexRouteImport.update({
     id: '/',
@@ -363,6 +382,11 @@ const AppOrgSettingsProjectsProjectIdRoute =
     path: '/projects/$projectId',
     getParentRoute: () => AppOrgSettingsRouteRoute,
   } as any)
+const AppOrgSuitesTestsTestIdRoute = AppOrgSuitesTestsTestIdRouteImport.update({
+  id: '/tests/$testId',
+  path: '/tests/$testId',
+  getParentRoute: () => AppOrgSuitesRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -385,6 +409,7 @@ export interface FileRoutesByFullPath {
   '/$org/runs': typeof AppOrgRunsRouteRouteWithChildren
   '/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
   '/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
+  '/$org/suites': typeof AppOrgSuitesRouteRouteWithChildren
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
@@ -410,6 +435,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
+  '/$org/suites/$runId': typeof AppOrgSuitesRunIdRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
   '/$org/drafts/': typeof AppOrgDraftsIndexRoute
   '/$org/incidents/': typeof AppOrgIncidentsIndexRoute
@@ -418,8 +444,10 @@ export interface FileRoutesByFullPath {
   '/$org/runs/': typeof AppOrgRunsIndexRoute
   '/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
+  '/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -458,6 +486,7 @@ export interface FileRoutesByTo {
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
+  '/$org/suites/$runId': typeof AppOrgSuitesRunIdRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
   '/$org/drafts': typeof AppOrgDraftsIndexRoute
   '/$org/incidents': typeof AppOrgIncidentsIndexRoute
@@ -466,8 +495,10 @@ export interface FileRoutesByTo {
   '/$org/runs': typeof AppOrgRunsIndexRoute
   '/$org/settings': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages': typeof AppOrgStatusPagesIndexRoute
+  '/$org/suites': typeof AppOrgSuitesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdIndexRoute
 }
 export interface FileRoutesById {
@@ -494,6 +525,7 @@ export interface FileRoutesById {
   '/_app/$org/runs': typeof AppOrgRunsRouteRouteWithChildren
   '/_app/$org/settings': typeof AppOrgSettingsRouteRouteWithChildren
   '/_app/$org/status-pages': typeof AppOrgStatusPagesRouteRouteWithChildren
+  '/_app/$org/suites': typeof AppOrgSuitesRouteRouteWithChildren
   '/_app/$org/account': typeof AppOrgAccountRoute
   '/_app/$org/admin': typeof AppOrgAdminRoute
   '/_app/$org/reports': typeof AppOrgReportsRoute
@@ -519,6 +551,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/_app/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
+  '/_app/$org/suites/$runId': typeof AppOrgSuitesRunIdRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
   '/_app/$org/drafts/': typeof AppOrgDraftsIndexRoute
   '/_app/$org/incidents/': typeof AppOrgIncidentsIndexRoute
@@ -527,8 +560,10 @@ export interface FileRoutesById {
   '/_app/$org/runs/': typeof AppOrgRunsIndexRoute
   '/_app/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/_app/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
+  '/_app/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/_app/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/_app/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -554,6 +589,7 @@ export interface FileRouteTypes {
     | '/$org/runs'
     | '/$org/settings'
     | '/$org/status-pages'
+    | '/$org/suites'
     | '/$org/account'
     | '/$org/admin'
     | '/$org/reports'
@@ -579,6 +615,7 @@ export interface FileRouteTypes {
     | '/$org/settings/usage'
     | '/$org/settings/variables'
     | '/$org/status-pages/$pageId'
+    | '/$org/suites/$runId'
     | '/$org/checks/'
     | '/$org/drafts/'
     | '/$org/incidents/'
@@ -587,8 +624,10 @@ export interface FileRouteTypes {
     | '/$org/runs/'
     | '/$org/settings/'
     | '/$org/status-pages/'
+    | '/$org/suites/'
     | '/$org/checks/$checkId/edit'
     | '/$org/settings/projects/$projectId'
+    | '/$org/suites/tests/$testId'
     | '/$org/checks/$checkId/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -627,6 +666,7 @@ export interface FileRouteTypes {
     | '/$org/settings/usage'
     | '/$org/settings/variables'
     | '/$org/status-pages/$pageId'
+    | '/$org/suites/$runId'
     | '/$org/checks'
     | '/$org/drafts'
     | '/$org/incidents'
@@ -635,8 +675,10 @@ export interface FileRouteTypes {
     | '/$org/runs'
     | '/$org/settings'
     | '/$org/status-pages'
+    | '/$org/suites'
     | '/$org/checks/$checkId/edit'
     | '/$org/settings/projects/$projectId'
+    | '/$org/suites/tests/$testId'
     | '/$org/checks/$checkId'
   id:
     | '__root__'
@@ -662,6 +704,7 @@ export interface FileRouteTypes {
     | '/_app/$org/runs'
     | '/_app/$org/settings'
     | '/_app/$org/status-pages'
+    | '/_app/$org/suites'
     | '/_app/$org/account'
     | '/_app/$org/admin'
     | '/_app/$org/reports'
@@ -687,6 +730,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/usage'
     | '/_app/$org/settings/variables'
     | '/_app/$org/status-pages/$pageId'
+    | '/_app/$org/suites/$runId'
     | '/_app/$org/checks/'
     | '/_app/$org/drafts/'
     | '/_app/$org/incidents/'
@@ -695,8 +739,10 @@ export interface FileRouteTypes {
     | '/_app/$org/runs/'
     | '/_app/$org/settings/'
     | '/_app/$org/status-pages/'
+    | '/_app/$org/suites/'
     | '/_app/$org/checks/$checkId/edit'
     | '/_app/$org/settings/projects/$projectId'
+    | '/_app/$org/suites/tests/$testId'
     | '/_app/$org/checks/$checkId/'
   fileRoutesById: FileRoutesById
 }
@@ -890,6 +936,13 @@ declare module '@tanstack/react-router' {
       path: '/status-pages'
       fullPath: '/$org/status-pages'
       preLoaderRoute: typeof AppOrgStatusPagesRouteRouteImport
+      parentRoute: typeof AppOrgRoute
+    }
+    '/_app/$org/suites': {
+      id: '/_app/$org/suites'
+      path: '/suites'
+      fullPath: '/$org/suites'
+      preLoaderRoute: typeof AppOrgSuitesRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
     '/_auth/login_/mfa': {
@@ -1095,6 +1148,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgStatusPagesPageIdRouteImport
       parentRoute: typeof AppOrgStatusPagesRouteRoute
     }
+    '/_app/$org/suites/': {
+      id: '/_app/$org/suites/'
+      path: '/'
+      fullPath: '/$org/suites/'
+      preLoaderRoute: typeof AppOrgSuitesIndexRouteImport
+      parentRoute: typeof AppOrgSuitesRouteRoute
+    }
+    '/_app/$org/suites/$runId': {
+      id: '/_app/$org/suites/$runId'
+      path: '/$runId'
+      fullPath: '/$org/suites/$runId'
+      preLoaderRoute: typeof AppOrgSuitesRunIdRouteImport
+      parentRoute: typeof AppOrgSuitesRouteRoute
+    }
     '/_app/$org/checks/$checkId/': {
       id: '/_app/$org/checks/$checkId/'
       path: '/'
@@ -1115,6 +1182,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/settings/projects/$projectId'
       preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
+    }
+    '/_app/$org/suites/tests/$testId': {
+      id: '/_app/$org/suites/tests/$testId'
+      path: '/tests/$testId'
+      fullPath: '/$org/suites/tests/$testId'
+      preLoaderRoute: typeof AppOrgSuitesTestsTestIdRouteImport
+      parentRoute: typeof AppOrgSuitesRouteRoute
     }
   }
 }
@@ -1274,6 +1348,21 @@ const AppOrgStatusPagesRouteRouteWithChildren =
     AppOrgStatusPagesRouteRouteChildren,
   )
 
+interface AppOrgSuitesRouteRouteChildren {
+  AppOrgSuitesRunIdRoute: typeof AppOrgSuitesRunIdRoute
+  AppOrgSuitesIndexRoute: typeof AppOrgSuitesIndexRoute
+  AppOrgSuitesTestsTestIdRoute: typeof AppOrgSuitesTestsTestIdRoute
+}
+
+const AppOrgSuitesRouteRouteChildren: AppOrgSuitesRouteRouteChildren = {
+  AppOrgSuitesRunIdRoute: AppOrgSuitesRunIdRoute,
+  AppOrgSuitesIndexRoute: AppOrgSuitesIndexRoute,
+  AppOrgSuitesTestsTestIdRoute: AppOrgSuitesTestsTestIdRoute,
+}
+
+const AppOrgSuitesRouteRouteWithChildren =
+  AppOrgSuitesRouteRoute._addFileChildren(AppOrgSuitesRouteRouteChildren)
+
 interface AppOrgRouteChildren {
   AppOrgChecksRouteRoute: typeof AppOrgChecksRouteRouteWithChildren
   AppOrgDraftsRouteRoute: typeof AppOrgDraftsRouteRouteWithChildren
@@ -1283,6 +1372,7 @@ interface AppOrgRouteChildren {
   AppOrgRunsRouteRoute: typeof AppOrgRunsRouteRouteWithChildren
   AppOrgSettingsRouteRoute: typeof AppOrgSettingsRouteRouteWithChildren
   AppOrgStatusPagesRouteRoute: typeof AppOrgStatusPagesRouteRouteWithChildren
+  AppOrgSuitesRouteRoute: typeof AppOrgSuitesRouteRouteWithChildren
   AppOrgAccountRoute: typeof AppOrgAccountRoute
   AppOrgAdminRoute: typeof AppOrgAdminRoute
   AppOrgReportsRoute: typeof AppOrgReportsRoute
@@ -1298,6 +1388,7 @@ const AppOrgRouteChildren: AppOrgRouteChildren = {
   AppOrgRunsRouteRoute: AppOrgRunsRouteRouteWithChildren,
   AppOrgSettingsRouteRoute: AppOrgSettingsRouteRouteWithChildren,
   AppOrgStatusPagesRouteRoute: AppOrgStatusPagesRouteRouteWithChildren,
+  AppOrgSuitesRouteRoute: AppOrgSuitesRouteRouteWithChildren,
   AppOrgAccountRoute: AppOrgAccountRoute,
   AppOrgAdminRoute: AppOrgAdminRoute,
   AppOrgReportsRoute: AppOrgReportsRoute,

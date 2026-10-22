@@ -8,6 +8,7 @@ import {
   ChevronsUpDown,
   CircleAlert,
   FileChartColumn,
+  FlaskConical,
   Gauge,
   ListChecks,
   LogOut,
@@ -68,6 +69,7 @@ const MONITOR: Item[] = [
   { to: "/$org/checks", label: "Checks", icon: ListChecks },
   { to: "/$org/incidents", label: "Incidents", icon: CircleAlert },
   { to: "/$org/runs", label: "Runs", icon: Activity },
+  { to: "/$org/suites", label: "Suites", icon: FlaskConical },
   { to: "/$org/reports", label: "Reports", icon: FileChartColumn },
   { to: "/$org/drafts", label: "AI drafts", icon: Sparkles },
 ];

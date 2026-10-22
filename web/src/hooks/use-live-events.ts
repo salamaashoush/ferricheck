@@ -10,6 +10,7 @@ type Payload = {
   recordingId?: string;
   jobId?: string;
   runId?: string;
+  suiteRunId?: string;
 };
 
 /** What each event makes stale. */
@@ -50,6 +51,13 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       ];
     case "agent.updated":
       return [[...keys.org(org), "agents"]];
+    case "suite.updated":
+      return data.suiteRunId
+        ? [
+            [...keys.suites(org), "list"],
+            [...keys.suites(org), "detail", data.suiteRunId],
+          ]
+        : [[...keys.suites(org), "list"]];
     default:
       return [];
   }
@@ -69,6 +77,7 @@ const EVENTS = [
   "observability.updated",
   "config.updated",
   "agent.updated",
+  "suite.updated",
 ];
 
 /**

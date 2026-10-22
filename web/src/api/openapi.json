@@ -1704,6 +1704,87 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/blobs": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Uploads blobs as a pack: for each, a line `\"<digest> <size>\\n\"` and then\nexactly that many bytes. Each blob is checked against its digest before\nit is kept, and one the organization has is skipped. A pack carries at\nmost 64 MiB, a blob at most 32 MiB.",
+        "operationId": "suites_upload_blobs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Blobs, each a header line `<sha256> <size>` and its bytes",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedBlobs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/blobs/missing": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Which of these blobs the organization lacks. Those it has count as\nused, so retention keeps them.",
+        "operationId": "suites_missing_blobs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlobDigests"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingBlobs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/channels": {
       "get": {
         "tags": [
@@ -4794,6 +4875,63 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/manifests/{digest}": {
+      "put": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Names a tree: every file's path, blob and executable bit, as compact\nJSON with files sorted by path, sent as the bytes `digest` is the\nSHA-256 of. Every blob it names must have been uploaded.",
+        "operationId": "suites_put_manifest",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Manifest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManifestInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/members": {
       "get": {
         "tags": [
@@ -6775,6 +6913,536 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/suite-runs": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Recent suite runs, newest first.",
+        "operationId": "suites_list_suite_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A project's id.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`running`, `passed`, `failed`, `not_judged` or `cancelled`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SuiteRunSummary"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Starts a suite run: its tests are grouped into units that the pool's\nworkers take as they free up. A CI build and attempt that already has a\nrun gets it back (`200`), so a retried step does not run the suite twice.",
+        "operationId": "suites_create_suite_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuiteRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteRun"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteRun"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A suite run with its units. With `waitSeconds` the answer waits until\nthe run has a verdict.",
+        "operationId": "suites_get_suite_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteRun"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Stops a run: no more units are handed out, and the workers running its\nunits are told to stop at once.",
+        "operationId": "suites_cancel_suite_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteRun"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}/results": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Results as they are recorded, oldest first, for following a run live.",
+        "operationId": "suites_suite_run_results",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Results after this `seq`; the last answer's `seq` to page on.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until a result arrives or the run ends, for up to\nthis many seconds (at most 25).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteResults"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "One attempt with its steps.",
+        "operationId": "suites_suite_result",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "result",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteResultDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}/artifacts/{name}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A trace, video, screenshot or error context of one attempt. Answers byte\nranges, so a video seeks.",
+        "operationId": "suites_result_artifact",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "result",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}/tests": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "Every test of a run with its attempts, folded into how it ended.",
+        "operationId": "suites_suite_run_tests",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Only these outcomes, comma-separated (`failed,flaky`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SuiteTest"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs/{id}/units/{unit}/events": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A unit's ferridriver events as JSON Lines in the blob schema, step\nevents left out: `ferridriver merge-reports` reads them to build the\nrun's `JUnit`, JSON or blob report.",
+        "operationId": "suites_unit_events",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "unit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tests/{id}": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky.",
+        "operationId": "suites_get_test",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/usage": {
       "get": {
         "tags": [
@@ -7927,6 +8595,21 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "BlobDigests": {
+        "type": "object",
+        "required": [
+          "digests"
+        ],
+        "properties": {
+          "digests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "SHA-256 digests, lowercase hex."
           }
         }
       },
@@ -12362,7 +13045,8 @@
           "run",
           "trial",
           "explore",
-          "recording"
+          "recording",
+          "suite"
         ]
       },
       "JobView": {
@@ -12826,6 +13510,70 @@
           }
         }
       },
+      "Manifest": {
+        "type": "object",
+        "description": "A file tree by content: every path a run needs and the blob it holds.",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestFile"
+            }
+          }
+        }
+      },
+      "ManifestFile": {
+        "type": "object",
+        "required": [
+          "path",
+          "digest",
+          "size"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Relative, `/`-separated, without `.` or `..` segments."
+          },
+          "digest": {
+            "type": "string",
+            "description": "The blob holding its bytes."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "executable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ManifestInfo": {
+        "type": "object",
+        "required": [
+          "digest",
+          "files",
+          "size"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The tree's size in bytes.",
+            "minimum": 0
+          }
+        }
+      },
       "Me": {
         "type": "object",
         "required": [
@@ -12969,6 +13717,21 @@
               "type": "string"
             },
             "description": "Organizations of yours that require a second factor."
+          }
+        }
+      },
+      "MissingBlobs": {
+        "type": "object",
+        "required": [
+          "missing"
+        ],
+        "properties": {
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The digests asked about that the organization has no blob for."
           }
         }
       },
@@ -14406,6 +15169,115 @@
           }
         }
       },
+      "Page_SuiteRunSummary": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "project",
+                "location",
+                "mode",
+                "source",
+                "ci",
+                "status",
+                "counts",
+                "createdAt",
+                "url"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "location": {
+                  "type": "string",
+                  "description": "The pool's location slug."
+                },
+                "mode": {
+                  "$ref": "#/components/schemas/SuiteMode"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "ci": {
+                  "$ref": "#/components/schemas/SuiteCi"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`running`, then `passed`, `failed`, `not_judged` (the platform could\nnot run some tests) or `cancelled`."
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why it stopped early or was not judged."
+                },
+                "counts": {
+                  "$ref": "#/components/schemas/SuiteCounts"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "finishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "createdBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Who started it: a person's name or an API key's."
+                },
+                "url": {
+                  "type": "string",
+                  "description": "The run's page in the web app."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "PerformanceConfig": {
         "type": "object",
         "description": "Loads a page in Chromium under a performance trace and judges Core Web\nVitals against budgets.",
@@ -15483,6 +16355,42 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "ResultArtifact": {
+        "type": "object",
+        "description": "An artifact of a result, without its storage key.",
+        "required": [
+          "name",
+          "contentType",
+          "size"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "attachment": {
+            "type": "string",
+            "description": "The attachment's own name in ferridriver (`trace`, `video`,\n`screenshot-on-failure`, `error-context`)."
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -16578,6 +17486,7 @@
           "checks:read",
           "checks:write",
           "runs:trigger",
+          "suites:run",
           "incidents:read",
           "incidents:write",
           "alerting:read",
@@ -17246,6 +18155,783 @@
           "interrupted"
         ]
       },
+      "SuiteAttempt": {
+        "type": "object",
+        "required": [
+          "resultId",
+          "unit",
+          "delivery",
+          "attempt",
+          "status",
+          "durationMs",
+          "artifacts"
+        ],
+        "properties": {
+          "resultId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "unit": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "delivery": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResultArtifact"
+            }
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SuiteCi": {
+        "type": "object",
+        "description": "Where a run came from in CI. `buildId` and `attempt` together name at\nmost one run per project: starting it again returns that run.",
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`github`, `gitlab`, `buildkite`, or any name."
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The build's attempt, from 1."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SuiteCounts": {
+        "type": "object",
+        "description": "Tests by how they ended, each folded over its attempts.",
+        "required": [
+          "total",
+          "passed",
+          "failed",
+          "flaky",
+          "skipped",
+          "pending"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "flaky": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Failed, then passed on a retry."
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "No final result yet."
+          }
+        }
+      },
+      "SuiteMode": {
+        "type": "string",
+        "description": "Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`\nfor Cucumber features.",
+        "enum": [
+          "test",
+          "bdd"
+        ]
+      },
+      "SuiteResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "seq",
+          "testId",
+          "stableId",
+          "titlePath",
+          "file",
+          "unit",
+          "delivery",
+          "attempt",
+          "final",
+          "status",
+          "durationMs",
+          "artifacts",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its place among the run's results, in the order they were recorded."
+          },
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stableId": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "unit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The unit's ordinal."
+          },
+          "delivery": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 for the first try, then each retry."
+          },
+          "final": {
+            "type": "boolean",
+            "description": "No retry follows it."
+          },
+          "status": {
+            "type": "string",
+            "description": "`passed`, `failed`, `timed_out`, `skipped` or `interrupted`."
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResultArtifact"
+            }
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SuiteResultDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SuiteResult"
+          },
+          {
+            "type": "object",
+            "required": [
+              "steps"
+            ],
+            "properties": {
+              "errorStack": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "description": "The attempt's steps as ferridriver reported them."
+              }
+            }
+          }
+        ]
+      },
+      "SuiteResults": {
+        "type": "object",
+        "required": [
+          "items",
+          "seq",
+          "status",
+          "counts"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteResult"
+            }
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last result's `seq`, to ask for what comes after."
+          },
+          "status": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SuiteCounts"
+          }
+        }
+      },
+      "SuiteRun": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SuiteRunSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "manifest",
+              "workdir",
+              "labels",
+              "browser",
+              "workers",
+              "env",
+              "units"
+            ],
+            "properties": {
+              "manifest": {
+                "type": "string"
+              },
+              "workdir": {
+                "type": "string"
+              },
+              "config": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "browser": {
+                "type": "string"
+              },
+              "maxFailures": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "retries": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "workers": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "env": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "units": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SuiteUnit"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SuiteRunRequest": {
+        "type": "object",
+        "required": [
+          "project"
+        ],
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "The project's id or slug."
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the project's environments, by name; its secrets and variables\ncome before the project's."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digest of the uploaded manifest of the suite's files."
+          },
+          "listing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digest of the uploaded blob holding `ferridriver test --list\n--format json` (or `bdd --list`) as run in `workdir`."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuiteMode",
+                "description": "`test` for specs, `bdd` for features."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workdir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config's directory inside the manifest; empty for its root."
+          },
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The config file in `workdir`, when it is not one ferridriver finds by\nitself (`ferridriver.toml` and the like)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What tests' identities are scoped to inside the project: a repository\nand directory, such as `acme/web:e2e`. Defaults to the repository and\nworkdir, or `default`."
+          },
+          "ci": {
+            "$ref": "#/components/schemas/SuiteCi"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The pool to run on, by location slug. Defaults to a location with a\nworker online that runs suites, the organization's own first."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels every worker taking a unit must carry."
+          },
+          "browser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserName",
+                "description": "The browser workers must have; `chromium` by default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxFailures": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Stop handing out units once this many tests have failed."
+          },
+          "retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Retries per test, over the suite's own setting."
+          },
+          "workers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "ferridriver workers per unit, each with its own browser; 1 by default."
+          },
+          "env": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Secrets and variables the suite reads from `process.env`, by name."
+          },
+          "unitSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long a unit should take, in seconds; 30 by default.",
+            "minimum": 0
+          },
+          "rerunOf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Runs the files and tests of this earlier run again; fields given here\nreplace its settings."
+          },
+          "onlyFailed": {
+            "type": "boolean",
+            "description": "With `rerunOf`, only the tests that did not pass there."
+          }
+        }
+      },
+      "SuiteRunSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "project",
+          "location",
+          "mode",
+          "source",
+          "ci",
+          "status",
+          "counts",
+          "createdAt",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "description": "The pool's location slug."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SuiteMode"
+          },
+          "source": {
+            "type": "string"
+          },
+          "ci": {
+            "$ref": "#/components/schemas/SuiteCi"
+          },
+          "status": {
+            "type": "string",
+            "description": "`running`, then `passed`, `failed`, `not_judged` (the platform could\nnot run some tests) or `cancelled`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stopped early or was not judged."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SuiteCounts"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who started it: a person's name or an API key's."
+          },
+          "url": {
+            "type": "string",
+            "description": "The run's page in the web app."
+          }
+        }
+      },
+      "SuiteTest": {
+        "type": "object",
+        "required": [
+          "testId",
+          "stableId",
+          "titlePath",
+          "file",
+          "tags",
+          "configProject",
+          "outcome",
+          "attempts"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stableId": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "configProject": {
+            "type": "string",
+            "description": "ferridriver's project (browser configuration); empty without any."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`passed`, `failed`, `flaky` (failed, then passed on a retry),\n`skipped`, or `pending` while it has no final result."
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The latest attempt's."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuiteAttempt"
+            }
+          }
+        }
+      },
+      "SuiteUnit": {
+        "type": "object",
+        "required": [
+          "id",
+          "ordinal",
+          "status",
+          "tests",
+          "expectedMs",
+          "delivery"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ordinal": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `running`, `passed`, `failed`, `lost` (its worker went away;\na later unit carries its unfinished tests), `error` or `cancelled`."
+          },
+          "tests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expectedMs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "delivery": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How often these tests had been handed out, this time included."
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The lost unit whose tests this one runs again."
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exitCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`check` (the suite's own fault) or `platform`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "TagSla": {
         "allOf": [
           {
@@ -17340,6 +19026,72 @@
           }
         }
       },
+      "TestDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "source",
+          "stableId",
+          "titlePath",
+          "file",
+          "tags",
+          "configProject",
+          "stats",
+          "history"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string"
+          },
+          "stableId": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "configProject": {
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/TestStats"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TestRun"
+            },
+            "description": "The test's recent runs, newest first."
+          }
+        }
+      },
       "TestOutcome": {
         "type": "object",
         "required": [
@@ -17426,6 +19178,103 @@
             }
           }
         ]
+      },
+      "TestRun": {
+        "type": "object",
+        "required": [
+          "suiteRunId",
+          "runStatus",
+          "createdAt",
+          "outcome",
+          "attempts"
+        ],
+        "properties": {
+          "suiteRunId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runStatus": {
+            "type": "string"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TestStats": {
+        "type": "object",
+        "required": [
+          "runs",
+          "passed",
+          "failed",
+          "flaky",
+          "flakeRate"
+        ],
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "description": "Runs in the window below.",
+            "minimum": 0
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "flaky": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "flakeRate": {
+            "type": "number",
+            "format": "double",
+            "description": "Flaky runs over runs with a verdict for the test."
+          },
+          "medianMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Median of the passing attempts."
+          }
+        }
       },
       "Timings": {
         "type": "object",
@@ -17672,6 +19521,31 @@
               "boolean",
               "null"
             ]
+          }
+        }
+      },
+      "UploadedBlobs": {
+        "type": "object",
+        "required": [
+          "stored",
+          "present",
+          "bytes"
+        ],
+        "properties": {
+          "stored": {
+            "type": "integer",
+            "description": "Blobs written now.",
+            "minimum": 0
+          },
+          "present": {
+            "type": "integer",
+            "description": "Blobs the organization already had, whose bytes were skipped.",
+            "minimum": 0
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -18287,6 +20161,9 @@
     },
     {
       "name": "recordings"
+    },
+    {
+      "name": "suites"
     },
     {
       "name": "audit"

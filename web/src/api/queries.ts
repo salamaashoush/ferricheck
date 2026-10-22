@@ -15,6 +15,7 @@ export const keys = {
   incidents: (org: string) => ["org", org, "incidents"] as const,
   drafts: (org: string) => ["org", org, "drafts"] as const,
   recordings: (org: string) => ["org", org, "recordings"] as const,
+  suites: (org: string) => ["org", org, "suites"] as const,
 };
 
 export const meQuery = queryOptions({
@@ -420,6 +421,39 @@ export const recordingQuery = (org: string, id: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/recordings/{id}", { params: { path: { org, id } } })),
   });
 
+export type SuiteRunFilter = { project?: string; branch?: string; status?: string };
+
+export const suiteRunsQuery = (org: string, filter: SuiteRunFilter) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.suites(org), "list", filter],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/suite-runs", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, ...filter } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const suiteRunQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "detail", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/suite-runs/{id}", { params: { path: { org, id } } })),
+  });
+
+export const suiteTestsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "detail", id, "tests"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/suite-runs/{id}/tests", { params: { path: { org, id } } })),
+  });
+
+export const testQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.suites(org), "tests", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/tests/{id}", { params: { path: { org, id } } })),
+  });
+
 export const sessionsQuery = queryOptions({
   queryKey: ["me", "sessions"],
   queryFn: () => load(api.GET("/api/v1/me/sessions")),
@@ -473,3 +507,8 @@ export type SlaReport = Schemas["SlaReport"];
 export type EscalationPolicy = Schemas["EscalationPolicy"];
 export type Location = Schemas["Location"];
 export type Runner = Schemas["Runner"];
+export type SuiteRunSummary = Schemas["SuiteRunSummary"];
+export type SuiteRun = Schemas["SuiteRun"];
+export type SuiteTest = Schemas["SuiteTest"];
+export type SuiteAttempt = Schemas["SuiteAttempt"];
+export type TestDetail = Schemas["TestDetail"];

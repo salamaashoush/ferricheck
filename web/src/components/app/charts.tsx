@@ -274,6 +274,67 @@ export function UsageChart({ days, className }: { days: Schemas["UsageDay"][]; c
   );
 }
 
+const testDurationConfig = {
+  durationMs: { label: "Duration", color: "var(--chart-1)" },
+} satisfies ChartConfig;
+
+export const testDurationLegend = [
+  { label: "Duration", color: "var(--chart-1)" },
+  { label: "Failed", color: "var(--bad)" },
+];
+
+/** A test's duration in each of its runs, oldest first; a run where it failed is a `bad` dot. */
+export function TestDurationChart({
+  runs,
+  className,
+}: {
+  runs: { at: string; durationMs: number | null; failed: boolean }[];
+  className?: string;
+}) {
+  const max = Math.max(0, ...runs.map((run) => run.durationMs ?? 0));
+  return (
+    <ChartContainer config={testDurationConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
+      <LineChart data={runs} margin={{ top: 8, left: 0, right: 8, bottom: 0 }}>
+        {grid}
+        <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(true)} minTickGap={48} />
+        <YAxis tickLine={false} axisLine={false} width={52} tickCount={4} tickFormatter={axisFormatter(max)} />
+        <ChartTooltip
+          cursor={{ stroke: "var(--border-strong)" }}
+          content={
+            <ChartTooltipContent
+              labelFormatter={tooltipTime}
+              formatter={(value) => (
+                <span className="flex w-full justify-between gap-4">
+                  <span className="text-muted-foreground">Duration</span>
+                  <span className="font-mono tabular-nums">{ms(Number(value))}</span>
+                </span>
+              )}
+            />
+          }
+        />
+        <Line
+          dataKey="durationMs"
+          type="monotone"
+          stroke="var(--color-durationMs)"
+          strokeWidth={1.5}
+          connectNulls
+          isAnimationActive={false}
+          dot={(props: { cx?: number; cy?: number; index?: number; payload?: { failed: boolean } }) => (
+            <circle
+              key={props.index}
+              cx={props.cx}
+              cy={props.cy}
+              r={props.payload?.failed ? 3 : 2}
+              fill={props.payload?.failed ? "var(--bad)" : "var(--color-durationMs)"}
+              stroke="none"
+            />
+          )}
+        />
+      </LineChart>
+    </ChartContainer>
+  );
+}
+
 /** A trend with no axes, for latency or volume beside a number. */
 export function Sparkline({
   values,

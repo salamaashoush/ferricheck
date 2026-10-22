@@ -797,6 +797,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/blobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Uploads blobs as a pack: for each, a line `"<digest> <size>\n"` and then
+         *     exactly that many bytes. Each blob is checked against its digest before
+         *     it is kept, and one the organization has is skipped. A pack carries at
+         *     most 64 MiB, a blob at most 32 MiB.
+         */
+        post: operations["suites_upload_blobs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/blobs/missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Which of these blobs the organization lacks. Those it has count as
+         *     used, so retention keeps them.
+         */
+        post: operations["suites_missing_blobs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/channels": {
         parameters: {
             query?: never;
@@ -1679,6 +1721,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/manifests/{digest}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Names a tree: every file's path, blob and executable bit, as compact
+         *     JSON with files sorted by path, sent as the bytes `digest` is the
+         *     SHA-256 of. Every blob it names must have been uploaded.
+         */
+        put: operations["suites_put_manifest"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/members": {
         parameters: {
             query?: never;
@@ -2283,6 +2346,180 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/suite-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent suite runs, newest first. */
+        get: operations["suites_list_suite_runs"];
+        put?: never;
+        /**
+         * Starts a suite run: its tests are grouped into units that the pool's
+         *     workers take as they free up. A CI build and attempt that already has a
+         *     run gets it back (`200`), so a retried step does not run the suite twice.
+         */
+        post: operations["suites_create_suite_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A suite run with its units. With `waitSeconds` the answer waits until
+         *     the run has a verdict.
+         */
+        get: operations["suites_get_suite_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stops a run: no more units are handed out, and the workers running its
+         *     units are told to stop at once.
+         */
+        post: operations["suites_cancel_suite_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Results as they are recorded, oldest first, for following a run live. */
+        get: operations["suites_suite_run_results"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One attempt with its steps. */
+        get: operations["suites_suite_result"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}/results/{result}/artifacts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A trace, video, screenshot or error context of one attempt. Answers byte
+         *     ranges, so a video seeks.
+         */
+        get: operations["suites_result_artifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every test of a run with its attempts, folded into how it ended. */
+        get: operations["suites_suite_run_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs/{id}/units/{unit}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A unit's ferridriver events as JSON Lines in the blob schema, step
+         *     events left out: `ferridriver merge-reports` reads them to build the
+         *     run's `JUnit`, JSON or blob report.
+         */
+        get: operations["suites_unit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/tests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A test's history across runs: how each ended, how long it took, and how
+         *     often it was flaky.
+         */
+        get: operations["suites_get_test"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/usage": {
         parameters: {
             query?: never;
@@ -2680,6 +2917,10 @@ export interface components {
             /** Format: int32 */
             durationMs?: number | null;
             error?: string | null;
+        };
+        BlobDigests: {
+            /** @description SHA-256 digests, lowercase hex. */
+            digests: string[];
         };
         /** @description A browser and the version it reported when launched. */
         BrowserBuild: {
@@ -4079,7 +4320,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "explore" | "recording";
+        JobKind: "run" | "trial" | "explore" | "recording" | "suite";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -4262,6 +4503,28 @@ export interface components {
             email: string;
             password: string;
         };
+        /** @description A file tree by content: every path a run needs and the blob it holds. */
+        Manifest: {
+            files: components["schemas"]["ManifestFile"][];
+        };
+        ManifestFile: {
+            /** @description Relative, `/`-separated, without `.` or `..` segments. */
+            path: string;
+            /** @description The blob holding its bytes. */
+            digest: string;
+            /** Format: int64 */
+            size: number;
+            executable?: boolean;
+        };
+        ManifestInfo: {
+            digest: string;
+            files: number;
+            /**
+             * Format: int64
+             * @description The tree's size in bytes.
+             */
+            size: number;
+        };
         Me: {
             user: components["schemas"]["User"];
             organizations: components["schemas"]["OrgSummary"][];
@@ -4315,6 +4578,10 @@ export interface components {
             recoveryCodesLeft: number;
             /** @description Organizations of yours that require a second factor. */
             requiredBy: string[];
+        };
+        MissingBlobs: {
+            /** @description The digests asked about that the organization has no blob for. */
+            missing: string[];
         };
         /** @enum {string} */
         MouseButton: "left" | "right" | "middle";
@@ -4794,6 +5061,41 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_SuiteRunSummary: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                project: string;
+                environment?: string | null;
+                /** @description The pool's location slug. */
+                location: string;
+                mode: components["schemas"]["SuiteMode"];
+                source: string;
+                ci: components["schemas"]["SuiteCi"];
+                /**
+                 * @description `running`, then `passed`, `failed`, `not_judged` (the platform could
+                 *     not run some tests) or `cancelled`.
+                 */
+                status: string;
+                /** @description Why it stopped early or was not judged. */
+                reason?: string | null;
+                counts: components["schemas"]["SuiteCounts"];
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                startedAt?: string | null;
+                /** Format: date-time */
+                finishedAt?: string | null;
+                /** @description Who started it: a person's name or an API key's. */
+                createdBy?: string | null;
+                /** @description The run's page in the web app. */
+                url: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         /**
          * @description Loads a page in Chromium under a performance trace and judges Core Web
          *     Vitals against budgets.
@@ -5141,6 +5443,19 @@ export interface components {
             /** Format: date-time */
             certExpiresAt?: string | null;
         };
+        /** @description An artifact of a result, without its storage key. */
+        ResultArtifact: {
+            name: string;
+            /**
+             * @description The attachment's own name in ferridriver (`trace`, `video`,
+             *     `screenshot-on-failure`, `error-context`).
+             */
+            attachment?: string;
+            contentType: string;
+            /** Format: int64 */
+            size: number;
+            kind?: components["schemas"]["ArtifactKind"] | null;
+        };
         /**
          * @description How the wait before each retry grows.
          * @enum {string}
@@ -5476,7 +5791,7 @@ export interface components {
             name: string;
         };
         /** @enum {string} */
-        Scope: "checks:read" | "checks:write" | "runs:trigger" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "admin";
+        Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "admin";
         Secret: {
             /** Format: uuid */
             id: string;
@@ -5692,6 +6007,294 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        SuiteAttempt: {
+            /** Format: uuid */
+            resultId: string;
+            /** Format: int32 */
+            unit: number;
+            /** Format: int32 */
+            delivery: number;
+            /** Format: int32 */
+            attempt: number;
+            status: string;
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
+            artifacts: components["schemas"]["ResultArtifact"][];
+            runner?: string | null;
+        };
+        /**
+         * @description Where a run came from in CI. `buildId` and `attempt` together name at
+         *     most one run per project: starting it again returns that run.
+         */
+        SuiteCi: {
+            /** @description `github`, `gitlab`, `buildkite`, or any name. */
+            provider?: string | null;
+            repository?: string | null;
+            branch?: string | null;
+            commit?: string | null;
+            buildId?: string | null;
+            /**
+             * Format: int32
+             * @description The build's attempt, from 1.
+             */
+            attempt?: number | null;
+            url?: string | null;
+        };
+        /** @description Tests by how they ended, each folded over its attempts. */
+        SuiteCounts: {
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            passed: number;
+            /** Format: int64 */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Failed, then passed on a retry.
+             */
+            flaky: number;
+            /** Format: int64 */
+            skipped: number;
+            /**
+             * Format: int64
+             * @description No final result yet.
+             */
+            pending: number;
+        };
+        /**
+         * @description Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
+         *     for Cucumber features.
+         * @enum {string}
+         */
+        SuiteMode: "test" | "bdd";
+        SuiteResult: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Its place among the run's results, in the order they were recorded.
+             */
+            seq: number;
+            /** Format: uuid */
+            testId: string;
+            stableId: string;
+            titlePath: string[];
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            /**
+             * Format: int32
+             * @description The unit's ordinal.
+             */
+            unit: number;
+            /** Format: int32 */
+            delivery: number;
+            /**
+             * Format: int32
+             * @description 0 for the first try, then each retry.
+             */
+            attempt: number;
+            /** @description No retry follows it. */
+            final: boolean;
+            /** @description `passed`, `failed`, `timed_out`, `skipped` or `interrupted`. */
+            status: string;
+            /** Format: int32 */
+            durationMs: number;
+            error?: string | null;
+            artifacts: components["schemas"]["ResultArtifact"][];
+            runner?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SuiteResultDetail: components["schemas"]["SuiteResult"] & {
+            errorStack?: string | null;
+            /** @description The attempt's steps as ferridriver reported them. */
+            steps: Record<string, never>[];
+        };
+        SuiteResults: {
+            items: components["schemas"]["SuiteResult"][];
+            /**
+             * Format: int64
+             * @description The last result's `seq`, to ask for what comes after.
+             */
+            seq: number;
+            status: string;
+            counts: components["schemas"]["SuiteCounts"];
+        };
+        SuiteRun: components["schemas"]["SuiteRunSummary"] & {
+            manifest: string;
+            workdir: string;
+            config?: string | null;
+            labels: string[];
+            browser: string;
+            /** Format: int32 */
+            maxFailures?: number | null;
+            /** Format: int32 */
+            retries?: number | null;
+            /** Format: int32 */
+            workers: number;
+            env: string[];
+            units: components["schemas"]["SuiteUnit"][];
+        };
+        SuiteRunRequest: {
+            /** @description The project's id or slug. */
+            project: string;
+            /**
+             * @description One of the project's environments, by name; its secrets and variables
+             *     come before the project's.
+             */
+            environment?: string | null;
+            /** @description The digest of the uploaded manifest of the suite's files. */
+            manifest?: string | null;
+            /**
+             * @description The digest of the uploaded blob holding `ferridriver test --list
+             *     --format json` (or `bdd --list`) as run in `workdir`.
+             */
+            listing?: string | null;
+            mode?: components["schemas"]["SuiteMode"] | null;
+            /** @description The config's directory inside the manifest; empty for its root. */
+            workdir?: string | null;
+            /**
+             * @description The config file in `workdir`, when it is not one ferridriver finds by
+             *     itself (`ferridriver.toml` and the like).
+             */
+            config?: string | null;
+            /**
+             * @description What tests' identities are scoped to inside the project: a repository
+             *     and directory, such as `acme/web:e2e`. Defaults to the repository and
+             *     workdir, or `default`.
+             */
+            source?: string | null;
+            ci?: components["schemas"]["SuiteCi"];
+            /**
+             * @description The pool to run on, by location slug. Defaults to a location with a
+             *     worker online that runs suites, the organization's own first.
+             */
+            location?: string | null;
+            /** @description Labels every worker taking a unit must carry. */
+            labels?: string[];
+            browser?: components["schemas"]["BrowserName"] | null;
+            /**
+             * Format: int32
+             * @description Stop handing out units once this many tests have failed.
+             */
+            maxFailures?: number | null;
+            /**
+             * Format: int32
+             * @description Retries per test, over the suite's own setting.
+             */
+            retries?: number | null;
+            /**
+             * Format: int32
+             * @description ferridriver workers per unit, each with its own browser; 1 by default.
+             */
+            workers?: number | null;
+            /** @description Secrets and variables the suite reads from `process.env`, by name. */
+            env?: string[];
+            /**
+             * Format: int32
+             * @description How long a unit should take, in seconds; 30 by default.
+             */
+            unitSeconds?: number | null;
+            /**
+             * Format: uuid
+             * @description Runs the files and tests of this earlier run again; fields given here
+             *     replace its settings.
+             */
+            rerunOf?: string | null;
+            /** @description With `rerunOf`, only the tests that did not pass there. */
+            onlyFailed?: boolean;
+        };
+        SuiteRunSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            project: string;
+            environment?: string | null;
+            /** @description The pool's location slug. */
+            location: string;
+            mode: components["schemas"]["SuiteMode"];
+            source: string;
+            ci: components["schemas"]["SuiteCi"];
+            /**
+             * @description `running`, then `passed`, `failed`, `not_judged` (the platform could
+             *     not run some tests) or `cancelled`.
+             */
+            status: string;
+            /** @description Why it stopped early or was not judged. */
+            reason?: string | null;
+            counts: components["schemas"]["SuiteCounts"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            /** @description Who started it: a person's name or an API key's. */
+            createdBy?: string | null;
+            /** @description The run's page in the web app. */
+            url: string;
+        };
+        SuiteTest: {
+            /** Format: uuid */
+            testId: string;
+            stableId: string;
+            titlePath: string[];
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            tags: string[];
+            /** @description ferridriver's project (browser configuration); empty without any. */
+            configProject: string;
+            /**
+             * @description `passed`, `failed`, `flaky` (failed, then passed on a retry),
+             *     `skipped`, or `pending` while it has no final result.
+             */
+            outcome: string;
+            /**
+             * Format: int32
+             * @description The latest attempt's.
+             */
+            durationMs?: number | null;
+            error?: string | null;
+            attempts: components["schemas"]["SuiteAttempt"][];
+        };
+        SuiteUnit: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            ordinal: number;
+            /**
+             * @description `queued`, `running`, `passed`, `failed`, `lost` (its worker went away;
+             *     a later unit carries its unfinished tests), `error` or `cancelled`.
+             */
+            status: string;
+            tests: number;
+            /** Format: int32 */
+            expectedMs: number;
+            /**
+             * Format: int32
+             * @description How often these tests had been handed out, this time included.
+             */
+            delivery: number;
+            /**
+             * Format: uuid
+             * @description The lost unit whose tests this one runs again.
+             */
+            replaces?: string | null;
+            runner?: string | null;
+            /** Format: int32 */
+            exitCode?: number | null;
+            /** @description `check` (the suite's own fault) or `platform`. */
+            cause?: string | null;
+            error?: string | null;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
         TagSla: components["schemas"]["Figures"] & {
             tag: string;
             /** @description Checks carrying the tag, with runs in the range or not. */
@@ -5738,6 +6341,23 @@ export interface components {
             /** @description The server closed the connection, rather than going quiet. */
             closed?: boolean;
         };
+        TestDetail: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            source: string;
+            stableId: string;
+            titlePath: string[];
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            tags: string[];
+            configProject: string;
+            stats: components["schemas"]["TestStats"];
+            /** @description The test's recent runs, newest first. */
+            history: components["schemas"]["TestRun"][];
+        };
         TestOutcome: {
             title: string;
             status: string;
@@ -5773,6 +6393,37 @@ export interface components {
              *     it ends and redacted from its report like secrets.
              */
             env?: components["schemas"]["EnvOverride"][];
+        };
+        TestRun: {
+            /** Format: uuid */
+            suiteRunId: string;
+            runStatus: string;
+            branch?: string | null;
+            commit?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            outcome: string;
+            /** Format: int32 */
+            durationMs?: number | null;
+            attempts: number;
+            error?: string | null;
+        };
+        TestStats: {
+            /** @description Runs in the window below. */
+            runs: number;
+            passed: number;
+            failed: number;
+            flaky: number;
+            /**
+             * Format: double
+             * @description Flaky runs over runs with a verdict for the test.
+             */
+            flakeRate: number;
+            /**
+             * Format: int32
+             * @description Median of the passing attempts.
+             */
+            medianMs?: number | null;
         };
         /** @description Milliseconds per phase of an HTTP request. */
         Timings: {
@@ -5859,6 +6510,14 @@ export interface components {
             name?: string | null;
             slug?: string | null;
             requireMfa?: boolean | null;
+        };
+        UploadedBlobs: {
+            /** @description Blobs written now. */
+            stored: number;
+            /** @description Blobs the organization already had, whose bytes were skipped. */
+            present: number;
+            /** Format: int64 */
+            bytes: number;
         };
         Usage: {
             plan: string;
@@ -7280,6 +7939,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Redirect"];
+                };
+            };
+        };
+    };
+    suites_upload_blobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        /** @description Blobs, each a header line `<sha256> <size>` and its bytes */
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedBlobs"];
+                };
+            };
+        };
+    };
+    suites_missing_blobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlobDigests"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingBlobs"];
                 };
             };
         };
@@ -9101,6 +9811,40 @@ export interface operations {
             };
         };
     };
+    suites_put_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Manifest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestInfo"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestInfo"];
+                };
+            };
+        };
+    };
     organizations_list_members: {
         parameters: {
             query?: never;
@@ -10260,6 +11004,277 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Notice"];
+                };
+            };
+        };
+    };
+    suites_list_suite_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description A project's id. */
+                project?: string;
+                branch?: string;
+                /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
+                status?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SuiteRunSummary"];
+                };
+            };
+        };
+    };
+    suites_create_suite_run: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuiteRunRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+        };
+    };
+    suites_get_suite_run: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+        };
+    };
+    suites_cancel_suite_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteRun"];
+                };
+            };
+        };
+    };
+    suites_suite_run_results: {
+        parameters: {
+            query?: {
+                /** @description Results after this `seq`; the last answer's `seq` to page on. */
+                after?: number;
+                limit?: number;
+                /**
+                 * @description Hold the request until a result arrives or the run ends, for up to
+                 *     this many seconds (at most 25).
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteResults"];
+                };
+            };
+        };
+    };
+    suites_suite_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                result: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteResultDetail"];
+                };
+            };
+        };
+    };
+    suites_result_artifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                result: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+        };
+    };
+    suites_suite_run_tests: {
+        parameters: {
+            query?: {
+                /** @description Only these outcomes, comma-separated (`failed,flaky`). */
+                outcome?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteTest"][];
+                };
+            };
+        };
+    };
+    suites_unit_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                unit: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+        };
+    };
+    suites_get_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestDetail"];
                 };
             };
         };

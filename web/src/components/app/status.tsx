@@ -32,9 +32,12 @@ const TONE: Record<string, Tone> = {
   minor: "warn",
   partial: "warn",
   identified: "warn",
+  flaky: "warn",
+  lost: "warn",
   failing: "bad",
   failed: "bad",
   error: "bad",
+  timed_out: "bad",
   open: "bad",
   outage: "bad",
   major: "bad",
@@ -58,6 +61,8 @@ const TONE: Record<string, Tone> = {
   none: "neutral",
   draft: "neutral",
   cancelled: "neutral",
+  skipped: "neutral",
+  interrupted: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {
