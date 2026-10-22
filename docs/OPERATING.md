@@ -311,6 +311,34 @@ compile or defines no tests is the check's own error and counts like a
 failure. `ferricheck_platform_errors_total` counts the first kind; a rising
 rate points at a runner or location to look after.
 
+## Variables, secrets and environments
+
+Checks read `{{NAME}}` (HTTP, multistep, TCP, DNS and SSL fields, a browser
+check's context) and `process.env.NAME` (browser scripts) from secrets and
+variables. A secret is encrypted, never shown again and redacted from every
+result; a variable is shown in the app and API and in results as it is, so
+use variables for base URLs, account names and feature flags, and secrets
+for anything that grants access.
+
+Both can be defined for the whole organization (Settings, Variables or
+Secrets), for a project, or for one of the project's environments (the
+project's page under Settings, General). An environment such as `staging`
+holds its own values over the project's, and a check targets one
+environment or none; a check can also carry variable values of its own.
+A check reads each name from its own values first, then its environment,
+its project and the organization. One name is either a secret or a variable
+at a given scope.
+
+So one script that opens `process.env.BASE_URL` monitors staging and
+production as two checks, each targeting its environment. A performance
+check's page may use variables but not secrets, because the browser's trace
+keeps the URL it loaded. An environment that checks still run in cannot be
+deleted; move or delete those checks first.
+
+The API is `/api/v1/orgs/{org}/variables` and `/environments` beside
+`/secrets` (each with an optional `projectId` and `environmentId`), and
+the MCP tools `list_variables`, `set_variable` and `list_environments`.
+
 ## Monitoring as code
 
 `ferricheck deploy` syncs a project to a TOML declaration in the API's own
@@ -358,6 +386,42 @@ the project to code: a check without a key gets one made from its name, and
 from then on a deploy that leaves it out deletes it. Deploying the exported
 file straight back changes nothing.
 
+One declaration can monitor several environments of a project. Its
+`[variables]` are the project's, `[environments.NAME.variables]` override
+them for that environment, and a check's own `variables` override both:
+
+```toml
+project = "default"
+
+[variables]
+BASE_URL = "https://example.com"
+
+[environments.staging.variables]
+BASE_URL = "https://staging.example.com"
+
+[environments.production]
+
+[[check]]
+key = "home"
+name = "Home page"
+kind = "http"
+intervalSeconds = 300
+locations = ["eu-west"]
+variables = { HEALTH_PATH = "/health" }
+config = { url = "{{BASE_URL}}{{HEALTH_PATH}}" }
+```
+
+`ferricheck deploy --environment staging` (or `environment = "staging"` in
+the file) deploys the checks to run in staging; the same file deployed with
+`--environment production` keeps a second set in production. A deploy
+creates, updates and prunes only the checks of its project and
+environment. It creates the environments the file names and sets the
+variables it lists, but deletes neither; changing them needs a project admin
+and, for an API key, the `secrets:write` scope, while redeploying unchanged
+values needs neither. Secrets never appear in the file: set them in the app
+or API. `ferricheck export --environment staging` writes that environment's
+checks with every section above, and deploys back unchanged.
+
 A check's run policy sits beside its other settings: `retries`,
 `retryDelaySeconds`, `retryBackoff` (`fixed`, `linear`, `exponential`),
 `retryElsewhere` (retry a failed attempt from another of the check's
@@ -376,9 +440,14 @@ incident can open. It takes the same `--file`, URL, key and organization as
   `'api-*'`) choose the checks; with none, every check runs.
 - Each check runs from its own `locations`; `--location SLUG` (repeatable)
   runs every selected check from those instead.
+- `--environment NAME` runs the checks as they would run in that
+  environment of the project, with its secrets and variables. The file's
+  own variables (the project's, the environment's and each check's) count
+  over the control plane's, as they will once deployed, so a test covers a
+  change to them before it ships.
 - `--env KEY=VALUE` supplies a value for `{{KEY}}` and `process.env.KEY` in
-  this run only, over any secret of that name, so a check can point at a
-  staging host or use a CI-only token. `--env KEY` takes the value from the
+  this run only, over any secret or variable of that name, so a check can
+  point at a staging host or use a CI-only token. `--env KEY` takes the value from the
   environment variable `KEY`, which keeps it out of the process list. The
   values are stored encrypted on the job, dropped when it ends, and redacted
   from its report like secrets.
@@ -527,7 +596,7 @@ A key holds either a role or a list of scopes, and can be limited to some
 projects. Scopes:
 
 - `checks:read`: projects, checks, runs, stats, reports, jobs, drafts,
-  locations and secret names.
+  locations, environments, variables and secret names.
 - `checks:write`: create, change and delete checks, deploy and export,
   drafts, tests of unsaved definitions.
 - `runs:trigger`: run checks now, alone or in batches, and cancel tests.
@@ -536,7 +605,7 @@ projects. Scopes:
 - `alerting:read`, `alerting:write`: channels, routes, escalation policies,
   maintenance windows, the delivery log.
 - `status_pages:read`, `status_pages:write`.
-- `secrets:write`.
+- `secrets:write`: secrets, variables and environments.
 - `admin`: everything, members, keys, single sign-on and audit included.
 
 Writing implies reading the same thing, and `runs:trigger` implies
@@ -549,8 +618,10 @@ scopes answers 403 with the code `insufficient_scope`.
 
 An admin can limit a member or viewer to some projects, with a role in
 each, from the members page (`PUT /api/v1/orgs/{org}/members/{user}/projects`).
-They then see and change checks, runs, incidents, drafts, tests and secrets
-in those projects only; anything else answers 404. They can read
+They then see and change checks, runs, incidents, drafts, tests, secrets,
+variables and environments in those projects only; anything else answers
+404. Variables and secrets of a project and its environments are its
+admins' to change. They can read
 organization-wide settings (locations, channels, maintenance windows) and
 change none of them. Admins and owners always reach every project.
 

@@ -130,9 +130,9 @@ removes it, and either ends the person's sessions and revokes the keys they
 made in the organization. Only addresses in the organization's verified
 domains are provisioned.
 
-Secrets (check environment variables, alert channel credentials) are
-encrypted with AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only
-into the job a runner has claimed.
+Secrets (values checks read, alert channel credentials) are encrypted with
+AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only into the job a
+runner has claimed.
 
 Automation gets two guards. The first is `Idempotency-Key` on the `POST`
 routes that start work or create something. One route layer claims the key
@@ -217,6 +217,42 @@ compared and restored. A test of an unsaved definition is a `trial` job: its
 report and artifacts live on the job, it keeps its trace whatever the
 capture policy, and it is called off with a reason if no runner takes it
 within two minutes.
+
+## Variables, secrets and environments
+
+A check reads `{{NAME}}` in its HTTP, multistep, TCP, DNS and SSL fields
+and its browser context, and `process.env.NAME` in a script, from secrets
+and variables. Both live at the organization, a project, or one of the
+project's environments (`environments`, named like `staging`); a check
+targets one environment of its project or none, and may carry variable
+values of its own. Each name is read from the most specific place that
+defines it: a test's own values, the check's variables, its environment,
+its project, the organization. A name is a secret or a variable at one
+scope, never both: creating either takes a transaction-scoped advisory lock
+on the organization and name, then refuses the name if the other kind holds
+it there, so two replicas cannot create one of each.
+
+Secrets are sealed and write-only; variables are kept and returned in
+clear. Saving a check resolves every name it references and refuses an
+unknown one with a field error. When a runner claims a job, the control
+plane resolves the same way with one `DISTINCT ON (name)` query over both
+tables and sends only the names the definition mentions, each flagged
+`secret` or not. The runner substitutes both and redacts only secrets from
+everything it reports, so a variable such as `BASE_URL` shows on the run
+page as it is. An older runner, which ignores the flag, redacts both. A
+performance check's page takes variables only: Chromium's trace keeps the
+URL it loaded where no redaction reaches, so saving refuses a secret or
+test value there and the claim never sends one.
+
+Deleting an environment that checks still target is refused; deleting one
+otherwise takes its values with it. `deploy` manages the checks of one
+project and environment: keys are unique per pair, so one declaration
+deployed with `--environment staging` and `--environment production` keeps
+a set of checks in each. A declaration's `[variables]` and
+`[environments.NAME.variables]` are set in the deploy's transaction (none
+is deleted), and changing them needs what changing them in the app needs:
+a project admin and, for a key, `secrets:write`. Export writes the same
+sections back, so its output deploys unchanged.
 
 ## Provenance and tracing
 
