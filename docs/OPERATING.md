@@ -35,6 +35,7 @@
 | `FERRICHECK_SIGNUP` | `open` or `invite` |
 | `FERRICHECK_AUTH_ATTEMPTS` | Sign-in, signup and reset attempts per address in fifteen minutes, counted across every replica (default 20) |
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
+| `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain; the system resolver when unset |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
@@ -430,7 +431,8 @@ The declaration was reviewed in the pull request, so the deploy step passes
 `--yes` to let it delete checks the file dropped. The smoke step's key makes
 a rerun of the job return the same batch instead of starting another.
 
-The key needs the member role. A failing run prints its error and run id:
+The key needs `runs:trigger`, and `checks:write` for the deploy. A failing
+run prints its error and run id:
 
 ```
 batch 01a1609a-8f22-735b-a23b-281852ebd8d4: 2 runs queued
@@ -476,9 +478,11 @@ seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
 ## Agents
 
 Coding agents connect to `/mcp` with an API key as a bearer token, and can do
-what the key's role allows: list projects and locations, try a definition
+what the key's scopes allow: list projects and locations, try a definition
 with `test_check` before saving it, create and update checks, pause, mute,
-resolve incidents and run checks in batches.
+resolve incidents and run checks in batches. `tools/list` shows only the
+tools the key can call, so an agent that should only triage gets a key with
+`incidents:write` and never sees `deploy`.
 
 ```bash
 claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
@@ -506,3 +510,102 @@ claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
 `ferricheck skills` prints all of this for an agent, with every command's
 options and every tool's arguments read from the binary itself; `ferricheck
 skills > FERRICHECK.md` gives a coding agent the context in a repository.
+
+## API keys and scopes
+
+A key holds either a role or a list of scopes, and can be limited to some
+projects. Scopes:
+
+- `checks:read`: projects, checks, runs, stats, reports, jobs, drafts,
+  locations and secret names.
+- `checks:write`: create, change and delete checks, deploy and export,
+  drafts, tests of unsaved definitions.
+- `runs:trigger`: run checks now, alone or in batches, and cancel tests.
+- `incidents:read`, `incidents:write` (acknowledge, resolve, comment, open,
+  diagnose runs).
+- `alerting:read`, `alerting:write`: channels, routes, escalation policies,
+  maintenance windows, the delivery log.
+- `status_pages:read`, `status_pages:write`.
+- `secrets:write`.
+- `admin`: everything, members, keys, single sign-on and audit included.
+
+Writing implies reading the same thing, and `runs:trigger` implies
+`checks:read`. A key made with a role, including every key made before
+scopes existed, holds what that role implies: viewer the four read scopes,
+member everything but `admin`, admin everything. A request outside a key's
+scopes answers 403 with the code `insufficient_scope`.
+
+## Project access
+
+An admin can limit a member or viewer to some projects, with a role in
+each, from the members page (`PUT /api/v1/orgs/{org}/members/{user}/projects`).
+They then see and change checks, runs, incidents, drafts, tests and secrets
+in those projects only; anything else answers 404. They can read
+organization-wide settings (locations, channels, maintenance windows) and
+change none of them. Admins and owners always reach every project.
+
+## Two-factor authentication
+
+People who sign in with a password, GitHub or Google can add an
+authenticator app under their account settings. Turning it on asks for the
+password, signs out every other session and shows ten single-use recovery
+codes. Sign-in then asks for a code after the password; a code works once.
+An organization can require two-factor authentication: members without it
+are refused (code `mfa_required`) until they turn it on, except in sessions
+from the organization's own identity provider, which asks for its own
+factors. Only someone who has two-factor authentication can require it.
+
+## Single sign-on
+
+An organization admin sets it up under Settings, Single sign-on:
+
+1. Add the email domain and publish the TXT record it shows, at
+   `_ferricheck.<domain>` with the value `ferricheck-domain-verification=…`,
+   then verify. One organization can prove a domain.
+2. Register ferricheck with the identity provider as a web application with
+   the redirect URI `{public URL}/api/v1/auth/sso/callback`, then enter the
+   issuer URL (its `/.well-known/openid-configuration` must name the same
+   issuer), client id and secret. The secret is stored encrypted and never
+   shown again. Saving with SSO on reads the discovery document, so a wrong
+   issuer fails there.
+3. Choose the default role, whether to create accounts on first sign-in,
+   and map the provider's groups (the `groups` claim unless renamed) to an
+   organization role or to roles in projects only. With mappings, groups
+   decide a member's access at each sign-in; someone in no mapped group
+   gets the default role. Owners are never changed by a mapping.
+4. Optionally require SSO: password and social sign-in are then refused for
+   addresses in the verified domains, except for the organization's owners.
+   Keep an owner with a password and two-factor authentication as the way
+   back in if the provider breaks.
+
+The sign-in page offers "Continue with SSO" for an address whose domain is
+verified. The provider is trusted only for addresses in the organization's
+verified domains. Requests to it go through the egress client, so an issuer
+on a private address needs `FERRICHECK_ALLOW_PRIVATE_EGRESS`.
+
+Where DNS cannot be reached from the control plane, point
+`FERRICHECK_DNS_RESOLVER` at a nameserver that can. As a last resort an
+operator can mark a domain proven by hand once ownership is established
+another way:
+
+```sql
+UPDATE org_domains SET verified_at = now()
+WHERE domain = 'example.com' AND org_id = (SELECT id FROM organizations WHERE slug = 'acme');
+```
+
+## Provisioning with SCIM
+
+Create a SCIM token under Settings, Single sign-on, and give the identity
+provider the base URL `{public URL}/scim/v2` with the token as a bearer
+token. Users and Groups are supported, with `filter=userName eq "…"` and
+`displayName eq "…"` lookups and PATCH as Okta and Entra ID send it.
+
+- Creating a user adds the person to the organization in the default role,
+  making their account when there is none. Only addresses in the
+  organization's verified domains are accepted.
+- `active: false` suspends the membership; `DELETE` removes it. Both end
+  every session the person has (sessions are not per organization, so they
+  sign in again elsewhere too) and revoke the API keys they made in the
+  organization. Their account stays.
+- Groups map to roles through the same group mappings as SSO.
+- The last owner cannot be suspended or removed.

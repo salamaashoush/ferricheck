@@ -67,6 +67,69 @@ with a role in one organization. Tokens are stored as SHA-256 hashes,
 passwords as Argon2id. Cookie-authenticated writes must carry a matching
 `Origin`.
 
+Access is decided in one place, the `OrgAccess` extractor (`auth.rs`),
+which every organization route takes. It resolves:
+
+- **The role**, from the membership (a suspended one counts as none) or,
+  for a key, from the key.
+- **The projects** the caller reaches. A membership can be restricted to a
+  list of projects with a role in each (`member_projects`; the
+  `restricted` flag, not the rows, marks it, so deleting the last project
+  leaves the member with nothing). A key can be limited to projects too.
+  Handlers ask `require_in(project, role)` for anything inside a project
+  and filter lists with `visible()`; a project the caller does not reach
+  answers 404, so its contents stay unknown. A restricted caller can read
+  organization-wide settings and change none of them: `require` refuses
+  anything above viewer for them, so an organization-wide handler that
+  forgets about projects fails closed. A check-less incident belongs to no
+  project and only unrestricted callers see it; a status page shows a
+  restricted caller only its components in their projects. The event
+  stream drops events about other projects and ends when the session, key
+  or membership behind it goes.
+- **Scopes**, for keys. `scopes.rs` maps every route (method and path
+  template) to the scope it needs, and the extractor refuses a key without
+  it; a route missing from the table needs `admin`, and a test fails the
+  build when an organization route has no entry. Keys made before scopes,
+  or with a role, hold the scopes their role implies. The MCP server uses
+  the same table to leave tools out of `tools/list`.
+- **MFA policy**: an organization with `require_mfa` refuses a person
+  without a second factor, unless the session came from the organization's
+  own identity provider.
+
+### Sign-in
+
+Password, GitHub and Google sign-ins start a session directly, unless the
+account has TOTP (RFC 6238, SHA-1, 30-second steps, one step of drift):
+then the sign-in leaves a five-minute challenge row named by an HTTP-only
+cookie, and `POST /auth/mfa` with a code or a single-use recovery code
+starts the session. The last accepted time step is stored and the user's
+row locked while a code is checked, so a code cannot be used twice in its
+window, even by two replicas at once. A challenge takes five wrong codes.
+
+Single sign-on is OpenID Connect per organization, through the
+`openidconnect` crate (`oidc.rs`): discovery, authorization code with PKCE
+S256, `state` and `nonce`, ID token verification against the provider's key
+set (asymmetric algorithms only), the access token hash when present. Every
+request to the provider goes through the egress client, since the issuer is
+a URL an admin typed. A sign-in in flight is a row in `sso_logins`, single
+use, ten minutes, bound to the browser that started it by the hash of a
+value only its cookie holds; the nonce and PKCE verifier never leave the
+server. An organization proves an email domain with a DNS TXT record, and
+its provider is trusted only for addresses in its proven domains, so it
+cannot sign in as an account it does not own the address of. A first
+sign-in links an existing account with the address or, with just-in-time
+provisioning, creates one and a membership in the default role. Group
+mappings (`group_roles`) turn the provider's groups claim, and SCIM groups,
+into an organization role or roles in projects only. "Require SSO" refuses
+password and social sign-in for addresses in the domains, except for the
+organization's owners, who keep a way back in.
+
+SCIM 2.0 (`/scim/v2`, `api/scim.rs`) is authenticated by an organization's
+SCIM token. Users are memberships: `active: false` suspends one, deletion
+removes it, and either ends the person's sessions and revokes the keys they
+made in the organization. Only addresses in the organization's verified
+domains are provisioned.
+
 Secrets (check environment variables, alert channel credentials) are
 encrypted with AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only
 into the job a runner has claimed.
