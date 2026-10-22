@@ -29,8 +29,10 @@ MCP endpoint keeps no session either: each tool call forwards to the API
 in-process with the caller's key, so any replica answers it.
 
 Runners only make outbound connections to the control plane (HTTPS
-requests, and a WebSocket while a browser session runs), so a private location is
-a runner inside a customer's network with nothing exposed. A
+requests, and a WebSocket while a browser session runs or a job's
+connections go through a tunnel), so a private location is a runner inside
+a customer's network with nothing exposed; a tunnel agent (below) is the
+same binary, forwarding connections rather than running jobs. A
 runner can serve `/healthz`, `/readyz` and `/metrics` on a port of its own
 for the platform it is deployed on; the control plane never calls it.
 
@@ -656,8 +658,8 @@ loopback. When the session ends it reports how, with a recording's spec, by
 rather than over the socket, which may be the thing that broke.
 
 **Streams.** The runner's socket carries, beside frames and recorder
-messages, one byte stream per client of the session's endpoint
-(`ferricheck_core::session`). A CDP client's WebSocket at
+messages, one byte stream per client of the session's endpoint, through
+the multiplexer tunnels use too (`ferricheck_core::mux`). A CDP client's WebSocket at
 `/api/v1/orgs/{org}/sessions/{id}/cdp` becomes a stream whose messages,
 text or binary, the runner relays one for one to its own WebSocket to
 `browser serve`; an MCP request at `.../mcp` becomes a stream carrying the
@@ -746,6 +748,103 @@ fetch-based and cannot carry a WebSocket; a CDP connect URL names
 `/sockets/sessions/{org}/{id}/cdp` for the same reason. `ferricheck session
 open` opens one for CI and keeps it alive, and the MCP tools
 `create_session`, `list_sessions` and `end_session` do the same for agents.
+
+## Tunnels
+
+A tunnel lets jobs on any location reach hosts only one network can reach.
+It is a row in `tunnels`, owned by a project, with an allowlist and one
+token, kept by its SHA-256 hash, that its agents present. An agent is the
+same binary in tunnel mode (`ferricheck tunnel --name office`, code in
+`ferricheck-runner`'s `tunnel` module); it only connects out, keeping a few
+WebSockets to `/tunnel/v1/socket` (three by default), and several agents
+with one token share a tunnel. Checks (`checks.tunnel_id`, held against
+deletion like an environment), suite runs and sessions name a tunnel;
+`job_tunnel(jobs)` fixes a job's when a runner takes it, and the job tells
+the runner. Job requirements are untouched: any runner can carry any
+tunnel, and one from before tunnels, which does not advertise `tunnels`, has
+a tunnelled job settled as a platform error rather than run without it.
+
+```
+ browser/check ──> job proxy ──job socket──> replica B ──link──> replica A ──agent socket──> agent ──> host
+ (worker, 127.0.0.1,         (/runner/v1/jobs/   (allowlist   (one per    (holds the       (resolves,
+  job's credentials)          {job}/tunnel)       check)       pair)       agent's row)     checks, dials)
+```
+
+**Streams.** Every hop is a `ferricheck_core::mux` stream, the multiplexer
+the session socket uses: data in binary messages tagged with the stream and
+a kind (raw bytes for TCP), `stream_connect` to open one at `host:port`,
+`stream_response` saying whether it opened (200, or 403 refused, 502
+unreachable, 503 no agent, 504 timeout, with the reason), and per-stream
+credit, at most 64 messages and 1 MiB unconsumed in each direction. A replica
+joins the stream it was handed to the one it opened onward, each direction
+waiting for the next hop's credit, so a slow reader anywhere holds back its
+own connection's writer and nothing else, and no hop queues more than a
+window per stream. The side that opens a stream also gives up on it first:
+an open no one answers within 15 seconds is ended, and the far side, which
+opened its half as the request arrived, stops waiting when the end arrives.
+
+**The worker's proxy.** A job naming a tunnel gets a proxy on `127.0.0.1`
+with credentials of its own (`crate::egress`), so no other process on the
+machine can use it. It speaks HTTP (`CONNECT` for anything, the absolute
+form for plain HTTP, kept alive per host) and SOCKS5 with names resolved on
+the far side. The browser context's proxy points at it (with `<-loopback>`
+on Chromium, so `localhost` on the far side is reached), as do the script's
+request client, route fetches and `HTTP(S)_PROXY` in the child's
+environment; HTTP, multistep, TCP and SSL checks dial through it, and DNS
+checks cannot use a tunnel. A session's browser is launched with it, and a
+`DevTools` connection of the runner's own attaches to every target as it
+starts and answers the proxy's challenges, for contexts a CDP client creates
+too. The proxy's upstream is the job's tunnel socket, opened with the first
+connection and again after it drops; on a runner with
+`FERRICHECK_EGRESS_PROXY` the same proxy carries every browser job
+straight out instead, resolving each name once and refusing private,
+loopback and link-local addresses unless the runner may reach them. TLS is
+never opened.
+
+**Routing.** The replica a job's socket lands on checks each connection
+against the tunnel's allowlist (cached a few seconds, dropped at once on a
+`tunnel.updated` event) and opens it on the least busy connection of one of
+the tunnel's agents. When it holds none, it reads `tunnel_agents`, where the
+replica holding each agent connection keeps a row it renews every 30 seconds
+(rows older than 90 seconds belong to a replica that died), and opens it
+over a link to that replica: one WebSocket per pair of replicas
+(`/internal/v1/tunnels/link`, a token sealed with the shared key naming the
+replica it is for), carrying every connection between them, so opening a
+connection costs a message rather than a handshake. A replica asked over a
+link opens the connection only on an agent it holds, so a stale route never
+bounces on.
+
+**The agent.** Its connection is told the tunnel's allowlist when it opens
+and whenever it changes. For each connection asked for, it resolves the name
+itself and dials only an address that every list admits (the tunnel's and,
+when its operator gave one, its own `--allow`), never resolving twice, so a
+name cannot answer one address to the check and another to the connection.
+An entry spelling a name out may resolve anywhere, a private network being
+what tunnels are for; `*` reaches public addresses only, and private,
+loopback and link-local addresses are otherwise reached only through a range
+listing them. With its own list set, a control plane sending a wider one
+gets no further. It reconnects with backoff and jitter, and gives up for
+good on a wrong token or name.
+
+**Records and limits.** The replica holding a job's socket counts each
+connection under its job, target and outcome, with bytes, durations and the
+last error, and writes the totals every five seconds into
+`tunnel_streams`, adding to what is there; a job's records stop at 100
+targets, the rest counted under `*`. Records go after 7 days. The plan caps
+tunnels with an agent connected at once (`max_tunnels`): an agent's
+connection past it is refused with 429, checked again under the
+organization's row lock as its row is written. Rotating a token drops the
+agents using the old one; changing the allowlist reaches them at once;
+deleting a tunnel a check uses is refused.
+
+**Ephemeral tunnels.** `ferricheck run --tunnel` opens one for its run
+(`POST .../tunnels/ephemeral`, which `suites:run` allows): the allowlist is
+what the suite's resolved config names (`baseURL`, each `webServer`), the
+agent runs inside the CLI with the same list as its own, the config's web
+servers start there unless one already answers, and the run's units are
+told to start none (`FERRIDRIVER_TEST__WEB_SERVER=[]`). The run ends by
+closing it: no token, agents dropped, records kept until they age out. One
+whose CLI died is closed after an hour without an agent.
 
 ## Provenance and tracing
 
@@ -884,10 +983,12 @@ delivered the request.
 ## Crates
 
 - `ferricheck-core`: domain types shared by server and runner, the runner wire
-  protocol, assertion evaluation.
+  protocol, the stream multiplexer of sessions and tunnels, tunnel
+  allowlists, assertion evaluation.
 - `ferricheck-server`: database, API, scheduler, engine, notifier, storage, AI.
-- `ferricheck-runner`: the runner agent and its executors.
-- `ferricheck`: the binary (`serve`, `runner`, `migrate`) and the CLI that
+- `ferricheck-runner`: the runner agent and its executors, a job's egress
+  proxy, and the tunnel agent.
+- `ferricheck`: the binary (`serve`, `runner`, `tunnel`, `migrate`) and the CLI that
   drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
   `session`, `skills`), each with `--output json`.
 

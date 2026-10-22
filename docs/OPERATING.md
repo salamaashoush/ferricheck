@@ -51,8 +51,12 @@
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
 settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
 `FERRICHECK_RUNNER_LABELS`, `FERRICHECK_ALLOW_PRIVATE_TARGETS`,
-`FERRICHECK_CA_FILE` and `FERRICHECK_RUNNER_LISTEN`; see the private location
-guide and the runners section below.
+`FERRICHECK_EGRESS_PROXY`, `FERRICHECK_CA_FILE` and
+`FERRICHECK_RUNNER_LISTEN`; see the private location guide, the runners
+section and the security notes below. Tunnel agents take `FERRICHECK_URL`,
+`FERRICHECK_TUNNEL_TOKEN`, `FERRICHECK_TUNNEL_NAME`,
+`FERRICHECK_TUNNEL_CONNECTIONS`, `FERRICHECK_TUNNEL_ALLOW` and
+`FERRICHECK_CA_FILE`; see Tunnels.
 
 The control plane's own traces go to an OpenTelemetry collector when the
 binary is built with `cargo build --release -p ferricheck --features otel`
@@ -353,9 +357,14 @@ them after the run's job is deleted.
 ## Security notes
 
 - Leave `FERRICHECK_ALLOW_PRIVATE_TARGETS` off on runners in public
-  locations. HTTP and TCP checks then refuse private addresses, but a browser
-  check's Chromium reaches whatever its network allows, so a public runner
-  must also sit in a network with no route to anything private.
+  locations. HTTP and TCP checks then refuse private addresses. Set
+  `FERRICHECK_EGRESS_PROXY=true` there too: every browser job (checks,
+  performance and accessibility audits, suite units, sessions) then leaves
+  through a proxy of its own on loopback that resolves each name once and
+  refuses private, loopback and link-local addresses, so a page cannot reach
+  the runner's network by name or by address. Without it, a browser
+  reaches whatever the runner's network allows, and a public runner must sit
+  in a network with no route to anything private.
 - Webhooks are delivered through a client that refuses private addresses,
   unless `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set for a self-hosted install
   that alerts internal services.
@@ -755,8 +764,9 @@ shape (status `recording` for an active session) and adds the spec.
   told so.
 - The starting URL is held to `FERRICHECK_ALLOW_PRIVATE_TARGETS` like a
   check's. Once the browser is open, whoever drives it can go wherever the
-  runner's network reaches, as a browser check's script can; put public
-  runners in a network with no route to anything private.
+  runner's network reaches, as a browser check's script can, unless the
+  runner has `FERRICHECK_EGRESS_PROXY` set or the session goes through a
+  tunnel, whose allowlist then decides.
 - What is typed into a session reaches the page as typed, passwords
   included, and a recording keeps it in the spec. Replace such values with
   `process.env.NAME` and a secret before saving the check, and do not type
@@ -764,6 +774,116 @@ shape (status `recording` for an active session) and adds the spec.
 - A runner killed mid-session leaves its browser open; the next runner to
   start with the same `FERRICHECK_RUNNER_WORK_DIR` closes it, and the
   control plane ends the session once the runner stops calling in.
+
+## Tunnels
+
+A tunnel lets jobs on any location reach hosts only one network can reach,
+a staging app behind a firewall or an app on a developer's laptop, without
+opening anything inbound. It belongs to a project. An agent inside the
+network, `ferricheck tunnel`, connects out to the control plane and opens
+connections there for the jobs that name the tunnel: checks (the Tunnel
+field of the check form, `tunnelId` in the API, `tunnel = "office"` in a
+declaration), suite runs (`ferricheck run --tunnel office`) and browser
+sessions and recordings (`tunnelId`, `ferricheck session open --tunnel
+office`, or `create_session`'s `tunnel_id` for an agent).
+
+1. Create the tunnel under Settings, Tunnels, for its project (or
+   `POST /api/v1/orgs/{org}/tunnels`) with an allowlist, and copy its
+   token; it is shown once.
+2. Start an agent where the hosts are reachable:
+
+   ```bash
+   FERRICHECK_URL=https://ferricheck.example.com \
+   FERRICHECK_TUNNEL_TOKEN=fct_... \
+   ferricheck tunnel --name office
+   ```
+
+   It keeps `FERRICHECK_TUNNEL_CONNECTIONS` (3 by default, at most 8)
+   WebSockets to the control plane, through `HTTPS_PROXY` when one is set,
+   and reconnects with backoff when one drops; the tunnel's connections are
+   spread across them. Agents started with the same token on other machines
+   share the traffic, and the tunnel stays up while any is connected. A
+   machine can run a runner and an agent side by side. An agent given a
+   token for another tunnel than `--name` is refused and stops.
+
+Allowlist entries are `host:ports`, at most 64:
+
+- `intranet.example.com:443` is that name; `*.corp.example.com:443` the
+  names below the domain, not the domain itself; `10.0.0.0/8:*` and
+  `[fd00::/8]:443` addresses in a range; `*:443` any host at a public
+  address. Ports are numbers, ranges (`8000-8100`) or `*`, comma separated.
+- The agent resolves names itself and connects only to an address an entry
+  admits, without resolving again, so a name cannot answer one address to
+  the check and another to the connection. A name an entry spells out may
+  resolve to a private address, that being what a tunnel is for; through
+  `*` or an address entry, a private, loopback or link-local address is
+  reached only when a range lists it.
+- The control plane checks each connection against the list before routing
+  it, and the agent checks the addresses again. `--allow` (or
+  `FERRICHECK_TUNNEL_ALLOW`, entries separated by spaces) gives the agent a
+  list of its own that every connection must also pass, so a control plane
+  sending a wider list, compromised or misconfigured, still reaches nothing
+  beyond what the agent's operator allowed. Set it wherever that matters.
+- A change to the list reaches connected agents at once. Rotating the token
+  drops the agents using the old one. A tunnel that checks use cannot be
+  deleted.
+
+For a job naming a tunnel, the runner starts a proxy on `127.0.0.1`,
+open only with credentials of the job's own, and sends the job's connections
+through it: the browser's (localhost included, on Chromium), the script's
+`request` client and route fetches, anything reading `HTTPS_PROXY` in the
+script's environment, and HTTP, multistep, TCP and SSL checks. It speaks
+HTTP `CONNECT`, plain HTTP in absolute form and SOCKS5, and passes TLS
+through unopened. DNS checks cannot use a tunnel. A session's browser
+answers the proxy's credentials on every page, those of contexts a CDP
+client creates included. On Firefox and WebKit, `localhost` and loopback
+addresses go around the proxy, so reach a tunnel's loopback hosts with
+Chromium. Runners need this release to carry tunnelled jobs; one that is
+older and takes such a job records a platform error saying so.
+
+The tunnel's page lists its connected agents (host name, version, address,
+connections) and its recent streams: each job's connections per target and
+outcome (`ok`, `refused`, `unreachable`, `no_agent`, `timeout`) with how
+many, the bytes each way, how long they lasted and the last error, linked
+to the check, suite run or session. The same is
+`GET /api/v1/orgs/{org}/tunnels/{id}/streams`. Streams are kept 7 days. A
+tunnel with an agent connected counts against the plan (2 on Free, 10 on
+Team, 200 on Enterprise, ephemeral ones included); an agent past it is
+refused with `429` and tries again later.
+
+### A tunnel for one run
+
+`ferricheck run --tunnel`, with no name, opens a tunnel from the machine
+running the command for that run alone, so the location's runners reach an
+app running there with nothing installed and no token kept:
+
+- It reaches what the suite's config names in its `baseURL` and
+  `webServer` entries (`localhost:3000`), and any `--tunnel-allow
+  host:port`. Its agent runs inside the CLI with that same list as its own.
+- The config's web servers start on that machine, as for a local run, or
+  one already answering at its URL is used; the runners start none.
+- It closes when the run ends, its streams kept for the run's page. One
+  whose CLI died closes after an hour without an agent.
+
+The key needs `suites:run`, which opens and closes a run's own tunnel.
+
+### Operating tunnels
+
+- Agents connect to `{FERRICHECK_URL}/tunnel/v1/socket` and runners to
+  `/runner/v1/jobs/{job}/tunnel`; whatever sits in front of the control
+  plane must pass WebSocket upgrades on both and keep idle connections open
+  past 20 seconds.
+- With several replicas, set `FERRICHECK_INTERNAL_URL` on each, as for
+  sessions: a connection whose job reached one replica and whose agent
+  another goes over a link between the two
+  (`/internal/v1/tunnels/link`, a token sealed with
+  `FERRICHECK_SECRET_KEY`), one per pair of replicas, carrying every
+  connection between them.
+- Each connection is flow controlled on its own at every hop, so a slow
+  reader slows only its own connection, and nothing holds more than about
+  1 MiB of it at a time.
+- The audit log records `tunnel.created`, `tunnel.updated`,
+  `tunnel.token_rotated`, `tunnel.deleted` and `tunnel.closed`.
 
 ## Running checks from CI
 
@@ -904,6 +1024,9 @@ Options:
 - `--source` scopes test identities within the project. It defaults to the
   repository and the suite's directory (`acme/web:e2e`), so a test keeps
   its history across runs, branches and machines.
+- `--tunnel office` sends the tests' connections through one of the
+  project's tunnels; `--tunnel` alone opens one from this machine for the
+  run (see Tunnels).
 
 A GitHub Actions job running a spec suite on a private pool and publishing
 the JUnit report:
@@ -1185,7 +1308,9 @@ claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
   runs an earlier run's tests again without a CI machine.
 - `create_session` opens a browser at a location and answers with a
   connect URL the agent drives directly over CDP or MCP; `end_session`
-  releases it (see Browser sessions).
+  releases it (see Browser sessions). With `tunnel_id`, from
+  `list_tunnels`, the browser reaches the hosts a tunnel opens, such as an
+  app behind a firewall.
 
 `ferricheck skills` prints all of this for an agent, with every command's
 options and every tool's arguments read from the binary itself; `ferricheck
@@ -1212,10 +1337,14 @@ projects. Scopes:
   maintenance windows, the delivery log.
 - `status_pages:read`, `status_pages:write`.
 - `secrets:write`: secrets, variables and environments.
+- `tunnels:write`: create tunnels, change their allowlists, rotate their
+  tokens and delete them. A key holding it acts as a project admin there,
+  since a tunnel's token reaches into a network. Opening and closing a
+  run's own tunnel needs only `suites:run`.
 - `admin`: everything, members, keys, single sign-on and audit included.
 
 Writing implies reading the same thing, and `runs:trigger`,
-`suites:run` and `sessions:run` imply `checks:read`. A key made with a role, including every key made before
+`suites:run`, `sessions:run` and `tunnels:write` imply `checks:read`. A key made with a role, including every key made before
 scopes existed, holds what that role implies: viewer the four read scopes,
 member everything but `admin`, admin everything. A request outside a key's
 scopes answers 403 with the code `insufficient_scope`. A CI job can hold a

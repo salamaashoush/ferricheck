@@ -382,6 +382,56 @@ whole job inside the network (no traffic crosses ferricheck), a tunnel lets
 public pools and their scale reach in. Monitors, suites and sessions can use
 either.
 
+### As built
+
+Tunnels landed as described above, with these differences:
+
+- One stream multiplexer carries sessions and tunnels alike
+  (`ferricheck_core::mux`): the session socket's framing and credit flow
+  control, moved out of the session module, plus a `stream_connect` open and
+  a raw-bytes data kind for TCP. A session's messages are byte for byte what
+  runners already deployed send and expect, so no version was needed.
+- The agent's own list is the guarantee. The agent enforces the tunnel's
+  allowlist as the control plane sends it (and is told at once when it
+  changes); against a control plane that lies about it, the agent's operator
+  gives it a list of its own (`--allow`), and a connection must pass both.
+  An ephemeral tunnel's agent always has one, the same list.
+- A name spelled out in an entry may resolve to a private address, that
+  being what a tunnel is for; `*` and address entries reach private,
+  loopback and link-local addresses only through a range that lists them.
+  The agent resolves once and dials only an address it checked.
+- Routing reads `tunnel_agents`, one row per agent connection naming the
+  replica that holds it and renewed while it lives, the tunnel's equivalent
+  of a session's relay columns. Between replicas, one link per pair carries
+  every connection rather than a socket per client, so opening a connection
+  costs a message: 50 opened at once take about 8 ms each at the median
+  across two replicas on one machine.
+- Streams are recorded per job, target and outcome, with counts, bytes and
+  durations, written every few seconds rather than a row per connection,
+  at most 100 targets a job, and kept 7 days.
+- The plan caps tunnels with an agent connected at once, ephemeral ones
+  included, not tunnels made.
+- The worker's per-job proxy also carries HTTP, multistep, TCP and SSL
+  checks; DNS checks cannot use a tunnel. Behind `FERRICHECK_EGRESS_PROXY`
+  the same proxy sends a browser job straight out under the runner's
+  private-address policy, the upstream step 7 makes mandatory on public
+  pools.
+- A session's browser takes the proxy at launch, and a `DevTools`
+  connection of the runner's own answers the proxy's credentials for every
+  page, those of contexts a CDP client creates included: `ferridriver
+  browser serve` takes no proxy of its own yet.
+- Chromium is told to send loopback addresses through the proxy
+  (`<-loopback>`); ferridriver does not do so on Firefox and WebKit, so a
+  tunnel reaching `localhost` on its far side works for Chromium jobs, and
+  other private hosts for every browser.
+- `ferricheck run --tunnel` starts the config's web servers on the machine
+  running it, one already answering being used, and the run's workers start
+  none of their own.
+- A runner from before tunnels says nothing about them, and a job naming a
+  tunnel that one takes is recorded as a platform error rather than run
+  without it.
+- QUIC is not built; WebSockets carry everything.
+
 ## Isolation and operations
 
 - **Customer workers** (`process` isolation) run jobs as processes, as
