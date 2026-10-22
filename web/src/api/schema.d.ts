@@ -5187,6 +5187,13 @@ export interface components {
              * @description What the schedule asks for now.
              */
             desiredMinimum: number;
+            /**
+             * @description The least isolation this pool's workers must give a job that runs
+             *     customer code (suites, sessions, and every job with a browser): a
+             *     worker isolating less is never offered one. Always `sandbox` on a
+             *     public pool, which every organization shares.
+             */
+            isolation: components["schemas"]["Isolation"];
         };
         LocationInput: {
             name: string;
@@ -5194,6 +5201,7 @@ export interface components {
             region?: string;
             /** @description Staff only: a location every organization can use. */
             public?: boolean;
+            isolation?: components["schemas"]["Isolation"] | null;
         };
         LocationPatch: {
             name?: string | null;
@@ -5206,6 +5214,7 @@ export interface components {
              */
             offlineAlertMinutes?: number | null;
             minimumSchedule?: components["schemas"]["MinimumSchedule"] | null;
+            isolation?: components["schemas"]["Isolation"] | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */

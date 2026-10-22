@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET isolation = $2\n       WHERE location_id = $1 AND status = 'queued' AND job_runs_customer_code(kind, browser)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f4d31543b9f29c62634f9bc27860e14fa16fc22a6a95044a1a56037a425ad26"
+}

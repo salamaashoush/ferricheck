@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE locations SET name = coalesce($2, name), region = coalesce($3, region), tls = coalesce($4, tls),\n                          offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,\n                          minimum_schedule = coalesce($7, minimum_schedule), isolation = coalesce($8, isolation)\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Int4",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59b61800b59897a25afdbc74f5a588dd90ec0003ce09c977c7da942c5e9f65fe"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS \"private!\",\n              coalesce(h.online, 0) AS \"runners_online!\", coalesce(h.total, 0) AS \"runners_total!\",\n              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'\n                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS \"queued!\",\n              coalesce(h.slots, 0) AS \"slots!\", coalesce(h.in_flight, 0) AS \"in_flight!\", h.last_seen_at,\n              coalesce(h.versions, '{}') AS \"online_versions!\", l.tls, l.offline_alert_minutes, l.offline_alerted_at,\n              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS \"desired_minimum!\"\n       FROM locations l\n       LEFT JOIN LATERAL (\n         SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,\n                count(*) AS total,\n                sum(r.slots) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS slots,\n                sum(r.in_flight) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS in_flight,\n                max(r.last_seen_at) AS last_seen_at,\n                array_agg(r.version) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes'\n                                              AND r.version IS NOT NULL) AS versions\n         FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL\n       ) h ON true\n       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)\n       ORDER BY l.org_id NULLS FIRST, l.name",
+  "query": "SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS \"private!\",\n              coalesce(h.online, 0) AS \"runners_online!\", coalesce(h.total, 0) AS \"runners_total!\",\n              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'\n                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS \"queued!\",\n              coalesce(h.slots, 0) AS \"slots!\", coalesce(h.in_flight, 0) AS \"in_flight!\", h.last_seen_at,\n              coalesce(h.versions, '{}') AS \"online_versions!\", l.tls, l.offline_alert_minutes, l.offline_alerted_at,\n              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS \"desired_minimum!\",\n              l.isolation\n       FROM locations l\n       LEFT JOIN LATERAL (\n         SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,\n                count(*) AS total,\n                sum(r.slots) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS slots,\n                sum(r.in_flight) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS in_flight,\n                max(r.last_seen_at) AS last_seen_at,\n                array_agg(r.version) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes'\n                                              AND r.version IS NOT NULL) AS versions\n         FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL\n       ) h ON true\n       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)\n       ORDER BY l.org_id NULLS FIRST, l.name",
   "describe": {
     "columns": [
       {
@@ -144,6 +144,17 @@
         "name": "desired_minimum!",
         "type_info": "Int4",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "isolation"
+          }
+        }
       }
     ],
     "parameters": {
@@ -170,8 +181,9 @@
       true,
       true,
       false,
-      null
+      null,
+      false
     ]
   },
-  "hash": "bbe9e1e378f4c6dad4f2b28ad26b8044af58294c3ff5f3d76c50c80f08c8ff29"
+  "hash": "17763379c96b2e005fa8688f5829477efcba87108ade6a8439e155ce889fa5ad"
 }

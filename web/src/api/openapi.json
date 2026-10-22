@@ -15124,7 +15124,8 @@
           "outdatedRunners",
           "tls",
           "minimumSchedule",
-          "desiredMinimum"
+          "desiredMinimum",
+          "isolation"
         ],
         "properties": {
           "id": {
@@ -15215,6 +15216,10 @@
             "type": "integer",
             "format": "int32",
             "description": "What the schedule asks for now."
+          },
+          "isolation": {
+            "$ref": "#/components/schemas/Isolation",
+            "description": "The least isolation this pool's workers must give a job that runs\ncustomer code (suites, sessions, and every job with a browser): a\nworker isolating less is never offered one. Always `sandbox` on a\npublic pool, which every organization shares."
           }
         }
       },
@@ -15239,6 +15244,17 @@
           "public": {
             "type": "boolean",
             "description": "Staff only: a location every organization can use."
+          },
+          "isolation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Isolation",
+                "description": "The least isolation the pool's workers must give a job that runs\ncustomer code; `process` unless given. A public pool always requires\n`sandbox`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -15281,6 +15297,17 @@
               {
                 "$ref": "#/components/schemas/MinimumSchedule",
                 "description": "The warm floor of workers by time window, which the pool's autoscaling\nsignal reports as `desiredMinimum`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isolation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Isolation",
+                "description": "The least isolation the pool's workers must give a job that runs\ncustomer code. A public pool cannot require less than `sandbox`."
               },
               {
                 "type": "null"

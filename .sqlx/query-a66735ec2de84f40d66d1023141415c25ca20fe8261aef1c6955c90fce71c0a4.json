@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO locations (org_id, slug, name, region) VALUES ($1, $2, $3, $4) RETURNING id",
+  "query": "INSERT INTO locations (org_id, slug, name, region, isolation) VALUES ($1, $2, $3, $4, $5) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -20,6 +20,7 @@
         "Uuid",
         "Text",
         "Text",
+        "Text",
         "Text"
       ]
     },
@@ -27,5 +28,5 @@
       false
     ]
   },
-  "hash": "f441e5e29fb342fa5c678b05a59165cc709bd09f82df5c126e4c7f46474409f5"
+  "hash": "a66735ec2de84f40d66d1023141415c25ca20fe8261aef1c6955c90fce71c0a4"
 }
