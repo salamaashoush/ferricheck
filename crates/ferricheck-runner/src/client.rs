@@ -1,12 +1,20 @@
 //! The runner's side of the protocol in `ferricheck_core::protocol`.
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use ferricheck_core::protocol::{Artifact, ClaimRequest, ClaimResponse, LiveStep, RunReport};
+use ferricheck_core::protocol::{
+  Artifact, ArtifactUpload, ClaimRequest, ClaimResponse, HeartbeatRequest, HeartbeatResponse, Job, LiveStep,
+  PresignedUpload, RunReport, UploadTarget,
+};
 use ferricheck_core::recording::RecordingOutcome;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
+use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue};
 use uuid::Uuid;
+
+/// How long one artifact upload may take, a large video on a slow link
+/// included.
+const UPLOAD_TIMEOUT: Duration = Duration::from_mins(15);
 
 #[derive(Clone)]
 pub struct ControlPlane {
@@ -14,7 +22,23 @@ pub struct ControlPlane {
   /// The same, held to HTTP/1.1 for the recording socket: a WebSocket is
   /// an HTTP/1.1 upgrade.
   sockets: reqwest::Client,
+  /// For uploads straight to the artifact store, which must not receive
+  /// the runner's token.
+  store: reqwest::Client,
   base: url::Url,
+  /// The job token every request carries in place of the runner token,
+  /// for a plane handed to one job.
+  job_token: Option<String>,
+}
+
+/// Why the control plane would not take an artifact, said so it can be
+/// told to whoever reads the run.
+#[derive(Debug, thiserror::Error)]
+pub enum UploadError {
+  #[error("{0}")]
+  Refused(String),
+  #[error(transparent)]
+  Failed(#[from] anyhow::Error),
 }
 
 impl ControlPlane {
@@ -37,20 +61,38 @@ impl ControlPlane {
     let builder = || {
       reqwest::Client::builder()
         .user_agent(concat!("ferricheck-runner/", env!("CARGO_PKG_VERSION")))
-        .default_headers(headers.clone())
         .tls_certs_merge(roots.clone())
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(90))
     };
     Ok(Self {
-      http: builder().build()?,
-      sockets: builder().http1_only().build()?,
+      http: builder().default_headers(headers.clone()).build()?,
+      sockets: builder().default_headers(headers).http1_only().build()?,
+      store: builder().build()?,
       base,
+      job_token: None,
     })
+  }
+
+  /// The same plane acting for one job with its token: the job routes
+  /// accept nothing else from a runner of this protocol.
+  #[must_use]
+  pub fn for_job(&self, token: &str) -> Self {
+    Self {
+      job_token: Some(token.to_owned()),
+      ..self.clone()
+    }
   }
 
   fn url(&self, path: &str) -> anyhow::Result<url::Url> {
     Ok(self.base.join(path)?)
+  }
+
+  fn authed(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    match &self.job_token {
+      Some(token) => request.bearer_auth(token),
+      None => request,
+    }
   }
 
   pub async fn claim(&self, request: &ClaimRequest) -> anyhow::Result<ClaimResponse> {
@@ -67,22 +109,142 @@ impl ControlPlane {
     Ok(response.error_for_status()?.json().await?)
   }
 
-  pub async fn upload(&self, job: Uuid, name: &str, content_type: &str, bytes: Vec<u8>) -> anyhow::Result<Artifact> {
+  pub async fn heartbeat(&self, request: &HeartbeatRequest) -> anyhow::Result<HeartbeatResponse> {
     let response = self
       .http
-      .put(self.url(&format!("runner/v1/jobs/{job}/artifacts/{name}"))?)
-      .timeout(Duration::from_secs(120))
-      .header(CONTENT_TYPE, content_type)
-      .body(bytes)
+      .post(self.url("runner/v1/heartbeat")?)
+      .timeout(Duration::from_millis(u64::from(request.wait_ms)) + Duration::from_secs(15))
+      .json(request)
       .send()
       .await?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+      bail!("the control plane rejected the runner token");
+    }
     Ok(response.error_for_status()?.json().await?)
+  }
+
+  /// Starts an offered job, getting what to run. An error means the job
+  /// is not this runner's to run.
+  pub async fn ack(&self, job: Uuid) -> anyhow::Result<Job> {
+    let response = self
+      .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/ack"))?))
+      .timeout(Duration::from_secs(30))
+      .send()
+      .await?;
+    if !response.status().is_success() {
+      bail!(
+        "the control plane did not hand the job over ({}): {}",
+        response.status(),
+        response.text().await.unwrap_or_default()
+      );
+    }
+    Ok(response.json().await?)
+  }
+
+  /// Hands an offer back unstarted.
+  pub async fn release(&self, job: Uuid) -> anyhow::Result<()> {
+    self
+      .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/release"))?))
+      .timeout(Duration::from_secs(10))
+      .send()
+      .await?
+      .error_for_status()?;
+    Ok(())
+  }
+
+  /// Uploads a file as the job's artifact `name` without reading it into
+  /// memory: straight to the store when it presigns, otherwise streamed
+  /// through the control plane.
+  pub async fn upload(&self, job: Uuid, name: &str, content_type: &str, path: &Path) -> Result<Artifact, UploadError> {
+    let size = tokio::fs::metadata(path)
+      .await
+      .with_context(|| format!("reading {}", path.display()))?
+      .len();
+    let response = self
+      .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/artifacts"))?))
+      .timeout(Duration::from_secs(30))
+      .json(&ArtifactUpload {
+        name: name.to_owned(),
+        content_type: content_type.to_owned(),
+        size,
+      })
+      .send()
+      .await
+      .map_err(anyhow::Error::from)?;
+    if response.status() == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+      return Err(UploadError::Refused(refusal(response).await));
+    }
+    let target: UploadTarget = response
+      .error_for_status()
+      .map_err(anyhow::Error::from)?
+      .json()
+      .await
+      .map_err(anyhow::Error::from)?;
+    if let Some(presigned) = &target.presigned {
+      // A runner that cannot reach the store, behind a proxy that allows
+      // only the control plane, still gets its artifact through.
+      match self.put_presigned(presigned, path).await {
+        Ok(()) => return Ok(target.artifact),
+        Err(error) => {
+          tracing::warn!(%job, file = name, error = %format!("{error:#}"), "direct upload failed; going through the control plane");
+        },
+      }
+    }
+    self.stream(job, name, content_type, path, size).await
+  }
+
+  async fn put_presigned(&self, presigned: &PresignedUpload, path: &Path) -> anyhow::Result<()> {
+    let file = tokio::fs::File::open(path).await?;
+    let mut request = self
+      .store
+      .put(&presigned.url)
+      .timeout(UPLOAD_TIMEOUT)
+      .body(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)));
+    for (name, value) in &presigned.headers {
+      request = request.header(name, value);
+    }
+    request.send().await?.error_for_status()?;
+    Ok(())
+  }
+
+  async fn stream(
+    &self,
+    job: Uuid,
+    name: &str,
+    content_type: &str,
+    path: &Path,
+    size: u64,
+  ) -> Result<Artifact, UploadError> {
+    let file = tokio::fs::File::open(path).await.map_err(anyhow::Error::from)?;
+    let response = self
+      .authed(
+        self
+          .http
+          .put(self.url(&format!("runner/v1/jobs/{job}/artifacts/{name}"))?),
+      )
+      .timeout(UPLOAD_TIMEOUT)
+      .header(CONTENT_TYPE, content_type)
+      .header(CONTENT_LENGTH, size)
+      .body(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)))
+      .send()
+      .await
+      .map_err(anyhow::Error::from)?;
+    if response.status() == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+      return Err(UploadError::Refused(refusal(response).await));
+    }
+    Ok(
+      response
+        .error_for_status()
+        .map_err(anyhow::Error::from)?
+        .json()
+        .await
+        .map_err(anyhow::Error::from)?,
+    )
   }
 
   pub async fn progress(&self, job: Uuid, steps: &[LiveStep]) -> anyhow::Result<()> {
     self
-      .http
-      .put(self.url(&format!("runner/v1/jobs/{job}/progress"))?)
+      .authed(self.http.put(self.url(&format!("runner/v1/jobs/{job}/progress"))?))
       .timeout(Duration::from_secs(5))
       .json(steps)
       .send()
@@ -97,7 +259,7 @@ impl ControlPlane {
     job: Uuid,
   ) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
     let url = self.url(&format!("runner/v1/recordings/{job}/socket"))?;
-    ferricheck_core::recording::websocket(self.sockets.get(url)).await
+    ferricheck_core::recording::websocket(self.authed(self.sockets.get(url))).await
   }
 
   /// Reports how a recording ended, retrying transient failures: the spec
@@ -107,8 +269,7 @@ impl ControlPlane {
     let mut delay = Duration::from_millis(500);
     for attempt in 1..=5 {
       let result = self
-        .http
-        .post(url.clone())
+        .authed(self.http.post(url.clone()))
         .timeout(Duration::from_secs(30))
         .json(outcome)
         .send()
@@ -136,8 +297,7 @@ impl ControlPlane {
     let mut delay = Duration::from_millis(500);
     for attempt in 1..=5 {
       let result = self
-        .http
-        .post(url.clone())
+        .authed(self.http.post(url.clone()))
         .timeout(Duration::from_secs(30))
         .json(report)
         .send()
@@ -160,4 +320,13 @@ impl ControlPlane {
     }
     bail!("gave up reporting after 5 attempts")
   }
+}
+
+/// The message in a control plane's error body, or its status.
+async fn refusal(response: reqwest::Response) -> String {
+  let status = response.status();
+  let body: serde_json::Value = response.json().await.unwrap_or_default();
+  body["error"]["message"]
+    .as_str()
+    .map_or_else(|| status.to_string(), str::to_owned)
 }

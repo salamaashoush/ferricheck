@@ -562,6 +562,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
       allow_private_targets: true,
       ca_file: None,
       listen: Some(listen),
+      labels: Vec::new(),
     },
     shutdown.clone(),
   ));

@@ -157,6 +157,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -409,6 +410,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -612,6 +614,7 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -695,6 +698,7 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -801,6 +805,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -866,6 +871,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -977,6 +983,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -1446,6 +1453,7 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -1584,6 +1592,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -1841,6 +1850,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -2024,6 +2034,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
         allow_private_targets: true,
         ca_file: None,
         listen: None,
+        labels: Vec::new(),
       },
       shutdown.clone(),
     ));
@@ -2091,6 +2102,125 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
       .map(|row| row["status"].as_str().unwrap())
       .collect();
     assert_eq!(statuses, ["cancelled", "cancelled", "finished"]);
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = target(Arc::new(AtomicBool::new(true))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+
+    // One slot, so nothing else runs until the slow check gives it back.
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 1,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: vec!["region:eu".to_owned()],
+      },
+      shutdown.clone(),
+    ));
+
+    let slow = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Slow", "kind": "browser", "intervalSeconds": 3600, "timeoutMs": 120_000,
+                "config": { "script": "import { test } from '@ferridriver/test';
+test('waits', async ({ page }) => {
+  await page.goto('about:blank');
+  await new Promise((resolve) => setTimeout(resolve, 90000));
+});
+" },
+                "locations": [location] }),
+      )
+      .await;
+    assert_eq!(slow.status, StatusCode::CREATED, "{}", slow.body);
+    let slow = slow.body["id"].as_str().unwrap().to_owned();
+    eventually("the slow check to start", || async {
+      let started: Option<bool> = sqlx::query_scalar(
+        "SELECT leased_at < now() - interval '3 seconds' FROM jobs WHERE check_id = $1::uuid AND status = 'leased'",
+      )
+      .bind(&slow)
+      .fetch_optional(&pool)
+      .await
+      .unwrap()
+      .flatten();
+      started.filter(|started| *started).map(|_| Value::Null)
+    })
+    .await;
+
+    let runners = app
+      .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), &cookie)
+      .await;
+    let capabilities = &runners.body[0]["capabilities"];
+    assert_eq!(capabilities["labels"], json!(["region:eu"]), "{}", runners.body);
+    assert_eq!(capabilities["slots"]["cpu"]["total"], 1);
+    assert!(
+      capabilities["browsers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["name"] == "chromium"),
+      "{capabilities}"
+    );
+
+    let waiting = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks/test"),
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "kind": "http",
+                "config": { "url": format!("http://{site}/health") } }),
+      )
+      .await;
+    assert_eq!(waiting.status, StatusCode::ACCEPTED, "{}", waiting.body);
+    let waiting = waiting.body["id"].as_str().unwrap().to_owned();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let held = app.get(&format!("/api/v1/orgs/{org}/jobs/{waiting}"), &cookie).await;
+    assert_eq!(
+      held.body["status"], "queued",
+      "the slow check holds the only slot: {}",
+      held.body
+    );
+
+    let taken = tokio::time::Instant::now();
+    let deleted = app
+      .request(
+        Method::DELETE,
+        &format!("/api/v1/orgs/{org}/checks/{slow}"),
+        Some(&cookie),
+        None,
+      )
+      .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let job = app
+      .get(&format!("/api/v1/orgs/{org}/jobs/{waiting}?waitSeconds=25"), &cookie)
+      .await;
+    assert_eq!(job.body["status"], "done", "{}", job.body);
+    assert_eq!(job.body["result"]["status"], "passed", "{}", job.body);
+    assert!(
+      taken.elapsed() < Duration::from_secs(20),
+      "the slow check gave its slot back once stopped, not when it finished: {:?}",
+      taken.elapsed()
+    );
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();

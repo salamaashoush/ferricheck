@@ -74,8 +74,14 @@ impl Health {
   }
 
   pub fn polled(&self, queued: u32) {
-    *self.last_poll.lock() = Some((Instant::now(), chrono::Utc::now()));
+    self.answered();
     self.queued.store(queued, Ordering::Relaxed);
+  }
+
+  /// The control plane answered a heartbeat: a runner too busy to claim is
+  /// still in touch.
+  pub fn answered(&self) {
+    *self.last_poll.lock() = Some((Instant::now(), chrono::Utc::now()));
   }
 
   pub fn claim_failed(&self) {
@@ -134,7 +140,7 @@ impl Health {
     );
     gauge(
       "ferricheck_runner_last_poll_timestamp_seconds",
-      "When the control plane last answered a claim, in Unix seconds; 0 before the first.",
+      "When the control plane last answered a claim or heartbeat, in Unix seconds; 0 before the first.",
       "gauge",
       self.last_poll.lock().map_or(0, |(_, at)| at.timestamp()).to_string(),
     );
@@ -227,6 +233,7 @@ mod tests {
         name: ferricheck_core::BrowserName::Chromium,
         version: "155.0.8059.85".into(),
       }],
+      probed: true,
     }));
     let pool = Arc::new(Semaphore::new(16));
     let _running = pool.clone().try_acquire_many_owned(3).unwrap();

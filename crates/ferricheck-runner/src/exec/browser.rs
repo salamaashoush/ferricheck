@@ -296,6 +296,8 @@ pub(crate) struct Finished {
 
 /// Runs ferridriver to the end. A failure to start it or read from it is the
 /// runner's; one that outlives its time limit is the check's, which set it.
+/// A child that overruns, or whose job the control plane takes away, is
+/// asked to stop and killed if it has not within [`super::STOP_GRACE`].
 pub(crate) async fn run_child(
   mut command: Command,
   limit: Duration,
@@ -307,31 +309,57 @@ pub(crate) async fn run_child(
     .map_err(|e| platform(format!("could not start ferridriver: {e}")))?;
   let mut stdout = child.stdout.take().ok_or_else(|| platform("no stdout".to_owned()))?;
   let mut stderr = child.stderr.take().ok_or_else(|| platform("no stderr".to_owned()))?;
-  let read = async {
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let (a, b) = tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
-    a.and(b).map(|_| (out, err))
+  let stop = super::STOP.try_with(Clone::clone).ok();
+  let ended = {
+    let read = async {
+      let (mut out, mut err) = (Vec::new(), Vec::new());
+      let (a, b) = tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
+      a.and(b).map(|_| (out, err))
+    };
+    let work = async { tokio::join!(read, child.wait()) };
+    let stopped = async {
+      match &stop {
+        Some(token) => token.cancelled().await,
+        None => std::future::pending().await,
+      }
+    };
+    tokio::select! {
+      (output, status) = work => Ok((output, status)),
+      () = tokio::time::sleep(limit) => Err(false),
+      () = stopped => Err(true),
+    }
   };
-  let waited = tokio::time::timeout(limit, async {
-    let (output, status) = tokio::join!(read, child.wait());
-    (output, status)
-  })
-  .await;
-  match waited {
+  match ended {
     Ok((Ok((out, err)), Ok(status))) => Ok(Finished {
       success: status.success(),
       stdout: tail(&String::from_utf8_lossy(&out), max_stdout),
       stderr: tail(&String::from_utf8_lossy(&err), MAX_LOG),
     }),
     Ok((Err(error), _) | (_, Err(error))) => Err(platform(format!("ferridriver I/O failed: {error}"))),
-    Err(_) => {
-      let _ = child.kill().await;
-      Err((
-        ErrorCause::Check,
-        format!("the browser check did not finish within {} s", limit.as_secs()),
-      ))
+    Err(cancelled) => {
+      stop_child(&mut child).await;
+      if cancelled {
+        Err(platform("the job was taken away before it finished".to_owned()))
+      } else {
+        Err((
+          ErrorCause::Check,
+          format!("the browser check did not finish within {} s", limit.as_secs()),
+        ))
+      }
     },
   }
+}
+
+/// SIGTERM, then SIGKILL once [`super::STOP_GRACE`] has passed.
+async fn stop_child(child: &mut tokio::process::Child) {
+  #[cfg(unix)]
+  if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+    let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGTERM);
+    if tokio::time::timeout(super::STOP_GRACE, child.wait()).await.is_ok() {
+      return;
+    }
+  }
+  let _ = child.kill().await;
 }
 
 /// What a browser run adds beyond the check itself.

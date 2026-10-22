@@ -24,6 +24,16 @@ use ferricheck_core::{CheckConfig, ErrorCause, RunStatus};
 
 use crate::secrets::Secrets;
 
+tokio::task_local! {
+  /// Cancelled when the control plane takes the job away. A child process
+  /// the job started is asked to stop, then killed.
+  pub static STOP: tokio_util::sync::CancellationToken;
+}
+
+/// How long a child asked to stop has before it is killed: time for
+/// ferridriver to close its browser rather than leave it behind.
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
 /// What a job produced, before artifacts are uploaded.
 #[derive(Debug)]
 pub struct Outcome {

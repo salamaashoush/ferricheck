@@ -1,8 +1,9 @@
 //! What this runner runs checks with: its ferridriver build and the
 //! browsers ferridriver launches, each asked for its own version. Every run
 //! carries them, so a result can be told apart from one taken on a
-//! different build. A browser is asked only once a check needs it, so a
-//! runner that runs no browser checks never starts one.
+//! different build, and the runner advertises them, so it is offered only
+//! browser work it can start. Each browser is launched once at startup to
+//! find out, and again hourly.
 
 use std::time::Duration;
 
@@ -22,6 +23,8 @@ pub struct Environment {
   /// `ferridriver --version` without the program name: `0.5.0 (5235a169a, stable, x86_64-unknown-linux-gnu)`.
   pub ferridriver: Option<String>,
   pub browsers: Vec<BrowserBuild>,
+  /// Every browser has been asked at least once.
+  pub probed: bool,
 }
 
 impl Environment {

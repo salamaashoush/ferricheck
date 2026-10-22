@@ -15,19 +15,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use ferricheck_core::protocol::{BrowserBuild, ClaimRequest, Job, RunReport, Task};
-use ferricheck_core::{BrowserName, CheckConfig, JobKind};
+use ferricheck_core::protocol::{
+  Artifact, BrowserBuild, Capabilities, ClaimRequest, HeartbeatRequest, Job, Offer, PROTOCOL_VERSION, ResourceSlots,
+  RunReport, Slot, Task, valid_label,
+};
+use ferricheck_core::{BrowserName, CheckConfig, Isolation, JobKind, Resource};
+use futures::StreamExt as _;
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::client::ControlPlane;
+use crate::client::{ControlPlane, UploadError};
 use crate::environment::Environment;
-use crate::exec::{Context, Outcome, Policy};
+use crate::exec::{Context, LocalFile, Outcome, Policy};
 use crate::health::{Health, Slots};
 use crate::secrets::Secrets;
 
@@ -74,15 +78,34 @@ pub struct RunnerConfig {
   /// `0.0.0.0:9465`. Nothing is served without it.
   #[arg(long, env = "FERRICHECK_RUNNER_LISTEN")]
   pub listen: Option<SocketAddr>,
+
+  /// What this runner offers beyond its browsers, comma-separated
+  /// (`gpu,region:eu,network:corp`). Work that asks for labels goes only to
+  /// runners carrying all of them.
+  #[arg(long, env = "FERRICHECK_RUNNER_LABELS", value_delimiter = ',')]
+  pub labels: Vec<String>,
 }
 
 /// How often the runner asks ferridriver and its browsers for their
 /// versions again, so an upgrade in place shows up on later runs.
 const REPROBE: Duration = Duration::from_hours(1);
+/// How long a claim or heartbeat may be held open by the control plane.
+const LONG_POLL_MS: u32 = 20_000;
+/// How long a job taken away may take to stop before the runner abandons
+/// it, killing whatever it left running.
+const STOP_BOUND: Duration = Duration::from_secs(10);
 
-/// When each browser was last asked for its version.
+/// When each browser was last asked for its version, one lock per browser
+/// so a job never waits on another browser's launch.
 #[derive(Default)]
-struct Probed(tokio::sync::Mutex<Vec<(BrowserName, std::time::Instant)>>);
+struct Probed([tokio::sync::Mutex<Option<std::time::Instant>>; 3]);
+
+impl Probed {
+  fn of(&self, name: BrowserName) -> &tokio::sync::Mutex<Option<std::time::Instant>> {
+    let at = BrowserName::ALL.iter().position(|b| *b == name).unwrap_or(0);
+    &self.0[at]
+  }
+}
 
 /// Jobs being run, each with the token that stops it.
 #[derive(Default)]
@@ -103,6 +126,7 @@ impl InFlight {
 
   fn cancel(&self, id: Uuid) {
     if let Some(token) = self.0.lock().get(&id) {
+      tracing::info!(job = %id, "job taken away by the control plane");
       token.cancel();
     }
   }
@@ -115,10 +139,42 @@ struct Runner {
   browsers: Arc<Semaphore>,
   in_flight: InFlight,
   freed: Notify,
+  /// Something the runner advertises changed (a browser found), so a
+  /// claim in progress is asked again with the new capabilities.
+  advertised: Notify,
   concurrency: u32,
+  browser_slots: u32,
+  labels: Vec<String>,
   environment: Arc<RwLock<Environment>>,
   probed: Probed,
   health: Arc<Health>,
+}
+
+impl Runner {
+  fn capabilities(&self) -> Capabilities {
+    let environment = self.environment.read();
+    let free = |pool: &Semaphore| u32::try_from(pool.available_permits()).unwrap_or(0);
+    Capabilities {
+      kinds: JobKind::ALL.to_vec(),
+      browsers: environment.browsers.clone(),
+      browsers_probed: environment.probed,
+      ferridriver: environment.ferridriver.clone(),
+      os: std::env::consts::OS.to_owned(),
+      arch: std::env::consts::ARCH.to_owned(),
+      slots: ResourceSlots {
+        cpu: Slot {
+          total: self.concurrency,
+          free: free(&self.slots),
+        },
+        browser: Slot {
+          total: self.browser_slots,
+          free: free(&self.browsers),
+        },
+      },
+      labels: self.labels.clone(),
+      isolation: Isolation::Process,
+    }
+  }
 }
 
 /// The certificates in the runner's CA file.
@@ -136,7 +192,31 @@ fn extra_roots(path: Option<&std::path::Path>) -> anyhow::Result<Vec<Certificate
   Ok(certs)
 }
 
+/// The operator's labels, checked, without repeats.
+fn labels(given: &[String]) -> anyhow::Result<Vec<String>> {
+  let mut labels: Vec<String> = given
+    .iter()
+    .map(|label| label.trim().to_owned())
+    .filter(|label| !label.is_empty())
+    .collect();
+  if let Some(bad) = labels.iter().find(|label| !valid_label(label)) {
+    anyhow::bail!(
+      "`{bad}` is not a valid label: use lowercase letters, digits and `:._-/`, starting with a letter or digit"
+    );
+  }
+  labels.sort();
+  labels.dedup();
+  if labels.len() > ferricheck_core::protocol::MAX_LABELS {
+    anyhow::bail!(
+      "a runner carries at most {} labels",
+      ferricheck_core::protocol::MAX_LABELS
+    );
+  }
+  Ok(labels)
+}
+
 async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
+  let labels = labels(&config.labels)?;
   let work_dir = config
     .work_dir
     .clone()
@@ -146,8 +226,9 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     .with_context(|| format!("creating {}", work_dir.display()))?;
   let roots = extra_roots(config.ca_file.as_deref())?;
   let concurrency = config.concurrency.max(1);
+  let browser_slots = config.browsers.max(1);
   let slots = Arc::new(Semaphore::new(concurrency as usize));
-  let browsers = Arc::new(Semaphore::new(config.browsers.max(1) as usize));
+  let browsers = Arc::new(Semaphore::new(browser_slots as usize));
   let environment = Arc::new(RwLock::new(Environment::default()));
   let health = Arc::new(Health::new(
     Slots {
@@ -156,7 +237,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     },
     Slots {
       pool: browsers.clone(),
-      total: config.browsers.max(1),
+      total: browser_slots,
     },
     environment.clone(),
   ));
@@ -175,7 +256,10 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     browsers,
     in_flight: InFlight::default(),
     freed: Notify::new(),
+    advertised: Notify::new(),
     concurrency,
+    browser_slots,
+    labels,
     environment,
     probed: Probed::default(),
     health,
@@ -183,6 +267,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   tracing::info!(
     url = %config.url,
     concurrency = config.concurrency,
+    labels = ?runner.labels,
     proxies = ?runner.ctx.proxies,
     extra_roots = roots.len(),
     "runner started"
@@ -205,44 +290,58 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     let runner = runner.clone();
     async move { recorder::sweep(&runner.ctx).await }
   });
+  // Leases are renewed until the last job drains, not until shutdown starts.
+  let drained = CancellationToken::new();
+  let heartbeat = tokio::spawn(heartbeats(runner.clone(), drained.clone()));
 
   let mut backoff = Duration::from_secs(1);
   while !shutdown.is_cancelled() {
     runner.health.turned();
     let free = u32::try_from(runner.slots.available_permits()).unwrap_or(0);
-    let environment = runner.environment.read().clone();
+    if free == 0 {
+      // Full: claiming is pointless until a slot frees. Heartbeats keep
+      // the leases.
+      tokio::select! {
+        () = runner.freed.notified() => {},
+        () = tokio::time::sleep(Duration::from_secs(20)) => {},
+        () = shutdown.cancelled() => break,
+      }
+      continue;
+    }
+    let capabilities = runner.capabilities();
     let request = ClaimRequest {
       capacity: free,
-      // Busy runners still call in, to renew their leases.
-      wait_ms: if free > 0 { 20_000 } else { 0 },
+      wait_ms: LONG_POLL_MS,
       version: VERSION.to_owned(),
-      in_flight: runner.in_flight.ids(),
+      in_flight: Vec::new(),
       slots: runner.concurrency,
-      ferridriver: environment.ferridriver,
-      browsers: environment.browsers,
+      ferridriver: capabilities.ferridriver.clone(),
+      browsers: capabilities.browsers.clone(),
+      protocol: PROTOCOL_VERSION,
+      capabilities: Some(capabilities),
     };
     let response = tokio::select! {
       response = runner.plane.claim(&request) => response,
+      // Ask again with what changed; an offer this claim made and nobody
+      // read goes back to the queue on its own.
+      () = runner.advertised.notified() => continue,
       () = shutdown.cancelled() => break,
     };
     match response {
+      Ok(response) if response.protocol < 2 => {
+        tracing::error!(
+          "the control plane is older than this runner and does not offer jobs; upgrade it before its runners"
+        );
+        tokio::select! {
+          () = tokio::time::sleep(Duration::from_secs(30)) => {},
+          () = shutdown.cancelled() => break,
+        }
+      },
       Ok(response) => {
         backoff = Duration::from_secs(1);
         runner.health.polled(response.queued);
-        for id in response.cancelled {
-          tracing::info!(job = %id, "job cancelled by the control plane");
-          runner.in_flight.cancel(id);
-        }
-        for job in response.jobs {
-          spawn_job(&runner, job).await;
-        }
-        if free == 0 {
-          // Full: wake when a slot frees, or in time to renew leases.
-          tokio::select! {
-            () = runner.freed.notified() => {},
-            () = tokio::time::sleep(Duration::from_secs(20)) => {},
-            () = shutdown.cancelled() => break,
-          }
+        for offer in response.offers {
+          take_offer(&runner, &offer);
         }
       },
       Err(error) => {
@@ -259,16 +358,75 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
 
   tracing::info!("draining jobs in flight");
   let _ = tokio::time::timeout(Duration::from_secs(120), runner.slots.acquire_many(runner.concurrency)).await;
+  drained.cancel();
+  let _ = heartbeat.await;
   Ok(())
 }
 
-/// Learns the ferridriver build in the background, so the runner takes
-/// work at once.
+/// Renews the leases of the jobs in flight and stops any the control plane
+/// takes away. The control plane answers at once when it does, so a cancel
+/// reaches the job within a round trip.
+async fn heartbeats(runner: Arc<Runner>, stop: CancellationToken) {
+  let mut backoff = Duration::from_secs(1);
+  while !stop.is_cancelled() {
+    let request = HeartbeatRequest {
+      version: VERSION.to_owned(),
+      running: runner.in_flight.ids(),
+      capabilities: runner.capabilities(),
+      wait_ms: LONG_POLL_MS,
+    };
+    let response = tokio::select! {
+      response = runner.plane.heartbeat(&request) => response,
+      () = stop.cancelled() => break,
+    };
+    match response {
+      Ok(response) => {
+        backoff = Duration::from_secs(1);
+        runner.health.answered();
+        for id in response.cancelled {
+          runner.in_flight.cancel(id);
+        }
+      },
+      Err(error) => {
+        tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "heartbeat failed");
+        tokio::select! {
+          () = tokio::time::sleep(backoff) => {},
+          () = stop.cancelled() => break,
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(10));
+      },
+    }
+  }
+}
+
+/// Learns the ferridriver build and which browsers launch in the
+/// background, so the runner takes work at once and is offered browser
+/// work as each browser turns up.
 async fn probe_environment(runner: Arc<Runner>, shutdown: CancellationToken) {
   loop {
     let found = environment::ferridriver_version(&runner.ctx).await;
     tracing::info!(ferridriver = found.as_deref().unwrap_or("not found"), "environment");
+    let present = found.is_some();
     runner.environment.write().ferridriver = found;
+    runner.advertised.notify_one();
+    if present {
+      futures::future::join_all(BrowserName::ALL.map(|name| {
+        let runner = runner.clone();
+        async move {
+          browser_build(&runner, name).await;
+          runner.advertised.notify_one();
+        }
+      }))
+      .await;
+    } else {
+      for name in BrowserName::ALL {
+        runner.environment.write().set_browser(name, None);
+      }
+    }
+    if !runner.environment.read().probed {
+      runner.environment.write().probed = true;
+      runner.advertised.notify_one();
+    }
     tokio::select! {
       () = tokio::time::sleep(REPROBE) => {},
       () = shutdown.cancelled() => return,
@@ -280,9 +438,8 @@ async fn probe_environment(runner: Arc<Runner>, shutdown: CancellationToken) {
 /// it has not been asked within the hour. Jobs for the same browser wait
 /// for one answer rather than each starting a browser to ask.
 async fn browser_build(runner: &Runner, name: BrowserName) -> Option<BrowserBuild> {
-  let mut probed = runner.probed.0.lock().await;
-  let last = probed.iter().find(|(browser, _)| *browser == name).map(|(_, at)| *at);
-  if last.is_none_or(|at| at.elapsed() > REPROBE) {
+  let mut asked = runner.probed.of(name).lock().await;
+  if asked.is_none_or(|at| at.elapsed() > REPROBE) {
     let version = environment::browser_version(&runner.ctx, name).await;
     tracing::info!(
       browser = name.as_str(),
@@ -290,10 +447,9 @@ async fn browser_build(runner: &Runner, name: BrowserName) -> Option<BrowserBuil
       "browser"
     );
     runner.environment.write().set_browser(name, version);
-    probed.retain(|(browser, _)| *browser != name);
-    probed.push((name, std::time::Instant::now()));
+    *asked = Some(std::time::Instant::now());
   }
-  drop(probed);
+  drop(asked);
   runner.environment.read().browser(name).cloned()
 }
 
@@ -331,32 +487,69 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
   }
 }
 
-async fn spawn_job(runner: &Arc<Runner>, job: Job) {
-  let Ok(slot) = runner.slots.clone().acquire_owned().await else {
-    return;
+/// Takes the slots an offer needs before acknowledging it, so a job is
+/// never leased while it waits for room; one the runner has no room for
+/// after all goes straight back.
+fn take_offer(runner: &Arc<Runner>, offer: &Offer) {
+  let plane = runner.plane.for_job(&offer.token);
+  let cpu = runner.slots.clone().try_acquire_owned().ok();
+  let browser = match offer.requirements.resource {
+    Resource::Browser => runner.browsers.clone().try_acquire_owned().ok().map(Some),
+    Resource::Cpu => Some(None),
   };
-  let token = CancellationToken::new();
-  runner.in_flight.insert(job.id, token.clone());
-  let runner = runner.clone();
+  let (runner, id) = (runner.clone(), offer.id);
   tokio::spawn(async move {
-    let id = job.id;
-    let is_browser = matches!(&job.task, Task::Check { spec } if spec.config.kind().uses_browser())
-      || matches!(job.task, Task::Explore { .. } | Task::Record(_));
-    let browser_slot = if is_browser {
-      runner.browsers.clone().acquire_owned().await.ok()
-    } else {
-      None
+    let (Some(cpu), Some(browser)) = (cpu, browser) else {
+      tracing::warn!(job = %id, "no room for an offered job; handing it back");
+      if let Err(error) = plane.release(id).await {
+        tracing::debug!(job = %id, error = %format!("{error:#}"), "handing an offer back failed");
+      }
+      return;
     };
-    tokio::select! {
-      () = handle(&runner, &job) => {},
-      () = token.cancelled() => tracing::info!(job = %id, "stopped"),
+    match plane.ack(id).await {
+      Ok(job) => run_job(&runner, plane, job, cpu, browser).await,
+      Err(error) => {
+        tracing::warn!(job = %id, error = %format!("{error:#}"), "offer not taken");
+        drop((cpu, browser));
+      },
     }
-    drop(browser_slot);
-    let _ = tokio::fs::remove_dir_all(exec::browser::job_dir(&runner.ctx, id)).await;
-    runner.in_flight.remove(id);
-    drop(slot);
     runner.freed.notify_one();
   });
+}
+
+fn needs_browser(task: &Task) -> bool {
+  matches!(task, Task::Check { spec } if spec.config.kind().uses_browser())
+    || matches!(task, Task::Explore { .. } | Task::Record(_))
+}
+
+async fn run_job(
+  runner: &Arc<Runner>,
+  plane: ControlPlane,
+  job: Job,
+  _cpu: OwnedSemaphorePermit,
+  browser: Option<OwnedSemaphorePermit>,
+) {
+  let id = job.id;
+  let token = CancellationToken::new();
+  runner.in_flight.insert(id, token.clone());
+  // The offer said what the job needed when it was queued; the check may
+  // have changed since.
+  let _browser = match browser {
+    Some(permit) => Some(permit),
+    None if needs_browser(&job.task) => runner.browsers.clone().acquire_owned().await.ok(),
+    None => None,
+  };
+  let work = exec::STOP.scope(token.clone(), handle(runner, &plane, &job, &token));
+  tokio::pin!(work);
+  tokio::select! {
+    () = &mut work => {},
+    () = async {
+      token.cancelled().await;
+      tokio::time::sleep(STOP_BOUND).await;
+    } => tracing::warn!(job = %id, "the job did not stop in time; abandoning it"),
+  }
+  let _ = tokio::fs::remove_dir_all(exec::browser::job_dir(&runner.ctx, id)).await;
+  runner.in_flight.remove(id);
 }
 
 /// Sends the steps of a test someone is watching, at most a few times a
@@ -375,9 +568,58 @@ async fn post_progress(
   }
 }
 
-async fn handle(runner: &Runner, job: &Job) {
+/// Uploads a job's files side by side, each streamed from disk. A file the
+/// control plane refuses, or that will not go up, is named in the note
+/// returned with the artifacts, so the run says why it is missing.
+async fn upload_all(plane: &ControlPlane, job: Uuid, files: &[LocalFile]) -> (Vec<Artifact>, Vec<String>) {
+  const AT_ONCE: usize = 4;
+  // Each upload owns what it uses: a stream of futures borrowing `files`
+  // would not be `Send` across the spawn this runs in.
+  let uploads: Vec<_> = files
+    .iter()
+    .map(|file| {
+      let (plane, name, path, content_type) = (plane.clone(), file.name.clone(), file.path.clone(), file.content_type);
+      async move { plane.upload(job, &name, content_type, &path).await }
+    })
+    .collect();
+  let results: Vec<_> = files
+    .iter()
+    .zip(
+      futures::stream::iter(uploads)
+        .buffered(AT_ONCE)
+        .collect::<Vec<_>>()
+        .await,
+    )
+    .collect();
+  let mut artifacts = Vec::new();
+  let mut missing = Vec::new();
+  for (file, uploaded) in results {
+    match uploaded {
+      Ok(mut artifact) => {
+        artifact.kind = Some(file.kind);
+        artifacts.push(artifact);
+      },
+      Err(UploadError::Refused(reason)) => {
+        tracing::warn!(%job, file = file.name, %reason, "artifact refused");
+        missing.push(format!("{reason}, so it was not kept"));
+      },
+      Err(UploadError::Failed(error)) => {
+        tracing::warn!(%job, file = file.name, error = %format!("{error:#}"), "upload failed");
+        missing.push(format!("{} could not be uploaded", file.name));
+      },
+    }
+  }
+  (artifacts, missing)
+}
+
+async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
   if let Task::Record(task) = &job.task {
-    recorder::record(&runner.ctx, &runner.plane, job.id, task).await;
+    // A recording that is taken away ends at once; its socket and session
+    // go with it, as before acknowledging existed.
+    tokio::select! {
+      () = recorder::record(&runner.ctx, plane, job.id, task) => {},
+      () = stop.cancelled() => tracing::info!(job = %job.id, "recording stopped"),
+    }
     return;
   }
   let browser = match browser_of(&job.task) {
@@ -392,37 +634,44 @@ async fn handle(runner: &Runner, job: &Job) {
     let (sender, receiver) = tokio::sync::watch::channel(Vec::new());
     (
       Some(sender),
-      Some(tokio::spawn(post_progress(runner.plane.clone(), job.id, receiver))),
+      Some(tokio::spawn(post_progress(plane.clone(), job.id, receiver))),
     )
   } else {
     (None, None)
   };
-  let outcome = exec::execute(
-    &job.task,
-    &secrets,
-    &runner.ctx,
-    job.id,
-    job.capture,
-    live,
-    job.trace.as_ref(),
-  )
-  .await;
-  let trace = job.trace.clone().filter(|_| carried_trace(&job.task, &outcome));
+  let outcome = tokio::select! {
+    outcome = exec::execute(
+      &job.task,
+      &secrets,
+      &runner.ctx,
+      job.id,
+      job.capture,
+      live,
+      job.trace.as_ref(),
+    ) => Some(outcome),
+    // Executors without a child to stop end here; the others stop it and
+    // return first.
+    () = async {
+      stop.cancelled().await;
+      tokio::time::sleep(exec::STOP_GRACE + Duration::from_secs(1)).await;
+    } => None,
+  };
   if let Some(poster) = poster {
     poster.abort();
   }
-  let mut artifacts = Vec::new();
-  for file in &outcome.files {
-    match tokio::fs::read(&file.path).await {
-      Ok(bytes) => match runner.plane.upload(job.id, &file.name, file.content_type, bytes).await {
-        Ok(mut artifact) => {
-          artifact.kind = Some(file.kind);
-          artifacts.push(artifact);
-        },
-        Err(error) => tracing::warn!(job = %job.id, file = file.name, error = %format!("{error:#}"), "upload failed"),
-      },
-      Err(error) => tracing::warn!(job = %job.id, file = file.name, %error, "could not read artifact"),
-    }
+  let Some(outcome) = outcome.filter(|_| !stop.is_cancelled()) else {
+    tracing::info!(job = %job.id, "stopped");
+    return;
+  };
+  let trace = job.trace.clone().filter(|_| carried_trace(&job.task, &outcome));
+  let (artifacts, missing) = upload_all(plane, job.id, &outcome.files).await;
+  let mut detail = outcome.detail;
+  if !missing.is_empty() {
+    let note = format!("{}.", missing.join("; "));
+    detail.capture_note = Some(match detail.capture_note.take() {
+      Some(previous) => format!("{previous} {note}"),
+      None => note,
+    });
   }
   let report = RunReport {
     status: outcome.status,
@@ -430,13 +679,25 @@ async fn handle(runner: &Runner, job: &Job) {
     duration_ms: outcome.duration_ms,
     error: outcome.error,
     cause: outcome.cause,
-    detail: outcome.detail,
+    detail,
     artifacts,
     trace,
     browser,
   };
   tracing::info!(job = %job.id, status = %report.status, duration_ms = report.duration_ms, "finished");
-  if let Err(error) = runner.plane.report(job.id, &report).await {
+  if let Err(error) = plane.report(job.id, &report).await {
     tracing::error!(job = %job.id, error = %format!("{error:#}"), "report failed; the lease will expire and the job rerun");
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::labels;
+
+  #[test]
+  fn labels_are_checked_and_deduplicated() {
+    let given = ["region:eu", " gpu ", "gpu", ""].map(str::to_owned);
+    assert_eq!(labels(&given).unwrap(), ["gpu", "region:eu"]);
+    assert!(labels(&["GPU".to_owned()]).is_err());
   }
 }

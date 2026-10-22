@@ -123,6 +123,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
           allow_private_targets: true,
           ca_file: None,
           listen: None,
+          labels: Vec::new(),
         };
         let shutdown = CancellationToken::new();
         let runner_shutdown = shutdown.clone();
