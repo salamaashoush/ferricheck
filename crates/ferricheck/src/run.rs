@@ -104,6 +104,16 @@ pub struct RunArgs {
   /// How long to follow the run before giving up on it (it keeps running).
   #[arg(long, value_name = "SECONDS", default_value_t = 3600)]
   timeout: u64,
+  /// Send the tests' connections through one of the project's tunnels, by
+  /// name. Without a name, open a tunnel from this machine for this run
+  /// alone, reaching the hosts the config's `baseURL` and `webServer`
+  /// name, and start those web servers here rather than on the workers.
+  #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
+  tunnel: Option<String>,
+  /// A further `host:port` the run's own tunnel reaches, beside what the
+  /// config names; repeat for more.
+  #[arg(long = "tunnel-allow", value_name = "HOST:PORT", requires = "tunnel")]
+  tunnel_allow: Vec<String>,
   /// The `ferridriver` binary that lists the suite and merges reports.
   #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
   ferridriver: PathBuf,
@@ -418,6 +428,7 @@ async fn start(
   config: Option<&Path>,
   mode: SuiteMode,
   shipped: &Shipped,
+  ephemeral: Option<&crate::ephemeral::Ephemeral>,
 ) -> anyhow::Result<Value> {
   let mut ci = crate::ci::detect(|name| std::env::var(name).ok()).unwrap_or_else(|| crate::ci::local(dir));
   if args.build_id.is_some() {
@@ -445,6 +456,8 @@ async fn start(
     "workers": args.workers,
     "env": args.env,
     "unitSeconds": args.unit_seconds,
+    "tunnel": ephemeral.map_or_else(|| args.tunnel.clone(), |tunnel| Some(tunnel.id.clone())),
+    "skipWebServer": ephemeral.is_some_and(|tunnel| tunnel.skips_web_servers),
   });
   args
     .remote
@@ -462,9 +475,64 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
   if args.config.is_some() && !config.as_ref().is_some_and(|path| path.is_file()) {
     bail!("no config file at {}", config.unwrap_or_default().display());
   }
+  if args.no_wait && args.tunnel.as_deref() == Some("") {
+    bail!(
+      "a run's own tunnel closes when this command ends; leave out --no-wait, or name one of the project's tunnels"
+    );
+  }
   let (mode, listing_bytes, _) = listed(&args, &dir, out).await?;
   let shipped = ship(&args, &dir, config.as_deref(), listing_bytes, out).await?;
-  let started = start(&args, &dir, config.as_deref(), mode, &shipped).await?;
+  let ephemeral = match args.tunnel.as_deref() {
+    Some("") => {
+      let scope = crate::ephemeral::scope(&args.ferridriver, &dir, config.as_deref(), &args.tunnel_allow).await?;
+      let project = project_id(&args.remote, &args.project).await?;
+      Some(crate::ephemeral::open(&args.remote, &project, scope, &dir, out).await?)
+    },
+    _ => None,
+  };
+  let suite = Suite {
+    dir: &dir,
+    config: config.as_deref(),
+    mode,
+    shipped: &shipped,
+    reports: &reports,
+  };
+  let result = start_and_follow(&args, &suite, ephemeral.as_ref(), out).await;
+  if let Some(ephemeral) = ephemeral {
+    ephemeral.close().await;
+  }
+  result
+}
+
+/// The project's id, from its slug or id.
+async fn project_id(remote: &Remote, project: &str) -> anyhow::Result<String> {
+  remote
+    .send(Method::GET, "projects", None)
+    .await?
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|entry| entry["slug"] == project || entry["id"] == project)
+    .and_then(|entry| entry["id"].as_str().map(str::to_owned))
+    .with_context(|| format!("there is no project `{project}`"))
+}
+
+/// A listed and shipped suite, ready to start.
+struct Suite<'a> {
+  dir: &'a Path,
+  config: Option<&'a Path>,
+  mode: SuiteMode,
+  shipped: &'a Shipped,
+  reports: &'a [Report],
+}
+
+async fn start_and_follow(
+  args: &RunArgs,
+  suite: &Suite<'_>,
+  ephemeral: Option<&crate::ephemeral::Ephemeral>,
+  out: Output,
+) -> anyhow::Result<Value> {
+  let started = start(args, suite.dir, suite.config, suite.mode, suite.shipped, ephemeral).await?;
   let id = started["id"]
     .as_str()
     .context("the control plane returned no suite run")?
@@ -492,8 +560,8 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
     },
   };
   let run = args.remote.send(Method::GET, &format!("suite-runs/{id}"), None).await?;
-  if !reports.is_empty() {
-    write_reports(&args, &id, &run, &reports, out).await?;
+  if !suite.reports.is_empty() {
+    write_reports(args, &id, &run, suite.reports, out).await?;
   }
   verdict(run, followed, out)
 }

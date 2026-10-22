@@ -27,7 +27,8 @@ enum SessionCommand {
   #[command(after_help = "Examples:
   ferricheck session open --kind cdp --location eu-west
   ferricheck session open --kind cdp --location office --detach --output json
-  ferricheck session open --kind mcp --location eu-west --name 'checkout agent'")]
+  ferricheck session open --kind mcp --location eu-west --name 'checkout agent'
+  ferricheck session open --kind cdp --location eu-west --tunnel office")]
   Open(OpenArgs),
   /// End a session: its browser closes and its connections drop.
   #[command(after_help = "Examples:
@@ -71,6 +72,10 @@ struct OpenArgs {
   /// The page the browser opens on.
   #[arg(long)]
   start_url: Option<String>,
+  /// One of the project's tunnels, by name or id, for the browser's
+  /// connections to leave through.
+  #[arg(long)]
+  tunnel: Option<String>,
   /// What the session is for, shown on the sessions page.
   #[arg(long)]
   name: Option<String>,
@@ -136,9 +141,25 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
       .map(|project| project["id"].clone())
       .context("the organization has no project")?,
   };
+  let tunnel = match &args.tunnel {
+    Some(tunnel) => {
+      let listing = format!("tunnels?project={}", project.as_str().unwrap_or_default());
+      let all = remote.send(Method::GET, &listing, None).await?;
+      Some(
+        all
+          .as_array()
+          .into_iter()
+          .flatten()
+          .find(|entry| entry["name"] == tunnel.as_str() || entry["id"] == tunnel.as_str())
+          .map(|entry| entry["id"].clone())
+          .with_context(|| format!("the project has no tunnel `{tunnel}`"))?,
+      )
+    },
+    None => None,
+  };
   let body = json!({ "kind": args.kind.as_str(), "locationId": location, "projectId": project, "url": args.start_url,
                      "name": args.name.as_deref().unwrap_or("ferricheck session open"),
-                     "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds });
+                     "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds, "tunnelId": tunnel });
   let created = remote.send(Method::POST, "sessions", Some(&body)).await?;
   let id = created["id"]
     .as_str()

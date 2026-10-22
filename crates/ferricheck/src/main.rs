@@ -2,6 +2,7 @@
 
 mod ci;
 mod deploy;
+mod ephemeral;
 mod files;
 mod oidc;
 mod output;
@@ -61,6 +62,17 @@ enum Command {
     #[command(flatten)]
     runner: RunnerConfig,
   },
+  /// Run a tunnel agent: open connections inside this machine's network
+  /// for jobs that name the tunnel, connecting out to the control plane
+  /// only. A machine can run a runner and an agent side by side, and
+  /// several agents with one token share a tunnel's traffic.
+  #[command(after_help = "Examples:
+  FERRICHECK_TUNNEL_TOKEN=fct_... ferricheck tunnel --name office
+  ferricheck tunnel --name office --allow '*.corp.example.com:443 10.0.0.0/8:5432'")]
+  Tunnel {
+    #[command(flatten)]
+    tunnel: ferricheck_runner::tunnel::TunnelConfig,
+  },
   /// Apply database migrations and exit.
   Migrate {
     #[arg(long, env = "DATABASE_URL")]
@@ -90,7 +102,9 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck run --project web
   ferricheck run --project web --bdd --location office --reporter junit=results.xml
-  ferricheck run --project web --max-failures 5 --retries 1 -- tests/checkout.spec.ts --grep smoke")]
+  ferricheck run --project web --max-failures 5 --retries 1 -- tests/checkout.spec.ts --grep smoke
+  ferricheck run --project web --tunnel office
+  ferricheck run --project web --tunnel")]
   Run(Box<run::RunArgs>),
   /// Open or close a browser session on a location's runners: a remote
   /// browser for a suite run where CI runs (`ferridriver test --connect`),
@@ -145,6 +159,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
           ca_file: None,
           listen: None,
           labels: Vec::new(),
+          egress_proxy: false,
         };
         let shutdown = CancellationToken::new();
         let runner_shutdown = shutdown.clone();
@@ -174,6 +189,16 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
         signal.cancel();
       });
       ferricheck_runner::run(runner, shutdown).await?;
+      Ok(Value::Null)
+    },
+    Command::Tunnel { tunnel } => {
+      let shutdown = CancellationToken::new();
+      let signal = shutdown.clone();
+      tokio::spawn(async move {
+        ferricheck_server::shutdown_signal().await;
+        signal.cancel();
+      });
+      ferricheck_runner::tunnel::run(tunnel, shutdown).await?;
       Ok(Value::Null)
     },
     Command::Migrate { database_url } => {

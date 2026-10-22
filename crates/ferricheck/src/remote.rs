@@ -144,6 +144,12 @@ impl Remote {
       .context("the exchange answered without a token")
   }
 
+  /// The control plane's URL.
+  #[must_use]
+  pub const fn base(&self) -> &url::Url {
+    &self.url
+  }
+
   /// Sends a request under `/api/v1/orgs/{org}/` and returns the answer, or
   /// fails with the API's own message.
   pub async fn send(&self, method: Method, path: &str, body: Option<&Value>) -> anyhow::Result<Value> {

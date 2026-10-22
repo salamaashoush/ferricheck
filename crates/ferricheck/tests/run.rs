@@ -302,6 +302,7 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
         ca_file: None,
         listen: None,
         labels: Vec::new(),
+        egress_proxy: false,
       },
       shutdown.clone(),
     ));
@@ -478,6 +479,189 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     let ran = cli.run(&features, &["--bdd", "--location", "office"]).await;
     assert_eq!(ran.code, 1, "{}", ran.stderr);
     assert!(ran.stderr.contains("does not list cleanly"), "{}", ran.stderr);
+
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(30), worker).await;
+    state.shutdown.cancel();
+    std::fs::remove_dir_all(&scratch).ok();
+  })
+  .await;
+}
+
+/// A request to the control plane as the person who signed up.
+async fn as_owner(
+  http: &reqwest::Client,
+  method: reqwest::Method,
+  url: String,
+  cookie: &str,
+  body: Option<Value>,
+) -> Value {
+  let mut request = http
+    .request(method, url)
+    .header("origin", ORIGIN)
+    .header("cookie", cookie);
+  if let Some(body) = body {
+    request = request.json(&body);
+  }
+  let response = request.send().await.unwrap();
+  let status = response.status();
+  let body: Value = response.json().await.unwrap_or(Value::Null);
+  assert!(status.is_success(), "{status}: {body}");
+  body
+}
+
+/// A developer's app on this machine, bound to loopback, counting visits.
+async fn local_app() -> (SocketAddr, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+  let visits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  let counted = visits.clone();
+  let app = axum::Router::new().route(
+    "/",
+    axum::routing::get(move || {
+      let counted = counted.clone();
+      async move {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        axum::response::Html("<!doctype html><title>Acme</title><h1 id=\"where\">served by the laptop</h1>")
+      }
+    }),
+  );
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+  (address, visits)
+}
+
+/// `ferricheck run --tunnel` on a public pool, whose workers may reach no
+/// private address: the CLI opens a tunnel scoped to what the suite's
+/// config names, the tests reach the app running here through it, and the
+/// tunnel is closed when the run ends. The config's web server already
+/// answers, so it is used rather than started, and the workers start none.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn suites_reach_a_local_app_through_an_ephemeral_tunnel(_: PgPoolOptions, connect: PgConnectOptions) {
+  system(connect, |pool| async move {
+    let scratch = std::env::temp_dir().join(format!("ferricheck-run-tunnel-{}", uuid::Uuid::now_v7()));
+    let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+    ferricheck_server::engine::spawn_hub(&state);
+    ferricheck_server::engine::spawn_all(&state);
+    let router = ferricheck_server::api::router(state.clone(), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .unwrap();
+    });
+    let base = format!("http://{address}");
+    let api = |path: &str| format!("{base}/api/v1{path}");
+    let http = reqwest::Client::new();
+    let signup = http
+      .post(api("/auth/signup"))
+      .header("origin", ORIGIN)
+      .json(&json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                     "organization": "Acme" }))
+      .send()
+      .await
+      .unwrap();
+    let cookie = signup.headers()["set-cookie"]
+      .to_str()
+      .unwrap()
+      .split(';')
+      .next()
+      .unwrap()
+      .to_owned();
+    let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let post = |path: &str, body: Value| as_owner(&http, reqwest::Method::POST, api(path), &cookie, Some(body));
+    let location = post(&format!("/orgs/{org}/locations"), json!({ "name": "Cloud" })).await;
+    let location = location["id"].as_str().unwrap().to_owned();
+    let runner = post(&format!("/orgs/{org}/locations/{location}/runners"), json!({ "name": "grid-1" })).await;
+    let key = post(&format!("/orgs/{org}/api-keys"), json!({ "name": "ci", "scopes": ["suites:run"] })).await;
+    let shutdown = CancellationToken::new();
+    let worker = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: base.parse().unwrap(),
+        token: runner["token"].as_str().unwrap().to_owned(),
+        concurrency: 4,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: Some(scratch.join("worker")),
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: true,
+      },
+      shutdown.clone(),
+    ));
+
+    let (app, visits) = local_app().await;
+    let suite = scratch.join("app");
+    write(
+      &suite,
+      "ferridriver.toml",
+      &format!(
+        "[test]\ntestDir = \"tests\"\nbaseUrl = \"http://localhost:{port}\"\n\n[[test.webServer]]\ncommand = \"exit 1\"\nurl = \"http://localhost:{port}\"\nreuseExistingServer = true\n",
+        port = app.port()
+      ),
+    );
+    write(
+      &suite,
+      "tests/app.spec.ts",
+      &format!(
+        "import {{ test, expect }} from '@ferridriver/test';
+test('reaches the app on the laptop', async ({{ page }}) => {{
+  await page.goto('http://localhost:{port}/');
+  await expect(page.locator('#where')).toHaveText('served by the laptop');
+}});
+",
+        port = app.port()
+      ),
+    );
+    let cli = Cli {
+      url: base.clone(),
+      org: org.clone(),
+      key: key["token"].as_str().unwrap().to_owned(),
+    };
+    let ran = cli
+      .run(&suite, &["--location", "cloud", "--tunnel", "--timeout", "120"])
+      .await;
+    assert_eq!(ran.code, 0, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(
+      ran.stdout.contains(&format!("reaches localhost:{} from this machine", app.port())),
+      "{}",
+      ran.stdout
+    );
+    assert!(ran.stdout.contains("using the web server already at"), "{}", ran.stdout);
+    assert!(ran.stdout.contains("passed: 1 test: 1 passed"), "{}", ran.stdout);
+    assert!(visits.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the page came from the laptop");
+
+    let id = run_id(&ran);
+    let tunnels = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/tunnels?closed=true")), &cookie, None).await;
+    let tunnel = tunnels
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|tunnel| tunnel["ephemeral"] == true)
+      .expect("the run's tunnel is listed");
+    assert!(tunnel["closedAt"].is_string(), "closed with the run: {tunnel}");
+    assert_eq!(tunnel["allowlist"], json!([format!("localhost:{}", app.port())]));
+    // Streams are written a few seconds after they end.
+    let streams_url = api(&format!("/orgs/{org}/tunnels/{}/streams", tunnel["id"].as_str().unwrap()));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+      let streams = as_owner(&http, reqwest::Method::GET, streams_url.clone(), &cookie, None).await;
+      let recorded = streams
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|stream| stream["suiteRunId"] == id.as_str() && stream["outcome"] == "ok");
+      if recorded {
+        break;
+      }
+      assert!(tokio::time::Instant::now() < deadline, "the run's streams were not recorded: {streams}");
+      tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 
     shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(30), worker).await;
