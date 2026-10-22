@@ -254,6 +254,42 @@
         }
       }
     },
+    "/api/v1/auth/oidc/token": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Exchanges a CI provider's OIDC id token for a short-lived token in the\nproject whose trust policy admits it: the issuer pinned, the audience\nrequired, the signature checked against the issuer's published keys,\nand every condition of the policy met by the token's claims.",
+        "operationId": "auth_exchange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExchangedToken"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The id token was refused"
+          },
+          "403": {
+            "description": "No trust policy admits the token's claims"
+          }
+        }
+      }
+    },
     "/api/v1/auth/providers": {
       "get": {
         "tags": [
@@ -4736,6 +4772,45 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/locations/{id}/signals": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "One pool's signal. A private pool's is its organization's to read; a\npublic pool serves every organization, so only the platform's staff\nread its signal here (its operators can also scrape `/metrics`).",
+        "operationId": "locations_signal",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoolSignal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/maintenance": {
       "get": {
         "tags": [
@@ -5528,6 +5603,185 @@
           },
           "required": true
         },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{id}/trust-policies": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_list_trust_policies",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustPolicies"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_create_trust_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustPolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustPolicy"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_update_trust_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "policy",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustPolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustPolicy"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Deletes the policy and revokes every token exchanged under it.",
+        "operationId": "projects_delete_trust_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "policy",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "204": {}
         }
@@ -8355,6 +8609,56 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/usage/metered": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Usage over a period of whole UTC days, from the hourly rollups the\nmeter writes; the current hour shows once the meter has counted it.",
+        "operationId": "organizations_metered",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, in UTC; the first of this month when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, included; today when left out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeteredUsage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/variables": {
       "get": {
         "tags": [
@@ -9294,7 +9598,7 @@
           },
           "authMethod": {
             "type": "string",
-            "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`."
+            "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged) or `system`."
           },
           "mcpClient": {
             "type": [
@@ -11744,6 +12048,15 @@
           }
         }
       },
+      "CiProvider": {
+        "type": "string",
+        "enum": [
+          "github",
+          "gitlab",
+          "buildkite",
+          "custom"
+        ]
+      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -11803,6 +12116,24 @@
             "type": "string"
           },
           "groupName": {
+            "type": "string"
+          }
+        }
+      },
+      "Condition": {
+        "type": "object",
+        "required": [
+          "claim",
+          "value"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "match": {
+            "$ref": "#/components/schemas/Match"
+          },
+          "value": {
             "type": "string"
           }
         }
@@ -12241,6 +12572,45 @@
               "null"
             ],
             "format": "double"
+          }
+        }
+      },
+      "DayUsage": {
+        "type": "object",
+        "required": [
+          "day",
+          "workerSeconds",
+          "privateSlotHours",
+          "runs",
+          "testResults",
+          "peakSessions"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "workerSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Billed worker time on ferricheck's pools."
+          },
+          "privateSlotHours": {
+            "type": "number",
+            "format": "double",
+            "description": "Slot-hours held on the organization's own pools."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "testResults": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "peakSessions": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -13158,6 +13528,79 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "ExchangeRequest": {
+        "type": "object",
+        "required": [
+          "organization",
+          "token"
+        ],
+        "properties": {
+          "organization": {
+            "type": "string",
+            "description": "The organization's slug."
+          },
+          "token": {
+            "type": "string",
+            "description": "The CI provider's OIDC id token."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A project's slug or id, when the token could match policies in more\nthan one project."
+          },
+          "policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A policy's name, when the token matches more than one."
+          }
+        }
+      },
+      "ExchangedToken": {
+        "type": "object",
+        "required": [
+          "token",
+          "expiresAt",
+          "projectId",
+          "project",
+          "policy",
+          "scopes",
+          "claims"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "A bearer token for the API, like an API key, limited to the policy's\nproject and scopes. Shown once."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project": {
+            "type": "string"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "claims": {
+            "$ref": "#/components/schemas/Summary",
+            "description": "What the id token said, as the policy matched it."
           }
         }
       },
@@ -14393,6 +14836,42 @@
           }
         }
       },
+      "KindUsage": {
+        "type": "object",
+        "required": [
+          "kind",
+          "browser",
+          "public",
+          "workerSeconds",
+          "jobs",
+          "platformJobs"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string",
+            "description": "Empty for work without a browser."
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "workerSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "jobs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "platformJobs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Deliveries the platform lost or could not run; never billed."
+          }
+        }
+      },
       "Limits": {
         "type": "object",
         "required": [
@@ -14643,7 +15122,9 @@
           "inFlight",
           "versions",
           "outdatedRunners",
-          "tls"
+          "tls",
+          "minimumSchedule",
+          "desiredMinimum"
         ],
         "properties": {
           "id": {
@@ -14725,6 +15206,15 @@
             ],
             "format": "date-time",
             "description": "Since when the location has been reported offline."
+          },
+          "minimumSchedule": {
+            "$ref": "#/components/schemas/MinimumSchedule",
+            "description": "The warm floor of workers an autoscaler should keep, by time window."
+          },
+          "desiredMinimum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "What the schedule asks for now."
           }
         }
       },
@@ -14785,6 +15275,17 @@
             ],
             "format": "int32",
             "description": "Private locations: minutes without a runner online before admins are\ntold, 2 to 1440; `null` turns the alert off."
+          },
+          "minimumSchedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MinimumSchedule",
+                "description": "The warm floor of workers by time window, which the pool's autoscaling\nsignal reports as `desiredMinimum`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -14886,6 +15387,13 @@
           }
         }
       },
+      "Match": {
+        "type": "string",
+        "enum": [
+          "exact",
+          "glob"
+        ]
+      },
       "Me": {
         "type": "object",
         "required": [
@@ -14970,6 +15478,87 @@
           }
         }
       },
+      "MeteredUsage": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "publicWorkerSeconds",
+          "publicJobs",
+          "platformJobs",
+          "runs",
+          "testResults",
+          "peakSessions",
+          "openSessions",
+          "maxSessions",
+          "byKind",
+          "pools",
+          "days"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "publicWorkerSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Worker time on ferricheck-operated pools: what is billed."
+          },
+          "publicJobs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "platformJobs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Deliveries the platform lost or could not run, on any pool; never\nbilled."
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "testResults": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "peakSessions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most browser sessions open at once in any hour, against the\nplan's `maxSessions`."
+          },
+          "openSessions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxSessions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "byKind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindUsage"
+            }
+          },
+          "pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PoolUsage"
+            }
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayUsage"
+            }
+          }
+        }
+      },
       "Metric": {
         "type": "string",
         "description": "A page-load measurement a budget can cap.",
@@ -15029,6 +15618,59 @@
               "type": "string"
             },
             "description": "Organizations of yours that require a second factor."
+          }
+        }
+      },
+      "MinimumSchedule": {
+        "type": "object",
+        "description": "Workers to keep running whatever the queue, by time window, so a burst\nof scheduled checks never meets a pool scaled to nothing.",
+        "required": [
+          "timezone",
+          "windows"
+        ],
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "description": "The IANA time zone the windows are read in."
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MinimumWindow"
+            }
+          }
+        }
+      },
+      "MinimumWindow": {
+        "type": "object",
+        "required": [
+          "days",
+          "start",
+          "end",
+          "workers"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "ISO weekdays: 1 is Monday, 7 Sunday."
+          },
+          "start": {
+            "type": "string",
+            "description": "`HH:MM`, inclusive."
+          },
+          "end": {
+            "type": "string",
+            "description": "`HH:MM`, exclusive; `24:00` for the end of the day."
+          },
+          "workers": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -15891,7 +16533,7 @@
                 },
                 "authMethod": {
                   "type": "string",
-                  "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`."
+                  "description": "`session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,\n`oidc` (a token a CI job exchanged) or `system`."
                 },
                 "mcpClient": {
                   "type": [
@@ -16835,6 +17477,143 @@
           }
         ]
       },
+      "PoolSignal": {
+        "type": "object",
+        "required": [
+          "poolId",
+          "slug",
+          "name",
+          "public",
+          "at",
+          "workers",
+          "slots",
+          "queued",
+          "offered",
+          "running",
+          "unsatisfiable",
+          "desiredMinimum",
+          "desiredWorkers",
+          "requirements"
+        ],
+        "properties": {
+          "poolId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "workers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Workers that called in within two minutes."
+          },
+          "slots": {
+            "$ref": "#/components/schemas/Slots",
+            "description": "Free and total slots across them, per resource."
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unsatisfiable": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "oldestQueuedSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "desiredMinimum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The warm floor the pool's minimum schedule asks for now."
+          },
+          "desiredWorkers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Workers to run what is running, offered and queued (work more\nworkers could take), at the pool's usual slots per worker, and never\nbelow `desiredMinimum`. An autoscaler targets this with a target of 1."
+          },
+          "requirements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequirementSignal"
+            }
+          }
+        }
+      },
+      "PoolUsage": {
+        "type": "object",
+        "required": [
+          "locationId",
+          "public",
+          "workerSeconds",
+          "jobs",
+          "peakSlots",
+          "averageSlots"
+        ],
+        "properties": {
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent once the pool is deleted; its usage stays."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "workerSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "jobs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "peakSlots": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most jobs this organization ran at once there in any hour."
+          },
+          "averageSlots": {
+            "type": "number",
+            "format": "double",
+            "description": "Slots held on average over the period, weighted by time."
+          }
+        }
+      },
       "Preferences": {
         "type": "object",
         "required": [
@@ -16921,6 +17700,46 @@
           "github",
           "google"
         ]
+      },
+      "ProviderPreset": {
+        "type": "object",
+        "description": "A provider as the web app offers it.",
+        "required": [
+          "provider",
+          "issuerFixed",
+          "claims",
+          "ownerClaims"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/CiProvider"
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issuer its tokens carry; absent for a custom issuer."
+          },
+          "issuerFixed": {
+            "type": "boolean",
+            "description": "The issuer cannot be changed (GitHub, Buildkite); GitLab's can, for a\nself-managed instance."
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Claims a policy usually conditions on."
+          },
+          "ownerClaims": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A policy must pin one of these with an exact value or a pattern with\na fixed start: they say whose pipeline the token comes from."
+          }
+        }
       },
       "PublicComponent": {
         "type": "object",
@@ -17741,6 +18560,89 @@
               "null"
             ],
             "format": "double"
+          }
+        }
+      },
+      "RequirementSignal": {
+        "type": "object",
+        "description": "Work needing one set of requirements at the pool.",
+        "required": [
+          "kind",
+          "resource",
+          "labels",
+          "isolation",
+          "queued",
+          "offered",
+          "running",
+          "workers",
+          "freeSlots",
+          "unsatisfiable",
+          "scalable"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/Resource"
+          },
+          "browser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserName"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "isolation": {
+            "$ref": "#/components/schemas/Isolation"
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Due and waiting for a worker."
+          },
+          "offered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Handed to a worker that has not started it yet."
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "oldestQueuedSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "workers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connected workers able to run it, and the slots of its resource they\nhave free."
+          },
+          "freeSlots": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unsatisfiable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Queued work no connected worker can run."
+          },
+          "scalable": {
+            "type": "boolean",
+            "description": "Whether a worker of this pool has ever said it can run it (or none\nhas said anything yet): more workers like them would help."
           }
         }
       },
@@ -19345,6 +20247,38 @@
           }
         }
       },
+      "SlotCount": {
+        "type": "object",
+        "required": [
+          "free",
+          "total"
+        ],
+        "properties": {
+          "free": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Slots": {
+        "type": "object",
+        "required": [
+          "cpu",
+          "browser"
+        ],
+        "properties": {
+          "cpu": {
+            "$ref": "#/components/schemas/SlotCount"
+          },
+          "browser": {
+            "$ref": "#/components/schemas/SlotCount"
+          }
+        }
+      },
       "Source": {
         "type": "string",
         "enum": [
@@ -20597,6 +21531,43 @@
           }
         }
       },
+      "Summary": {
+        "type": "object",
+        "description": "What an exchanged token was issued for, in words common to every\nprovider.",
+        "required": [
+          "subject"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A branch or tag: `refs/heads/main` on GitHub, `main` on GitLab and\nBuildkite."
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "TagSla": {
         "allOf": [
           {
@@ -21162,6 +22133,174 @@
               "null"
             ],
             "description": "Sent as `tracestate` when set."
+          }
+        }
+      },
+      "TrustPolicies": {
+        "type": "object",
+        "required": [
+          "policies",
+          "presets",
+          "defaultAudience",
+          "grantableScopes"
+        ],
+        "properties": {
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrustPolicy"
+            }
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderPreset"
+            }
+          },
+          "defaultAudience": {
+            "type": "string",
+            "description": "The audience to configure in CI unless you pick another: this\nserver's public URL."
+          },
+          "grantableScopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          }
+        }
+      },
+      "TrustPolicy": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "provider",
+          "issuer",
+          "audience",
+          "conditions",
+          "scopes",
+          "environmentIds",
+          "enabled",
+          "liveTokens",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CiProvider"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string",
+            "description": "The `aud` the id token must carry."
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "description": "Every one must hold for a token to be admitted."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "environmentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The project's environments whose secrets and variables tokens from\nthis policy may release; the project's and organization's own values\nare released as to any key."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "liveTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exchanged tokens still live."
+          },
+          "lastExchangedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TrustPolicyInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "provider",
+          "audience",
+          "conditions",
+          "scopes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CiProvider"
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required for a custom issuer; for GitLab, a self-managed instance's\nURL (gitlab.com when left out); fixed for GitHub and Buildkite."
+          },
+          "audience": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            }
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "environmentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
