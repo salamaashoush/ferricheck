@@ -287,6 +287,12 @@ export const maintenanceWindowQuery = (org: string, id: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id } } })),
   });
 
+export const observabilityQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "observability"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/observability", { params: { path: { org } } })),
+  });
+
 export const secretsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "secrets"],
@@ -388,3 +394,4 @@ export type Incident = Schemas["Incident"];
 export type SlaReport = Schemas["SlaReport"];
 export type EscalationPolicy = Schemas["EscalationPolicy"];
 export type Location = Schemas["Location"];
+export type Runner = Schemas["Runner"];

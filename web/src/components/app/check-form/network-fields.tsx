@@ -1,4 +1,5 @@
 import { withForm } from "#/components/app/form";
+import { TlsFields } from "#/components/app/tls-fields";
 import { AssertionRows, DNS_SOURCES, SSL_SOURCES, TCP_SOURCES } from "#/components/app/check-form/http-fields";
 import { Errors } from "#/components/app/check-form/shared";
 import { defaults } from "#/components/app/check-form/values";
@@ -127,7 +128,8 @@ export const TcpFields = withForm({
 
 export const SslFields = withForm({
   defaultValues: defaults("", []),
-  render: function SslFields({ form }) {
+  props: { secretNames: [] as readonly string[] },
+  render: function SslFields({ form, secretNames }) {
     return (
       <FieldGroup>
         <div className="grid gap-4 md:grid-cols-[1fr_120px]">
@@ -156,6 +158,25 @@ export const SslFields = withForm({
                 A certificate that does not verify for the name always fails. These add to that.
               </FieldDescription>
               <AssertionRows assertions={field.state.value} onChange={field.handleChange} sources={SSL_SOURCES} />
+              <Errors meta={field.state.meta} />
+            </FieldSet>
+          )}
+        </form.Field>
+        <form.Field name="ssl.tls">
+          {(field) => (
+            <FieldSet>
+              <FieldLegend variant="label">Private CA and client certificate</FieldLegend>
+              <FieldDescription>
+                For a server signed by your company's CA, or one that asks for a client certificate. Left blank, a
+                private location's own apply.
+              </FieldDescription>
+              <TlsFields
+                id="ssl-tls"
+                value={field.state.value}
+                onChange={field.handleChange}
+                secretNames={secretNames}
+                invalid={field.state.meta.errors.length > 0}
+              />
               <Errors meta={field.state.meta} />
             </FieldSet>
           )}

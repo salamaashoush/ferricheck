@@ -1,11 +1,36 @@
 import type { Schemas } from "#/api/client";
 import type { CheckKind } from "#/components/app/status";
+import type { TlsValues } from "#/components/app/tls-fields";
 
 export type Assertion = Schemas["Assertion"];
 export type Header = Schemas["Header"];
 export type Budget = Schemas["Budget"];
 export type CapturePolicy = Schemas["CapturePolicy"];
 export type CaptureMode = Schemas["CaptureMode"];
+export type TlsOptions = Schemas["TlsOptions"];
+
+export function emptyTls(): TlsValues {
+  return { caBundle: "", clientCert: "", clientKey: "" };
+}
+
+export function tlsValues(options: TlsOptions | null | undefined): TlsValues {
+  return {
+    caBundle: options?.caBundle ?? "",
+    clientCert: options?.clientCert ?? "",
+    clientKey: options?.clientKey ?? "",
+  };
+}
+
+/** Absent when nothing is set, so a definition without TLS options saves unchanged. */
+export function tlsOf(values: TlsValues): TlsOptions | undefined {
+  const text = (value: string) => value.trim() || null;
+  const options = {
+    caBundle: text(values.caBundle),
+    clientCert: text(values.clientCert),
+    clientKey: text(values.clientKey),
+  };
+  return options.caBundle || options.clientCert || options.clientKey ? options : undefined;
+}
 
 /** The browser context as the form edits it: every field present, blanks meaning unset. */
 export type ContextValues = {
@@ -57,6 +82,7 @@ export type CheckValues = {
     followRedirects: boolean;
     verifyTls: boolean;
     assertions: Assertion[];
+    tls: TlsValues;
   };
   tcp: { host: string; port: number; send: string; assertions: Assertion[] };
   browser: {
@@ -64,12 +90,15 @@ export type CheckValues = {
     browser: "chromium" | "firefox" | "webkit";
     capture: CapturePolicy;
     context: ContextValues;
+    /** Kept as saved; set through the API. */
+    tls: TlsOptions | undefined;
+    traceHosts: string[];
   };
   performance: { url: string; device: Schemas["Device"]; budgets: Budget[]; capture: CapturePolicy };
   heartbeat: { periodSeconds: number; graceSeconds: number };
   dns: { name: string; recordType: Schemas["RecordType"]; nameserver: string; assertions: Assertion[] };
-  ssl: { host: string; port: number; serverName: string; assertions: Assertion[] };
-  multistep: { steps: StepValues[] };
+  ssl: { host: string; port: number; serverName: string; assertions: Assertion[]; tls: TlsValues };
+  multistep: { steps: StepValues[]; tls: TlsValues };
 };
 
 export type StepValues = {
@@ -80,6 +109,8 @@ export type StepValues = {
   body: string;
   assertions: Assertion[];
   extract: Schemas["Extract"][];
+  /** A step's own TLS options, kept as saved; the form edits the check's. */
+  tls: TlsOptions | undefined;
 };
 
 export function newStep(index: number): StepValues {
@@ -91,6 +122,7 @@ export function newStep(index: number): StepValues {
     body: "",
     assertions: [{ source: "status_code", comparison: "less_than", target: "400" }],
     extract: [],
+    tls: undefined,
   };
 }
 
@@ -158,6 +190,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
         { source: "status_code", comparison: "less_than", target: "400" },
         { source: "cert_expiry_days", comparison: "greater_than", target: "14" },
       ],
+      tls: emptyTls(),
     },
     tcp: { host: "", port: 443, send: "", assertions: [] },
     browser: {
@@ -165,6 +198,8 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       browser: "chromium",
       capture: { trace: "on_failure", video: "never" },
       context: emptyContext(),
+      tls: undefined,
+      traceHosts: [],
     },
     performance: {
       url: "https://",
@@ -187,8 +222,9 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       port: 443,
       serverName: "",
       assertions: [{ source: "cert_expiry_days", comparison: "greater_than", target: "14" }],
+      tls: emptyTls(),
     },
-    multistep: { steps: [newStep(0), newStep(1)] },
+    multistep: { steps: [newStep(0), newStep(1)], tls: emptyTls() },
   };
 }
 
@@ -248,6 +284,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       followRedirects: check.config.followRedirects ?? true,
       verifyTls: check.config.verifyTls ?? true,
       assertions: check.config.assertions ?? [],
+      tls: tlsValues(check.config.tls),
     };
   if (check.kind === "tcp")
     values.tcp = {
@@ -262,6 +299,8 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       browser: check.config.browser ?? "chromium",
       capture: check.config.capture ?? base.browser.capture,
       context: contextValues(check.config.context),
+      tls: check.config.tls ?? undefined,
+      traceHosts: check.config.traceHosts ?? [],
     };
   if (check.kind === "performance")
     values.performance = {
@@ -283,6 +322,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       port: check.config.port ?? 443,
       serverName: check.config.serverName ?? "",
       assertions: check.config.assertions ?? [],
+      tls: tlsValues(check.config.tls),
     };
   if (check.kind === "multistep")
     values.multistep = {
@@ -294,7 +334,9 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
         body: step.body ?? "",
         assertions: step.assertions ?? [],
         extract: step.extract ?? [],
+        tls: step.tls ?? undefined,
       })),
+      tls: tlsValues(check.config.tls),
     };
   if (check.kind === "heartbeat")
     values.heartbeat = {
@@ -354,6 +396,7 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
           ...values.http,
           headers: values.http.headers.filter((h) => h.name.trim()),
           body: BODILESS.includes(values.http.method) ? null : values.http.body || null,
+          tls: tlsOf(values.http.tls),
         },
       };
     case "tcp":
@@ -374,6 +417,8 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
           browser: values.browser.browser,
           capture: values.browser.capture,
           context: contextOf(values.browser.context),
+          tls: values.browser.tls,
+          traceHosts: values.browser.traceHosts.length > 0 ? values.browser.traceHosts : undefined,
         },
       };
     case "performance":
@@ -398,6 +443,7 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
           port: values.ssl.port,
           serverName: values.ssl.serverName.trim() || null,
           assertions: values.ssl.assertions,
+          tls: tlsOf(values.ssl.tls),
         },
       };
     case "multistep":
@@ -412,7 +458,9 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
             body: BODILESS.includes(step.method) ? null : step.body || null,
             assertions: step.assertions,
             extract: step.extract.filter((e) => e.name.trim()),
+            tls: step.tls,
           })),
+          tls: tlsOf(values.multistep.tls),
         },
       };
   }

@@ -16,6 +16,8 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Switch } from "#/components/ui/switch";
+import { Textarea } from "#/components/ui/textarea";
 
 export const Route = createFileRoute("/_app/$org/settings/secrets")({
   loader: ({ context, params }) =>
@@ -38,6 +40,8 @@ function Secrets() {
   const [project, setProject] = useState("all");
   const [replacing, setReplacing] = useState<string>();
   const [replacement, setReplacement] = useState("");
+  // A password field drops line breaks, which PEM keys and certificates need.
+  const [multiline, setMultiline] = useState(false);
   const invalidates = [[...keys.org(org), "secrets"]];
   const create = useAction(
     () =>
@@ -126,15 +130,32 @@ function Secrets() {
             </Field>
             <Field>
               <FieldLabel htmlFor="secret-value">Value</FieldLabel>
-              <Input
-                id="secret-value"
-                type="password"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                autoComplete="off"
-              />
+              {multiline ? (
+                <Textarea
+                  id="secret-value"
+                  rows={4}
+                  spellCheck={false}
+                  placeholder="-----BEGIN PRIVATE KEY-----"
+                  className="max-h-48 font-mono text-xs"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  autoComplete="off"
+                />
+              ) : (
+                <Input
+                  id="secret-value"
+                  type="password"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  autoComplete="off"
+                />
+              )}
             </Field>
           </div>
+          <Field orientation="horizontal">
+            <Switch id="secret-multiline" checked={multiline} onCheckedChange={setMultiline} />
+            <FieldLabel htmlFor="secret-multiline">Several lines, such as a private key or certificate</FieldLabel>
+          </Field>
           <Field>
             <FieldLabel>Scope</FieldLabel>
             <Select value={project} onValueChange={setProject}>
@@ -204,15 +225,28 @@ function Secrets() {
                       if (replacement) update.mutate(secret.id);
                     }}
                   >
-                    <Input
-                      type="password"
-                      autoFocus
-                      aria-label={`New value for ${secret.name}`}
-                      placeholder="New value"
-                      value={replacement}
-                      onChange={(e) => setReplacement(e.target.value)}
-                      className="h-8 w-44"
-                    />
+                    {multiline ? (
+                      <Textarea
+                        autoFocus
+                        rows={2}
+                        spellCheck={false}
+                        aria-label={`New value for ${secret.name}`}
+                        placeholder="New value"
+                        value={replacement}
+                        onChange={(e) => setReplacement(e.target.value)}
+                        className="max-h-32 w-64 font-mono text-xs"
+                      />
+                    ) : (
+                      <Input
+                        type="password"
+                        autoFocus
+                        aria-label={`New value for ${secret.name}`}
+                        placeholder="New value"
+                        value={replacement}
+                        onChange={(e) => setReplacement(e.target.value)}
+                        className="h-8 w-44"
+                      />
+                    )}
                     <Button type="button" variant="ghost" size="sm" onClick={() => setReplacing(undefined)}>
                       Cancel
                     </Button>

@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { CodeEditor } from "#/components/app/code/code-editor";
 import { languageOf } from "#/components/app/code/languages";
 import { withForm } from "#/components/app/form";
+import { TlsFields } from "#/components/app/tls-fields";
 import { AssertionRows } from "#/components/app/check-form/http-fields";
 import { Errors, HeaderRows } from "#/components/app/check-form/shared";
 import { BODILESS, defaults, newStep } from "#/components/app/check-form/values";
@@ -239,54 +240,71 @@ export const MultistepFields = withForm({
   props: { secretNames: [] as readonly string[] },
   render: function MultistepFields({ form, secretNames }) {
     return (
-      <form.Field name="multistep.steps">
-        {(field) => {
-          const steps = field.state.value;
-          const move = (from: number, to: number) => {
-            const next = [...steps];
-            const [moved] = next.splice(from, 1);
-            next.splice(to, 0, moved);
-            field.handleChange(next);
-          };
-          return (
+      <div className="flex flex-col gap-6">
+        <form.Field name="multistep.steps">
+          {(field) => {
+            const steps = field.state.value;
+            const move = (from: number, to: number) => {
+              const next = [...steps];
+              const [moved] = next.splice(from, 1);
+              next.splice(to, 0, moved);
+              field.handleChange(next);
+            };
+            return (
+              <div className="flex flex-col gap-2">
+                <p className="text-muted-foreground">
+                  Requests run in order and the check stops at the first that fails. Use secrets and earlier values as{" "}
+                  <code>{"{{NAME}}"}</code>.
+                </p>
+                {steps.map((step, index) => (
+                  <StepEditor
+                    key={index}
+                    step={step}
+                    index={index}
+                    count={steps.length}
+                    variables={[
+                      ...secretNames,
+                      ...steps
+                        .slice(0, index)
+                        .flatMap((s) => s.extract.map((e) => e.name))
+                        .filter(Boolean),
+                    ]}
+                    onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
+                    onMove={(to) => move(index, to)}
+                    onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}
+                  />
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-fit"
+                  disabled={steps.length >= 20}
+                  onClick={() => field.handleChange([...steps, newStep(steps.length)])}
+                >
+                  <Plus /> Step
+                </Button>
+                <Errors meta={field.state.meta} />
+              </div>
+            );
+          }}
+        </form.Field>
+        <form.Field name="multistep.tls">
+          {(field) => (
             <div className="flex flex-col gap-2">
-              <p className="text-muted-foreground">
-                Requests run in order and the check stops at the first that fails. Use secrets and earlier values as{" "}
-                <code>{"{{NAME}}"}</code>.
-              </p>
-              {steps.map((step, index) => (
-                <StepEditor
-                  key={index}
-                  step={step}
-                  index={index}
-                  count={steps.length}
-                  variables={[
-                    ...secretNames,
-                    ...steps
-                      .slice(0, index)
-                      .flatMap((s) => s.extract.map((e) => e.name))
-                      .filter(Boolean),
-                  ]}
-                  onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
-                  onMove={(to) => move(index, to)}
-                  onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}
-                />
-              ))}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-fit"
-                disabled={steps.length >= 20}
-                onClick={() => field.handleChange([...steps, newStep(steps.length)])}
-              >
-                <Plus /> Step
-              </Button>
+              <h3 className="type-label text-muted-foreground">Private CA and client certificate for every step</h3>
+              <TlsFields
+                id="multistep-tls"
+                value={field.state.value}
+                onChange={field.handleChange}
+                secretNames={secretNames}
+                invalid={field.state.meta.errors.length > 0}
+              />
               <Errors meta={field.state.meta} />
             </div>
-          );
-        }}
-      </form.Field>
+          )}
+        </form.Field>
+      </div>
     );
   },
 });

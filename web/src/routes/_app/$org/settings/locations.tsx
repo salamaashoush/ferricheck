@@ -3,23 +3,29 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { MapPin, Plus, Server, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { keys, locationsQuery, runnersQuery } from "#/api/queries";
-import type { Location } from "#/api/queries";
+import { keys, locationsQuery, runnersQuery, secretsQuery } from "#/api/queries";
+import type { Location, Runner } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { Confirm } from "#/components/app/confirm";
 import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormSection } from "#/components/app/form";
+import { InlineAlert } from "#/components/app/inline-alert";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
+import { TlsFields } from "#/components/app/tls-fields";
+import type { TlsValues } from "#/components/app/tls-fields";
 import { useAction } from "#/hooks/use-action";
+import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Field, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/locations")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(locationsQuery(params.org)),
@@ -28,6 +34,28 @@ export const Route = createFileRoute("/_app/$org/settings/locations")({
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Locations,
 });
+
+const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+
+/** Healthy with a runner online, failing once reported offline, otherwise waiting for its first runner. */
+function locationStatus(location: Location): string {
+  if (location.runnersOnline > 0) return "online";
+  return location.offlineSince ? "failing" : "offline";
+}
+
+function load(busy: number, total: number): string {
+  return total > 0 ? `${busy} of ${total}` : "None";
+}
+
+function RunnerVersion({ runner }: { runner: Runner }) {
+  if (!runner.version) return <span className="type-meta text-faint">Never connected</span>;
+  return (
+    <span className="flex items-center gap-2">
+      <span className="font-mono type-meta text-muted-foreground">v{runner.version}</span>
+      {runner.outdated && <Badge variant="outline">Outdated</Badge>}
+    </span>
+  );
+}
 
 function Runners({ org, location }: { org: string; location: Location }) {
   const runners = useQuery(runnersQuery(org, location.id));
@@ -71,6 +99,7 @@ function Runners({ org, location }: { org: string; location: Location }) {
             code={`FERRICHECK_URL=${origin} \\
 FERRICHECK_RUNNER_TOKEN=${token} \\
 FERRICHECK_ALLOW_PRIVATE_TARGETS=true \\
+FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \\
 ferricheck runner`}
           />
         </>
@@ -105,11 +134,37 @@ ferricheck runner`}
             id: "version",
             header: "Version",
             hideBelow: "sm",
-            cell: (runner) => (
-              <span className="font-mono type-meta text-faint">
-                {runner.version ? `v${runner.version}` : "Never connected"}
-              </span>
-            ),
+            cell: (runner) => <RunnerVersion runner={runner} />,
+          },
+          {
+            id: "load",
+            header: "Running",
+            align: "end",
+            hideBelow: "md",
+            cell: (runner) =>
+              runner.online ? (
+                <span className="tabular-nums">{load(runner.inFlight, runner.slots)}</span>
+              ) : (
+                <span className="text-faint">None</span>
+              ),
+          },
+          {
+            id: "browsers",
+            header: "Browsers",
+            hideBelow: "lg",
+            cell: (runner) =>
+              runner.browsers.length > 0 ? (
+                <span
+                  className="type-meta text-muted-foreground"
+                  title={runner.ferridriverVersion ? `ferridriver ${runner.ferridriverVersion}` : undefined}
+                >
+                  {runner.browsers.map((b) => `${BROWSERS[b.name] ?? b.name} ${b.version}`).join(", ")}
+                </span>
+              ) : (
+                <span className="type-meta text-faint">
+                  {runner.ferridriverVersion ? "None used yet" : "No ferridriver"}
+                </span>
+              ),
           },
           {
             id: "seen",
@@ -163,6 +218,136 @@ ferricheck runner`}
   );
 }
 
+/** What a location's runners are doing now. */
+function Health({ location }: { location: Location }) {
+  return (
+    <div className="flex flex-col gap-3">
+      {location.offlineSince && (
+        <InlineAlert
+          tone="bad"
+          title={
+            <>
+              No runner online since <Timestamp iso={location.offlineSince} />
+            </>
+          }
+        >
+          Checks that run here are not running. Admins were told; they hear again when a runner is back.
+        </InlineAlert>
+      )}
+      {location.outdatedRunners > 0 && (
+        <InlineAlert
+          tone="warn"
+          title={`${location.outdatedRunners} ${location.outdatedRunners === 1 ? "runner is" : "runners are"} older than ferricheck`}
+        >
+          Upgrade {location.outdatedRunners === 1 ? "it" : "them"} so checks run the same way at every location.
+        </InlineAlert>
+      )}
+      <StatStrip
+        items={[
+          {
+            label: "Runners online",
+            value: `${location.runnersOnline} of ${location.runnersTotal}`,
+            tone: location.runnersTotal > 0 && location.runnersOnline === 0 ? "bad" : undefined,
+          },
+          {
+            label: "Running",
+            value: load(location.inFlight, location.slots),
+            sub: location.slots > 0 ? "jobs, of the slots online" : "no runner online",
+          },
+          { label: "Queued", value: location.queued, sub: "waiting for a runner" },
+          {
+            label: location.versions.length > 1 ? "Versions" : "Version",
+            value: location.versions.length > 0 ? location.versions.map((v) => `v${v}`).join(", ") : "None",
+            tone: location.outdatedRunners > 0 ? "warn" : undefined,
+            sub: location.lastSeenAt ? (
+              <>
+                last seen <Timestamp iso={location.lastSeenAt} />
+              </>
+            ) : (
+              "never connected"
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+/** A private location's TLS defaults and offline alert. */
+function LocationSettings({ org, location }: { org: string; location: Location }) {
+  const secrets = useQuery(secretsQuery(org));
+  const secretNames = (secrets.data ?? []).filter((s) => !s.projectId).map((s) => s.name);
+  const [tls, setTls] = useState<TlsValues>({
+    caBundle: location.tls.caBundle ?? "",
+    clientCert: location.tls.clientCert ?? "",
+    clientKey: location.tls.clientKey ?? "",
+  });
+  const [alerting, setAlerting] = useState(location.offlineAlertMinutes != null);
+  const [minutes, setMinutes] = useState(location.offlineAlertMinutes ?? 10);
+  const save = useAction(
+    () =>
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/locations/{id}", {
+          params: { path: { org, id: location.id } },
+          body: {
+            tls: {
+              caBundle: tls.caBundle.trim() || null,
+              clientCert: tls.clientCert.trim() || null,
+              clientKey: tls.clientKey.trim() || null,
+            },
+            offlineAlertMinutes: alerting ? minutes : null,
+          },
+        }),
+      ),
+    { success: "Location saved", invalidates: [[...keys.org(org), "locations"]] },
+  );
+  return (
+    <form
+      method="post"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate(undefined);
+      }}
+    >
+      <FormSection
+        title="Network"
+        description="What checks here use when they set none of their own: a CA your company signs internal services with, and a client certificate for services that ask for one."
+        actions={
+          <Button type="submit" size="sm" disabled={save.isPending}>
+            Save
+          </Button>
+        }
+      >
+        <TlsFields id={`location-${location.id}-tls`} value={tls} onChange={setTls} secretNames={secretNames} />
+        <div className="flex flex-wrap items-end gap-4">
+          <Field orientation="horizontal" className="w-auto">
+            <Switch id={`alert-${location.id}`} checked={alerting} onCheckedChange={setAlerting} />
+            <FieldLabel htmlFor={`alert-${location.id}`}>Alert when no runner is online for</FieldLabel>
+          </Field>
+          <Field className="w-28">
+            <FieldLabel htmlFor={`minutes-${location.id}`} className="sr-only">
+              Minutes
+            </FieldLabel>
+            <Input
+              id={`minutes-${location.id}`}
+              type="number"
+              min={2}
+              max={1440}
+              disabled={!alerting}
+              value={minutes}
+              onChange={(e) => setMinutes(Number(e.target.value))}
+            />
+          </Field>
+          <span className="pb-2 text-muted-foreground">minutes</span>
+        </div>
+        <FieldDescription>
+          Alerts go to the channels chosen under Observability, or to owners and admins by email.
+        </FieldDescription>
+      </FormSection>
+    </form>
+  );
+}
+
 const SHARED: Column<Location>[] = [
   {
     id: "name",
@@ -182,6 +367,13 @@ const SHARED: Column<Location>[] = [
     cell: (l) => <span className="text-muted-foreground">{l.region}</span>,
   },
   { id: "runners", header: "Runners online", align: "end", cell: (l) => l.runnersOnline },
+  {
+    id: "load",
+    header: "Running",
+    align: "end",
+    hideBelow: "md",
+    cell: (l) => <span className="tabular-nums">{load(l.inFlight, l.slots)}</span>,
+  },
   { id: "queued", header: "Queued", align: "end", hideBelow: "sm", cell: (l) => l.queued },
 ];
 
@@ -232,13 +424,11 @@ function Locations() {
           id={`location-${location.id}`}
           title={
             <span className="inline-flex items-center gap-2">
-              <StatusDot status={location.runnersOnline > 0 ? "online" : "failing"} />
+              <StatusDot status={locationStatus(location)} />
               {location.name}
             </span>
           }
-          description={[`${location.runnersOnline} online`, `${location.queued} jobs waiting`, location.region]
-            .filter(Boolean)
-            .join(", ")}
+          description={location.region || undefined}
           actions={
             <Confirm
               title={`Delete ${location.name}?`}
@@ -252,7 +442,15 @@ function Locations() {
             </Confirm>
           }
         >
-          <Runners org={org} location={location} />
+          <div className="flex flex-col gap-6">
+            <Health location={location} />
+            <Runners org={org} location={location} />
+            <LocationSettings
+              key={JSON.stringify([location.tls, location.offlineAlertMinutes])}
+              org={org}
+              location={location}
+            />
+          </div>
         </Section>
       ))}
 

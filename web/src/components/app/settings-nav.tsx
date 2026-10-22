@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
-import { BarChart3, Bell, KeyRound, Lock, MapPin, ScrollText, Settings, User, Users } from "lucide-react";
+import { Activity, BarChart3, Bell, KeyRound, Lock, MapPin, ScrollText, Settings, User, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
@@ -25,6 +25,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { to: "/$org/settings/members", label: "Members", icon: Users },
       { to: "/$org/settings/alerts", label: "Alerts", icon: Bell },
       { to: "/$org/settings/locations", label: "Locations", icon: MapPin },
+      { to: "/$org/settings/observability", label: "Observability", icon: Activity },
       { to: "/$org/settings/secrets", label: "Secrets", icon: Lock },
       { to: "/$org/settings/api-keys", label: "API keys", icon: KeyRound },
       { to: "/$org/settings/usage", label: "Usage", icon: BarChart3 },

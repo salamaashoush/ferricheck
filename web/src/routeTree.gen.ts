@@ -50,6 +50,7 @@ import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/se
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
 import { Route as AppOrgSettingsLocationsRouteImport } from './routes/_app/$org/settings/locations'
 import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/settings/members'
+import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$org/settings/observability'
 import { Route as AppOrgSettingsSecretsRouteImport } from './routes/_app/$org/settings/secrets'
 import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/settings/usage'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
@@ -263,6 +264,12 @@ const AppOrgSettingsMembersRoute = AppOrgSettingsMembersRouteImport.update({
   path: '/members',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsObservabilityRoute =
+  AppOrgSettingsObservabilityRouteImport.update({
+    id: '/observability',
+    path: '/observability',
+    getParentRoute: () => AppOrgSettingsRouteRoute,
+  } as any)
 const AppOrgSettingsSecretsRoute = AppOrgSettingsSecretsRouteImport.update({
   id: '/secrets',
   path: '/secrets',
@@ -329,6 +336,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
+  '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
@@ -367,6 +375,7 @@ export interface FileRoutesByTo {
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
+  '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
@@ -417,6 +426,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
   '/_app/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
+  '/_app/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/_app/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
@@ -466,6 +476,7 @@ export interface FileRouteTypes {
     | '/$org/settings/audit'
     | '/$org/settings/locations'
     | '/$org/settings/members'
+    | '/$org/settings/observability'
     | '/$org/settings/secrets'
     | '/$org/settings/usage'
     | '/$org/status-pages/$pageId'
@@ -504,6 +515,7 @@ export interface FileRouteTypes {
     | '/$org/settings/audit'
     | '/$org/settings/locations'
     | '/$org/settings/members'
+    | '/$org/settings/observability'
     | '/$org/settings/secrets'
     | '/$org/settings/usage'
     | '/$org/status-pages/$pageId'
@@ -553,6 +565,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/audit'
     | '/_app/$org/settings/locations'
     | '/_app/$org/settings/members'
+    | '/_app/$org/settings/observability'
     | '/_app/$org/settings/secrets'
     | '/_app/$org/settings/usage'
     | '/_app/$org/status-pages/$pageId'
@@ -864,6 +877,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsMembersRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/observability': {
+      id: '/_app/$org/settings/observability'
+      path: '/observability'
+      fullPath: '/$org/settings/observability'
+      preLoaderRoute: typeof AppOrgSettingsObservabilityRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/secrets': {
       id: '/_app/$org/settings/secrets'
       path: '/secrets'
@@ -1002,6 +1022,7 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
   AppOrgSettingsLocationsRoute: typeof AppOrgSettingsLocationsRoute
   AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
+  AppOrgSettingsObservabilityRoute: typeof AppOrgSettingsObservabilityRoute
   AppOrgSettingsSecretsRoute: typeof AppOrgSettingsSecretsRoute
   AppOrgSettingsUsageRoute: typeof AppOrgSettingsUsageRoute
   AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
@@ -1013,6 +1034,7 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
   AppOrgSettingsLocationsRoute: AppOrgSettingsLocationsRoute,
   AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
+  AppOrgSettingsObservabilityRoute: AppOrgSettingsObservabilityRoute,
   AppOrgSettingsSecretsRoute: AppOrgSettingsSecretsRoute,
   AppOrgSettingsUsageRoute: AppOrgSettingsUsageRoute,
   AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,

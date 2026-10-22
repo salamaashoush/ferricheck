@@ -3,6 +3,7 @@ import { CodeEditor } from "#/components/app/code/code-editor";
 import { languageOf } from "#/components/app/code/languages";
 import { withForm } from "#/components/app/form";
 import { Errors, HeaderRows } from "#/components/app/check-form/shared";
+import { TlsFields } from "#/components/app/tls-fields";
 import { BODILESS, defaults } from "#/components/app/check-form/values";
 import type { Assertion } from "#/components/app/check-form/values";
 import { Button } from "#/components/ui/button";
@@ -335,6 +336,23 @@ export const HttpFields = withForm({
                       <Switch id="verify" checked={field.state.value} onCheckedChange={field.handleChange} />
                       <FieldLabel htmlFor="verify">Verify TLS certificates</FieldLabel>
                     </Field>
+                  )}
+                </form.Field>
+                <form.Field name="http.tls">
+                  {(field) => (
+                    <div className="flex flex-col gap-2 md:col-span-2">
+                      <TlsFields
+                        id="http-tls"
+                        value={field.state.value}
+                        onChange={field.handleChange}
+                        secretNames={secretNames}
+                        invalid={field.state.meta.errors.length > 0}
+                      />
+                      <p className="type-meta text-faint">
+                        Left blank, a private location's own CA and client certificate apply.
+                      </p>
+                      <Errors meta={field.state.meta} />
+                    </div>
                   )}
                 </form.Field>
               </TabsContent>

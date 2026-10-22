@@ -1138,7 +1138,7 @@ export interface paths {
         delete: operations["locations_delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["locations_update"];
         trace?: never;
     };
     "/api/v1/orgs/{org}/locations/{id}/runners": {
@@ -1252,6 +1252,22 @@ export interface paths {
         /** The delivery log: what was sent where, and what failed. */
         get: operations["alerting_deliveries"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/observability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_get_settings"];
+        put: operations["organizations_put_settings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1805,12 +1821,24 @@ export interface components {
             durationMs?: number | null;
             error?: string | null;
         };
+        /** @description A browser and the version it reported when launched. */
+        BrowserBuild: {
+            name: components["schemas"]["BrowserName"];
+            version: string;
+        };
         BrowserConfig: {
             /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
             script: string;
             browser?: components["schemas"]["BrowserName"];
             capture?: components["schemas"]["CapturePolicy"];
             context?: components["schemas"]["BrowserContext"];
+            /** @description A private CA the browser trusts and a client certificate it presents. */
+            tls?: components["schemas"]["TlsOptions"];
+            /**
+             * @description Hosts whose requests carry the run's `traceparent`; `*.example.com`
+             *     covers subdomains. Third-party hosts never receive it.
+             */
+            traceHosts?: string[];
         };
         /**
          * @description The browser context a browser check's page opens in: Playwright's `use`
@@ -2474,6 +2502,15 @@ export interface components {
             delayMinutes: number;
             channelIds: string[];
         };
+        Export: {
+            /** @description `pending`, `sent` or `failed`. */
+            status: string;
+            /** Format: int32 */
+            attempts: number;
+            lastError?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
         ExportRequest: {
             /** @description The project's slug. */
             project: string;
@@ -2587,6 +2624,11 @@ export interface components {
             followRedirects?: boolean;
             verifyTls?: boolean;
             assertions?: components["schemas"]["Assertion"][];
+            /**
+             * @description A private CA to trust and a client certificate to present. In a
+             *     multistep check, a step's own options win over the check's.
+             */
+            tls?: components["schemas"]["TlsOptions"];
         };
         HttpDiff: {
             /** Format: int32 */
@@ -2842,9 +2884,49 @@ export interface components {
             runnersOnline: number;
             /**
              * Format: int64
+             * @description Runners not revoked, online or not.
+             */
+            runnersTotal: number;
+            /**
+             * Format: int64
              * @description Jobs waiting for a runner right now.
              */
             queued: number;
+            /**
+             * Format: int64
+             * @description Jobs the online runners run at once, and how many they are running.
+             */
+            slots: number;
+            /** Format: int64 */
+            inFlight: number;
+            /**
+             * Format: date-time
+             * @description When a runner here last called in.
+             */
+            lastSeenAt?: string | null;
+            /** @description The ferricheck versions the online runners run, oldest first. */
+            versions: string[];
+            /**
+             * Format: int64
+             * @description Online runners older than the control plane.
+             */
+            outdatedRunners: number;
+            /**
+             * @description Private locations: the CA bundle and client certificate checks here
+             *     use when they set none of their own.
+             */
+            tls: components["schemas"]["TlsOptions"];
+            /**
+             * Format: int32
+             * @description Private locations: minutes without a runner online before admins are
+             *     told; absent when they are not.
+             */
+            offlineAlertMinutes?: number | null;
+            /**
+             * Format: date-time
+             * @description Since when the location has been reported offline.
+             */
+            offlineSince?: string | null;
         };
         LocationInput: {
             name: string;
@@ -2852,6 +2934,17 @@ export interface components {
             region?: string;
             /** @description Staff only: a location every organization can use. */
             public?: boolean;
+        };
+        LocationPatch: {
+            name?: string | null;
+            region?: string | null;
+            tls?: components["schemas"]["TlsOptions"] | null;
+            /**
+             * Format: int32
+             * @description Private locations: minutes without a runner online before admins are
+             *     told, 2 to 1440; `null` turns the alert off.
+             */
+            offlineAlertMinutes?: number | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
@@ -2885,6 +2978,8 @@ export interface components {
          */
         MultistepConfig: {
             steps: components["schemas"]["ApiStep"][];
+            /** @description Applies to every step that sets none of its own. */
+            tls?: components["schemas"]["TlsOptions"];
         };
         Mute: {
             /**
@@ -2983,6 +3078,34 @@ export interface components {
             impact: string;
             body?: string;
         };
+        ObservabilityInput: {
+            tracePropagation: boolean;
+            traceState?: string | null;
+            traceUrlTemplate?: string | null;
+            otlp?: components["schemas"]["OtlpInput"] | null;
+            platformAlertChannelIds?: string[];
+        };
+        ObservabilitySettings: {
+            /**
+             * @description HTTP and multistep checks send a W3C `traceparent` with every request,
+             *     with a fresh trace id per run.
+             */
+            tracePropagation: boolean;
+            /** @description Sent as `tracestate` beside it. */
+            traceState?: string | null;
+            /**
+             * @description The run page links a run's trace here, `{traceId}` replaced:
+             *     `https://tracing.example.com/trace/{traceId}`.
+             */
+            traceUrlTemplate?: string | null;
+            otlp?: components["schemas"]["OtlpSettings"] | null;
+            /**
+             * @description Channels told when a private location loses its runners or a runner
+             *     is outdated; with none, the organization's owners and admins are
+             *     emailed.
+             */
+            platformAlertChannelIds: string[];
+        };
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -3016,6 +3139,23 @@ export interface components {
             role: string;
             /** Format: date-time */
             createdAt: string;
+        };
+        OtlpInput: {
+            endpoint: string;
+            /** @description Replaces the stored headers; omit it to keep them. */
+            headers?: {
+                [key: string]: string;
+            } | null;
+        };
+        OtlpSettings: {
+            /**
+             * @description An OTLP/HTTP endpoint: a base URL, to which `/v1/traces` is added, or
+             *     the full traces URL.
+             */
+            endpoint: string;
+            /** @description The headers sent with each export; their values are write-only. */
+            headerNames: string[];
+            lastExport?: components["schemas"]["Export"] | null;
         };
         Overview: {
             checks: components["schemas"]["StatusCounts"];
@@ -3367,6 +3507,12 @@ export interface components {
             detail: components["schemas"]["RunDetail"];
             artifacts: components["schemas"]["Artifact"][];
             diagnosis?: components["schemas"]["Diagnosis"] | null;
+            /**
+             * @description What ran it. Absent parts were not known: runs from before this was
+             *     recorded, and runs no runner took part in.
+             */
+            provenance: components["schemas"]["RunProvenance"];
+            trace?: components["schemas"]["RunTrace"] | null;
         };
         /**
          * @description Where this run sits: what came before it at its location, what else ran
@@ -3470,6 +3616,15 @@ export interface components {
             locationQuorum?: number;
             runStrategy?: components["schemas"]["RunStrategy"];
         };
+        RunProvenance: {
+            /** Format: uuid */
+            runnerId?: string | null;
+            runnerName?: string | null;
+            runnerVersion?: string | null;
+            ferridriverVersion?: string | null;
+            browserName?: string | null;
+            browserVersion?: string | null;
+        };
         RunRef: {
             /** Format: uuid */
             id: string;
@@ -3496,6 +3651,8 @@ export interface components {
             cause?: components["schemas"]["ErrorCause"] | null;
             detail?: components["schemas"]["RunDetail"];
             artifacts?: components["schemas"]["Artifact"][];
+            trace?: components["schemas"]["TraceContext"] | null;
+            browser?: components["schemas"]["BrowserBuild"] | null;
         };
         /** @enum {string} */
         RunStatus: "passed" | "degraded" | "failed" | "error";
@@ -3531,13 +3688,35 @@ export interface components {
             /** @description Passed only on a retry after a failed attempt. */
             flaky: boolean;
         };
+        RunTrace: {
+            traceId: string;
+            spanId: string;
+            /** @description The organization's tracing backend, when it set a link template. */
+            url?: string | null;
+        };
         Runner: {
             /** Format: uuid */
             id: string;
             name: string;
             version?: string | null;
-            /** Format: int32 */
+            /** @description Older than the control plane. */
+            outdated: boolean;
+            /** @description What `ferridriver --version` printed on the runner. */
+            ferridriverVersion?: string | null;
+            /** @description The browsers ferridriver can launch there, with their versions. */
+            browsers: components["schemas"]["BrowserBuild"][];
+            /**
+             * Format: int32
+             * @description Jobs it would take now.
+             */
             capacity: number;
+            /**
+             * Format: int32
+             * @description Jobs it runs at once, and how many it was running when it last called in.
+             */
+            slots: number;
+            /** Format: int32 */
+            inFlight: number;
             online: boolean;
             /** Format: date-time */
             lastSeenAt?: string | null;
@@ -3640,6 +3819,11 @@ export interface components {
             serverName?: string | null;
             /** @description Defaults to two weeks' warning before expiry. */
             assertions?: components["schemas"]["Assertion"][];
+            /**
+             * @description A private CA the certificate is verified against, and a client
+             *     certificate for servers that ask for one.
+             */
+            tls?: components["schemas"]["TlsOptions"];
         };
         StatusCounts: {
             /** Format: int64 */
@@ -3809,8 +3993,37 @@ export interface components {
             /** Format: date-time */
             validTo: string;
         };
+        /**
+         * @description Each field is PEM text or, usually, a secret reference such as
+         *     `{{CORP_CA}}`, so the material reaches a runner only inside the job that
+         *     uses it. The private key must be a secret reference.
+         */
+        TlsOptions: {
+            /** @description Certificates trusted in addition to the public roots. */
+            caBundle?: string | null;
+            /**
+             * @description The certificate chain presented when the server asks for a client
+             *     certificate, leaf first.
+             */
+            clientCert?: string | null;
+            /** @description The client certificate's private key, as `{{SECRET_NAME}}`. */
+            clientKey?: string | null;
+        };
         TokenRequest: {
             token: string;
+        };
+        /**
+         * @description The trace a run's requests belong to. The control plane picks fresh ids
+         *     for every job; `span_id` stands for the run itself, so the target's own
+         *     spans become its children.
+         */
+        TraceContext: {
+            /** @description 32 lowercase hex digits. */
+            traceId: string;
+            /** @description 16 lowercase hex digits. */
+            spanId: string;
+            /** @description Sent as `tracestate` when set. */
+            state?: string | null;
         };
         TypesFile: {
             /**
@@ -6066,6 +6279,32 @@ export interface operations {
             };
         };
     };
+    locations_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+        };
+    };
     locations_list_runners: {
         parameters: {
             query?: never;
@@ -6359,6 +6598,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_Delivery"];
+                };
+            };
+        };
+    };
+    organizations_get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservabilitySettings"];
+                };
+            };
+        };
+    };
+    organizations_put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObservabilityInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservabilitySettings"];
                 };
             };
         };

@@ -276,7 +276,7 @@ export function CheckForm({
                 )}
                 {kind === "performance" && <PerformanceFields form={form} />}
                 {kind === "dns" && <DnsFields form={form} />}
-                {kind === "ssl" && <SslFields form={form} />}
+                {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
                 {kind === "multistep" && <MultistepFields form={form} secretNames={secretNames} />}
                 {kind === "heartbeat" && (
                   <div className="grid gap-4 md:grid-cols-2">

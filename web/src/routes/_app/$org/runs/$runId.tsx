@@ -334,6 +334,7 @@ function RunDetail() {
                         },
                       ]
                     : []),
+                  ...provenanceItems(run),
                   { label: "Run ID", value: <span className="font-mono type-meta break-all">{run.id}</span> },
                 ]}
               />
@@ -343,6 +344,46 @@ function RunDetail() {
       </DetailLayout>
     </Page>
   );
+}
+
+const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+
+/** What ran the run, and the trace its requests carried. */
+function provenanceItems(run: Run): { label: string; value: ReactNode }[] {
+  const { provenance, trace } = run;
+  const items: { label: string; value: ReactNode }[] = [];
+  if (provenance.runnerName) {
+    items.push({
+      label: "Runner",
+      value: provenance.runnerVersion
+        ? `${provenance.runnerName}, v${provenance.runnerVersion}`
+        : provenance.runnerName,
+    });
+  }
+  if (provenance.browserName) {
+    const name = BROWSERS[provenance.browserName] ?? provenance.browserName;
+    items.push({ label: "Browser", value: [name, provenance.browserVersion].filter(Boolean).join(" ") });
+  }
+  if (provenance.ferridriverVersion) {
+    items.push({
+      label: "ferridriver",
+      value: <span className="font-mono type-meta break-all">{provenance.ferridriverVersion}</span>,
+    });
+  }
+  if (trace) {
+    const id = <span className="font-mono type-meta break-all">{trace.traceId}</span>;
+    items.push({
+      label: "Trace",
+      value: trace.url ? (
+        <a href={trace.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
+          {id}
+        </a>
+      ) : (
+        id
+      ),
+    });
+  }
+  return items;
 }
 
 function NavButton({
