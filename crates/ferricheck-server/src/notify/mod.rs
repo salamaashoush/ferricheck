@@ -332,8 +332,11 @@ pub async fn send_checked(state: &AppState, config: &ChannelConfig, envelope: &E
 
 pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> anyhow::Result<Message> {
   let row = sqlx::query!(
-    r#"SELECT i.id, i.title, i.severity, i.cause, i.opened_at, i.resolved_at, i.check_id, c.name AS "check_name?",
-              p.name AS "project?", o.name AS organization, o.slug, r.error AS "error?"
+    // Spelled out: through the left joins sqlx infers nullability from the
+    // query plan, which changes with the data.
+    r#"SELECT i.id AS "id!", i.title AS "title!", i.severity AS "severity!", i.cause, i.opened_at AS "opened_at!",
+              i.resolved_at, i.check_id, c.name AS "check_name?", p.name AS "project?",
+              o.name AS "organization!", o.slug AS "slug!", r.error AS "error?"
        FROM incidents i
        JOIN organizations o ON o.id = i.org_id
        LEFT JOIN checks c ON c.id = i.check_id
