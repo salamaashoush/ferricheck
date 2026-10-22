@@ -943,6 +943,195 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
   .await;
 }
 
+/// Two critical WCAG violations: an image with no text alternative and a
+/// button with no name. Nothing else on it breaks a WCAG 2.1 AA rule.
+const INACCESSIBLE_PAGE: &str = r#"<!doctype html><html lang="en"><title>Acme catalogue</title>
+<main>
+<h1>Catalogue</h1>
+<img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" width="40" height="40">
+<button></button>
+</main>
+</html>"#;
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(INACCESSIBLE_PAGE) }))).await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 2,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+      },
+      shutdown.clone(),
+    ));
+
+    let checks = format!("/api/v1/orgs/{org}/checks");
+    let input = |name: &str, config: Value| {
+      let mut config = config;
+      config["url"] = json!(format!("http://{site}/"));
+      json!({ "projectId": project, "name": name, "kind": "accessibility", "config": config,
+              "intervalSeconds": 3600, "locations": [location] })
+    };
+    let unknown_device = app
+      .post(
+        &checks,
+        &cookie,
+        input("Catalogue (phone)", json!({ "device": "Nokia 3310" })),
+      )
+      .await;
+    assert!(unknown_device.status.is_client_error(), "{}", unknown_device.body);
+    assert_eq!(
+      unknown_device.body["error"]["field"], "config.device",
+      "{}",
+      unknown_device.body
+    );
+
+    let lenient_config = json!({
+      "device": "Pixel 7", "maxViolations": { "critical": 1 }, "ignoreRules": ["button-name"],
+      "pageQuality": { "seo": 0 }
+    });
+    let lenient = app
+      .post(&checks, &cookie, input("Catalogue", lenient_config.clone()))
+      .await;
+    assert_eq!(lenient.status, StatusCode::CREATED, "{}", lenient.body);
+    let strict = app
+      .post(
+        &checks,
+        &cookie,
+        input("Catalogue (strict)", json!({ "pageQuality": { "seo": 100 } })),
+      )
+      .await;
+    assert_eq!(strict.status, StatusCode::CREATED, "{}", strict.body);
+
+    let runs_of = |id: String, count: usize| {
+      let url = format!("/api/v1/orgs/{org}/checks/{id}/runs");
+      let (app, cookie) = (&app, &cookie);
+      async move {
+        eventually("an accessibility run", || async {
+          let items = app.get(&url, cookie).await.body["items"].as_array().cloned()?;
+          (items.len() >= count).then(|| items[0].clone())
+        })
+        .await
+      }
+    };
+    let run_detail = |run: &Value| {
+      let url = format!("/api/v1/orgs/{org}/runs/{}", run["id"].as_str().unwrap());
+      let (app, cookie) = (&app, &cookie);
+      async move { app.get(&url, cookie).await.body }
+    };
+
+    let lenient_id = lenient.body["id"].as_str().unwrap().to_owned();
+    let passed = runs_of(lenient_id.clone(), 1).await;
+    assert_eq!(passed["status"], "passed", "{passed}");
+    let run = run_detail(&passed).await;
+    let audit = &run["detail"]["accessibility"];
+    assert!(audit["engine"].as_str().unwrap().starts_with("axe-core/"), "{audit}");
+    assert_eq!(audit["counts"]["critical"], 1, "{audit}");
+    assert_eq!(audit["ignored"], json!(["button-name"]), "{audit}");
+    let violations = audit["violations"].as_array().unwrap();
+    assert_eq!(violations.len(), 1, "{audit}");
+    let image = &violations[0];
+    assert_eq!(image["id"], "image-alt");
+    assert_eq!(image["impact"], "critical");
+    assert!(image["helpUrl"].as_str().unwrap().starts_with("https://"), "{image}");
+    assert_eq!(image["nodes"][0]["target"], json!(["img"]), "{image}");
+    assert!(
+      image["nodes"][0]["html"].as_str().unwrap().starts_with("<img"),
+      "{image}"
+    );
+    let quality = &audit["pageQuality"];
+    assert!(quality["seo"].as_u64().unwrap() < 100, "no meta description: {quality}");
+    assert!(
+      quality["audits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["id"] == "meta-description" && a["passed"] == false),
+      "{quality}"
+    );
+    assert_eq!(run["provenance"]["browserName"], "chromium", "{}", run["provenance"]);
+
+    let failed = runs_of(strict.body["id"].as_str().unwrap().to_owned(), 1).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    let error = failed["error"].as_str().unwrap();
+    assert!(
+      error.starts_with("2 critical violations, over the limit of 0"),
+      "{error}"
+    );
+    assert!(error.contains("SEO score"), "{error}");
+    let run = run_detail(&failed).await;
+    let impacts: Vec<&str> = run["detail"]["accessibility"]["violations"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|v| v["impact"].as_str().unwrap())
+      .collect();
+    assert_eq!(impacts, ["critical", "critical"], "{}", run["detail"]);
+    let kept: Vec<&str> = run["artifacts"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|a| a["name"].as_str().unwrap())
+      .collect();
+    assert!(
+      kept == ["trace.zip"] || kept == ["screenshot.jpeg"],
+      "a failure keeps its evidence: {kept:?}"
+    );
+
+    // Stop ignoring the nameless button: the next run fails and names it as
+    // new since the last pass.
+    let mut stricter = lenient_config;
+    stricter["ignoreRules"] = json!([]);
+    let updated = app
+      .request(
+        Method::PUT,
+        &format!("{checks}/{lenient_id}"),
+        Some(&cookie),
+        Some(input("Catalogue", stricter)),
+      )
+      .await;
+    assert_eq!(updated.status, StatusCode::OK, "{}", updated.body);
+    let queued = app
+      .post(&format!("{checks}/{lenient_id}/run"), &cookie, json!({}))
+      .await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+    let regressed = runs_of(lenient_id.clone(), 2).await;
+    assert_eq!(regressed["status"], "failed", "{regressed}");
+    assert_eq!(regressed["error"], "2 critical violations, over the limit of 1");
+    let context = app
+      .get(
+        &format!("/api/v1/orgs/{org}/runs/{}/context", regressed["id"].as_str().unwrap()),
+        &cookie,
+      )
+      .await;
+    assert_eq!(context.status, StatusCode::OK, "{}", context.body);
+    assert_eq!(context.body["lastPass"]["id"], passed["id"]);
+    let changes = &context.body["diff"]["accessibility"];
+    assert_eq!(changes["newRules"], json!(["button-name"]), "{changes}");
+    assert_eq!(changes["fixedRules"], json!([]), "{changes}");
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 /// A stand-in for GitHub: hands out a token and describes one account.
 async fn fake_github(verified: bool) -> SocketAddr {
   serve(
