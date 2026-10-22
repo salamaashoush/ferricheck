@@ -1,0 +1,16 @@
+[package]
+name = "ferricheck-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ferricheck-core = { workspace = true, features = ["streams"] }
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[lints]
+workspace = true

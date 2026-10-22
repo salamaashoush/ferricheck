@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1.7
+# The job image: what a sandboxed runner starts one container of for every
+# browser job. It holds ferridriver, its browsers and axe-core, and
+# ferricheck-sandbox, the container's bridge to the runner. Nothing of the
+# control plane or the runner is in it, and no credential ever is.
+#
+#   docker build -f Dockerfile.sandbox -t registry.example.com/ferricheck-job:0.1.0 .
+#
+# A ferridriver built elsewhere (for this image's architecture and a glibc
+# no newer than Ubuntu 24.04's) replaces the stage that compiles one:
+#
+#   docker buildx build -f Dockerfile.sandbox --build-context ferridriver=<dir holding ferridriver> .
+
+# Pinned to the commit the runner image and the trace crates use.
+FROM rust:1-bookworm AS ferridriver
+ARG FERRIDRIVER_REV=d6d924a324d706b31e3aeaa375b06e75cf4e8882
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo install --locked --profile release-fast --root /tools \
+      --git https://github.com/salamaashoush/ferridriver --rev "$FERRIDRIVER_REV" ferridriver-cli \
+ && mv /tools/bin/ferridriver /ferridriver
+
+# Only the two crates the bridge is made of: the workspace's other members
+# pull in git dependencies this build has no use for. The lock file keeps
+# every version it names; without the other members cargo drops their
+# entries, so it cannot be held to `--locked`.
+FROM rust:1-bookworm AS bridge
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ferricheck-core crates/ferricheck-core
+COPY crates/ferricheck-sandbox crates/ferricheck-sandbox
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release -p ferricheck-sandbox && cp target/release/ferricheck-sandbox /ferricheck-sandbox
+
+# Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
+# libraries against.
+FROM ubuntu:24.04
+# ffmpeg encodes the video a browser check keeps.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
+# Installed as root, since the browsers' libraries come from apt, into a
+# directory every user reads and none writes: the container's root file
+# system is read-only when a job runs.
+ENV FERRIDRIVER_BROWSERS_PATH=/opt/ferridriver
+ARG BROWSERS="chromium axe"
+RUN apt-get update && ferridriver install --with-deps $BROWSERS \
+ && chmod -R a+rX,go-w /opt/ferridriver && rm -rf /var/lib/apt/lists/*
+COPY --from=bridge /ferricheck-sandbox /usr/local/bin/ferricheck-sandbox
+# The runner names its own user at run time; this one is for running the
+# image by hand.
+USER 10001:10001
+ENV HOME=/tmp
+ENTRYPOINT ["/usr/local/bin/ferricheck-sandbox"]

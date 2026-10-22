@@ -33,6 +33,13 @@ openapi:
   cargo run -q -p ferricheck -- openapi > web/src/api/openapi.json.tmp
   mv web/src/api/openapi.json.tmp web/src/api/openapi.json
 
+# The job image sandboxed runners start a container of per job, which the
+# sandbox tests take as FERRICHECK_SANDBOX_IMAGE. Further arguments go to
+# the build: `--build-context ferridriver=<dir>` uses a ferridriver built
+# elsewhere instead of compiling one.
+sandbox-image tag="ferricheck-job:dev" *args:
+  docker buildx build --load -f Dockerfile.sandbox -t {{tag}} {{args}} .
+
 check:
   cargo clippy --workspace --all-targets -- -D warnings
   cargo fmt --all --check

@@ -1399,6 +1399,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferricheck-sandbox"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "ferricheck-core",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "ferricheck-server"
 version = "0.1.0"
 dependencies = [
