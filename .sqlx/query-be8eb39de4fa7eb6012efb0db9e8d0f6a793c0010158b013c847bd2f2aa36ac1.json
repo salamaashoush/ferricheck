@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL\n     WHERE id = $1 AND token_hash = $2 AND status = 'offered' RETURNING location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "be8eb39de4fa7eb6012efb0db9e8d0f6a793c0010158b013c847bd2f2aa36ac1"
+}

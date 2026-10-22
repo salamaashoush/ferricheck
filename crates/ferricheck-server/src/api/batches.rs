@@ -268,7 +268,7 @@ pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiR
     .into_iter()
     .map(|row| {
       let (status, error) = match (row.status.as_str(), row.run_status) {
-        ("queued", _) => ("queued".to_owned(), None),
+        ("queued" | "offered", _) => ("queued".to_owned(), None),
         ("leased", _) => ("running".to_owned(), None),
         (_, Some(run)) => (run, row.run_error),
         ("cancelled", None) => (

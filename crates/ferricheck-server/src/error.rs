@@ -29,6 +29,8 @@ pub enum ApiError {
   #[error("{0}")]
   Gone(String),
   #[error("{0}")]
+  TooLarge(String),
+  #[error("{0}")]
   TooMany(&'static str),
   /// Over a rate limit; retry after this many seconds.
   #[error("rate limit exceeded, retry in {0} s")]
@@ -98,6 +100,7 @@ impl ApiError {
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
       Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
+      Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
       Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
       Self::ConfirmationRequired { .. } => (StatusCode::PRECONDITION_REQUIRED, "confirmation_required"),

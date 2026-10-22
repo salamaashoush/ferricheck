@@ -172,4 +172,7 @@ impl ServerConfig {
 
 pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
 pub const RUNNER_LEASE: Duration = Duration::from_secs(90);
+/// How long a runner has to acknowledge an offer before it goes back to
+/// the queue.
+pub const OFFER_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_CLAIM_WAIT: Duration = Duration::from_secs(25);

@@ -1,5 +1,6 @@
 //! Due schedules become queued jobs; overdue heartbeats become failed runs;
-//! jobs whose runner vanished go back to the queue.
+//! jobs whose runner vanished, or whose offer went unanswered, go back to
+//! the queue; work nothing can or will run in time is settled with why.
 
 use std::time::Duration;
 
@@ -15,9 +16,14 @@ use crate::events::{publish, wake_location};
 use crate::state::AppState;
 
 const BATCH: i64 = 1000;
-/// A leased job whose runner stopped renewing it is retried this many times
-/// before the run is recorded as an error.
-const MAX_LEASE_LOSSES: i16 = 2;
+/// Work is handed to a runner that starts it at most this many times; a
+/// job whose runner stops renewing its lease after that is recorded as an
+/// error.
+const MAX_DELIVERIES: i16 = 3;
+/// How long a due job may wait while the runners at its location all say
+/// they cannot run it, before it is settled as unrunnable: time for a
+/// runner that is restarting to advertise again.
+const UNRUNNABLE_GRACE: Duration = Duration::from_secs(30);
 
 pub async fn run_scheduler(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -42,6 +48,8 @@ pub async fn run_scheduler(state: AppState) {
 /// unless the previous one for that check and location is still queued or
 /// running: a location with no runner must not pile up work. A retry
 /// running at another location counts for the location it is judged for.
+/// Each job must start within one interval of being queued; one that did
+/// not is about to be recorded as not run and holds up nothing.
 pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
@@ -62,15 +70,17 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
                ELSE 1 END), now())
          FROM due JOIN checks c ON c.id = due.check_id
          WHERE s.check_id = due.check_id AND s.location_id = due.location_id
-         RETURNING s.check_id, s.location_id, c.org_id, c.enabled
+         RETURNING s.check_id, s.location_id, c.org_id, c.enabled, c.interval_seconds, due.next_run_at AS due_at
        )
-       INSERT INTO jobs (org_id, check_id, location_id, kind, trigger)
-       SELECT m.org_id, m.check_id, m.location_id, 'run', 'schedule'
+       INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, deadline)
+       SELECT m.org_id, m.check_id, m.location_id, 'run', 'schedule',
+              greatest(m.due_at, now()) + make_interval(secs => m.interval_seconds)
        FROM moved m
        WHERE m.enabled AND NOT EXISTS (
          SELECT 1 FROM jobs j
          WHERE j.check_id = m.check_id AND coalesce(j.judged_location_id, j.location_id) = m.location_id
-           AND j.status IN ('queued', 'leased')
+           AND j.status IN ('queued', 'offered', 'leased')
+           AND (j.status <> 'queued' OR j.deadline IS NULL OR j.deadline > now())
        )
        RETURNING location_id"#,
     BATCH,
@@ -133,8 +143,10 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
         job_id: None,
         trigger: Trigger::Schedule,
         attempt: 0,
+        delivery: 0,
         retry_of: None,
         judged_location_id: None,
+        missed_deadline: false,
         report: RunReport {
           status: RunStatus::Failed,
           started_at: Utc::now(),
@@ -171,11 +183,11 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()
-           AND (attempt >= $1 OR kind = 'recording') AND kind <> 'run'
+           AND (delivery >= $1 OR kind = 'recording') AND kind <> 'run'
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, org_id, draft_id, recording_id"#,
-    MAX_LEASE_LOSSES,
+    MAX_DELIVERIES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
   )
@@ -260,6 +272,43 @@ const OVERDUE_RECORDING: &str = "The runner did not end the recording at its tim
 /// control plane ends it: time to start the browser and to report the spec.
 const RECORDING_GRACE: i32 = 5 * 60;
 
+pub async fn run_offers(state: AppState) {
+  let mut tick = tokio::time::interval(Duration::from_secs(2));
+  loop {
+    tick.tick().await;
+    if let Err(error) = expire_offers(&state).await {
+      tracing::error!(%error, "offer sweep failed");
+    }
+  }
+}
+
+/// Offers the runner did not acknowledge in time go back to the queue for
+/// any runner to take. Nothing started, so no delivery is counted.
+pub async fn expire_offers(state: &AppState) -> sqlx::Result<usize> {
+  let mut tx = state.db.begin().await?;
+  let mut locations = sqlx::query_scalar!(
+    r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL
+       WHERE id IN (
+         SELECT id FROM jobs WHERE status = 'offered' AND lease_until < now()
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING location_id"#,
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let expired = locations.len();
+  locations.sort_unstable();
+  locations.dedup();
+  for location in locations {
+    wake_location(&mut *tx, location).await?;
+  }
+  tx.commit().await?;
+  if expired > 0 {
+    metrics::counter!("ferricheck_offers_expired_total").increment(expired as u64);
+  }
+  Ok(expired)
+}
+
 pub async fn run_reaper(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(10));
   loop {
@@ -271,20 +320,23 @@ pub async fn run_reaper(state: AppState) {
 }
 
 /// Requeues jobs whose lease ran out, records an error once a job has lost
-/// its runner too often, and drops queued work no runner took in time.
+/// its runner too often, records scheduled runs that missed their deadline
+/// as not run, settles work no runner at its location can run, and drops
+/// queued work no runner took in time. A lost lease hands the same attempt
+/// out again: it counts a delivery, never one of the check's retries.
 pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let requeued = sqlx::query!(
     r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,
-                       attempt = attempt + 1, scheduled_at = now()
+                       scheduled_at = now()
        WHERE id IN (
          -- A recording's browser and everything done in it went with its
          -- runner, so it ends rather than starting over elsewhere.
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt < $1 AND kind <> 'recording'
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery < $1 AND kind <> 'recording'
          FOR UPDATE SKIP LOCKED
        )
        RETURNING location_id"#,
-    MAX_LEASE_LOSSES,
+    MAX_DELIVERIES,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -294,27 +346,60 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   let abandoned = sqlx::query!(
     r#"UPDATE jobs SET status = 'done', lease_until = NULL
        WHERE id IN (
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND delivery >= $1 AND kind = 'run'
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt, retry_of, judged_location_id,
-                 runner_id"#,
-    MAX_LEASE_LOSSES,
+       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt, delivery, retry_of,
+                 judged_location_id, runner_id"#,
+    MAX_DELIVERIES,
   )
   .fetch_all(&mut *tx)
   .await?;
-  // Queued past twice the check's interval (at least five minutes): the
-  // location has no live runner. The schedule queues the next one anyway.
+  let late = sqlx::query!(
+    r#"UPDATE jobs SET status = 'done', lease_until = NULL
+       WHERE id IN (
+         SELECT id FROM jobs WHERE status = 'queued' AND deadline <= now() AND kind = 'run'
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt, delivery, retry_of,
+                 judged_location_id"#,
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  // Queued past twice the check's interval (at least five minutes) with no
+  // deadline of its own: the location has no live runner.
   sqlx::query!(
     r#"UPDATE jobs j SET status = 'cancelled'
        FROM checks c
-       WHERE j.check_id = c.id AND j.status = 'queued' AND j.kind = 'run'
+       WHERE j.check_id = c.id AND j.status = 'queued' AND j.kind = 'run' AND j.deadline IS NULL
          AND j.scheduled_at < now() - greatest(make_interval(secs => c.interval_seconds * 2), interval '5 minutes')"#,
   )
   .execute(&mut *tx)
   .await?;
   tx.commit().await?;
   call_off_trials(state).await?;
+  settle_unrunnable(state).await?;
+
+  for job in late {
+    record_run(
+      state,
+      RunInput {
+        org_id: job.org_id,
+        check_id: job.check_id,
+        location_id: job.location_id,
+        runner_id: None,
+        job_id: Some(job.id),
+        trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
+        attempt: u16::try_from(job.attempt).unwrap_or(0),
+        delivery: u16::try_from(job.delivery).unwrap_or(0),
+        retry_of: job.retry_of,
+        judged_location_id: job.judged_location_id,
+        missed_deadline: true,
+        report: platform_error(NOT_STARTED_IN_TIME.to_owned()),
+      },
+    )
+    .await?;
+  }
 
   for job in abandoned {
     record_run(
@@ -327,19 +412,148 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
         job_id: Some(job.id),
         trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
         attempt: u16::try_from(job.attempt).unwrap_or(0),
+        delivery: u16::try_from(job.delivery).unwrap_or(0),
         retry_of: job.retry_of,
         judged_location_id: job.judged_location_id,
-        report: RunReport {
-          status: RunStatus::Error,
-          started_at: Utc::now(),
-          duration_ms: 0,
-          error: Some("The runner stopped responding while running this check".to_owned()),
-          cause: Some(ErrorCause::Platform),
-          detail: RunDetail::default(),
-          artifacts: Vec::new(),
-          trace: None,
-          browser: None,
-        },
+        missed_deadline: false,
+        report: platform_error("The runner stopped responding while running this check".to_owned()),
+      },
+    )
+    .await?;
+  }
+  Ok(())
+}
+
+const NOT_STARTED_IN_TIME: &str =
+  "Not run: no runner at this location started it before the next run was due, so it was skipped rather than run late.";
+
+fn platform_error(error: String) -> RunReport {
+  RunReport {
+    status: RunStatus::Error,
+    started_at: Utc::now(),
+    duration_ms: 0,
+    error: Some(error),
+    cause: Some(ErrorCause::Platform),
+    detail: RunDetail::default(),
+    artifacts: Vec::new(),
+    trace: None,
+    browser: None,
+  }
+}
+
+/// What a job needs that no runner at its location has, in words.
+fn unmet(browser: Option<&str>, labels: &[String], isolation: &str) -> String {
+  let mut needs = Vec::new();
+  if let Some(browser) = browser {
+    let name = match browser {
+      "firefox" => "Firefox",
+      "webkit" => "WebKit",
+      _ => "Chromium",
+    };
+    needs.push(format!("a runner with {name}"));
+  }
+  if !labels.is_empty() {
+    needs.push(format!("the labels {}", labels.join(", ")));
+  }
+  if isolation == "sandbox" {
+    needs.push("sandbox isolation".to_owned());
+  }
+  if needs.is_empty() {
+    needs.push("a runner that takes this kind of work".to_owned());
+  }
+  format!(
+    "No runner at this location can run it: it needs {}, and none of the runners there has it.",
+    needs.join(" and ")
+  )
+}
+
+/// Due work that every runner at its location has said it cannot run, and
+/// still cannot after a grace for runners restarting, is settled with what
+/// it needs rather than left to expire: a run as a platform error (retried
+/// at another location like any), anything else called off. A location
+/// with no runner that has ever advertised, or with a runner of the first
+/// protocol online, which takes anything, is left alone.
+async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
+  let mut tx = state.db.begin().await?;
+  let stuck = sqlx::query!(
+    r#"UPDATE jobs SET status = CASE WHEN kind = 'run' THEN 'done' ELSE 'cancelled' END,
+                       payload = payload - $2::text
+       WHERE id IN (
+         SELECT j.id FROM jobs j
+         WHERE j.status = 'queued' AND j.scheduled_at < now() - make_interval(secs => $1)
+           AND EXISTS (SELECT 1 FROM runners r
+                       WHERE r.location_id = j.location_id AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL)
+           AND NOT EXISTS (
+             SELECT 1 FROM runners r
+             WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
+               AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
+                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END)
+         FOR UPDATE OF j SKIP LOCKED
+       )
+       RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,
+                 draft_id, recording_id, browser, labels, isolation"#,
+    UNRUNNABLE_GRACE.as_secs_f64(),
+    crate::api::checks::TRIAL_ENV,
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  let mut ended = Vec::new();
+  for job in &stuck {
+    if job.kind == "run" {
+      continue;
+    }
+    let reason = unmet(job.browser.as_deref(), &job.labels, &job.isolation);
+    sqlx::query!(
+      "UPDATE jobs SET result = $2 WHERE id = $1",
+      job.id,
+      crate::api::jobs::not_run(&reason)
+    )
+    .execute(&mut *tx)
+    .await?;
+    publish(
+      &mut *tx,
+      job.org_id,
+      "job.completed",
+      serde_json::json!({ "jobId": job.id, "status": "cancelled" }),
+    )
+    .await?;
+    ended.push((job.draft_id, job.recording_id, reason));
+  }
+  tx.commit().await?;
+  if !stuck.is_empty() {
+    metrics::counter!("ferricheck_jobs_unrunnable_total").increment(stuck.len() as u64);
+  }
+
+  let mut recordings = Vec::new();
+  for (draft, recording, reason) in &ended {
+    if let Some(draft) = draft {
+      crate::api::drafts::fail(state, *draft, reason).await?;
+    }
+    if let Some(recording) = recording {
+      recordings.push((*recording, RecordingEnd::NoRunner, reason.as_str()));
+    }
+  }
+  crate::api::recordings::end_all(state, &recordings).await?;
+
+  for job in stuck {
+    let Some(check_id) = job.check_id.filter(|_| job.kind == "run") else {
+      continue;
+    };
+    record_run(
+      state,
+      RunInput {
+        org_id: job.org_id,
+        check_id,
+        location_id: job.location_id,
+        runner_id: None,
+        job_id: Some(job.id),
+        trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
+        attempt: u16::try_from(job.attempt).unwrap_or(0),
+        delivery: u16::try_from(job.delivery).unwrap_or(0),
+        retry_of: job.retry_of,
+        judged_location_id: job.judged_location_id,
+        missed_deadline: false,
+        report: platform_error(unmet(job.browser.as_deref(), &job.labels, &job.isolation)),
       },
     )
     .await?;

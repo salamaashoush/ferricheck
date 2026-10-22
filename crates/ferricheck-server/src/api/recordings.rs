@@ -25,7 +25,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::api::runner::RunnerAuth;
+use crate::api::runner::Caller;
 use crate::api::types::{Cursor, Page};
 use crate::auth::{Actor, OrgAccess};
 use crate::crypto::Crypto;
@@ -455,7 +455,7 @@ pub(crate) async fn end(
   // A leased job the runner no longer finds renewed is one it stops.
   sqlx::query!(
     "UPDATE jobs SET status = 'cancelled', lease_until = NULL
-     WHERE recording_id = $1 AND status IN ('queued', 'leased')",
+     WHERE recording_id = $1 AND status IN ('queued', 'offered', 'leased')",
     id,
   )
   .execute(&mut *tx)
@@ -532,14 +532,16 @@ pub(crate) async fn task(state: &AppState, recording: Uuid) -> anyhow::Result<Re
 
 // ── the runner's side ──
 
-/// The recording behind a job leased to `runner`.
-async fn leased_recording(state: &AppState, runner: RunnerAuth, job: Uuid) -> ApiResult<(Uuid, Uuid)> {
+/// The recording behind a job leased to the caller.
+async fn leased_recording(state: &AppState, caller: &Caller, job: Uuid) -> ApiResult<(Uuid, Uuid)> {
   let row = sqlx::query!(
     r#"SELECT j.org_id, j.recording_id AS "recording_id!" FROM jobs j
-       WHERE j.id = $1 AND j.runner_id = $2 AND j.status = 'leased' AND j.kind = 'recording'
+       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)
+         AND j.status = 'leased' AND j.kind = 'recording'
          AND j.recording_id IS NOT NULL"#,
     job,
-    runner.runner,
+    caller.runner(),
+    caller.token_hash(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -552,11 +554,11 @@ async fn leased_recording(state: &AppState, runner: RunnerAuth, job: Uuid) -> Ap
 /// How the recording ended, with its spec. Ends the job too.
 pub async fn finish(
   State(state): State<AppState>,
-  runner: RunnerAuth,
+  caller: Caller,
   Path(job): Path<Uuid>,
   Json(outcome): Json<RecordingOutcome>,
 ) -> ApiResult<StatusCode> {
-  let (org, recording) = leased_recording(&state, runner, job).await?;
+  let (org, recording) = leased_recording(&state, &caller, job).await?;
   if outcome.spec.as_ref().is_some_and(|spec| spec.len() > MAX_SPEC) {
     return Err(ApiError::BadRequest("the spec is too large".to_owned()));
   }
@@ -597,11 +599,11 @@ pub async fn finish(
 /// row, so the person's socket can find it.
 async fn runner_socket(
   State(state): State<AppState>,
-  runner: RunnerAuth,
+  caller: Caller,
   Path(job): Path<Uuid>,
   upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-  let (org, recording) = leased_recording(&state, runner, job).await?;
+  let (org, recording) = leased_recording(&state, &caller, job).await?;
   Ok(
     upgrade
       .max_message_size(16 * 1024 * 1024)

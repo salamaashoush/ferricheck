@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (attempt >= $1 OR kind = 'recording') AND kind <> 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, recording_id",
+  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()\n           AND (delivery >= $1 OR kind = 'recording') AND kind <> 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, draft_id, recording_id",
   "describe": {
     "columns": [
       {
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "46179a0a1083024ee793f34186d95547fa84b17b9457c48babd8257a37830a75"
+  "hash": "924157a68c7c495cda5ac0478112768ec95cd41c41bdbc17fd39192327422276"
 }

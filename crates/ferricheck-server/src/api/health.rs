@@ -1,8 +1,12 @@
+use std::sync::LazyLock;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use metrics_exporter_prometheus::PrometheusHandle;
+use parking_lot::Mutex;
+use rustc_hash::FxHashSet;
 
 use crate::state::AppState;
 
@@ -11,7 +15,15 @@ pub fn router(metrics: Option<PrometheusHandle>) -> Router<AppState> {
     .route("/healthz", get(|| async { "ok" }))
     .route("/readyz", get(ready));
   match metrics {
-    Some(handle) => router.route("/metrics", get(move || std::future::ready(handle.render()))),
+    Some(handle) => router.route(
+      "/metrics",
+      get(move |State(state): State<AppState>| async move {
+        if let Err(error) = export_queue(&state).await {
+          tracing::warn!(%error, "reading the queue for metrics failed");
+        }
+        handle.render()
+      }),
+    ),
     None => router,
   }
 }
@@ -22,4 +34,37 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, &'static str) {
     Ok(_) => (StatusCode::OK, "ready"),
     Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unavailable"),
   }
+}
+
+type Series = [(&'static str, String); 7];
+
+/// The series exported last time, so one whose queue emptied reads zero
+/// rather than its last value.
+static EXPORTED: LazyLock<Mutex<FxHashSet<Series>>> = LazyLock::new(Mutex::default);
+
+/// `ferricheck_queue_depth`: due jobs waiting per location and requirement,
+/// read from the database at each scrape, so every replica reports the
+/// same numbers and an autoscaler can read any of them.
+async fn export_queue(state: &AppState) -> sqlx::Result<()> {
+  let rows = crate::api::locations::queue_depth(&state.db, None, None).await?;
+  let mut now = FxHashSet::default();
+  for row in rows {
+    let series: Series = [
+      ("location", row.location_id.to_string()),
+      ("kind", row.kind),
+      ("resource", row.resource),
+      ("browser", row.browser.unwrap_or_default()),
+      ("labels", row.labels.join(",")),
+      ("isolation", row.isolation),
+      ("priority", row.priority.to_string()),
+    ];
+    metrics::gauge!("ferricheck_queue_depth", &series).set(f64::from(u32::try_from(row.queued).unwrap_or(u32::MAX)));
+    now.insert(series);
+  }
+  let mut exported = EXPORTED.lock();
+  for gone in exported.difference(&now) {
+    metrics::gauge!("ferricheck_queue_depth", gone).set(0.0);
+  }
+  *exported = now;
+  Ok(())
 }

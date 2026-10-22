@@ -2,17 +2,28 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
+use ferricheck_core::protocol::PresignedUpload;
 use object_store::aws::AmazonS3Builder;
+use object_store::buffered::BufWriter;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path;
+use object_store::signer::{HeaderValue, Method, SignedUrlOptions, Signer};
 use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 use uuid::Uuid;
+
+/// Up to this much of an upload is held before it becomes a multipart
+/// upload; a smaller file is one put.
+const WRITE_BUFFER: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Storage {
   store: Arc<dyn ObjectStore>,
+  /// The same store when it can presign requests, so runners put
+  /// artifacts straight into it.
+  signer: Option<Arc<dyn Signer>>,
 }
 
 impl std::fmt::Debug for Storage {
@@ -23,7 +34,7 @@ impl std::fmt::Debug for Storage {
 
 impl Storage {
   pub fn from_url(spec: &str) -> anyhow::Result<Self> {
-    let store: Arc<dyn ObjectStore> = if let Some(path) = spec.strip_prefix("file://") {
+    if let Some(path) = spec.strip_prefix("file://") {
       let path = PathBuf::from(path);
       let path = if path.is_absolute() {
         path
@@ -31,13 +42,58 @@ impl Storage {
         std::env::current_dir()?.join(path)
       };
       std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
-      Arc::new(LocalFileSystem::new_with_prefix(&path)?)
+      Ok(Self {
+        store: Arc::new(LocalFileSystem::new_with_prefix(&path)?),
+        signer: None,
+      })
     } else if spec.starts_with("s3://") {
-      Arc::new(AmazonS3Builder::from_env().with_url(spec).build()?)
+      Self::s3(AmazonS3Builder::from_env().with_url(spec))
     } else {
       bail!("unsupported storage `{spec}`: use file:// or s3://");
+    }
+  }
+
+  fn s3(builder: AmazonS3Builder) -> anyhow::Result<Self> {
+    let s3 = Arc::new(builder.build()?);
+    Ok(Self {
+      store: s3.clone(),
+      signer: Some(s3),
+    })
+  }
+
+  /// A `PUT` of `content_type` to `key` that the store accepts without
+  /// other credentials until `expires_in` passes; `None` when the store
+  /// cannot presign. The signer will not bind `content-length`, so the size
+  /// is checked against the stored object when the job reports.
+  pub async fn presign_put(
+    &self,
+    key: &str,
+    content_type: &str,
+    expires_in: Duration,
+  ) -> anyhow::Result<Option<PresignedUpload>> {
+    let Some(signer) = &self.signer else {
+      return Ok(None);
     };
-    Ok(Self { store })
+    let options =
+      SignedUrlOptions::default().with_signed_header(http::header::CONTENT_TYPE, HeaderValue::from_str(content_type)?);
+    let url = signer
+      .signed_url_opts(Method::PUT, &Path::parse(key)?, expires_in, &options)
+      .await?;
+    Ok(Some(PresignedUpload {
+      url: url.to_string(),
+      headers: vec![("content-type".to_owned(), content_type.to_owned())],
+    }))
+  }
+
+  /// Writes `key` as bytes arrive: held in memory up to a bound, then a
+  /// multipart upload. Nothing is visible until it is shut down, and an
+  /// aborted one leaves nothing behind.
+  pub fn writer(&self, key: &str) -> anyhow::Result<BufWriter> {
+    Ok(BufWriter::with_capacity(
+      self.store.clone(),
+      Path::parse(key)?,
+      WRITE_BUFFER,
+    ))
   }
 
   /// `orgs/{org}/checks/{check}/{job}/{name}`, or `orgs/{org}/trials/...`
@@ -145,6 +201,53 @@ mod tests {
     assert!(!valid_artifact_name("a/b"));
     assert!(!valid_artifact_name(".hidden"));
     assert!(!valid_artifact_name(""));
+  }
+
+  #[tokio::test]
+  async fn s3_presigns_a_put_of_one_size() {
+    let storage = Storage::s3(
+      AmazonS3Builder::new()
+        .with_bucket_name("artifacts")
+        .with_region("eu-west-1")
+        .with_access_key_id("AKIDEXAMPLE")
+        .with_secret_access_key("secret"),
+    )
+    .unwrap();
+    let upload = storage
+      .presign_put("orgs/a/trials/b/trace.zip", "application/zip", Duration::from_mins(15))
+      .await
+      .unwrap()
+      .unwrap();
+    let url = url::Url::parse(&upload.url).unwrap();
+    assert!(url.path().ends_with("orgs/a/trials/b/trace.zip"), "{url}");
+    let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+    assert_eq!(query["X-Amz-Expires"], "900");
+    assert_eq!(query["X-Amz-SignedHeaders"], "content-type;host");
+    assert_eq!(
+      upload.headers,
+      [("content-type".to_owned(), "application/zip".to_owned())]
+    );
+  }
+
+  #[tokio::test]
+  async fn local_storage_streams_without_presigning() {
+    use tokio::io::AsyncWriteExt as _;
+    let dir = std::env::temp_dir().join(format!("ferricheck-storage-{}", Uuid::now_v7()));
+    let storage = Storage::from_url(&format!("file://{}", dir.display())).unwrap();
+    let key = Storage::artifact_key(Uuid::nil(), None, Uuid::nil(), "video.webm");
+    assert!(
+      storage
+        .presign_put(&key, "video/webm", Duration::from_secs(60))
+        .await
+        .unwrap()
+        .is_none()
+    );
+    let mut writer = storage.writer(&key).unwrap();
+    writer.put(bytes::Bytes::from_static(b"abc")).await.unwrap();
+    writer.put(bytes::Bytes::from_static(b"def")).await.unwrap();
+    writer.shutdown().await.unwrap();
+    assert_eq!(storage.size(&key).await.unwrap(), 6);
+    std::fs::remove_dir_all(dir).ok();
   }
 
   #[tokio::test]

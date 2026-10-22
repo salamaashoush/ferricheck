@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload, j.recording_id\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, l.recording_id\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
+  "query": "SELECT j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.kind, j.attempt, j.delivery, j.trigger,\n              j.retry_of, j.judged_location_id, j.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, j.recording_id, l.tls AS location_tls\n       FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id\n       LEFT JOIN org_observability ob ON ob.org_id = j.org_id\n       WHERE j.id = ANY($1)\n       ORDER BY j.id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id!",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "org_id!",
+        "name": "org_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -38,7 +38,29 @@
       },
       {
         "ordinal": 3,
-        "name": "kind!",
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "runner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "runner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -48,8 +70,8 @@
         }
       },
       {
-        "ordinal": 4,
-        "name": "attempt!",
+        "ordinal": 6,
+        "name": "attempt",
         "type_info": "Int2",
         "origin": {
           "Table": {
@@ -59,8 +81,19 @@
         }
       },
       {
-        "ordinal": 5,
-        "name": "trigger!",
+        "ordinal": 7,
+        "name": "delivery",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "trigger",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -70,7 +103,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "retry_of",
         "type_info": "Uuid",
         "origin": {
@@ -81,7 +114,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "judged_location_id",
         "type_info": "Uuid",
         "origin": {
@@ -92,7 +125,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "payload",
         "type_info": "Jsonb",
         "origin": {
@@ -103,7 +136,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 12,
         "name": "check_kind?",
         "type_info": "Text",
         "origin": {
@@ -114,7 +147,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 13,
         "name": "config?",
         "type_info": "Jsonb",
         "origin": {
@@ -125,7 +158,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 14,
         "name": "timeout_ms?",
         "type_info": "Int4",
         "origin": {
@@ -136,7 +169,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 15,
         "name": "degraded_ms",
         "type_info": "Int4",
         "origin": {
@@ -147,7 +180,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 16,
         "name": "project_id?",
         "type_info": "Uuid",
         "origin": {
@@ -158,7 +191,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 17,
         "name": "environment_id",
         "type_info": "Uuid",
         "origin": {
@@ -169,7 +202,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 18,
         "name": "variables?",
         "type_info": "Jsonb",
         "origin": {
@@ -180,7 +213,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 19,
         "name": "kept_failures?",
         "type_info": "Int4",
         "origin": {
@@ -191,25 +224,25 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 20,
         "name": "since_kept_failure",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 18,
+        "ordinal": 21,
         "name": "since_baseline",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 22,
         "name": "trace_propagation!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 20,
+        "ordinal": 23,
         "name": "trace_state?",
         "type_info": "Text",
         "origin": {
@@ -220,7 +253,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 24,
         "name": "trace_capture",
         "type_info": "Text",
         "origin": {
@@ -231,7 +264,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 25,
         "name": "video_capture",
         "type_info": "Text",
         "origin": {
@@ -242,7 +275,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 26,
         "name": "recording_id",
         "type_info": "Uuid",
         "origin": {
@@ -251,15 +284,22 @@
             "name": "recording_id"
           }
         }
+      },
+      {
+        "ordinal": 27,
+        "name": "location_tls",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "tls"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Int8",
-        "Uuid",
-        "Uuid",
-        "Float8"
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -267,27 +307,31 @@
       false,
       true,
       false,
+      true,
+      false,
+      false,
       false,
       false,
       true,
       true,
       true,
+      false,
+      false,
+      false,
       true,
+      false,
       true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
+      false,
+      false,
       null,
       null,
       null,
       true,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "d8a98b1f626e98f983aaf1080ba7e0d4ed5bd0cf50f8ee602f0f27609b8a771e"
+  "hash": "3861f2d679f12d9ef8f441060d8c817e3de11791a4817db7ad8cf2a0a8a53c5c"
 }

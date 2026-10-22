@@ -77,8 +77,10 @@ async fn report_at(setup: &Setup, location: Uuid, status: RunStatus, retry: Opti
         Trigger::Schedule
       },
       attempt: u16::from(retry.is_some()),
+      delivery: 0,
       retry_of: None,
       judged_location_id: retry.filter(|judged| *judged != location),
+      missed_deadline: false,
       report: RunReport {
         status,
         started_at: Utc::now(),
@@ -115,8 +117,10 @@ async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Op
         Trigger::Schedule
       },
       attempt: u16::from(retry_of.is_some()),
+      delivery: 0,
       retry_of,
       judged_location_id: None,
+      missed_deadline: false,
       report: RunReport {
         status: RunStatus::Error,
         started_at: Utc::now(),
@@ -802,8 +806,10 @@ async fn attempt(setup: &Setup, status: RunStatus, attempt: u16, retry_of: Optio
         Trigger::Schedule
       },
       attempt,
+      delivery: 0,
       retry_of,
       judged_location_id: None,
+      missed_deadline: false,
       runner_id: None,
       report: RunReport {
         status,
@@ -957,8 +963,10 @@ async fn an_accessibility_run_that_kept_its_trace_is_the_baseline(pool: PgPool) 
       job_id: None,
       trigger: Trigger::Schedule,
       attempt: 0,
+      delivery: 0,
       retry_of: None,
       judged_location_id: None,
+      missed_deadline: false,
       runner_id: None,
       report: RunReport {
         status: RunStatus::Passed,

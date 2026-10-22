@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.org_id, j.recording_id AS \"recording_id!\" FROM jobs j\n       WHERE j.id = $1 AND j.runner_id = $2 AND j.status = 'leased' AND j.kind = 'recording'\n         AND j.recording_id IS NOT NULL",
+  "query": "SELECT j.org_id, j.recording_id AS \"recording_id!\" FROM jobs j\n       WHERE j.id = $1 AND ((j.runner_id = $2 AND j.token_hash IS NULL) OR j.token_hash = $3)\n         AND j.status = 'leased' AND j.kind = 'recording'\n         AND j.recording_id IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -29,7 +29,8 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Bytea"
       ]
     },
     "nullable": [
@@ -37,5 +38,5 @@
       true
     ]
   },
-  "hash": "3394c3bb730828494496591994316c53fae998bd7111c82e383920093b6c2c34"
+  "hash": "f12ed5c4578910fccc419cee7e29e0c972b5ddc0eba52fcf07953427df029f20"
 }

@@ -252,10 +252,18 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
       authorize::protect_mcp,
     ));
 
+  // Artifacts stream in for as long as a large file takes on a slow link,
+  // and arrive compressed already.
+  let uploads = runner::uploads().layer(TimeoutLayer::with_status_code(
+    axum::http::StatusCode::REQUEST_TIMEOUT,
+    Duration::from_mins(30),
+  ));
+
   // Server-sent events, sockets and MCP's streams live as long as the
   // client stays, and must not sit in a compressor's buffer.
   Router::new()
     .merge(bounded)
+    .merge(uploads)
     .merge(events::router())
     .merge(sockets)
     .merge(recordings::streams())

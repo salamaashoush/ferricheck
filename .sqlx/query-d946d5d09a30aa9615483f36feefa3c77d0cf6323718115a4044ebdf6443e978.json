@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'leased', leased_at = now(), lease_until = now() + make_interval(secs => $3),\n                     delivery = delivery + 1\n     WHERE id = $1 AND token_hash = $2 AND status = 'offered' AND (deadline IS NULL OR deadline > now())\n     RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d946d5d09a30aa9615483f36feefa3c77d0cf6323718115a4044ebdf6443e978"
+}

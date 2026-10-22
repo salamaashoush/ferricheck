@@ -38,7 +38,8 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub struct JobView {
   pub id: Uuid,
   pub kind: String,
-  /// `queued`, `leased`, `done`, `cancelled`.
+  /// `queued`, `offered` (handed to a runner that has not started it),
+  /// `leased`, `done`, `cancelled`.
   pub status: String,
   pub location_id: Uuid,
   pub scheduled_at: DateTime<Utc>,

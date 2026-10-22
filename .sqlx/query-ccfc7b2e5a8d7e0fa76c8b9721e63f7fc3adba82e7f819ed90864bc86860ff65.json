@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id AS \"check_id!\", location_id, trigger, attempt, retry_of, judged_location_id,\n                 runner_id",
+  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'queued' AND deadline <= now() AND kind = 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id AS \"check_id!\", location_id, trigger, attempt, delivery, retry_of,\n                 judged_location_id",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "delivery",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "retry_of",
         "type_info": "Uuid",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "judged_location_id",
         "type_info": "Uuid",
         "origin": {
@@ -90,23 +101,10 @@
             "name": "judged_location_id"
           }
         }
-      },
-      {
-        "ordinal": 8,
-        "name": "runner_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "runner_id"
-          }
-        }
       }
     ],
     "parameters": {
-      "Left": [
-        "Int2"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -115,10 +113,10 @@
       false,
       false,
       false,
-      true,
+      false,
       true,
       true
     ]
   },
-  "hash": "1a92fac5f292473f9a43608b9c16b54b64087db164c6777e85f95ac8ac4ff579"
+  "hash": "ccfc7b2e5a8d7e0fa76c8b9721e63f7fc3adba82e7f819ed90864bc86860ff65"
 }

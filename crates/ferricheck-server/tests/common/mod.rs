@@ -128,7 +128,7 @@ impl TestApp {
       builder = builder.header(*name, *value);
     }
     if let Some(auth) = auth {
-      builder = if auth.starts_with("fck_") || auth.starts_with("fcr_") {
+      builder = if ["fck_", "fcr_", "fcj_"].iter().any(|prefix| auth.starts_with(prefix)) {
         builder.header(header::AUTHORIZATION, format!("Bearer {auth}"))
       } else {
         builder.header(header::COOKIE, auth)

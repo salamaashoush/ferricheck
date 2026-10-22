@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)\n       RETURNING id, name, version, ferridriver_version, browsers, capacity, slots, in_flight, false AS \"online!\",\n                 last_seen_at, created_at",
+  "query": "SELECT id, name, version, ferridriver_version, browsers, capacity, slots, in_flight,\n              coalesce(last_seen_at > now() - interval '2 minutes', false) AS \"online!\", last_seen_at, created_at,\n              capabilities, protocol\n       FROM runners WHERE location_id = $1 AND revoked_at IS NULL ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -118,13 +118,33 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "capabilities",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "capabilities"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "protocol",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "protocol"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text",
-        "Bytea"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -138,8 +158,10 @@
       false,
       null,
       true,
+      false,
+      true,
       false
     ]
   },
-  "hash": "6487779f88d93631830a0c4aa45e85c9512e53d1a561b2e6bae97cce1229ed85"
+  "hash": "73483e18e546cbee67f2f37a8111b9f2faec38f8c1c0f13c4ecb3a3a81bab7ac"
 }

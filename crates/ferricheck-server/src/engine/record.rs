@@ -33,12 +33,21 @@ pub struct RunInput {
   pub runner_id: Option<Uuid>,
   pub job_id: Option<Uuid>,
   pub trigger: Trigger,
+  /// Which of the check's own attempts this is; retries count up from 0.
   pub attempt: u16,
+  /// How many times the platform handed this attempt to a runner that
+  /// started it. A lost runner or a job that could not be prepared hands
+  /// the same attempt out again rather than spending a retry.
+  pub delivery: u16,
   /// The run this attempt retried.
   pub retry_of: Option<Uuid>,
   /// The location this attempt counts for, when it is a retry that ran at
   /// another one.
   pub judged_location_id: Option<Uuid>,
+  /// Recorded as not run because nothing started it before its deadline.
+  /// Like any platform error it is not judged, and it is not retried
+  /// either: a retry would start later still.
+  pub missed_deadline: bool,
   pub report: RunReport,
 }
 
@@ -152,7 +161,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     // judged, so it cannot open or hold an incident or cost uptime.
     if retry_left {
       queue_retry(&mut tx, &input, &check, run_id).await?;
-    } else if !manual {
+    } else if !manual && !input.missed_deadline {
       retry_platform_error(&mut tx, &input, run_id).await?;
     }
     export_span(&mut tx, state, &input, &check, run_id, status).await?;
@@ -216,13 +225,27 @@ async fn queue_retry(
   } else {
     input.location_id
   };
-  insert_retry(tx, input, run_id, at, policy.retry_delay(input.attempt + 1)).await
+  let next = Retry {
+    attempt: input.attempt + 1,
+    delivery: 0,
+  };
+  insert_retry(tx, input, run_id, at, next, policy.retry_delay(next.attempt)).await
+}
+
+/// Which attempt a retry is, and how often the platform has handed it out
+/// so far.
+#[derive(Debug, Clone, Copy)]
+struct Retry {
+  attempt: u16,
+  delivery: u16,
 }
 
 /// Retries a platform error at once from another location with a runner
 /// online, judged for the same location. Not when the attempt it follows
 /// was one too: two in a row point at something larger than one runner,
-/// and the next scheduled run tries again anyway.
+/// and the next scheduled run tries again anyway. It is the same attempt
+/// delivered again, so it spends none of the check's retries and captures
+/// what the attempt it stands in for would have.
 async fn retry_platform_error(tx: &mut Transaction<'_, Postgres>, input: &RunInput, run_id: Uuid) -> sqlx::Result<()> {
   if let Some(previous) = input.retry_of {
     let repeated = sqlx::query_scalar!(
@@ -236,8 +259,12 @@ async fn retry_platform_error(tx: &mut Transaction<'_, Postgres>, input: &RunInp
       return Ok(());
     }
   }
+  let again = Retry {
+    attempt: input.attempt,
+    delivery: input.delivery,
+  };
   match retry_location(tx, input).await? {
-    Some(at) => insert_retry(tx, input, run_id, at, 0).await,
+    Some(at) => insert_retry(tx, input, run_id, at, again, 0).await,
     None => Ok(()),
   }
 }
@@ -247,20 +274,22 @@ async fn insert_retry(
   input: &RunInput,
   run_id: Uuid,
   at: Uuid,
+  retry: Retry,
   delay_seconds: u32,
 ) -> sqlx::Result<()> {
   let judged = input.judged_location();
   sqlx::query!(
-    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, retry_of, scheduled_at,
+    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, delivery, retry_of, scheduled_at,
                          judged_location_id)
-       VALUES ($1, $2, $3, 'run', 'retry', $4, $5, now() + make_interval(secs => $6), $7)"#,
+       VALUES ($1, $2, $3, 'run', 'retry', $4, $8, $5, now() + make_interval(secs => $6), $7)"#,
     input.org_id,
     input.check_id,
     at,
-    i16::try_from(input.attempt + 1).unwrap_or(i16::MAX),
+    i16::try_from(retry.attempt).unwrap_or(i16::MAX),
     run_id,
     f64::from(delay_seconds),
     (at != judged).then_some(judged),
+    i16::try_from(retry.delivery).unwrap_or(i16::MAX),
   )
   .execute(&mut **tx)
   .await?;

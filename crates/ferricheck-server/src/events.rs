@@ -3,7 +3,8 @@
 //! Writers call `pg_notify` inside their transaction, so a notification is
 //! delivered on commit and never for work that rolled back. One listener per
 //! replica fans notifications out: organization events to SSE subscribers,
-//! job wakeups to the runners long-polling on that location.
+//! job wakeups to the runners long-polling on that location, and jobs taken
+//! away from a runner to its heartbeat.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +18,16 @@ use uuid::Uuid;
 
 pub const EVENTS_CHANNEL: &str = "fc_events";
 pub const JOBS_CHANNEL: &str = "fc_jobs";
+/// Written by the `jobs_withdrawn` triggers: `{"runner": ..., "job": ...}`.
+pub const CANCEL_CHANNEL: &str = "fc_cancel";
+
+/// A job its runner must stop. `runner` is nil when the listener lost its
+/// connection and anything may have been missed.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Withdrawn {
+  pub runner: Uuid,
+  pub job: Uuid,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +84,7 @@ where
 #[derive(Clone)]
 pub struct EventHub {
   events: broadcast::Sender<Arc<Event>>,
+  withdrawn: broadcast::Sender<Withdrawn>,
   wakers: Arc<parking_lot::Mutex<FxHashMap<Uuid, Arc<Notify>>>>,
 }
 
@@ -87,6 +99,7 @@ impl EventHub {
   pub fn new() -> Self {
     Self {
       events: broadcast::channel(4096).0,
+      withdrawn: broadcast::channel(1024).0,
       wakers: Arc::default(),
     }
   }
@@ -94,6 +107,12 @@ impl EventHub {
   #[must_use]
   pub fn subscribe(&self) -> broadcast::Receiver<Arc<Event>> {
     self.events.subscribe()
+  }
+
+  /// Jobs taken away from their runners, for heartbeats to pass on.
+  #[must_use]
+  pub fn withdrawn(&self) -> broadcast::Receiver<Withdrawn> {
+    self.withdrawn.subscribe()
   }
 
   /// The `Notify` a runner on `location` parks on while it long-polls.
@@ -112,6 +131,10 @@ impl EventHub {
     for notify in self.wakers.lock().values() {
       notify.notify_waiters();
     }
+    let _ = self.withdrawn.send(Withdrawn {
+      runner: Uuid::nil(),
+      job: Uuid::nil(),
+    });
   }
 
   /// Listens until the process ends, reconnecting after a dropped connection.
@@ -129,7 +152,9 @@ impl EventHub {
 
   async fn listen(&self, pool: &PgPool) -> sqlx::Result<()> {
     let mut listener = PgListener::connect_with(pool).await?;
-    listener.listen_all([EVENTS_CHANNEL, JOBS_CHANNEL]).await?;
+    listener
+      .listen_all([EVENTS_CHANNEL, JOBS_CHANNEL, CANCEL_CHANNEL])
+      .await?;
     loop {
       let notification = listener.recv().await?;
       match notification.channel() {
@@ -137,6 +162,12 @@ impl EventHub {
           if let Ok(location) = notification.payload().parse() {
             self.wake(location);
           }
+        },
+        CANCEL_CHANNEL => match serde_json::from_str::<Withdrawn>(notification.payload()) {
+          Ok(withdrawn) => {
+            let _ = self.withdrawn.send(withdrawn);
+          },
+          Err(error) => tracing::warn!(%error, "malformed cancel notification"),
         },
         _ => match serde_json::from_str::<Wire>(notification.payload()) {
           Ok(wire) => {

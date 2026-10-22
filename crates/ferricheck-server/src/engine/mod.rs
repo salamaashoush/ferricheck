@@ -16,6 +16,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, scheduler::run_scheduler(state.clone()));
   until_shutdown(state, scheduler::run_heartbeats(state.clone()));
   until_shutdown(state, scheduler::run_reaper(state.clone()));
+  until_shutdown(state, scheduler::run_offers(state.clone()));
   until_shutdown(state, maintenance::run_maintenance(state.clone()));
   until_shutdown(state, maintenance::run_purges(state.clone()));
   until_shutdown(state, digest::run_digests(state.clone()));

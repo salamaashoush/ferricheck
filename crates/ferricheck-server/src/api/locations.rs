@@ -6,8 +6,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::protocol::{BrowserBuild, is_outdated};
-use ferricheck_core::{Role, TlsOptions};
+use ferricheck_core::protocol::{BrowserBuild, Capabilities, is_outdated};
+use ferricheck_core::{BrowserName, Isolation, JobKind, Resource, Role, TlsOptions};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -32,6 +32,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(update, delete))
     .routes(routes!(list_runners, create_runner))
     .routes(routes!(revoke_runner))
+    .routes(routes!(queue))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -402,6 +403,12 @@ pub struct Runner {
   pub online: bool,
   pub last_seen_at: Option<DateTime<Utc>>,
   pub created_at: DateTime<Utc>,
+  /// What it last said it can do: job kinds, browsers, slots per resource,
+  /// labels, isolation, platform. Absent for a runner of the first
+  /// protocol, which takes any job.
+  pub capabilities: Option<Capabilities>,
+  /// The runner protocol it speaks.
+  pub protocol: i16,
 }
 
 struct RunnerRow {
@@ -416,6 +423,8 @@ struct RunnerRow {
   online: bool,
   last_seen_at: Option<DateTime<Utc>>,
   created_at: DateTime<Utc>,
+  capabilities: Option<serde_json::Value>,
+  protocol: i16,
 }
 
 impl From<RunnerRow> for Runner {
@@ -436,6 +445,8 @@ impl From<RunnerRow> for Runner {
       online: row.online,
       last_seen_at: row.last_seen_at,
       created_at: row.created_at,
+      capabilities: row.capabilities.and_then(|value| serde_json::from_value(value).ok()),
+      protocol: row.protocol,
     }
   }
 }
@@ -453,7 +464,8 @@ async fn list_runners(
   let runners = sqlx::query_as!(
     RunnerRow,
     r#"SELECT id, name, version, ferridriver_version, browsers, capacity, slots, in_flight,
-              coalesce(last_seen_at > now() - interval '2 minutes', false) AS "online!", last_seen_at, created_at
+              coalesce(last_seen_at > now() - interval '2 minutes', false) AS "online!", last_seen_at, created_at,
+              capabilities, protocol
        FROM runners WHERE location_id = $1 AND revoked_at IS NULL ORDER BY name"#,
     id
   )
@@ -493,7 +505,7 @@ async fn create_runner(
     RunnerRow,
     r#"INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)
        RETURNING id, name, version, ferridriver_version, browsers, capacity, slots, in_flight, false AS "online!",
-                 last_seen_at, created_at"#,
+                 last_seen_at, created_at, capabilities, protocol"#,
     location,
     name,
     hash_token(&token),
@@ -534,4 +546,115 @@ async fn revoke_runner(
   audit::record(&mut *tx, &access, "runner.revoked", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// Due work waiting at a location, grouped by what it needs: the signal an
+/// autoscaler reads, per pool and requirement.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueDepth {
+  pub kind: JobKind,
+  pub resource: Resource,
+  pub browser: Option<BrowserName>,
+  pub labels: Vec<String>,
+  pub isolation: Isolation,
+  /// Higher is taken first: 30 for monitors, 20 for work a person waits
+  /// on, 10 for runs triggered from CI.
+  pub priority: i16,
+  /// Jobs due and not yet taken.
+  pub queued: i64,
+  /// When the longest-waiting of them fell due.
+  pub oldest_due_at: Option<DateTime<Utc>>,
+  /// Whether any runner here has said it can run this work, or one of the
+  /// first protocol, which takes anything, is online. Work no runner can
+  /// run is settled as unrunnable shortly after it falls due.
+  pub satisfiable: bool,
+}
+
+pub struct QueueRow {
+  pub location_id: Uuid,
+  pub kind: String,
+  pub resource: String,
+  pub browser: Option<String>,
+  pub labels: Vec<String>,
+  pub isolation: String,
+  pub priority: i16,
+  pub queued: i64,
+  pub oldest_due_at: Option<DateTime<Utc>>,
+  pub satisfiable: bool,
+}
+
+impl TryFrom<QueueRow> for QueueDepth {
+  type Error = ferricheck_core::model::UnknownVariant;
+
+  fn try_from(row: QueueRow) -> Result<Self, Self::Error> {
+    Ok(Self {
+      kind: row.kind.parse()?,
+      resource: row.resource.parse()?,
+      browser: row.browser.as_deref().map(str::parse).transpose()?,
+      labels: row.labels,
+      isolation: row.isolation.parse()?,
+      priority: row.priority,
+      queued: row.queued,
+      oldest_due_at: row.oldest_due_at,
+      satisfiable: row.satisfiable,
+    })
+  }
+}
+
+/// Due, queued jobs per location and requirement, for `location` alone or
+/// every one, and only `org`'s when given.
+pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<Uuid>) -> sqlx::Result<Vec<QueueRow>> {
+  sqlx::query_as!(
+    QueueRow,
+    r#"SELECT j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation, j.priority,
+              count(*) AS "queued!", min(j.scheduled_at) AS oldest_due_at,
+              EXISTS (
+                SELECT 1 FROM runners r
+                WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
+                  AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
+                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END
+              ) AS "satisfiable!"
+       FROM jobs j
+       WHERE j.status = 'queued' AND j.scheduled_at <= now()
+         AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)
+       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation, j.priority
+       ORDER BY j.location_id, j.priority DESC, count(*) DESC"#,
+    location,
+    org,
+  )
+  .fetch_all(db)
+  .await
+}
+
+/// What is waiting at a location for a runner, by requirement. At a public
+/// location, only this organization's work.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/queue", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<QueueDepth>)))]
+async fn queue(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<QueueDepth>>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let visible = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
+    id,
+    access.org_id,
+    CONTROL_PLANE_LOCATION,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !visible {
+    return Err(ApiError::NotFound("location"));
+  }
+  let rows = queue_depth(&state.db, Some(id), Some(access.org_id)).await?;
+  Ok(Json(
+    rows
+      .into_iter()
+      .map(QueueDepth::try_from)
+      .collect::<Result<_, _>>()
+      .map_err(anyhow::Error::from)?,
+  ))
 }

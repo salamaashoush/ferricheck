@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (deadline <= now()) AS \"late!\" FROM jobs\n         WHERE id = $1 AND token_hash = $2 AND status = 'offered' AND deadline IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "late!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6a78659539c162abdb44a220a1c02d872222fd1e1bd6201e9ffdea285d603d36"
+}
