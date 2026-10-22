@@ -90,6 +90,39 @@ struct Watched {
   viewport: Option<Viewport>,
 }
 
+/// The browser's pages, oldest first, after opening `url` (or a blank page
+/// when there is none to watch) in `viewport`.
+async fn open_pages(cdp: &Cdp, url: Option<&str>, viewport: Option<Viewport>) -> anyhow::Result<Vec<String>> {
+  cdp
+    .call("Target.setDiscoverTargets", json!({ "discover": true }), None)
+    .await?;
+  let targets = cdp.call("Target.getTargets", json!({}), None).await?;
+  let mut pages: Vec<String> = targets["targetInfos"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter(|info| info["type"] == "page")
+    .filter_map(|info| info["targetId"].as_str().map(str::to_owned))
+    .collect();
+  if url.is_some() || pages.is_empty() {
+    let created = cdp
+      .call(
+        "Target.createTarget",
+        json!({ "url": url.unwrap_or("about:blank") }),
+        None,
+      )
+      .await?;
+    if let Some(target) = created["targetId"].as_str() {
+      if let Some(viewport) = viewport {
+        emulate(cdp, target, viewport).await?;
+      }
+      pages.retain(|page| page != target);
+      pages.push(target.to_owned());
+    }
+  }
+  Ok(pages)
+}
+
 /// Connects to the browser at `endpoint`, opens `url` (or a blank page when
 /// there is none to watch) in `viewport`, and starts watching. `done` is
 /// told when the browser goes.
@@ -150,33 +183,7 @@ pub(crate) async fn watch(
       }
     })
   };
-  cdp
-    .call("Target.setDiscoverTargets", json!({ "discover": true }), None)
-    .await?;
-  let targets = cdp.call("Target.getTargets", json!({}), None).await?;
-  let mut pages: Vec<String> = targets["targetInfos"]
-    .as_array()
-    .into_iter()
-    .flatten()
-    .filter(|info| info["type"] == "page")
-    .filter_map(|info| info["targetId"].as_str().map(str::to_owned))
-    .collect();
-  if url.is_some() || pages.is_empty() {
-    let created = cdp
-      .call(
-        "Target.createTarget",
-        json!({ "url": url.unwrap_or("about:blank") }),
-        None,
-      )
-      .await?;
-    if let Some(target) = created["targetId"].as_str() {
-      if let Some(viewport) = viewport {
-        emulate(&cdp, target, viewport).await?;
-      }
-      pages.retain(|page| page != target);
-      pages.push(target.to_owned());
-    }
-  }
+  let mut pages = open_pages(&cdp, url, viewport).await?;
   if let Some(last) = pages.last().cloned() {
     follow(&cdp, &watched, &last).await;
   }
