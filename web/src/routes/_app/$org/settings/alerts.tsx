@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { BellRing, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { BellRing, Pencil, Plus, RotateCw, Send, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -16,15 +16,17 @@ import {
 } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import { Confirm } from "#/components/app/confirm";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, LoadMore } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { EscalationPolicies } from "#/components/app/escalation-policies";
 import { clearServerErrors, placeError, retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader, Section } from "#/components/app/page";
+import { SecretReveal } from "#/components/app/secret-reveal";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
+import { Toolbar } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -107,6 +109,111 @@ const KINDS: { value: Kind; label: string; field: string; noun: string; placehol
     noun: "webhook URL",
     placeholder: "https://….webhook.office.com/…",
   },
+  {
+    value: "jsm",
+    label: "Jira Service Management",
+    field: "API key",
+    noun: "API key",
+    placeholder: "",
+    hint: "Alerts open, acknowledge and close in Jira Service Management, one per incident.",
+  },
+  {
+    value: "incident_io",
+    label: "incident.io",
+    field: "Alert source",
+    noun: "alert source",
+    placeholder: "",
+    hint: "An HTTP alert source; alerts fire and resolve there, one per incident.",
+  },
+  {
+    value: "servicenow",
+    label: "ServiceNow",
+    field: "Instance",
+    noun: "instance",
+    placeholder: "",
+    hint: "Event Management events that open and close one alert per incident.",
+  },
+  {
+    value: "jira",
+    label: "Jira issue",
+    field: "Site",
+    noun: "site",
+    placeholder: "",
+    hint: "An issue for each incident, commented on as it is acknowledged and resolved.",
+  },
+];
+
+/** The inputs of kinds that take more than one value. */
+type Extra =
+  | "apiKey"
+  | "alertSourceConfigId"
+  | "token"
+  | "instanceUrl"
+  | "username"
+  | "password"
+  | "siteUrl"
+  | "email"
+  | "apiToken"
+  | "projectKey"
+  | "issueType"
+  | "resolveTransitionId";
+
+const EXTRAS: Partial<
+  Record<
+    Kind,
+    { name: Extra; label: string; placeholder?: string; secret?: boolean; optional?: boolean; hint?: string }[]
+  >
+> = {
+  jsm: [
+    {
+      name: "apiKey",
+      label: "API key",
+      secret: true,
+      hint: "From an API integration under Operations in Jira Service Management.",
+    },
+  ],
+  incident_io: [
+    {
+      name: "alertSourceConfigId",
+      label: "Alert source ID",
+      placeholder: "01HXYZ…",
+      hint: "The last part of the HTTP alert source's URL.",
+    },
+    { name: "token", label: "Alert source secret", secret: true },
+  ],
+  servicenow: [
+    { name: "instanceUrl", label: "Instance URL", placeholder: "https://acme.service-now.com" },
+    { name: "username", label: "User name", hint: "A user with the evt_mgmt_integration role." },
+    { name: "password", label: "Password", secret: true },
+  ],
+  jira: [
+    { name: "siteUrl", label: "Site URL", placeholder: "https://acme.atlassian.net" },
+    { name: "email", label: "Account email", placeholder: "oncall@example.com" },
+    { name: "apiToken", label: "API token", secret: true },
+    { name: "projectKey", label: "Project key", placeholder: "OPS" },
+    { name: "issueType", label: "Issue type", placeholder: "Task" },
+    {
+      name: "resolveTransitionId",
+      label: "Resolve transition ID",
+      optional: true,
+      hint: "Moves the issue when its incident resolves; without it the issue is only commented on.",
+    },
+  ],
+};
+
+const EXTRA_NAMES = new Set<string>(Object.values(EXTRAS).flatMap((fields) => fields.map((f) => f.name)));
+
+const WEBHOOK_EVENTS: { value: Schemas["WebhookEvent"]; label: string }[] = [
+  { value: "incident.opened", label: "Incident opened" },
+  { value: "incident.acknowledged", label: "Incident acknowledged" },
+  { value: "incident.resolved", label: "Incident resolved" },
+  { value: "check.created", label: "Check created" },
+  { value: "check.updated", label: "Check updated" },
+  { value: "check.deleted", label: "Check deleted" },
+  { value: "run.failed", label: "Run failed" },
+  { value: "run.recovered", label: "Run recovered" },
+  { value: "deploy.completed", label: "Deploy completed" },
+  { value: "audit.recorded", label: "Audit log entry" },
 ];
 
 const kindSpec = (kind: string) => KINDS.find((k) => k.value === kind) ?? KINDS[0]!;
@@ -114,15 +221,15 @@ const kindSpec = (kind: string) => KINDS.find((k) => k.value === kind) ?? KINDS[
 /** Stands in for a stored credential the browser is never sent. */
 const SET = "••••••••••••";
 
-/** The API's `config.<field>` errors all belong to the one value input. */
-const channelField = (field: string) =>
-  field === "name"
-    ? "name"
-    : field.startsWith("config.")
-      ? field === "config.secret"
-        ? "secret"
-        : "value"
-      : undefined;
+/** The API's `config.<field>` errors belong to that input, or to the one value input. */
+const channelField = (field: string) => {
+  if (field === "name") return "name";
+  if (field === "events") return undefined;
+  if (!field.startsWith("config.")) return undefined;
+  const name = field.slice("config.".length);
+  if (name === "secret") return "secret";
+  return EXTRA_NAMES.has(name) ? name : "value";
+};
 
 function recipients(value: string): string[] {
   return value
@@ -131,31 +238,73 @@ function recipients(value: string): string[] {
     .filter(Boolean);
 }
 
-function buildConfig(kind: Kind, value: string, secret: string): ChannelConfig {
-  switch (kind) {
+function buildConfig(v: ChannelValues): ChannelConfig {
+  const t = (s: string) => s.trim();
+  switch (v.kind) {
     case "email":
-      return { kind, to: recipients(value) };
+      return { kind: v.kind, to: recipients(v.value) };
     case "pagerduty":
-      return { kind, routingKey: value.trim() };
+      return { kind: v.kind, routingKey: t(v.value) };
     case "webhook":
-      return { kind, url: value.trim(), secret: secret.trim() || null };
+      return { kind: v.kind, url: t(v.value), secret: t(v.secret) || null };
+    case "jsm":
+      return { kind: v.kind, apiKey: t(v.apiKey) };
+    case "incident_io":
+      return { kind: v.kind, alertSourceConfigId: t(v.alertSourceConfigId), token: t(v.token) };
+    case "servicenow":
+      return { kind: v.kind, instanceUrl: t(v.instanceUrl), username: t(v.username), password: t(v.password) };
+    case "jira":
+      return {
+        kind: v.kind,
+        siteUrl: t(v.siteUrl),
+        email: t(v.email),
+        apiToken: t(v.apiToken),
+        projectKey: t(v.projectKey),
+        issueType: t(v.issueType) || "Task",
+        resolveTransitionId: t(v.resolveTransitionId) || null,
+      };
     default:
-      return { kind, webhookUrl: value.trim() };
+      return { kind: v.kind, webhookUrl: t(v.value) };
   }
 }
 
 /** Blank credentials are left out, so the server keeps what it stored. */
-function buildPatch(kind: Kind, value: string, secret: string, stopSigning: boolean): ChannelPatch {
-  const given = value.trim() || undefined;
-  switch (kind) {
+function buildPatch(v: ChannelValues): ChannelPatch {
+  const given = (s: string) => s.trim() || undefined;
+  switch (v.kind) {
     case "email":
-      return { kind, to: recipients(value) };
+      return { kind: v.kind, to: recipients(v.value) };
     case "pagerduty":
-      return { kind, routingKey: given };
+      return { kind: v.kind, routingKey: given(v.value) };
     case "webhook":
-      return { kind, url: given, ...(stopSigning ? { secret: null } : secret.trim() ? { secret: secret.trim() } : {}) };
+      return {
+        kind: v.kind,
+        url: given(v.value),
+        ...(v.stopSigning ? { secret: null } : v.secret.trim() ? { secret: v.secret.trim() } : {}),
+      };
+    case "jsm":
+      return { kind: v.kind, apiKey: given(v.apiKey) };
+    case "incident_io":
+      return { kind: v.kind, alertSourceConfigId: given(v.alertSourceConfigId), token: given(v.token) };
+    case "servicenow":
+      return {
+        kind: v.kind,
+        instanceUrl: given(v.instanceUrl),
+        username: given(v.username),
+        password: given(v.password),
+      };
+    case "jira":
+      return {
+        kind: v.kind,
+        siteUrl: given(v.siteUrl),
+        email: given(v.email),
+        apiToken: given(v.apiToken),
+        projectKey: given(v.projectKey),
+        issueType: given(v.issueType),
+        resolveTransitionId: v.resolveTransitionId.trim() || null,
+      };
     default:
-      return { kind, webhookUrl: given };
+      return { kind: v.kind, webhookUrl: given(v.value) };
   }
 }
 
@@ -166,7 +315,8 @@ type ChannelValues = {
   secret: string;
   stopSigning: boolean;
   routeAll: boolean;
-};
+  events: Schemas["WebhookEvent"][];
+} & Record<Extra, string>;
 
 const CHANNEL_DEFAULTS: ChannelValues = {
   kind: "slack",
@@ -175,7 +325,42 @@ const CHANNEL_DEFAULTS: ChannelValues = {
   secret: "",
   stopSigning: false,
   routeAll: true,
+  events: [],
+  apiKey: "",
+  alertSourceConfigId: "",
+  token: "",
+  instanceUrl: "",
+  username: "",
+  password: "",
+  siteUrl: "",
+  email: "",
+  apiToken: "",
+  projectKey: "",
+  issueType: "",
+  resolveTransitionId: "",
 };
+
+/** What the browser may see of a stored channel, as form values. */
+function storedValues(settings?: Schemas["ChannelSettings"]): Partial<ChannelValues> {
+  switch (settings?.kind) {
+    case "email":
+      return { value: settings.to.join(", ") };
+    case "incident_io":
+      return { alertSourceConfigId: settings.alertSourceConfigId };
+    case "servicenow":
+      return { instanceUrl: settings.instanceUrl, username: settings.username };
+    case "jira":
+      return {
+        siteUrl: settings.siteUrl,
+        email: settings.email,
+        projectKey: settings.projectKey,
+        issueType: settings.issueType,
+        resolveTransitionId: settings.resolveTransitionId ?? "",
+      };
+    default:
+      return {};
+  }
+}
 
 function ChannelForm({
   org,
@@ -193,9 +378,10 @@ function ChannelForm({
   const form = useAppForm({
     defaultValues: {
       ...CHANNEL_DEFAULTS,
+      ...storedValues(stored),
       kind: (detail?.kind as Kind | undefined) ?? CHANNEL_DEFAULTS.kind,
       name: detail?.name ?? "",
-      value: stored?.kind === "email" ? stored.to.join(", ") : "",
+      events: (detail?.events ?? []) as Schemas["WebhookEvent"][],
     },
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
@@ -208,7 +394,8 @@ function ChannelForm({
               params: { path: { org, id: detail.id } },
               body: {
                 name: value.name.trim() || spec.label,
-                config: buildPatch(value.kind, value.value, value.secret, value.stopSigning),
+                config: buildPatch(value),
+                events: value.kind === "webhook" ? value.events : [],
               },
             }),
           );
@@ -218,9 +405,10 @@ function ChannelForm({
               params: { path: { org } },
               body: {
                 name: value.name.trim() || spec.label,
-                config: buildConfig(value.kind, value.value, value.secret),
+                config: buildConfig(value),
                 routeAll: value.routeAll,
                 enabled: true,
+                events: value.kind === "webhook" ? value.events : [],
               },
             }),
           );
@@ -275,27 +463,65 @@ function ChannelForm({
             const spec = kindSpec(kind);
             // A credential is write-only once stored: the field starts blank and blank keeps it.
             const keeps = detail !== undefined && kind === detail.kind && kind !== "email";
+            const extras = EXTRAS[kind];
             return (
               <>
                 <form.AppField name="name">
                   {(field) => <field.TextField label="Name" placeholder={`${spec.label} on-call`} />}
                 </form.AppField>
-                <form.AppField name="value">
-                  {(field) => (
-                    <field.TextField
-                      label={spec.field}
-                      placeholder={keeps ? SET : spec.placeholder}
-                      autoComplete="off"
-                      description={
-                        keeps
-                          ? `The ${spec.noun} is set and never shown. Leave this blank to keep it, or enter a new one to replace it.`
-                          : spec.hint
-                      }
-                    />
-                  )}
-                </form.AppField>
+                {extras ? (
+                  <>
+                    {spec.hint && <FieldDescription>{spec.hint}</FieldDescription>}
+                    {extras.map((extra) => (
+                      <form.AppField key={extra.name} name={extra.name}>
+                        {(field) =>
+                          extra.secret ? (
+                            <field.PasswordField
+                              label={extra.label}
+                              autoComplete="new-password"
+                              placeholder={keeps ? SET : extra.placeholder}
+                              description={
+                                keeps
+                                  ? "Set and never shown. Leave this blank to keep it, or enter a new one to replace it."
+                                  : extra.hint
+                              }
+                            />
+                          ) : (
+                            <field.TextField
+                              label={extra.optional ? `${extra.label} (optional)` : extra.label}
+                              placeholder={extra.placeholder}
+                              autoComplete="off"
+                              description={extra.hint}
+                            />
+                          )
+                        }
+                      </form.AppField>
+                    ))}
+                  </>
+                ) : (
+                  <form.AppField name="value">
+                    {(field) => (
+                      <field.TextField
+                        label={spec.field}
+                        placeholder={keeps ? SET : spec.placeholder}
+                        autoComplete="off"
+                        description={
+                          keeps
+                            ? `The ${spec.noun} is set and never shown. Leave this blank to keep it, or enter a new one to replace it.`
+                            : spec.hint
+                        }
+                      />
+                    )}
+                  </form.AppField>
+                )}
                 {kind === "webhook" && (
-                  <SigningSecret signed={keeps && stored?.kind === "webhook" && stored.signed} form={form} />
+                  <>
+                    <SigningSecret signed={keeps && stored?.kind === "webhook" && stored.signed} form={form} />
+                    {keeps && detail && stored?.kind === "webhook" && stored.signed && (
+                      <RotateSecret org={org} channel={detail.id} rotatingUntil={stored.rotatingUntil ?? undefined} />
+                    )}
+                    <WebhookEvents form={form} />
+                  </>
                 )}
               </>
             );
@@ -376,8 +602,9 @@ const SigningSecret = withForm({
                       "The secret is set and never shown. Leave this blank to keep it, or enter a new one to replace it."
                     ) : (
                       <>
-                        Requests carry <code>X-Ferricheck-Signature: t=…,v1=…</code>, an HMAC-SHA256 of{" "}
-                        <code>t.body</code>.
+                        Requests are signed as Standard Webhooks (<code>webhook-signature: v1,…</code> over{" "}
+                        <code>id.timestamp.body</code>; a <code>whsec_</code> secret is base64) and with{" "}
+                        <code>X-Ferricheck-Signature: t=…,v1=…</code>.
                       </>
                     )
                   }
@@ -390,6 +617,90 @@ const SigningSecret = withForm({
     );
   },
 });
+
+const WebhookEvents = withForm({
+  defaultValues: CHANNEL_DEFAULTS,
+  render: function WebhookEvents({ form }) {
+    return (
+      <form.Field name="events">
+        {(field) => (
+          <FieldSet>
+            <FieldLegend variant="label">Also send</FieldLegend>
+            <FieldDescription>
+              Events beyond the incidents this channel's routes send it, for every check. Bodies are{" "}
+              <code>{"{ type, timestamp, data }"}</code>.
+            </FieldDescription>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {WEBHOOK_EVENTS.map((event) => (
+                <label key={event.value} className="flex items-center gap-2">
+                  <Checkbox
+                    checked={field.state.value.includes(event.value)}
+                    onCheckedChange={(checked) =>
+                      field.handleChange(
+                        checked
+                          ? [...field.state.value, event.value]
+                          : field.state.value.filter((e) => e !== event.value),
+                      )
+                    }
+                  />
+                  {event.label}
+                </label>
+              ))}
+            </div>
+          </FieldSet>
+        )}
+      </form.Field>
+    );
+  },
+});
+
+/** A new signing secret, shown once; the old one keeps signing for a day. */
+function RotateSecret({ org, channel, rotatingUntil }: { org: string; channel: string; rotatingUntil?: string }) {
+  const rotate = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/channels/{id}/rotate-secret", {
+          params: { path: { org, id: channel } },
+          body: { overlapMinutes: 24 * 60 },
+        }),
+      ),
+    { invalidates: [[...keys.org(org), "channels"]] },
+  );
+  if (rotate.data) {
+    return (
+      <SecretReveal
+        title="New signing secret"
+        value={rotate.data.secret}
+        hint="Copy it now; it is not shown again. Requests carry a signature with the old secret too for the next 24 hours."
+      />
+    );
+  }
+  return (
+    <Field orientation="horizontal" className="justify-between">
+      <div className="flex flex-col gap-1">
+        <FieldLabel>Rotate the secret</FieldLabel>
+        <FieldDescription>
+          {rotatingUntil ? (
+            <>
+              The previous secret signs too until <Timestamp iso={rotatingUntil} absolute />.
+            </>
+          ) : (
+            "A new secret signs at once; the current one keeps signing beside it for 24 hours."
+          )}
+        </FieldDescription>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => rotate.mutate(undefined)}
+        disabled={rotate.isPending}
+      >
+        <RotateCw /> Rotate
+      </Button>
+    </Field>
+  );
+}
 
 function ChannelDialog({
   org,
@@ -405,7 +716,8 @@ function ChannelDialog({
   const detail = useQuery({ ...channelQuery(org, channel?.id ?? ""), enabled: open && channel !== undefined });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      {/* Webhooks and incident tools take more fields than a short screen holds. */}
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{channel ? `Edit ${channel.name}` : "Add an alert channel"}</DialogTitle>
           <DialogDescription>
@@ -710,7 +1022,13 @@ function Alerts() {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
   const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
-  const deliveries = useQuery(deliveriesQuery(org));
+  const [deliveryChannel, setDeliveryChannel] = useState<string>();
+  const deliveries = useInfiniteQuery(deliveriesQuery(org, deliveryChannel));
+  const deliveryRows = deliveries.data?.pages.flatMap((page) => page.items);
+  const replay = useAction(
+    (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/notifications/{id}/replay", { params: { path: { org, id } } })),
+    { success: "Queued again", invalidates: [[...keys.org(org), "notifications"]] },
+  );
   const [channelDialog, setChannelDialog] = useState<Editing<Schemas["Channel"]>>({ open: false });
   const [routeDialog, setRouteDialog] = useState<Editing<Schemas["Route"]>>({ open: false });
   const invalidates = [
@@ -719,7 +1037,7 @@ function Alerts() {
   ];
   const test = useAction(
     (id: string) => unwrap(api.POST("/api/v1/orgs/{org}/channels/{id}/test", { params: { path: { org, id } } })),
-    { success: "Test alert delivered" },
+    { success: "Test alert delivered", invalidates: [[...keys.org(org), "notifications"]] },
   );
   const toggle = useAction(
     (channel: Schemas["Channel"]) =>
@@ -805,7 +1123,14 @@ function Alerts() {
               cell: (channel) => (
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate font-medium">{channel.name}</span>
-                  <span className="truncate type-meta text-faint">{channel.summary}</span>
+                  <span className="truncate type-meta text-faint">
+                    {channel.summary}
+                    {channel.events.length > 0 &&
+                      `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
+                  </span>
+                  {channel.disabledReason && (
+                    <span className="truncate type-meta text-bad-foreground">Off: {channel.disabledReason}</span>
+                  )}
                 </div>
               ),
             },
@@ -938,29 +1263,90 @@ function Alerts() {
       <Section
         id="deliveries"
         title="Deliveries"
-        description="Failed deliveries retry with backoff for about two hours."
+        description="What each channel answered. Failed deliveries retry with backoff for about two hours; a replay sends one again under the same webhook-id."
       >
+        <Toolbar>
+          <Select
+            value={deliveryChannel ?? "all"}
+            onValueChange={(value) => setDeliveryChannel(value === "all" ? undefined : value)}
+          >
+            <SelectTrigger aria-label="Channel" className="w-full sm:w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Every channel</SelectItem>
+              {channels.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Toolbar>
         <DataTable
           label="Deliveries"
           density="compact"
-          rows={deliveries.data?.items}
+          rows={deliveryRows}
           loading={deliveries.isPending}
           error={deliveries.error}
           onRetry={() => void deliveries.refetch()}
           rowKey={(d) => d.id}
           empty={<EmptyState variant="inline" title="Nothing delivered yet." description="Send a test to see one." />}
+          footer={
+            deliveryRows && (
+              <LoadMore
+                shown={deliveryRows.length}
+                hasMore={!!deliveries.hasNextPage}
+                loading={deliveries.isFetchingNextPage}
+                onLoad={() => void deliveries.fetchNextPage()}
+              />
+            )
+          }
           columns={[
             { id: "channel", header: "Channel", cell: (d) => d.channelName },
-            { id: "event", header: "Event", cell: (d) => statusLabel(d.event) },
+            {
+              id: "event",
+              header: "Event",
+              cell: (d) => (
+                <span className={d.event.includes(".") ? "font-mono type-meta" : undefined}>
+                  {d.event.includes(".") ? d.event : statusLabel(d.event)}
+                  {d.replayOf && <span className="text-faint"> (replay)</span>}
+                </span>
+              ),
+            },
             {
               id: "status",
               header: "Status",
               grow: true,
+              cell: (d) => {
+                const detail = d.lastError ?? d.responseExcerpt;
+                return (
+                  <div className="flex min-w-0 items-center gap-3">
+                    <StatusBadge status={d.status} />
+                    {d.responseStatus !== null && d.responseStatus !== undefined && (
+                      <span className="font-mono type-meta tabular-nums">{d.responseStatus}</span>
+                    )}
+                    {detail && (
+                      <span
+                        className={`truncate type-meta ${d.lastError ? "text-bad-foreground" : "text-faint"}`}
+                        title={detail}
+                      >
+                        {detail}
+                      </span>
+                    )}
+                  </div>
+                );
+              },
+            },
+            {
+              id: "latency",
+              header: "Time",
+              align: "end",
+              hideBelow: "sm",
               cell: (d) => (
-                <div className="flex min-w-0 items-center gap-3">
-                  <StatusBadge status={d.status} />
-                  {d.lastError && <span className="truncate type-meta text-bad-foreground">{d.lastError}</span>}
-                </div>
+                <span className="text-muted-foreground tabular-nums">
+                  {d.latencyMs !== null && d.latencyMs !== undefined ? `${d.latencyMs} ms` : ""}
+                </span>
               ),
             },
             {
@@ -968,6 +1354,24 @@ function Alerts() {
               header: "When",
               align: "end",
               cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
+            },
+            {
+              id: "replay",
+              header: <span className="sr-only">Replay</span>,
+              cell: (d) =>
+                d.event !== "test" &&
+                d.status !== "pending" && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Replay this ${d.event} delivery to ${d.channelName}`}
+                    title="Send again"
+                    disabled={replay.isPending}
+                    onClick={() => replay.mutate(d.id)}
+                  >
+                    <RotateCw />
+                  </Button>
+                ),
             },
           ]}
         />

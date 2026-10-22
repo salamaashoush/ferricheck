@@ -1,0 +1,83 @@
+import { test, expect } from "@ferridriver/test";
+import { open, signUp } from "./support";
+
+test("a Jira channel is added and the audit log finds it by what changed", async ({ page }) => {
+  const org = await signUp(page, "Audit");
+  await open(page, `/${org}/settings/alerts`);
+  await page.getByRole("button", { name: "Add channel" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Kind" }).click();
+  await page.getByRole("option", { name: "Jira issue" }).click();
+  await dialog.getByLabel("Name").fill("Ops tickets");
+  await dialog.getByLabel("Site URL").fill("https://acme.atlassian.net");
+  await dialog.getByLabel("Account email").fill("salama@example.com");
+  await dialog.getByLabel("API token").fill("jira-token");
+  await dialog.getByLabel("Project key").fill("OPS");
+  await dialog.getByRole("button", { name: "Add channel" }).click();
+  const channels = page.getByRole("table", { name: "Channels" });
+  await expect(channels.getByText("acme.atlassian.net, project OPS")).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit Ops tickets" }).click();
+  await expect(dialog.getByLabel("Project key")).toHaveValue("OPS");
+  await expect(dialog.getByLabel("API token")).toHaveValue("");
+  await expect(dialog.getByText("Set and never shown").first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await open(page, `/${org}/settings/audit`);
+  const log = page.getByRole("table", { name: "Audit log" });
+  await expect(log.getByText("channel.created")).toBeVisible();
+  await page.getByRole("combobox", { name: "What" }).click();
+  await page.getByRole("option", { name: "Alert channels" }).click();
+  await expect(log.getByText("organization.created")).toHaveCount(0);
+  await expect(log.getByText("channel.created")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Export JSON Lines" })).toHaveAttribute(
+    "href",
+    `/api/v1/orgs/${org}/audit/export?action=channel.*`,
+  );
+});
+
+test("a webhook subscribes to events and rotates its signing secret", async ({ page }) => {
+  const org = await signUp(page, "Webhooks");
+  await open(page, `/${org}/settings/alerts`);
+  await page.getByRole("button", { name: "Add channel" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Kind" }).click();
+  await page.getByRole("option", { name: "Webhook" }).click();
+  await dialog.getByLabel("Name").fill("Automation");
+  await dialog.getByLabel("URL").fill("https://example.com/hooks/ferricheck");
+  await dialog.getByLabel("Signing secret").fill("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw");
+  await dialog.getByRole("checkbox", { name: "Check created" }).check();
+  await dialog.getByRole("checkbox", { name: "Audit log entry" }).check();
+  await dialog.getByLabel("Send every check's incidents here").uncheck();
+  await dialog.getByRole("button", { name: "Add channel" }).click();
+  await expect(page.getByRole("table", { name: "Channels" }).getByText("example.com, signed; 2 events")).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit Automation" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Audit log entry" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Rotate" }).click();
+  await expect(dialog.getByText("New signing secret")).toBeVisible();
+  await expect(dialog.getByText(/^whsec_/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await open(page, `/${org}/settings/audit`);
+  await expect(page.getByRole("table", { name: "Audit log" }).getByText("channel.secret_rotated")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Stream the audit log to Automation" })).toBeChecked();
+});
+
+test("data controls keep less than the plan allows", async ({ page }) => {
+  const org = await signUp(page, "Data");
+  await open(page, `/${org}/settings/data`);
+  await expect(page.getByText("Now 30 days; your plan allows 30.").first()).toBeVisible();
+  await page.getByLabel("Runs").fill("7");
+  await page.getByRole("combobox", { name: "Traces" }).click();
+  await page.getByRole("option", { name: "Never" }).click();
+  await page.getByRole("button", { name: "Save" }).first().click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await open(page, `/${org}/settings/data`);
+  await expect(page.getByLabel("Runs")).toHaveValue("7");
+  await expect(page.getByText("Now 7 days; your plan allows 30.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download export" })).toHaveAttribute(
+    "href",
+    `/api/v1/orgs/${org}/data-export`,
+  );
+});

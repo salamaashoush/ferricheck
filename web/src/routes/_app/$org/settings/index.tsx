@@ -188,7 +188,9 @@ function General() {
           }
         >
           <p className="text-muted-foreground">
-            Export what you need first. Members lose access at once and the address becomes free for anyone.
+            Export what you need first, from the Data page. Members, API keys and runners lose access at once, public
+            status pages go dark and the address becomes free for anyone; artifacts and records are then removed in the
+            background.
           </p>
         </FormSection>
       )}

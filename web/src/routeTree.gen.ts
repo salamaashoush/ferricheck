@@ -48,6 +48,7 @@ import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/sett
 import { Route as AppOrgSettingsAlertsRouteImport } from './routes/_app/$org/settings/alerts'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
+import { Route as AppOrgSettingsDataRouteImport } from './routes/_app/$org/settings/data'
 import { Route as AppOrgSettingsLocationsRouteImport } from './routes/_app/$org/settings/locations'
 import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/settings/members'
 import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$org/settings/observability'
@@ -254,6 +255,11 @@ const AppOrgSettingsAuditRoute = AppOrgSettingsAuditRouteImport.update({
   path: '/audit',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsDataRoute = AppOrgSettingsDataRouteImport.update({
+  id: '/data',
+  path: '/data',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
 const AppOrgSettingsLocationsRoute = AppOrgSettingsLocationsRouteImport.update({
   id: '/locations',
   path: '/locations',
@@ -334,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
@@ -373,6 +380,7 @@ export interface FileRoutesByTo {
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
@@ -424,6 +432,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/_app/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/_app/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/_app/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
@@ -474,6 +483,7 @@ export interface FileRouteTypes {
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
+    | '/$org/settings/data'
     | '/$org/settings/locations'
     | '/$org/settings/members'
     | '/$org/settings/observability'
@@ -513,6 +523,7 @@ export interface FileRouteTypes {
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
+    | '/$org/settings/data'
     | '/$org/settings/locations'
     | '/$org/settings/members'
     | '/$org/settings/observability'
@@ -563,6 +574,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/alerts'
     | '/_app/$org/settings/api-keys'
     | '/_app/$org/settings/audit'
+    | '/_app/$org/settings/data'
     | '/_app/$org/settings/locations'
     | '/_app/$org/settings/members'
     | '/_app/$org/settings/observability'
@@ -863,6 +875,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsAuditRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/data': {
+      id: '/_app/$org/settings/data'
+      path: '/data'
+      fullPath: '/$org/settings/data'
+      preLoaderRoute: typeof AppOrgSettingsDataRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/locations': {
       id: '/_app/$org/settings/locations'
       path: '/locations'
@@ -1020,6 +1039,7 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
+  AppOrgSettingsDataRoute: typeof AppOrgSettingsDataRoute
   AppOrgSettingsLocationsRoute: typeof AppOrgSettingsLocationsRoute
   AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
   AppOrgSettingsObservabilityRoute: typeof AppOrgSettingsObservabilityRoute
@@ -1032,6 +1052,7 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
+  AppOrgSettingsDataRoute: AppOrgSettingsDataRoute,
   AppOrgSettingsLocationsRoute: AppOrgSettingsLocationsRoute,
   AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
   AppOrgSettingsObservabilityRoute: AppOrgSettingsObservabilityRoute,

@@ -264,15 +264,17 @@ export const slaReportQuery = (org: string, query: SlaParams) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/reports/sla", { params: { path: { org }, query } })),
   });
 
-export const deliveriesQuery = (org: string) =>
-  queryOptions({
-    queryKey: [...keys.org(org), "notifications"],
-    queryFn: () =>
+export const deliveriesQuery = (org: string, channel?: string) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "notifications", channel ?? "all"],
+    queryFn: ({ pageParam }) =>
       load(
         api.GET("/api/v1/orgs/{org}/notifications", {
-          params: { path: { org }, query: { limit: 50 } },
+          params: { path: { org }, query: { before: pageParam, limit: 50, channel } },
         }),
       ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
 export const maintenanceQuery = (org: string) =>
@@ -317,17 +319,26 @@ export const invitationsQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/invitations", { params: { path: { org } } })),
   });
 
-export const auditQuery = (org: string) =>
+/** The audit log's filters, as its list and export take them. */
+export type AuditFilter = { actor?: string; action?: string; target?: string; from?: string; to?: string };
+
+export const auditQuery = (org: string, filter: AuditFilter = {}) =>
   infiniteQueryOptions({
-    queryKey: [...keys.org(org), "audit"],
+    queryKey: [...keys.org(org), "audit", filter],
     queryFn: ({ pageParam }) =>
       load(
         api.GET("/api/v1/orgs/{org}/audit", {
-          params: { path: { org }, query: { before: pageParam, limit: 50 } },
+          params: { path: { org }, query: { ...filter, before: pageParam, limit: 50 } },
         }),
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export const dataControlsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "data-controls"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/data-controls", { params: { path: { org } } })),
   });
 
 export const usageQuery = (org: string) =>
