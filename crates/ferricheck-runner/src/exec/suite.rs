@@ -7,11 +7,6 @@
 //! once by hard-linking from the cache, so the units of a run, and any
 //! later run of the same code, share it. Each unit writes its output and
 //! its event stream in a directory of its own.
-//!
-//! ferridriver writes the stream to a file the worker follows rather than
-//! to an inherited descriptor: passing one to the child needs code between
-//! fork and exec, which this workspace does not allow, and the file is the
-//! same lines with nothing lost if the worker reads late.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -22,20 +17,20 @@ use anyhow::Context as _;
 use ferricheck_core::protocol::Job;
 use ferricheck_core::suite::{
   AttachedArtifact, EventBatch, ForwardedEvent, Hasher, Manifest, ManifestFile, PackDecoder, PackEvent, SuiteTask,
-  TestKey, UnitOutcome, exit,
+  UnitOutcome, exit,
 };
 use ferricheck_core::{ErrorCause, SuiteMode};
-use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
 use futures::StreamExt as _;
 use parking_lot::Mutex;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _};
+use tokio::io::AsyncWriteExt as _;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::client::{ControlPlane, ForwardError};
 use crate::exec::Context;
 use crate::exec::browser::{Finished, command, first_lines, job_dir, run_child};
+use crate::exec::stream::{self, Events, Tail};
 use crate::secrets::Secrets;
 
 /// Blobs asked for in one request, and the bytes they may add up to.
@@ -460,49 +455,27 @@ struct Forwarded {
 struct Forwarder {
   plane: ControlPlane,
   job: Uuid,
-  path: PathBuf,
+  tail: Tail,
   out: PathBuf,
   secrets: Secrets,
-  redact: bool,
-  tests: HashMap<TestKey, String>,
-  /// The same, ignoring ferridriver's project, for events that do not say.
-  loose: HashMap<(String, Vec<String>, u32), String>,
-  /// The project each ferridriver worker last started a test in.
-  started: HashMap<u64, String>,
-  seq: u64,
+  events: Events,
   pending: VecDeque<ForwardedEvent>,
 }
 
 impl Forwarder {
   fn new(plane: ControlPlane, job: Uuid, path: PathBuf, out: PathBuf, secrets: Secrets, task: &SuiteTask) -> Self {
-    let mut tests = HashMap::new();
-    let mut loose = HashMap::new();
-    for test in &task.tests {
-      let key = test.key();
-      loose
-        .entry((key.file.clone(), key.titles.clone(), key.repeat))
-        .or_insert_with(|| test.stable_id.clone());
-      tests.insert(key, test.stable_id.clone());
-    }
-    let redact = secrets.vars().iter().any(|var| var.secret);
     Self {
       plane,
       job,
-      path,
+      tail: Tail::new(path),
       out,
+      events: Events::new(&task.tests, secrets.clone()),
       secrets,
-      redact,
-      tests,
-      loose,
-      started: HashMap::new(),
-      seq: 0,
       pending: VecDeque::new(),
     }
   }
 
   async fn follow(mut self, mut finished: tokio::sync::watch::Receiver<bool>, stop: CancellationToken) -> Forwarded {
-    let mut offset = 0u64;
-    let mut partial = Vec::new();
     let mut acked = 0u64;
     let mut last_sent = Instant::now();
     let mut failures = 0u32;
@@ -510,12 +483,8 @@ impl Forwarder {
       // Read after noting whether the child is done, so the last read
       // after it exits takes everything it wrote.
       let done = *finished.borrow();
-      for line in read_lines(&self.path, &mut offset, &mut partial).await {
+      for line in self.tail.lines(done).await {
         self.take(&line).await;
-      }
-      if done && !partial.is_empty() {
-        let rest = std::mem::take(&mut partial);
-        self.take(&rest).await;
       }
       let due = self.pending.len() >= BATCH || last_sent.elapsed() >= BATCH_WAIT || done;
       if due && !self.pending.is_empty() {
@@ -568,99 +537,50 @@ impl Forwarder {
 
   /// One line of the stream, ready to forward.
   async fn take(&mut self, line: &[u8]) {
-    let Ok(mut event) = serde_json::from_slice::<Value>(line) else {
-      tracing::debug!(job = %self.job, "skipping a stream line that is not JSON");
+    let Some(mut event) = self.events.take(line) else {
       return;
     };
-    if self.redact {
-      redact(&mut event, &self.secrets);
+    if stream::kind(&event.event) == "test-finished" {
+      event.artifacts = self.upload(event.seq, &event.event["outcome"]).await;
     }
-    self.seq += 1;
-    let seq = self.seq;
-    let kind = event["kind"].as_str().unwrap_or_default().to_owned();
-    let (stable_id, artifacts) = match kind.as_str() {
-      "test-started" => {
-        let project = event["project"].as_str().unwrap_or_default().to_owned();
-        if let Some(worker) = event["worker_id"].as_u64() {
-          self.started.insert(worker, project.clone());
-        }
-        (self.stable_id(&event["test_id"], &project), Vec::new())
-      },
-      "test-finished" => {
-        let project = event["outcome"]["worker_index"]
-          .as_u64()
-          .and_then(|worker| self.started.get(&worker).cloned())
-          .unwrap_or_default();
-        let id = self.stable_id(&event["outcome"]["test_id"], &project);
-        let artifacts = self.upload(seq, &event["outcome"]["attachments"]).await;
-        (id, artifacts)
-      },
-      _ if event.get("test_id").is_some() => {
-        let project = event["project"].as_str().unwrap_or_default().to_owned();
-        (self.stable_id(&event["test_id"], &project), Vec::new())
-      },
-      _ => (None, Vec::new()),
-    };
-    self.pending.push_back(ForwardedEvent {
-      seq,
-      stable_id,
-      event,
-      artifacts,
-    });
-  }
-
-  fn stable_id(&self, test_id: &Value, project: &str) -> Option<String> {
-    let key = TestKey::of_event(test_id, project)?;
-    self.tests.get(&key).cloned().or_else(|| {
-      self
-        .loose
-        .get(&(key.file.clone(), key.titles.clone(), key.repeat))
-        .cloned()
-    })
+    self.pending.push_back(event);
   }
 
   /// Uploads a finished test's attachments; a trace is rewritten first, its
   /// secrets redacted again and its media bodies left out, as a browser
   /// check's is.
-  async fn upload(&self, seq: u64, attachments: &Value) -> Vec<AttachedArtifact> {
+  async fn upload(&self, seq: u64, outcome: &Value) -> Vec<AttachedArtifact> {
     let mut artifacts = Vec::new();
-    for (index, attachment) in attachments.as_array().into_iter().flatten().enumerate() {
-      let Some(path) = attachment["path"].as_str().map(PathBuf::from) else {
-        continue;
-      };
-      let name = attachment["name"].as_str().unwrap_or("attachment");
-      let content_type = attachment["content_type"]
-        .as_str()
-        .unwrap_or("application/octet-stream")
+    for attachment in stream::attachments(outcome) {
+      let extension = attachment
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("bin")
         .to_owned();
-      let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("bin").to_owned();
-      let artifact_name = format!("{seq}-{index}-{}.{}", flat(name), flat(&extension));
-      let mut source = path.clone();
-      if content_type == "application/zip" {
+      let artifact_name = format!(
+        "{seq}-{}-{}.{}",
+        attachment.index,
+        flat(&attachment.name),
+        flat(&extension)
+      );
+      let mut source = attachment.path.clone();
+      if attachment.content_type == "application/zip" {
         let target = self.out.join(format!("redacted-{artifact_name}"));
-        let (from, to, redactor) = (path.clone(), target.clone(), self.secrets.redactor().clone());
-        let rewritten = tokio::task::spawn_blocking(move || {
-          let options = RewriteOptions {
-            drop_media_bodies: true,
-            drop_image_attachments: true,
-          };
-          rewrite_zip(&from, &to, &redactor, options)
-        })
-        .await;
-        if let Ok(Ok(_)) = rewritten {
-          source = target;
-        } else {
-          tracing::warn!(job = %self.job, file = %path.display(), "could not rewrite a trace; not keeping it");
+        let (from, to, secrets) = (attachment.path.clone(), target.clone(), self.secrets.clone());
+        let rewritten = tokio::task::spawn_blocking(move || stream::rewrite_trace(&from, &to, &secrets)).await;
+        if !matches!(rewritten, Ok(true)) {
           continue;
         }
+        source = target;
       }
       match self
         .plane
-        .upload(self.job, &artifact_name, &content_type, &source)
+        .upload(self.job, &artifact_name, &attachment.content_type, &source)
         .await
       {
         Ok(artifact) => artifacts.push(AttachedArtifact {
-          attachment: index,
+          attachment: Some(attachment.index),
           artifact,
         }),
         Err(error) => tracing::warn!(job = %self.job, file = artifact_name, %error, "attachment not uploaded"),
@@ -685,87 +605,9 @@ fn flat(text: &str) -> String {
     .collect()
 }
 
-/// Every string in `value` with the job's secrets redacted.
-fn redact(value: &mut Value, secrets: &Secrets) {
-  match value {
-    Value::String(text) => {
-      let clean = secrets.redact(text);
-      if clean != *text {
-        *text = clean;
-      }
-    },
-    Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
-    Value::Object(map) => map.values_mut().for_each(|item| redact(item, secrets)),
-    _ => {},
-  }
-}
-
-/// The complete lines written to `path` since `offset`; a line still being
-/// written waits in `partial` for the next read.
-async fn read_lines(path: &Path, offset: &mut u64, partial: &mut Vec<u8>) -> Vec<Vec<u8>> {
-  let Ok(mut file) = tokio::fs::File::open(path).await else {
-    return Vec::new();
-  };
-  if file.seek(std::io::SeekFrom::Start(*offset)).await.is_err() {
-    return Vec::new();
-  }
-  let mut fresh = Vec::new();
-  let Ok(read) = file.read_to_end(&mut fresh).await else {
-    return Vec::new();
-  };
-  *offset += read as u64;
-  partial.extend_from_slice(&fresh);
-  let mut lines = Vec::new();
-  while let Some(end) = partial.iter().position(|b| *b == b'\n') {
-    let line: Vec<u8> = partial.drain(..=end).collect();
-    let line = &line[..line.len() - 1];
-    if !line.iter().all(u8::is_ascii_whitespace) {
-      lines.push(line.to_vec());
-    }
-  }
-  lines
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[tokio::test]
-  async fn the_stream_is_read_line_by_line_as_it_grows() {
-    let dir = std::env::temp_dir().join(format!("ferricheck-stream-{}", Uuid::now_v7()));
-    tokio::fs::create_dir_all(&dir).await.unwrap();
-    let path = dir.join("stream.jsonl");
-    let (mut offset, mut partial) = (0, Vec::new());
-    assert_eq!(
-      read_lines(&path, &mut offset, &mut partial).await,
-      Vec::<Vec<u8>>::new()
-    );
-    tokio::fs::write(&path, b"{\"a\":1}\n{\"b\":").await.unwrap();
-    assert_eq!(
-      read_lines(&path, &mut offset, &mut partial).await,
-      vec![b"{\"a\":1}".to_vec()]
-    );
-    let mut file = tokio::fs::OpenOptions::new().append(true).open(&path).await.unwrap();
-    file.write_all(b"2}\n").await.unwrap();
-    assert_eq!(
-      read_lines(&path, &mut offset, &mut partial).await,
-      vec![b"{\"b\":2}".to_vec()]
-    );
-    assert_eq!(partial, Vec::<u8>::new());
-    tokio::fs::remove_dir_all(dir).await.unwrap();
-  }
-
-  #[test]
-  fn secrets_are_redacted_in_every_string() {
-    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
-      name: "TOKEN".into(),
-      value: "s3cr3t-value".into(),
-      secret: true,
-    }]);
-    let mut event = serde_json::json!({ "outcome": { "error": { "message": "got s3cr3t-value" }, "n": 1 } });
-    redact(&mut event, &secrets);
-    assert!(!event.to_string().contains("s3cr3t-value"), "{event}");
-  }
 
   #[test]
   fn materializing_links_and_copies_executables() {

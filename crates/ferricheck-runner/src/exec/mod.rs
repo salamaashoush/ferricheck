@@ -11,6 +11,7 @@ pub mod multistep;
 pub mod net;
 pub mod perf;
 pub mod ssl;
+pub mod stream;
 pub mod suite;
 pub mod tcp;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ferricheck_core::protocol::{RunDetail, Task};
+use ferricheck_core::suite::UnitResults;
 use ferricheck_core::{CheckConfig, ErrorCause, RunStatus};
 
 use crate::secrets::Secrets;
@@ -45,6 +47,9 @@ pub struct Outcome {
   pub cause: Option<ErrorCause>,
   pub detail: RunDetail,
   pub files: Vec<LocalFile>,
+  /// A browser check's tests and their attempts, each file kept for one
+  /// named by its [`LocalFile::owner`].
+  pub results: Option<UnitResults>,
 }
 
 #[derive(Debug)]
@@ -53,6 +58,17 @@ pub struct LocalFile {
   pub path: PathBuf,
   pub content_type: &'static str,
   pub kind: ferricheck_core::protocol::ArtifactKind,
+  /// The test attempt it was kept for, when it was kept for one.
+  pub owner: Option<Owner>,
+}
+
+/// Which test attempt a file belongs to: the index of its finished event in
+/// [`UnitResults::finished`], and of the attachment it came from when it is
+/// one of ferridriver's rather than the runner's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+  pub event: usize,
+  pub attachment: Option<usize>,
 }
 
 impl Outcome {
@@ -65,6 +81,7 @@ impl Outcome {
       cause: None,
       detail,
       files: Vec::new(),
+      results: None,
     }
   }
 
@@ -77,6 +94,7 @@ impl Outcome {
       cause: None,
       detail,
       files: Vec::new(),
+      results: None,
     }
   }
 
@@ -103,6 +121,7 @@ impl Outcome {
       cause: Some(cause),
       detail: RunDetail::default(),
       files: Vec::new(),
+      results: None,
     }
   }
 }

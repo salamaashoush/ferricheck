@@ -115,6 +115,7 @@ pub async fn run(
       cause: None,
       detail,
       files: Vec::new(),
+      results: None,
     },
     None => Outcome::passed(elapsed, detail),
   }

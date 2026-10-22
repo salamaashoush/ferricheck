@@ -55,8 +55,10 @@ pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
     let frames = frames(test);
     let mut steps = steps(test, &frames, secrets);
     if several {
-      for step in &mut steps {
-        step.title = format!("{} › {}", secrets.redact(test.title), step.title);
+      let title = secrets.redact(test.title);
+      // Actions outside any step are already gathered under the test's name.
+      for step in steps.iter_mut().filter(|step| step.title != title) {
+        step.title = format!("{title} › {}", step.title);
       }
     }
     for context in &test.model.contexts {
@@ -693,6 +695,37 @@ mod tests {
     assert!(error.page_snapshot.is_some());
     assert_eq!(expect.frame_after.as_ref().unwrap().entry, "resources/page@1-2.jpeg");
     assert_eq!(evidence.frames.len(), 2);
+  }
+
+  #[test]
+  fn steps_of_several_tests_name_their_test_once() {
+    let mut goto = action("call@1", None, "Page", "goto", (10.0, 50.0));
+    goto.params = serde_json::json!({ "url": "https://shop.example.com/" });
+    let loose = TraceModel {
+      contexts: vec![ContextEntry {
+        actions: vec![goto],
+        ..ContextEntry::default()
+      }],
+      has_sources: false,
+    };
+    let stepped = model();
+    let trace = |title, model| TestTrace {
+      title,
+      model,
+      artifact: None,
+      offset_ms: 0.0,
+      error: None,
+      page_snapshot: None,
+    };
+    let evidence = read(
+      &[trace("home loads", &loose), trace("checkout works", &stepped)],
+      &secrets(),
+    );
+    let titles: Vec<&str> = evidence.steps.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(
+      titles,
+      ["home loads", "checkout works › log in", "checkout works › check out"]
+    );
   }
 
   #[test]

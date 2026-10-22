@@ -460,9 +460,37 @@ pub struct ForwardedEvent {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachedArtifact {
-  /// Its index in the outcome's `attachments`.
-  pub attachment: usize,
+  /// Its index in the outcome's `attachments`; absent for a file the worker
+  /// made itself, such as a browser check's last screenshot.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub attachment: Option<usize>,
   pub artifact: Artifact,
+}
+
+/// A browser check's tests as its run went: ferridriver's listing of the
+/// script, and every finished attempt's event as a suite unit forwards it,
+/// with the artifacts kept for it. A check reports these with its result
+/// rather than as they happen, so the run, its verdict and its tests are
+/// recorded together.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct UnitResults {
+  pub tests: Vec<ListedTest>,
+  /// `test-finished` events, in the order the tests finished.
+  pub finished: Vec<ForwardedEvent>,
+}
+
+impl From<&ListedTest> for UnitTest {
+  fn from(test: &ListedTest) -> Self {
+    Self {
+      stable_id: test.stable_id.clone(),
+      project: test.project.clone(),
+      file: test.file.clone(),
+      title_path: test.title_path.clone(),
+      repeat_each_index: test.repeat_each_index,
+    }
+  }
 }
 
 /// How far the control plane has taken a unit's events.

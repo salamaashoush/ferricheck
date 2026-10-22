@@ -200,6 +200,7 @@ fn save_requests(dir: &std::path::Path, report: &ferridriver_perf::Report, secre
     path,
     content_type: "application/gzip",
     kind: ArtifactKind::Detail,
+    owner: None,
   })
 }
 
@@ -297,6 +298,7 @@ fn save_trace(dir: &std::path::Path, events: &[serde_json::Value]) -> Option<Loc
     path,
     content_type: "application/gzip",
     kind: ArtifactKind::PerfTrace,
+    owner: None,
   })
 }
 

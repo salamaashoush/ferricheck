@@ -399,6 +399,7 @@ async fn evidence(dir: &Path, capture: CaptureDirective, failed: bool) -> Vec<Lo
       path: trace,
       content_type: "application/zip",
       kind: ArtifactKind::Trace,
+      owner: None,
     }];
   }
   let screenshot = dir.join("screenshot.jpeg");
@@ -408,6 +409,7 @@ async fn evidence(dir: &Path, capture: CaptureDirective, failed: bool) -> Vec<Lo
       path: screenshot,
       content_type: "image/jpeg",
       kind: ArtifactKind::Screenshot,
+      owner: None,
     }];
   }
   Vec::new()

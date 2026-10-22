@@ -19,7 +19,8 @@ use ferricheck_core::protocol::{
   Artifact, BrowserBuild, Capabilities, ClaimRequest, HeartbeatRequest, Job, Offer, PROTOCOL_VERSION, ResourceSlots,
   RunReport, Slot, Task, valid_label,
 };
-use ferricheck_core::{BrowserName, CheckConfig, Isolation, JobKind, Resource};
+use ferricheck_core::suite::{AttachedArtifact, UnitResults};
+use ferricheck_core::{BrowserName, CheckConfig, ErrorCause, Isolation, JobKind, Resource};
 use futures::StreamExt as _;
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
@@ -582,10 +583,15 @@ async fn post_progress(
   }
 }
 
-/// Uploads a job's files side by side, each streamed from disk. A file the
-/// control plane refuses, or that will not go up, is named in the note
-/// returned with the artifacts, so the run says why it is missing.
-async fn upload_all(plane: &ControlPlane, job: Uuid, files: &[LocalFile]) -> (Vec<Artifact>, Vec<String>) {
+/// Uploads a job's files side by side, each streamed from disk, and returns
+/// each with the test attempt it was kept for. A file the control plane
+/// refuses, or that will not go up, is named in the note returned with the
+/// artifacts, so the run says why it is missing.
+async fn upload_all(
+  plane: &ControlPlane,
+  job: Uuid,
+  files: &[LocalFile],
+) -> (Vec<(Artifact, Option<exec::Owner>)>, Vec<String>) {
   const AT_ONCE: usize = 4;
   // Each upload owns what it uses: a stream of futures borrowing `files`
   // would not be `Send` across the spawn this runs in.
@@ -611,7 +617,7 @@ async fn upload_all(plane: &ControlPlane, job: Uuid, files: &[LocalFile]) -> (Ve
     match uploaded {
       Ok(mut artifact) => {
         artifact.kind = Some(file.kind);
-        artifacts.push(artifact);
+        artifacts.push((artifact, file.owner));
       },
       Err(UploadError::Refused(reason)) => {
         tracing::warn!(%job, file = file.name, %reason, "artifact refused");
@@ -624,6 +630,20 @@ async fn upload_all(plane: &ControlPlane, job: Uuid, files: &[LocalFile]) -> (Ve
     }
   }
   (artifacts, missing)
+}
+
+/// Names each uploaded file on the finished test attempt it was kept for.
+fn attach(results: &mut UnitResults, uploaded: &[(Artifact, Option<exec::Owner>)]) {
+  for (artifact, owner) in uploaded {
+    if let Some(owner) = owner
+      && let Some(event) = results.finished.get_mut(owner.event)
+    {
+      event.artifacts.push(AttachedArtifact {
+        attachment: owner.attachment,
+        artifact: artifact.clone(),
+      });
+    }
+  }
 }
 
 async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
@@ -682,7 +702,13 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     return;
   };
   let trace = job.trace.clone().filter(|_| carried_trace(&job.task, &outcome));
-  let (artifacts, missing) = upload_all(plane, job.id, &outcome.files).await;
+  let (uploaded, missing) = upload_all(plane, job.id, &outcome.files).await;
+  // A run the platform spoiled says nothing about its tests either.
+  let mut results = outcome.results.filter(|_| outcome.cause != Some(ErrorCause::Platform));
+  if let Some(results) = results.as_mut() {
+    attach(results, &uploaded);
+  }
+  let artifacts = uploaded.into_iter().map(|(artifact, _)| artifact).collect();
   let mut detail = outcome.detail;
   if !missing.is_empty() {
     let note = format!("{}.", missing.join("; "));
@@ -701,6 +727,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     artifacts,
     trace,
     browser,
+    results,
   };
   tracing::info!(job = %job.id, status = %report.status, duration_ms = report.duration_ms, "finished");
   if let Err(error) = plane.report(job.id, &report).await {

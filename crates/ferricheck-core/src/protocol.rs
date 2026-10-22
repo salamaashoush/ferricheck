@@ -504,6 +504,9 @@ pub struct RunReport {
   /// The browser that ran the check, for the kinds that use one.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub browser: Option<BrowserBuild>,
+  /// A browser check's tests and each of their attempts.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub results: Option<crate::suite::UnitResults>,
 }
 
 impl RunReport {
