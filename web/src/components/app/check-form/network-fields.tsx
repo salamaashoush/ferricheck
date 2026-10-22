@@ -1,5 +1,5 @@
 import { withForm } from "#/components/app/form";
-import { AssertionRows, DNS_SOURCES, SSL_SOURCES } from "#/components/app/check-form/http-fields";
+import { AssertionRows, DNS_SOURCES, SSL_SOURCES, TCP_SOURCES } from "#/components/app/check-form/http-fields";
 import { Errors } from "#/components/app/check-form/shared";
 import { defaults } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
@@ -69,6 +69,53 @@ export const DnsFields = withForm({
                 <code>10 mail.example.com.</code> for MX.
               </FieldDescription>
               <AssertionRows assertions={field.state.value} onChange={field.handleChange} sources={DNS_SOURCES} />
+              <Errors meta={field.state.meta} />
+            </FieldSet>
+          )}
+        </form.Field>
+      </FieldGroup>
+    );
+  },
+});
+
+export const TcpFields = withForm({
+  defaultValues: defaults("", []),
+  render: function TcpFields({ form }) {
+    return (
+      <FieldGroup>
+        <div className="grid gap-4 md:grid-cols-[1fr_140px]">
+          <form.AppField name="tcp.host">
+            {(field) => <field.TextField label="Host" placeholder="db.example.com" className="font-mono text-xs" />}
+          </form.AppField>
+          <form.AppField name="tcp.port">
+            {(field) => <field.NumberField label="Port" min={1} max={65535} />}
+          </form.AppField>
+        </div>
+        <form.AppField name="tcp.send">
+          {(field) => (
+            <field.TextField
+              label="Send"
+              placeholder="Nothing"
+              className="font-mono text-xs"
+              description={
+                <>
+                  Written once connected, such as <code>PING\r\n</code>. <code>\r</code>, <code>\n</code>,{" "}
+                  <code>\t</code>, <code>\0</code> and <code>\xHH</code> stand for those bytes, and{" "}
+                  <code>{"{{NAME}}"}</code> for a secret.
+                </>
+              }
+            />
+          )}
+        </form.AppField>
+        <form.Field name="tcp.assertions">
+          {(field) => (
+            <FieldSet>
+              <FieldLegend variant="label">Assertions</FieldLegend>
+              <FieldDescription>
+                The check passes once the connection opens; these add to that. An assertion on the response makes the
+                runner read what the server sends, until it closes the connection or goes quiet.
+              </FieldDescription>
+              <AssertionRows assertions={field.state.value} onChange={field.handleChange} sources={TCP_SOURCES} />
               <Errors meta={field.state.meta} />
             </FieldSet>
           )}

@@ -16,7 +16,7 @@ import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { highlightLines } from "#/components/app/code/highlight";
 import { Panel } from "#/components/app/page";
-import { DOT, StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
+import { DOT, StatusDot, TEXT, runStatus, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { ms, when } from "#/lib/format";
@@ -148,16 +148,16 @@ export function RecentRuns({
   current,
 }: {
   org: string;
-  runs: { id: string; status: string; startedAt: string }[];
+  runs: { id: string; status: string; errorCause?: string | null; startedAt: string }[];
   current: string;
 }) {
-  const failures = runs.filter((run) => run.status === "failed" || run.status === "error").length;
+  const failures = runs.filter((run) => ["failed", "error"].includes(runStatus(run))).length;
   return (
     <div className="flex flex-col gap-2">
       <ol className="flex h-8 gap-[2px]" aria-label={`The last ${runs.length} runs here, ${failures} failed`}>
         {runs.map((run) => {
-          const tone = toneOf(run.status);
-          const label = `${statusLabel(run.status)}, ${when(run.startedAt)}`;
+          const tone = toneOf(runStatus(run));
+          const label = `${statusLabel(runStatus(run))}, ${when(run.startedAt)}`;
           return (
             <li key={run.id} className="flex min-w-0 flex-1">
               <Tooltip>

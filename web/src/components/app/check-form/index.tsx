@@ -10,7 +10,7 @@ import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
 import { HttpFields } from "#/components/app/check-form/http-fields";
 import { MultistepFields } from "#/components/app/check-form/multistep-fields";
-import { DnsFields, SslFields } from "#/components/app/check-form/network-fields";
+import { DnsFields, SslFields, TcpFields } from "#/components/app/check-form/network-fields";
 import { PerformanceFields } from "#/components/app/check-form/performance-fields";
 import { Errors, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
@@ -52,7 +52,7 @@ const SCRIPT_INTELLIGENCE = typescriptIntelligence();
 
 const TARGET: Record<CheckKind, { title: string; description: string }> = {
   http: { title: "Request", description: "The request to send, and what the response must satisfy." },
-  tcp: { title: "Connection", description: "The host and port to open a connection to." },
+  tcp: { title: "Connection", description: "The host and port to connect to, what to send, and what must come back." },
   browser: { title: "Journey", description: "A browser test that passes when the journey works." },
   performance: { title: "Page", description: "The page to load, and the Web Vitals budgets it must meet." },
   heartbeat: { title: "Heartbeat", description: "How often your job pings, and how late it may be." },
@@ -265,16 +265,7 @@ export function CheckForm({
             <>
               <FormSection title={TARGET[kind].title} description={TARGET[kind].description}>
                 {kind === "http" && <HttpFields form={form} secretNames={secretNames} />}
-                {kind === "tcp" && (
-                  <div className="grid gap-4 md:grid-cols-[1fr_140px]">
-                    <form.AppField name="tcp.host">
-                      {(field) => <field.TextField label="Host" placeholder="db.example.com" />}
-                    </form.AppField>
-                    <form.AppField name="tcp.port">
-                      {(field) => <field.NumberField label="Port" min={1} max={65535} />}
-                    </form.AppField>
-                  </div>
-                )}
+                {kind === "tcp" && <TcpFields form={form} />}
                 {kind === "browser" && (
                   <BrowserFields
                     form={form}
@@ -477,6 +468,24 @@ export function CheckForm({
                 )}
               </form.Subscribe>
             </div>
+            <form.Subscribe
+              selector={(state) => [state.values.kind, state.values.retries, state.values.locations.length] as const}
+            >
+              {([kind, retries, count]) =>
+                kind !== "heartbeat" &&
+                retries > 0 &&
+                count > 1 && (
+                  <form.AppField name="retryElsewhere">
+                    {(field) => (
+                      <field.SwitchField
+                        label="Retry from another location"
+                        description="A failed attempt is retried from another of the check's locations with a runner online, so trouble on one location's own network does not count. The result still counts for the location that failed."
+                      />
+                    )}
+                  </form.AppField>
+                )
+              }
+            </form.Subscribe>
             <div className="grid gap-4 md:grid-cols-3">
               <form.AppField name="failureThreshold">
                 {(field) => (

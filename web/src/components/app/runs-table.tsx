@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { RunSummary } from "#/api/queries";
 import { DataTable, LoadMore, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { StatusBadge } from "#/components/app/status";
+import { StatusBadge, runStatus } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { ms } from "#/lib/format";
 
@@ -37,7 +37,7 @@ export function RunsTable({
   pages?: { hasMore: boolean; loading: boolean; onLoad: () => void };
 }) {
   const columns: Column<RunSummary>[] = [
-    { id: "status", header: "Status", width: "w-28", cell: (run) => <StatusBadge status={run.status} /> },
+    { id: "status", header: "Status", width: "w-28", cell: (run) => <StatusBadge status={runStatus(run)} /> },
     ...(showCheck
       ? [
           {

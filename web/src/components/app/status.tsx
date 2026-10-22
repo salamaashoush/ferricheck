@@ -38,6 +38,7 @@ const TONE: Record<string, Tone> = {
   monitoring: "info",
   active: "info",
   paused: "neutral",
+  not_judged: "neutral",
   unknown: "neutral",
   offline: "neutral",
   none: "neutral",
@@ -67,6 +68,7 @@ const LABEL: Record<string, string> = {
   failing: "Failing",
   failed: "Failed",
   error: "Error",
+  not_judged: "Not judged",
   pending: "Pending",
   paused: "Paused",
   open: "Open",
@@ -78,6 +80,15 @@ const LABEL: Record<string, string> = {
   trying: "Trying",
   ready: "Ready",
 };
+
+/**
+ * A run's status as shown: an error the platform caused (a runner lost, a job
+ * it could not prepare) reads as not judged, since it never counts against
+ * the check.
+ */
+export function runStatus(run: { status: string; errorCause?: string | null }): string {
+  return run.status === "error" && run.errorCause === "platform" ? "not_judged" : run.status;
+}
 
 export function toneOf(status: string): Tone {
   return TONE[status] ?? "neutral";

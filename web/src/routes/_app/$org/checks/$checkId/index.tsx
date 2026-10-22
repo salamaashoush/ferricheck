@@ -94,16 +94,27 @@ function Definition({ check }: { check: Check }) {
       );
     case "tcp":
       return (
-        <KeyValue
-          columns={2}
-          items={[
-            {
-              label: "Address",
-              value: <span className="font-mono type-meta">{`${check.config.host}:${check.config.port}`}</span>,
-            },
-            { label: "Timeout", value: ms(check.timeoutMs) },
-          ]}
-        />
+        <div className="flex flex-col gap-4">
+          <KeyValue
+            columns={2}
+            items={[
+              {
+                label: "Address",
+                value: <span className="font-mono type-meta">{`${check.config.host}:${check.config.port}`}</span>,
+              },
+              { label: "Timeout", value: ms(check.timeoutMs) },
+              ...(check.config.send
+                ? [
+                    {
+                      label: "Sends",
+                      value: <span className="font-mono type-meta break-all">{check.config.send}</span>,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          <AssertionList assertions={check.config.assertions ?? []} />
+        </div>
       );
     case "browser":
       return <CodeBlock code={check.config.script} language="typescript" label="Copy script" />;

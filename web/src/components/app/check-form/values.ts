@@ -34,6 +34,7 @@ export type CheckValues = {
   retries: number;
   retryDelaySeconds: number;
   retryBackoff: Schemas["RetryBackoff"];
+  retryElsewhere: boolean;
   degradedMs: number | undefined;
   failureThreshold: number;
   recoveryThreshold: number;
@@ -51,7 +52,7 @@ export type CheckValues = {
     verifyTls: boolean;
     assertions: Assertion[];
   };
-  tcp: { host: string; port: number };
+  tcp: { host: string; port: number; send: string; assertions: Assertion[] };
   browser: {
     script: string;
     browser: "chromium" | "firefox" | "webkit";
@@ -126,6 +127,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     retries: 0,
     retryDelaySeconds: 0,
     retryBackoff: "fixed",
+    retryElsewhere: false,
     degradedMs: undefined,
     failureThreshold: 1,
     recoveryThreshold: 1,
@@ -146,7 +148,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
         { source: "cert_expiry_days", comparison: "greater_than", target: "14" },
       ],
     },
-    tcp: { host: "", port: 443 },
+    tcp: { host: "", port: 443, send: "", assertions: [] },
     browser: {
       script: SCRIPT,
       browser: "chromium",
@@ -212,6 +214,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     retries: check.retries,
     retryDelaySeconds: check.retryDelaySeconds ?? 0,
     retryBackoff: check.retryBackoff ?? "fixed",
+    retryElsewhere: check.retryElsewhere ?? false,
     degradedMs: check.degradedMs ?? undefined,
     failureThreshold: check.failureThreshold,
     recoveryThreshold: check.recoveryThreshold,
@@ -230,7 +233,13 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       verifyTls: check.config.verifyTls ?? true,
       assertions: check.config.assertions ?? [],
     };
-  if (check.kind === "tcp") values.tcp = check.config;
+  if (check.kind === "tcp")
+    values.tcp = {
+      host: check.config.host,
+      port: check.config.port,
+      send: check.config.send ?? "",
+      assertions: check.config.assertions ?? [],
+    };
   if (check.kind === "browser")
     values.browser = {
       script: check.config.script,
@@ -315,7 +324,15 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
         },
       };
     case "tcp":
-      return { kind: "tcp", config: values.tcp };
+      return {
+        kind: "tcp",
+        config: {
+          host: values.tcp.host.trim(),
+          port: values.tcp.port,
+          send: values.tcp.send || null,
+          assertions: values.tcp.assertions,
+        },
+      };
     case "browser":
       return {
         kind: "browser",
@@ -379,6 +396,7 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
     retries: values.retries,
     retryDelaySeconds: values.retries > 0 ? values.retryDelaySeconds : 0,
     retryBackoff: values.retryBackoff,
+    retryElsewhere: values.retries > 0 && values.locations.length > 1 && values.retryElsewhere,
     degradedMs: values.degradedMs ?? null,
     failureThreshold: values.failureThreshold,
     recoveryThreshold: values.recoveryThreshold,
@@ -415,7 +433,8 @@ export function formField(kind: CheckKind, field: string): string | undefined {
   if (key === "capture") return kind === "browser" || kind === "performance" ? `${kind}.capture` : undefined;
   if (kind === "browser" && key === "context")
     return rest && CONTEXT_FIELDS[rest] ? `browser.context.${CONTEXT_FIELDS[rest]}` : undefined;
-  if ((kind === "http" || kind === "dns" || kind === "ssl") && key === "assertions") return `${kind}.assertions`;
+  if ((kind === "http" || kind === "dns" || kind === "ssl" || kind === "tcp") && key === "assertions")
+    return `${kind}.assertions`;
   if (kind === "multistep" && key === "steps") return "multistep.steps";
   return key ? `${kind}.${key}` : undefined;
 }

@@ -9,7 +9,7 @@ import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components
 import { ConsoleList, FramePlayer, NetworkWaterfall, StepList, stepAt } from "#/components/app/run/browser";
 import { Verdict, artifactKind } from "#/components/app/run/common";
 import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
-import { ApiSteps, DnsRecords } from "#/components/app/run/kinds";
+import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -273,6 +273,7 @@ export function TrialResult({
       );
     case "dns":
     case "ssl":
+    case "tcp":
       return (
         <div className="flex flex-col gap-3">
           {report.error && <FailureText>{report.error}</FailureText>}
@@ -281,6 +282,12 @@ export function TrialResult({
           )}
           {report.detail.dns && <DnsRecords answer={report.detail.dns} />}
           {report.detail.certificate && <TlsDetails tls={report.detail.certificate} now={Date.now()} />}
+          {report.detail.tcp && <TcpConversation exchange={report.detail.tcp} />}
+          {kind === "tcp" && report.detail.timings && (
+            <Panel className="p-4">
+              <Timings timings={report.detail.timings} />
+            </Panel>
+          )}
         </div>
       );
     default:

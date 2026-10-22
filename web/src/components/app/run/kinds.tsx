@@ -56,6 +56,35 @@ export function DnsRecords({ answer }: { answer: DnsAnswer }) {
   );
 }
 
+type TcpExchange = NonNullable<Detail["tcp"]>;
+
+function bytes(n: number): string {
+  return `${n} ${n === 1 ? "byte" : "bytes"}`;
+}
+
+/** What a TCP check sent over the connection and what came back. */
+export function TcpConversation({ exchange }: { exchange: TcpExchange }) {
+  const ending = exchange.closed ? "then the server closed the connection" : "then the server went quiet";
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-muted-foreground">
+        Connected to <span className="font-mono type-meta">{exchange.address}</span>
+        {exchange.sentBytes > 0 ? `, sent ${bytes(exchange.sentBytes)}` : ""}
+        {exchange.read
+          ? exchange.receivedBytes > 0
+            ? `, received ${bytes(exchange.receivedBytes)}, ${ending}.`
+            : ", received nothing."
+          : "; no assertion reads the response, so the connection closed at once."}
+      </p>
+      {exchange.received && (
+        <pre className="max-h-80 overflow-auto rounded-md border bg-sunken px-3 py-2 font-mono type-meta leading-5 break-all whitespace-pre-wrap">
+          <Redacted text={exchange.received} />
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function StepRow({
   step,
   index,

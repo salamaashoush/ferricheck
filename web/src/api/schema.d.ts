@@ -2115,6 +2115,7 @@ export interface components {
             /** Format: int32 */
             retryDelaySeconds?: number | null;
             retryBackoff?: components["schemas"]["RetryBackoff"] | null;
+            retryElsewhere?: boolean | null;
             /** Format: int32 */
             locationQuorum?: number | null;
             runStrategy?: components["schemas"]["RunStrategy"] | null;
@@ -2366,6 +2367,19 @@ export interface components {
             version: string;
             files: components["schemas"]["TypesFile"][];
         };
+        EnvOverride: {
+            name: string;
+            value: string;
+        };
+        /**
+         * @description Why a run ended in `error`. The check's own definition (a script with
+         *     no tests, one that does not compile) counts against it like a failure;
+         *     the platform (a runner lost, a job that could not be prepared,
+         *     ferridriver unable to start) says nothing about the target, so it is
+         *     retried elsewhere and kept out of incidents and uptime.
+         * @enum {string}
+         */
+        ErrorCause: "check" | "platform";
         EscalationPolicy: {
             /** Format: uuid */
             id: string;
@@ -3048,6 +3062,12 @@ export interface components {
                 /** Format: int32 */
                 durationMs: number;
                 error?: string | null;
+                /**
+                 * @description On an `error` run: `platform` when ferricheck itself could not run the
+                 *     check (a runner lost, a job it could not prepare), which never counts
+                 *     against the check; `check` or absent when the definition is at fault.
+                 */
+                errorCause?: string | null;
                 inMaintenance: boolean;
             }[];
             /** Format: uuid */
@@ -3310,6 +3330,7 @@ export interface components {
              */
             captureNote?: string | null;
             dns?: components["schemas"]["DnsAnswer"] | null;
+            tcp?: components["schemas"]["TcpExchange"] | null;
             certificate?: components["schemas"]["TlsDetails"] | null;
             /** @description Multistep checks: each request in order, up to the one that failed. */
             apiSteps?: components["schemas"]["ApiStepResult"][];
@@ -3332,6 +3353,14 @@ export interface components {
             retryDelaySeconds?: number;
             retryBackoff?: components["schemas"]["RetryBackoff"];
             /**
+             * @description Retry a failed attempt from another of the check's locations that has
+             *     a runner online, so trouble on one location's own network does not
+             *     count as the check failing. The retry is judged for the location
+             *     whose attempt failed; with no other location online it runs where the
+             *     attempt did.
+             */
+            retryElsewhere?: boolean;
+            /**
              * Format: int32
              * @description Locations that must be failing before an incident opens; capped at the
              *     check's location count.
@@ -3352,6 +3381,8 @@ export interface components {
             /** Format: int32 */
             durationMs: number;
             error?: string | null;
+            /** @description As on a run: `platform` for an error ferricheck itself caused. */
+            errorCause?: string | null;
         };
         RunReport: {
             status: components["schemas"]["RunStatus"];
@@ -3360,6 +3391,7 @@ export interface components {
             /** Format: int32 */
             durationMs: number;
             error?: string | null;
+            cause?: components["schemas"]["ErrorCause"] | null;
             detail?: components["schemas"]["RunDetail"];
             artifacts?: components["schemas"]["Artifact"][];
         };
@@ -3387,6 +3419,12 @@ export interface components {
             /** Format: int32 */
             durationMs: number;
             error?: string | null;
+            /**
+             * @description On an `error` run: `platform` when ferricheck itself could not run the
+             *     check (a runner lost, a job it could not prepare), which never counts
+             *     against the check; `check` or absent when the definition is at fault.
+             */
+            errorCause?: string | null;
             inMaintenance: boolean;
         };
         Runner: {
@@ -3485,7 +3523,7 @@ export interface components {
             tags: components["schemas"]["TagSla"][];
         };
         /** @enum {string} */
-        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol";
+        Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol" | "response" | "response_bytes" | "connect_time";
         /**
          * @description Opens a TLS connection and judges the certificate the server presents.
          *     A certificate that does not verify for the host fails the check.
@@ -3576,10 +3614,46 @@ export interface components {
             /** @description Checks carrying the tag, with runs in the range or not. */
             checks: number;
         };
+        /**
+         * @description Opens a TCP connection, optionally writes a payload, and judges what the
+         *     server sends back and how long it all took. Opening the connection is
+         *     the check; assertions add to it.
+         */
         TcpConfig: {
             host: string;
             /** Format: int32 */
             port: number;
+            /**
+             * @description Written once connected: `PING\r\n`. `{{NAME}}` fills in a secret, and
+             *     `\r`, `\n`, `\t`, `\0`, `\\` and `\xHH` stand for those bytes.
+             */
+            send?: string | null;
+            /**
+             * @description An assertion on the response makes the runner read what the server
+             *     sends, until it closes the connection or goes quiet.
+             */
+            assertions?: components["schemas"]["Assertion"][];
+        };
+        /** @description What a TCP check wrote and read. */
+        TcpExchange: {
+            /** @description The address connected to. */
+            address: string;
+            /** Format: int32 */
+            sentBytes: number;
+            /**
+             * @description Whether the runner read a response; it does only when an assertion
+             *     needs one.
+             */
+            read: boolean;
+            /**
+             * @description The first bytes received, as text with control bytes written as
+             *     escapes (`\r\n`, `\x00`).
+             */
+            received?: string;
+            /** Format: int32 */
+            receivedBytes: number;
+            /** @description The server closed the connection, rather than going quiet. */
+            closed?: boolean;
         };
         TestOutcome: {
             title: string;
@@ -3598,6 +3672,12 @@ export interface components {
              * @description Resolves secrets as this project's checks would.
              */
             projectId?: string | null;
+            /**
+             * @description Values for `{{NAME}}` and `process.env.NAME` in this test only, over
+             *     any secret of the same name. They are kept encrypted on the job until
+             *     it ends and redacted from its report like secrets.
+             */
+            env?: components["schemas"]["EnvOverride"][];
         };
         /** @description Milliseconds per phase of an HTTP request. */
         Timings: {

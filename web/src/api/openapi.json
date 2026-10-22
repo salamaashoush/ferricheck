@@ -6617,6 +6617,12 @@
               }
             ]
           },
+          "retryElsewhere": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "locationQuorum": {
             "type": [
               "integer",
@@ -7469,6 +7475,29 @@
             }
           }
         }
+      },
+      "EnvOverride": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorCause": {
+        "type": "string",
+        "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime.",
+        "enum": [
+          "check",
+          "platform"
+        ]
       },
       "EscalationPolicy": {
         "type": "object",
@@ -9656,6 +9685,13 @@
                     "null"
                   ]
                 },
+                "errorCause": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "On an `error` run: `platform` when ferricheck itself could not run the\ncheck (a runner lost, a job it could not prepare), which never counts\nagainst the check; `check` or absent when the definition is at fault."
+                },
                 "inMaintenance": {
                   "type": "boolean"
                 }
@@ -10545,6 +10581,17 @@
               }
             ]
           },
+          "tcp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TcpExchange",
+                "description": "TCP checks: the connection and what crossed it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "certificate": {
             "oneOf": [
               {
@@ -10626,6 +10673,10 @@
           "retryBackoff": {
             "$ref": "#/components/schemas/RetryBackoff"
           },
+          "retryElsewhere": {
+            "type": "boolean",
+            "description": "Retry a failed attempt from another of the check's locations that has\na runner online, so trouble on one location's own network does not\ncount as the check failing. The retry is judged for the location\nwhose attempt failed; with no other location online it runs where the\nattempt did."
+          },
           "locationQuorum": {
             "type": "integer",
             "format": "int32",
@@ -10678,6 +10729,13 @@
               "string",
               "null"
             ]
+          },
+          "errorCause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As on a run: `platform` for an error ferricheck itself caused."
           }
         }
       },
@@ -10705,6 +10763,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "cause": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCause",
+                "description": "Why an `error` run could not be judged. Absent means the check."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "detail": {
@@ -10790,6 +10859,13 @@
               "string",
               "null"
             ]
+          },
+          "errorCause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On an `error` run: `platform` when ferricheck itself could not run the\ncheck (a runner lost, a job it could not prepare), which never counts\nagainst the check; `check` or absent when the definition is at fault."
           },
           "inMaintenance": {
             "type": "boolean"
@@ -11098,7 +11174,10 @@
           "cert_issuer",
           "cert_subject",
           "cert_names",
-          "tls_protocol"
+          "tls_protocol",
+          "response",
+          "response_bytes",
+          "connect_time"
         ]
       },
       "SslConfig": {
@@ -11433,6 +11512,7 @@
       },
       "TcpConfig": {
         "type": "object",
+        "description": "Opens a TCP connection, optionally writes a payload, and judges what the\nserver sends back and how long it all took. Opening the connection is\nthe check; assertions add to it.",
         "required": [
           "host",
           "port"
@@ -11445,6 +11525,58 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "send": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Written once connected: `PING\\r\\n`. `{{NAME}}` fills in a secret, and\n`\\r`, `\\n`, `\\t`, `\\0`, `\\\\` and `\\xHH` stand for those bytes."
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Assertion"
+            },
+            "description": "An assertion on the response makes the runner read what the server\nsends, until it closes the connection or goes quiet."
+          }
+        }
+      },
+      "TcpExchange": {
+        "type": "object",
+        "description": "What a TCP check wrote and read.",
+        "required": [
+          "address",
+          "sentBytes",
+          "read",
+          "receivedBytes"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address connected to."
+          },
+          "sentBytes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Whether the runner read a response; it does only when an assertion\nneeds one."
+          },
+          "received": {
+            "type": "string",
+            "description": "The first bytes received, as text with control bytes written as\nescapes (`\\r\\n`, `\\x00`)."
+          },
+          "receivedBytes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "The server closed the connection, rather than going quiet."
           }
         }
       },
@@ -11505,6 +11637,13 @@
                 ],
                 "format": "uuid",
                 "description": "Resolves secrets as this project's checks would."
+              },
+              "env": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EnvOverride"
+                },
+                "description": "Values for `{{NAME}}` and `process.env.NAME` in this test only, over\nany secret of the same name. They are kept encrypted on the job until\nit ends and redacted from its report like secrets."
               }
             }
           }

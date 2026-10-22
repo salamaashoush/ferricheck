@@ -38,11 +38,11 @@ import {
   TlsDetails,
   contentTypeOf,
 } from "#/components/app/run/http";
-import { ApiSteps, DnsRecords } from "#/components/app/run/kinds";
+import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT, runStatus, statusLabel, toneOf } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
@@ -103,7 +103,8 @@ function RunDetail() {
   );
   const location = locationName(run.locationId);
   const detail = run.detail;
-  const failed = run.status === "failed" || run.status === "error";
+  const shown = runStatus(run);
+  const failed = shown === "failed" || shown === "error";
   const now = Date.now();
   const artifactUrl = (name: string) => `/api/v1/orgs/${org}/runs/${runId}/artifacts/${name}`;
   const frameUrl = (frame: Frame) => `${artifactUrl(frame.trace)}/entries/${encodeURIComponent(frame.entry)}`;
@@ -141,10 +142,10 @@ function RunDetail() {
   return (
     <Page>
       <PageHeader
-        lead={<StatusDot status={run.status} className="size-2.5" />}
+        lead={<StatusDot status={shown} className="size-2.5" />}
         title={run.checkName}
         meta={[
-          <StatusBadge key="status" status={run.status} />,
+          <StatusBadge key="status" status={shown} />,
           <Timestamp key="at" iso={run.startedAt} absolute />,
           location,
           ms(run.durationMs),
@@ -224,7 +225,12 @@ function RunDetail() {
               </Panel>
             </Section>
           )}
-          {(run.checkKind === "dns" || run.checkKind === "ssl") &&
+          {detail.tcp && (
+            <Section id="conversation" title="Connection">
+              <TcpConversation exchange={detail.tcp} />
+            </Section>
+          )}
+          {(run.checkKind === "dns" || run.checkKind === "ssl" || run.checkKind === "tcp") &&
             detail.assertions &&
             detail.assertions.length > 0 && (
               <Section id="assertions" title="Assertions">
@@ -273,7 +279,7 @@ function RunDetail() {
           {context.siblings.length > 0 && (
             <Section id="elsewhere" title="Same time elsewhere">
               <Panel className="flex flex-col gap-2 p-4">
-                <LocationResult name={location} status={run.status} durationMs={run.durationMs} />
+                <LocationResult name={location} status={shown} durationMs={run.durationMs} />
                 {context.siblings.map((sibling) => (
                   <Link
                     key={sibling.id}
@@ -283,7 +289,7 @@ function RunDetail() {
                   >
                     <LocationResult
                       name={locationName(sibling.locationId)}
-                      status={sibling.status}
+                      status={runStatus(sibling)}
                       durationMs={sibling.durationMs}
                     />
                   </Link>
@@ -381,13 +387,13 @@ function RunVerdict({
   locationName: (id: string | null | undefined) => string;
 }) {
   const verdict = run.detail.verdict;
-  const tone = toneOf(run.status);
+  const tone = toneOf(runStatus(run));
   const footer =
     context.siblings.length > 0 ? (
       <>
-        <LocationResult name={location} status={run.status} />
+        <LocationResult name={location} status={runStatus(run)} />
         {context.siblings.map((sibling) => (
-          <LocationResult key={sibling.id} name={locationName(sibling.locationId)} status={sibling.status} />
+          <LocationResult key={sibling.id} name={locationName(sibling.locationId)} status={runStatus(sibling)} />
         ))}
       </>
     ) : undefined;
@@ -406,7 +412,16 @@ function RunVerdict({
       </>,
     );
   }
-  lines.push(streakLine(context, location));
+  if (runStatus(run) === "not_judged") {
+    lines.push(
+      <>
+        ferricheck could not run the check here, so this run says nothing about the target. It does not count against
+        the check: no incident, no change to uptime. It was retried from another location if one was online.
+      </>,
+    );
+  } else {
+    lines.push(streakLine(context, location));
+  }
   return (
     <Verdict
       tone={tone}
@@ -439,9 +454,7 @@ function Attempts({ org, run, attempts }: { org: string; run: Run; attempts: Run
             <TabsTrigger key={attempt.id} value={attempt.id} asChild>
               <Link to="/$org/runs/$runId" params={{ org, runId: attempt.id }}>
                 Attempt {i + 1}{" "}
-                <span className={TEXT[toneOf(attempt.status)]}>
-                  {attempt.status.charAt(0).toUpperCase() + attempt.status.slice(1)}
-                </span>
+                <span className={TEXT[toneOf(runStatus(attempt))]}>{statusLabel(runStatus(attempt))}</span>
                 <span className="text-faint tabular-nums">{ms(attempt.durationMs)}</span>
               </Link>
             </TabsTrigger>

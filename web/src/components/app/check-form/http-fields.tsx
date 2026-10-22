@@ -37,6 +37,21 @@ export const SSL_SOURCES: SourceOption[] = [
   { value: "response_time", label: "Handshake time (ms)", comparisons: ["less_than", "greater_than"] },
 ];
 
+export const TCP_SOURCES: SourceOption[] = [
+  {
+    value: "response",
+    label: "Response text",
+    comparisons: ["contains", "not_contains", "matches", "equals", "is_empty", "not_empty"],
+  },
+  {
+    value: "response_bytes",
+    label: "Response bytes (hex)",
+    comparisons: ["contains", "not_contains", "matches", "equals", "is_empty", "not_empty"],
+  },
+  { value: "connect_time", label: "Connect time (ms)", comparisons: ["less_than", "greater_than"] },
+  { value: "response_time", label: "Total time (ms)", comparisons: ["less_than", "greater_than"] },
+];
+
 export const HTTP_SOURCES: SourceOption[] = [
   { value: "status_code", label: "Status code", comparisons: ["equals", "not_equals", "less_than", "greater_than"] },
   { value: "response_time", label: "Response time (ms)", comparisons: ["less_than", "greater_than"] },
