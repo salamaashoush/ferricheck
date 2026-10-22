@@ -467,6 +467,11 @@ struct Taken {
 /// location (counting the ones this claim gives it, so a claim interleaves
 /// organizations), then whichever must start soonest.
 ///
+/// A job running customer code goes only to a runner isolating it as
+/// strictly as its pool requires (a sandbox on every public pool), checked
+/// against the pool as it stands as well as against the requirement the
+/// job took from it when queued.
+///
 /// Ranking reads every due job at the location the runner fits, so a
 /// claim costs a sort over the location's due queue. Locking then walks a
 /// window of the ranking a few times larger than the room and skips rows
@@ -504,6 +509,7 @@ async fn take(
            AND (j.deadline IS NULL OR j.deadline > now())
            AND ($2::uuid IS NULL OR j.org_id = $2)
            AND job_matches(j.kind, j.resource, j.browser, j.labels, j.isolation, $4, $10, $11, $12, $13)
+           AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $12)
        ),
        ranked AS (
          SELECT id, resource,

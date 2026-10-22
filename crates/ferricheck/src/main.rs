@@ -56,6 +56,11 @@ enum Command {
     embedded_runner: bool,
     #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
     ferridriver: std::path::PathBuf,
+    /// The embedded runner's sandbox. Without one, `local` runs every
+    /// organization's browser jobs in this process: an install for
+    /// organizations its operator trusts.
+    #[command(flatten)]
+    sandbox: ferricheck_runner::sandbox::SandboxConfig,
   },
   /// Run checks for a location, taking work from the control plane.
   Runner {
@@ -142,12 +147,18 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
       server,
       embedded_runner,
       ferridriver,
+      sandbox,
     } => {
       let metrics = metrics_exporter_prometheus::PrometheusBuilder::new()
         .install_recorder()
         .context("installing the metrics recorder")?;
       if embedded_runner {
-        let token = embedded::register(&server).await?;
+        let isolation = if sandbox.runtime.is_some() {
+          ferricheck_core::Isolation::Sandbox
+        } else {
+          ferricheck_core::Isolation::Process
+        };
+        let token = embedded::register(&server, isolation).await?;
         let runner = RunnerConfig {
           url: url::Url::parse(&format!("http://127.0.0.1:{}", server.bind.port()))?,
           token,
@@ -160,6 +171,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
           listen: None,
           labels: Vec::new(),
           egress_proxy: false,
+          sandbox,
         };
         let shutdown = CancellationToken::new();
         let runner_shutdown = shutdown.clone();
@@ -233,8 +245,11 @@ mod embedded {
   use ferricheck_server::ServerConfig;
 
   /// Ensures the public location `local` and gives it a fresh runner token,
-  /// revoking the previous embedded runner's.
-  pub async fn register(config: &ServerConfig) -> anyhow::Result<String> {
+  /// revoking the previous embedded runner's. `local` requires the
+  /// isolation its runner gives: the one public pool allowed to require
+  /// less than a sandbox, since its runner shares the control plane's
+  /// process and nothing it runs could be isolated from the control plane.
+  pub async fn register(config: &ServerConfig, isolation: ferricheck_core::Isolation) -> anyhow::Result<String> {
     let pool = ferricheck_server::connect(config).await?;
     ferricheck_server::MIGRATOR.run(&pool).await?;
     let location = sqlx::query_scalar::<_, uuid::Uuid>(
@@ -244,6 +259,16 @@ mod embedded {
     )
     .fetch_one(&pool)
     .await?;
+    if isolation == ferricheck_core::Isolation::Process {
+      tracing::warn!(
+        "the embedded runner runs every organization's browser jobs in this process; give it a sandbox (FERRICHECK_SANDBOX) unless every organization here is yours"
+      );
+    }
+    sqlx::query("UPDATE locations SET isolation = $2 WHERE id = $1")
+      .bind(location)
+      .bind(isolation.as_str())
+      .execute(&pool)
+      .await?;
     let token = ferricheck_server::crypto::new_token(ferricheck_server::api::locations::RUNNER_TOKEN_PREFIX);
     sqlx::query(
       "UPDATE runners SET revoked_at = now() WHERE location_id = $1 AND name = 'embedded' AND revoked_at IS NULL",

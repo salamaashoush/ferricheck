@@ -70,6 +70,11 @@ pub struct Location {
   pub minimum_schedule: MinimumSchedule,
   /// What the schedule asks for now.
   pub desired_minimum: i32,
+  /// The least isolation this pool's workers must give a job that runs
+  /// customer code (suites, sessions, and every job with a browser): a
+  /// worker isolating less is never offered one. Always `sandbox` on a
+  /// public pool, which every organization shares.
+  pub isolation: Isolation,
 }
 
 /// Workers to keep running whatever the queue, by time window, so a burst
@@ -166,6 +171,7 @@ struct LocationRow {
   offline_alerted_at: Option<DateTime<Utc>>,
   minimum_schedule: serde_json::Value,
   desired_minimum: i32,
+  isolation: String,
 }
 
 impl From<LocationRow> for Location {
@@ -208,6 +214,7 @@ impl From<LocationRow> for Location {
         windows: Vec::new(),
       }),
       desired_minimum: row.desired_minimum,
+      isolation: row.isolation.parse().unwrap_or(Isolation::Sandbox),
     }
   }
 }
@@ -221,7 +228,8 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult
                  AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "queued!",
               coalesce(h.slots, 0) AS "slots!", coalesce(h.in_flight, 0) AS "in_flight!", h.last_seen_at,
               coalesce(h.versions, '{}') AS "online_versions!", l.tls, l.offline_alert_minutes, l.offline_alerted_at,
-              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS "desired_minimum!"
+              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS "desired_minimum!",
+              l.isolation
        FROM locations l
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,
@@ -259,6 +267,11 @@ pub struct LocationInput {
   /// Staff only: a location every organization can use.
   #[serde(default)]
   pub public: bool,
+  /// The least isolation the pool's workers must give a job that runs
+  /// customer code; `process` unless given. A public pool always requires
+  /// `sandbox`.
+  #[serde(default)]
+  pub isolation: Option<Isolation>,
 }
 
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path)),
@@ -277,14 +290,16 @@ async fn create(
   if slug.is_empty() {
     return Err(ApiError::Unprocessable("the slug needs a letter or digit".to_owned()));
   }
+  let isolation = pool_isolation(input.public, input.isolation)?;
   let owner = (!input.public).then_some(access.org_id);
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
-    "INSERT INTO locations (org_id, slug, name, region) VALUES ($1, $2, $3, $4) RETURNING id",
+    "INSERT INTO locations (org_id, slug, name, region, isolation) VALUES ($1, $2, $3, $4, $5) RETURNING id",
     owner,
     slug,
     name,
     input.region.trim(),
+    isolation.as_str(),
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -293,7 +308,7 @@ async fn create(
     &access,
     "location.created",
     id,
-    json!({ "name": name, "public": input.public }),
+    json!({ "name": name, "public": input.public, "isolation": isolation }),
   )
   .await?;
   publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
@@ -303,6 +318,19 @@ async fn create(
     .pop()
     .ok_or(ApiError::NotFound("location"))?;
   Ok((StatusCode::CREATED, Json(location)))
+}
+
+/// The isolation a pool asks for: what its owner chose, never less than a
+/// sandbox on a public pool.
+fn pool_isolation(public: bool, chosen: Option<Isolation>) -> ApiResult<Isolation> {
+  match (public, chosen) {
+    (true, Some(Isolation::Process)) => Err(ApiError::invalid(
+      "isolation",
+      "a public pool runs every organization's code, so it requires sandbox isolation",
+    )),
+    (true, _) => Ok(Isolation::Sandbox),
+    (false, chosen) => Ok(chosen.unwrap_or_default()),
+  }
 }
 
 /// A field in a patch: absent keeps the stored value, `null` clears it.
@@ -345,6 +373,9 @@ pub struct LocationPatch {
   /// The warm floor of workers by time window, which the pool's autoscaling
   /// signal reports as `desiredMinimum`.
   pub minimum_schedule: Option<MinimumSchedule>,
+  /// The least isolation the pool's workers must give a job that runs
+  /// customer code. A public pool cannot require less than `sandbox`.
+  pub isolation: Option<Isolation>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
@@ -377,6 +408,10 @@ async fn update(
   if let Some(schedule) = &changes.minimum_schedule {
     valid_schedule(&state, schedule).await?;
   }
+  let isolation = changes
+    .isolation
+    .map(|chosen| pool_isolation(!private, Some(chosen)))
+    .transpose()?;
   let schedule = changes
     .minimum_schedule
     .as_ref()
@@ -384,35 +419,14 @@ async fn update(
     .transpose()
     .map_err(anyhow::Error::from)?;
   let tls = match changes.tls {
-    Some(mut tls) => {
-      tls.validate("tls").map_err(|e| match e.field() {
-        Some(field) => ApiError::invalid(field, e.to_string()),
-        None => ApiError::Unprocessable(e.to_string()),
-      })?;
-      let wanted: Vec<String> = tls.secret_names().into_iter().collect();
-      let known = sqlx::query_scalar!(
-        r#"SELECT name AS "name!" FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)
-           UNION SELECT name FROM variables WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)"#,
-        access.org_id,
-        &wanted,
-      )
-      .fetch_all(&state.db)
-      .await?;
-      if let Some(missing) = wanted.iter().find(|name| !known.contains(name)) {
-        return Err(ApiError::invalid(
-          "tls",
-          format!("{missing} is not an organization secret or variable; add it under Secrets first"),
-        ));
-      }
-      Some(serde_json::to_value(&tls).map_err(anyhow::Error::from)?)
-    },
+    Some(tls) => Some(valid_tls(&state, access.org_id, tls).await?),
     None => None,
   };
   let mut tx = state.db.begin().await?;
   sqlx::query!(
     "UPDATE locations SET name = coalesce($2, name), region = coalesce($3, region), tls = coalesce($4, tls),
                           offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,
-                          minimum_schedule = coalesce($7, minimum_schedule)
+                          minimum_schedule = coalesce($7, minimum_schedule), isolation = coalesce($8, isolation)
      WHERE id = $1",
     id,
     name,
@@ -421,9 +435,22 @@ async fn update(
     changes.offline_alert_minutes != Patch::Keep,
     changes.offline_alert_minutes.value(),
     schedule,
+    isolation.map(Isolation::as_str),
   )
   .execute(&mut *tx)
   .await?;
+  // Work already waiting takes the pool's new rule, so the sweep of work no
+  // worker can run and the autoscaling signal read it as the claim does.
+  if let Some(isolation) = isolation {
+    sqlx::query!(
+      "UPDATE jobs SET isolation = $2
+       WHERE location_id = $1 AND status = 'queued' AND job_runs_customer_code(kind, browser)",
+      id,
+      isolation.as_str(),
+    )
+    .execute(&mut *tx)
+    .await?;
+  }
   audit::record(
     &mut *tx,
     &access,
@@ -435,6 +462,7 @@ async fn update(
       "tls": tls.is_some(),
       "offlineAlertMinutes": changes.offline_alert_minutes.value(),
       "minimumSchedule": changes.minimum_schedule,
+      "isolation": isolation,
     }),
   )
   .await?;
@@ -445,6 +473,31 @@ async fn update(
     .pop()
     .ok_or(ApiError::NotFound("location"))?;
   Ok(Json(location))
+}
+
+/// A private location's TLS defaults, checked, each secret they name one
+/// the organization has.
+async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResult<serde_json::Value> {
+  tls.validate("tls").map_err(|e| match e.field() {
+    Some(field) => ApiError::invalid(field, e.to_string()),
+    None => ApiError::Unprocessable(e.to_string()),
+  })?;
+  let wanted: Vec<String> = tls.secret_names().into_iter().collect();
+  let known = sqlx::query_scalar!(
+    r#"SELECT name AS "name!" FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)
+       UNION SELECT name FROM variables WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)"#,
+    org,
+    &wanted,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  if let Some(missing) = wanted.iter().find(|name| !known.contains(name)) {
+    return Err(ApiError::invalid(
+      "tls",
+      format!("{missing} is not an organization secret or variable; add it under Secrets first"),
+    ));
+  }
+  Ok(serde_json::to_value(&tls).map_err(anyhow::Error::from)?)
 }
 
 /// Whether the caller may manage the location; true when it is private.
