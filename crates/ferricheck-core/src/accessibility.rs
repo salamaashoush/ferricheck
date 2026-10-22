@@ -550,7 +550,7 @@ mod tests {
     assert!(defaults.page_quality.is_none());
     let round = CheckConfig::from_parts(crate::CheckKind::Accessibility, checked.body()).unwrap();
     assert_eq!(round, checked);
-    assert!(checked.secret_references().is_empty());
+    assert!(checked.references().is_empty());
   }
 
   #[test]

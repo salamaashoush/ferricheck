@@ -385,7 +385,12 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
       .contains("cannot use secrets")
   );
   // An accessibility check's trace keeps its URL the same way.
-  let audit = post(check("accessibility", json!({ "url": "{{BASE_URL}}/" }), Some(&staging))).await;
+  let audit = post(check(
+    "accessibility",
+    json!({ "url": "{{BASE_URL}}/" }),
+    Some(&staging),
+  ))
+  .await;
   assert_eq!(audit.status, StatusCode::CREATED, "{}", audit.body);
   let secret_audit = post(check(
     "accessibility",
@@ -393,7 +398,11 @@ async fn unknown_names_and_secret_pages_are_field_errors(pool: PgPool) {
     None,
   ))
   .await;
-  assert_eq!(secret_audit.body["error"]["field"], "config.url", "{}", secret_audit.body);
+  assert_eq!(
+    secret_audit.body["error"]["field"], "config.url",
+    "{}",
+    secret_audit.body
+  );
   let tested_page = app
     .post(
       &format!("{checks}/test"),
