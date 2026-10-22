@@ -86,6 +86,7 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body
       org_id: check.org_id,
       check_id: check.id,
       location_id: CONTROL_PLANE_LOCATION,
+      runner_id: None,
       job_id: None,
       trigger: Trigger::Api,
       attempt: 0,
@@ -103,6 +104,8 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body
           ..RunDetail::default()
         },
         artifacts: Vec::new(),
+        trace: None,
+        browser: None,
       },
     },
   )

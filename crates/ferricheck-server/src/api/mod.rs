@@ -23,6 +23,7 @@ pub mod keys;
 pub mod locations;
 pub mod maintenance;
 pub mod oauth;
+pub mod observability;
 pub mod orgs;
 pub mod ping;
 pub mod projects;
@@ -111,6 +112,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(maintenance::router())
     .merge(secrets::router())
     .merge(locations::router())
+    .merge(observability::router())
     .merge(keys::router())
     .merge(status_pages::router())
     .merge(drafts::router())

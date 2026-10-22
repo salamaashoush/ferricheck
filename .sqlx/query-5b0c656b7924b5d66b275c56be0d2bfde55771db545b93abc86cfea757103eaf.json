@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline\n       FROM leased l LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1",
+  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\"\n       FROM leased l LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
   "describe": {
     "columns": [
       {
@@ -179,6 +179,23 @@
         "name": "since_baseline",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "trace_propagation!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "trace_state?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "trace_state"
+          }
+        }
       }
     ],
     "parameters": {
@@ -207,8 +224,10 @@
       true,
       true,
       null,
-      null
+      null,
+      null,
+      true
     ]
   },
-  "hash": "65791ca91dbe6c8252c411ffa232968e4c0fe6624015f94c01e193fb45bec6d2"
+  "hash": "5b0c656b7924b5d66b275c56be0d2bfde55771db545b93abc86cfea757103eaf"
 }

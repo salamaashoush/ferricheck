@@ -1,0 +1,145 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)\n       RETURNING id, name, version, ferridriver_version, browsers, capacity, slots, in_flight, false AS \"online!\",\n                 last_seen_at, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ferridriver_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "ferridriver_version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "browsers",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "capacity",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "capacity"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "slots",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "slots"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "in_flight",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "in_flight"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "online!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "6487779f88d93631830a0c4aa45e85c9512e53d1a561b2e6bae97cce1229ed85"
+}

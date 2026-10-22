@@ -2,6 +2,7 @@
 //! replica: each claims its rows with `FOR UPDATE SKIP LOCKED`.
 
 pub mod digest;
+pub mod locations;
 pub mod maintenance;
 pub mod record;
 pub mod scheduler;
@@ -19,6 +20,7 @@ pub fn spawn_all(state: &AppState) {
   until_shutdown(state, digest::run_digests(state.clone()));
   until_shutdown(state, crate::notify::run_notifier(state.clone()));
   until_shutdown(state, crate::notify::alerts::run_escalations(state.clone()));
+  until_shutdown(state, locations::run_location_health(state.clone()));
 }
 
 /// Starts the listener that turns database notifications into events for

@@ -296,7 +296,7 @@ async fn test(
   let config: ChannelConfig = state.crypto.open_json(&row.config)?;
   let message = Message {
     event: "test".to_owned(),
-    incident_id: Uuid::nil(),
+    incident_id: Some(Uuid::nil()),
     title: "This is a test alert. If you can read it, the channel works.".to_owned(),
     severity: Severity::Major.as_str().to_owned(),
     check_name: Some("Example check".to_owned()),
@@ -308,6 +308,8 @@ async fn test(
     opened_at: Utc::now(),
     resolved_at: None,
     url: state.config.link(&format!("/{slug}/settings/alerts")),
+    location: None,
+    dedup_key: None,
   };
   send_checked(&state, &config, &message)
     .await
@@ -550,10 +552,10 @@ async fn deliveries(
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Delivery,
-    "SELECT n.id, n.channel_id, c.name AS channel_name, n.incident_id, n.event, n.status, n.attempts, n.last_error,
+    r#"SELECT n.id, n.channel_id AS "channel_id!", c.name AS channel_name, n.incident_id, n.event, n.status, n.attempts, n.last_error,
             n.created_at, n.sent_at
      FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
-     WHERE n.org_id = $1 AND n.id < $2 ORDER BY n.id DESC LIMIT $3",
+     WHERE n.org_id = $1 AND n.id < $2 ORDER BY n.id DESC LIMIT $3"#,
     access.org_id,
     cursor.before(),
     limit + 1,

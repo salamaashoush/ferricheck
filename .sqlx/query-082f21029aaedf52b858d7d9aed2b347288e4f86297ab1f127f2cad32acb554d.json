@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT otlp_headers FROM org_observability WHERE org_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "otlp_headers",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_headers"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "082f21029aaedf52b858d7d9aed2b347288e4f86297ab1f127f2cad32acb554d"
+}

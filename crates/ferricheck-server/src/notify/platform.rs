@@ -1,0 +1,118 @@
+//! Alerts about an organization's own private locations rather than its
+//! checks: a location with no runner online, a runner older than the
+//! control plane. They travel the same outbox as incident alerts, to the
+//! channels the organization picked for them, or by email to its owners
+//! and admins when it picked none.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::notify::channels::{ChannelConfig, Message};
+use crate::state::AppState;
+
+pub const OFFLINE: &str = "location.offline";
+pub const RECOVERED: &str = "location.recovered";
+pub const OUTDATED: &str = "runner.outdated";
+
+/// What an outbox row for a platform alert carries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformAlert {
+  pub location_id: Uuid,
+  pub location: String,
+  pub title: String,
+  /// `major` for a location without runners, `minor` for an old runner.
+  pub severity: String,
+  /// Ties an offline alert to the recovery that resolves it.
+  pub dedup_key: String,
+}
+
+/// Queues `event` for the organization's platform alert channels, or for
+/// its admins when it has none.
+pub async fn enqueue(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  event: &str,
+  alert: &PlatformAlert,
+) -> anyhow::Result<()> {
+  let payload = serde_json::to_value(alert)?;
+  let channels = sqlx::query_scalar!(
+    r#"SELECT ch.id FROM org_observability ob
+       JOIN alert_channels ch ON ch.id = ANY(ob.platform_alert_channel_ids) AND ch.org_id = ob.org_id AND ch.enabled
+       WHERE ob.org_id = $1"#,
+    org,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if channels.is_empty() {
+    sqlx::query!(
+      "INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)",
+      org,
+      event,
+      payload,
+    )
+    .execute(&mut **tx)
+    .await?;
+  } else {
+    sqlx::query!(
+      "INSERT INTO notifications (org_id, channel_id, event, payload)
+       SELECT $1, channel, $2, $3 FROM unnest($4::uuid[]) AS channel",
+      org,
+      event,
+      payload,
+      &channels,
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  Ok(())
+}
+
+/// The message a channel shows for a queued platform alert.
+pub async fn message(
+  state: &AppState,
+  org: Uuid,
+  event: &str,
+  created_at: DateTime<Utc>,
+  payload: serde_json::Value,
+) -> anyhow::Result<Message> {
+  let alert: PlatformAlert = serde_json::from_value(payload)?;
+  let organization = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1", org)
+    .fetch_one(&state.db)
+    .await?;
+  Ok(Message {
+    event: event.to_owned(),
+    incident_id: None,
+    title: alert.title,
+    severity: alert.severity,
+    check_name: None,
+    check_id: None,
+    project: None,
+    organization: organization.name,
+    error: None,
+    cause: None,
+    opened_at: created_at,
+    resolved_at: (event == RECOVERED).then(Utc::now),
+    url: state.config.link(&format!("/{}/settings/locations", organization.slug)),
+    location: Some(alert.location),
+    dedup_key: Some(alert.dedup_key),
+  })
+}
+
+/// Email to the organization's owners and admins, for an alert no channel
+/// was picked for.
+pub async fn admins(state: &AppState, org: Uuid) -> anyhow::Result<ChannelConfig> {
+  let to = sqlx::query_scalar!(
+    r#"SELECT u.email::text AS "email!" FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.org_id = $1 AND m.role IN ('owner', 'admin') ORDER BY m.created_at LIMIT 20"#,
+    org,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  if to.is_empty() {
+    anyhow::bail!("the organization has no owner or admin to tell");
+  }
+  Ok(ChannelConfig::Email { to })
+}

@@ -6,8 +6,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
-use serde::{Deserialize, Serialize};
+use ferricheck_core::protocol::{BrowserBuild, is_outdated};
+use ferricheck_core::{Role, TlsOptions};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -17,8 +18,10 @@ use crate::api::audit;
 use crate::api::types::{non_empty, slugify};
 use crate::auth::{Actor, ClientIp, OrgAccess};
 use crate::crypto::{hash_token, new_token};
+use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
+use crate::events::publish;
 use crate::state::AppState;
 
 pub const RUNNER_TOKEN_PREFIX: &str = "fcr";
@@ -26,7 +29,7 @@ pub const RUNNER_TOKEN_PREFIX: &str = "fcr";
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
-    .routes(routes!(delete))
+    .routes(routes!(update, delete))
     .routes(routes!(list_runners, create_runner))
     .routes(routes!(revoke_runner))
 }
@@ -41,29 +44,121 @@ pub struct Location {
   pub private: bool,
   /// Runners seen in the last two minutes.
   pub runners_online: i64,
+  /// Runners not revoked, online or not.
+  pub runners_total: i64,
   /// Jobs waiting for a runner right now.
   pub queued: i64,
+  /// Jobs the online runners run at once, and how many they are running.
+  pub slots: i64,
+  pub in_flight: i64,
+  /// When a runner here last called in.
+  pub last_seen_at: Option<DateTime<Utc>>,
+  /// The ferricheck versions the online runners run, oldest first.
+  pub versions: Vec<String>,
+  /// Online runners older than the control plane.
+  pub outdated_runners: i64,
+  /// Private locations: the CA bundle and client certificate checks here
+  /// use when they set none of their own.
+  pub tls: TlsOptions,
+  /// Private locations: minutes without a runner online before admins are
+  /// told; absent when they are not.
+  pub offline_alert_minutes: Option<i32>,
+  /// Since when the location has been reported offline.
+  pub offline_since: Option<DateTime<Utc>>,
+}
+
+struct LocationRow {
+  id: Uuid,
+  slug: String,
+  name: String,
+  region: String,
+  private: bool,
+  runners_online: i64,
+  runners_total: i64,
+  queued: i64,
+  slots: i64,
+  in_flight: i64,
+  last_seen_at: Option<DateTime<Utc>>,
+  online_versions: Vec<String>,
+  tls: serde_json::Value,
+  offline_alert_minutes: Option<i32>,
+  offline_alerted_at: Option<DateTime<Utc>>,
+}
+
+impl From<LocationRow> for Location {
+  fn from(row: LocationRow) -> Self {
+    let outdated = row
+      .online_versions
+      .iter()
+      .filter(|version| is_outdated(version, CONTROL_PLANE_VERSION))
+      .count();
+    let mut versions = row.online_versions;
+    versions.sort_by(|a, b| {
+      if is_outdated(a, b) {
+        std::cmp::Ordering::Less
+      } else if is_outdated(b, a) {
+        std::cmp::Ordering::Greater
+      } else {
+        a.cmp(b)
+      }
+    });
+    versions.dedup();
+    Self {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      region: row.region,
+      private: row.private,
+      runners_online: row.runners_online,
+      runners_total: row.runners_total,
+      queued: row.queued,
+      slots: row.slots,
+      in_flight: row.in_flight,
+      last_seen_at: row.last_seen_at,
+      versions,
+      outdated_runners: i64::try_from(outdated).unwrap_or(i64::MAX),
+      tls: serde_json::from_value(row.tls).unwrap_or_default(),
+      offline_alert_minutes: row.offline_alert_minutes.filter(|_| row.private),
+      offline_since: row.offline_alerted_at,
+    }
+  }
+}
+
+async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<Location>> {
+  let rows = sqlx::query_as!(
+    LocationRow,
+    r#"SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS "private!",
+              coalesce(h.online, 0) AS "runners_online!", coalesce(h.total, 0) AS "runners_total!",
+              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'
+                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "queued!",
+              coalesce(h.slots, 0) AS "slots!", coalesce(h.in_flight, 0) AS "in_flight!", h.last_seen_at,
+              coalesce(h.versions, '{}') AS "online_versions!", l.tls, l.offline_alert_minutes, l.offline_alerted_at
+       FROM locations l
+       LEFT JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,
+                count(*) AS total,
+                sum(r.slots) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS slots,
+                sum(r.in_flight) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS in_flight,
+                max(r.last_seen_at) AS last_seen_at,
+                array_agg(r.version) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes'
+                                              AND r.version IS NOT NULL) AS versions
+         FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
+       ) h ON true
+       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)
+       ORDER BY l.org_id NULLS FIRST, l.name"#,
+    org,
+    CONTROL_PLANE_LOCATION,
+    only,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(rows.into_iter().map(Location::from).collect())
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Location>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Location>>> {
-  let locations = sqlx::query_as!(
-    Location,
-    r#"SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS "private!",
-              (SELECT count(*) FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
-                 AND r.last_seen_at > now() - interval '2 minutes') AS "runners_online!",
-              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'
-                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "queued!"
-       FROM locations l
-       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2
-       ORDER BY l.org_id NULLS FIRST, l.name"#,
-    access.org_id,
-    CONTROL_PLANE_LOCATION,
-  )
-  .fetch_all(&state.db)
-  .await?;
-  Ok(Json(locations))
+  Ok(Json(locations(&state, access.org_id, None).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -114,22 +209,145 @@ async fn create(
     json!({ "name": name, "public": input.public }),
   )
   .await?;
+  publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
   tx.commit().await?;
-  Ok((
-    StatusCode::CREATED,
-    Json(Location {
-      id,
-      slug,
-      name,
-      region: input.region,
-      private: owner.is_some(),
-      runners_online: 0,
-      queued: 0,
-    }),
-  ))
+  let location = locations(&state, access.org_id, Some(id))
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("location"))?;
+  Ok((StatusCode::CREATED, Json(location)))
 }
 
-async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<()> {
+/// A field in a patch: absent keeps the stored value, `null` clears it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Patch<T> {
+  #[default]
+  Keep,
+  Clear,
+  Set(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Ok(Option::<T>::deserialize(deserializer)?.map_or(Self::Clear, Self::Set))
+  }
+}
+
+impl<T: Copy> Patch<T> {
+  fn value(self) -> Option<T> {
+    match self {
+      Self::Set(value) => Some(value),
+      Self::Keep | Self::Clear => None,
+    }
+  }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationPatch {
+  pub name: Option<String>,
+  pub region: Option<String>,
+  /// Private locations: what checks here use when they set no TLS options
+  /// of their own. Each field is usually a secret reference.
+  pub tls: Option<TlsOptions>,
+  /// Private locations: minutes without a runner online before admins are
+  /// told, 2 to 1440; `null` turns the alert off.
+  #[serde(default)]
+  #[schema(value_type = Option<i32>)]
+  pub offline_alert_minutes: Patch<i32>,
+}
+
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = LocationPatch, responses((status = 200, body = Location)))]
+async fn update(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  ip: ClientIp,
+  Path(path): Path<(String, Uuid)>,
+  Json(changes): Json<LocationPatch>,
+) -> ApiResult<Json<Location>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let private = owned_location(&state, &access, id).await?;
+  let name = changes
+    .name
+    .as_deref()
+    .map(|name| non_empty("name", name, 60))
+    .transpose()?;
+  let region = changes.region.as_deref().map(str::trim);
+  if !private && (changes.tls.is_some() || changes.offline_alert_minutes != Patch::Keep) {
+    return Err(ApiError::Unprocessable(
+      "TLS defaults and offline alerts belong to private locations".to_owned(),
+    ));
+  }
+  if let Patch::Set(minutes) = changes.offline_alert_minutes
+    && !(2..=1440).contains(&minutes)
+  {
+    return Err(ApiError::invalid("offlineAlertMinutes", "between 2 and 1440 minutes"));
+  }
+  let tls = match changes.tls {
+    Some(mut tls) => {
+      tls.validate("tls").map_err(|e| match e.field() {
+        Some(field) => ApiError::invalid(field, e.to_string()),
+        None => ApiError::Unprocessable(e.to_string()),
+      })?;
+      let wanted: Vec<String> = tls.secret_names().into_iter().collect();
+      let known = sqlx::query_scalar!(
+        "SELECT name FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)",
+        access.org_id,
+        &wanted,
+      )
+      .fetch_all(&state.db)
+      .await?;
+      if let Some(missing) = wanted.iter().find(|name| !known.contains(name)) {
+        return Err(ApiError::invalid(
+          "tls",
+          format!("{missing} is not an organization secret; add it under Secrets first"),
+        ));
+      }
+      Some(serde_json::to_value(&tls).map_err(anyhow::Error::from)?)
+    },
+    None => None,
+  };
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE locations SET name = coalesce($2, name), region = coalesce($3, region), tls = coalesce($4, tls),
+                          offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END
+     WHERE id = $1",
+    id,
+    name,
+    region,
+    tls,
+    changes.offline_alert_minutes != Patch::Keep,
+    changes.offline_alert_minutes.value(),
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    ip,
+    "location.updated",
+    id,
+    json!({
+      "name": name,
+      "region": region,
+      "tls": tls.is_some(),
+      "offlineAlertMinutes": changes.offline_alert_minutes.value(),
+    }),
+  )
+  .await?;
+  publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
+  tx.commit().await?;
+  let location = locations(&state, access.org_id, Some(id))
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("location"))?;
+  Ok(Json(location))
+}
+
+/// Whether the caller may manage the location; true when it is private.
+async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<bool> {
   let row = sqlx::query!(
     "SELECT org_id FROM locations WHERE id = $1 AND id <> $2",
     id,
@@ -139,8 +357,8 @@ async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiRe
   .await?
   .ok_or(ApiError::NotFound("location"))?;
   match row.org_id {
-    Some(org) if org == access.org_id => Ok(()),
-    None if matches!(access.actor, Actor::User { is_staff: true, .. }) => Ok(()),
+    Some(org) if org == access.org_id => Ok(true),
+    None if matches!(access.actor, Actor::User { is_staff: true, .. }) => Ok(false),
     None => Err(ApiError::Forbidden("public locations are managed by the platform")),
     Some(_) => Err(ApiError::NotFound("location")),
   }
@@ -163,6 +381,7 @@ async fn delete(
     .execute(&mut *tx)
     .await?;
   audit::record(&mut *tx, &access, ip, "location.deleted", id, json!({})).await?;
+  publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -173,10 +392,56 @@ pub struct Runner {
   pub id: Uuid,
   pub name: String,
   pub version: Option<String>,
+  /// Older than the control plane.
+  pub outdated: bool,
+  /// What `ferridriver --version` printed on the runner.
+  pub ferridriver_version: Option<String>,
+  /// The browsers ferridriver can launch there, with their versions.
+  pub browsers: Vec<BrowserBuild>,
+  /// Jobs it would take now.
   pub capacity: i32,
+  /// Jobs it runs at once, and how many it was running when it last called in.
+  pub slots: i32,
+  pub in_flight: i32,
   pub online: bool,
   pub last_seen_at: Option<DateTime<Utc>>,
   pub created_at: DateTime<Utc>,
+}
+
+struct RunnerRow {
+  id: Uuid,
+  name: String,
+  version: Option<String>,
+  ferridriver_version: Option<String>,
+  browsers: serde_json::Value,
+  capacity: i32,
+  slots: i32,
+  in_flight: i32,
+  online: bool,
+  last_seen_at: Option<DateTime<Utc>>,
+  created_at: DateTime<Utc>,
+}
+
+impl From<RunnerRow> for Runner {
+  fn from(row: RunnerRow) -> Self {
+    Self {
+      outdated: row
+        .version
+        .as_deref()
+        .is_some_and(|version| is_outdated(version, CONTROL_PLANE_VERSION)),
+      id: row.id,
+      name: row.name,
+      version: row.version,
+      ferridriver_version: row.ferridriver_version,
+      browsers: serde_json::from_value(row.browsers).unwrap_or_default(),
+      capacity: row.capacity,
+      slots: row.slots,
+      in_flight: row.in_flight,
+      online: row.online,
+      last_seen_at: row.last_seen_at,
+      created_at: row.created_at,
+    }
+  }
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
@@ -190,15 +455,15 @@ async fn list_runners(
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   let runners = sqlx::query_as!(
-    Runner,
-    r#"SELECT id, name, version, capacity, coalesce(last_seen_at > now() - interval '2 minutes', false) AS "online!",
-              last_seen_at, created_at
+    RunnerRow,
+    r#"SELECT id, name, version, ferridriver_version, browsers, capacity, slots, in_flight,
+              coalesce(last_seen_at > now() - interval '2 minutes', false) AS "online!", last_seen_at, created_at
        FROM runners WHERE location_id = $1 AND revoked_at IS NULL ORDER BY name"#,
     id
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(runners))
+  Ok(Json(runners.into_iter().map(Runner::from).collect()))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -230,15 +495,17 @@ async fn create_runner(
   let token = new_token(RUNNER_TOKEN_PREFIX);
   let mut tx = state.db.begin().await?;
   let runner = sqlx::query_as!(
-    Runner,
+    RunnerRow,
     r#"INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)
-       RETURNING id, name, version, capacity, false AS "online!", last_seen_at, created_at"#,
+       RETURNING id, name, version, ferridriver_version, browsers, capacity, slots, in_flight, false AS "online!",
+                 last_seen_at, created_at"#,
     location,
     name,
     hash_token(&token),
   )
   .fetch_one(&mut *tx)
-  .await?;
+  .await
+  .map(Runner::from)?;
   audit::record(
     &mut *tx,
     &access,

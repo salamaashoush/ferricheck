@@ -155,6 +155,8 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
         ferridriver: "ferridriver".into(),
         work_dir: None,
         allow_private_targets: true,
+        ca_file: None,
+        listen: None,
       },
       shutdown.clone(),
     ));
@@ -405,6 +407,8 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
         ferridriver: ferridriver(),
         work_dir: None,
         allow_private_targets: true,
+        ca_file: None,
+        listen: None,
       },
       shutdown.clone(),
     ));
@@ -606,6 +610,8 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
         ferridriver: ferridriver(),
         work_dir: None,
         allow_private_targets: true,
+        ca_file: None,
+        listen: None,
       },
       shutdown.clone(),
     ));
@@ -704,6 +710,8 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
         ferridriver: ferridriver(),
         work_dir: None,
         allow_private_targets: true,
+        ca_file: None,
+        listen: None,
       },
       shutdown.clone(),
     ));
@@ -767,6 +775,8 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
         ferridriver: ferridriver(),
         work_dir: None,
         allow_private_targets: true,
+        ca_file: None,
+        listen: None,
       },
       shutdown.clone(),
     ));
@@ -1156,6 +1166,8 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
         ferridriver: "ferridriver".into(),
         work_dir: None,
         allow_private_targets: true,
+        ca_file: None,
+        listen: None,
       },
       shutdown.clone(),
     ));

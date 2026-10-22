@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)\n       RETURNING id, name, version, capacity, false AS \"online!\", last_seen_at, created_at",
+  "query": "SELECT id, name, version, ferridriver_version, browsers, capacity, slots, in_flight,\n              coalesce(last_seen_at > now() - interval '2 minutes', false) AS \"online!\", last_seen_at, created_at\n       FROM runners WHERE location_id = $1 AND revoked_at IS NULL ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,28 @@
       },
       {
         "ordinal": 3,
+        "name": "ferridriver_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "ferridriver_version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "browsers",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "capacity",
         "type_info": "Int4",
         "origin": {
@@ -48,13 +70,35 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 6,
+        "name": "slots",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "slots"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "in_flight",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "in_flight"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "online!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 9,
         "name": "last_seen_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -65,7 +109,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -78,20 +122,22 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text",
-        "Bytea"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
       true,
+      true,
+      false,
+      false,
+      false,
       false,
       null,
       true,
       false
     ]
   },
-  "hash": "7a45eeb3a9d4c98d861379ef4e7b706df8f1fa7bbcd1c0ba337d1169e688580a"
+  "hash": "cb41c13d10f0c26becdb00ed5e7639df8ecd74312acbfa84655ae5d100b4ceb5"
 }

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tls FROM locations WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tls",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "tls"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1f69c05f934bb7efcfead7c632527e534aad48f1750e74661d008ef4b471ce2a"
+}

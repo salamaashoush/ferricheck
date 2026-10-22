@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, version, capacity, coalesce(last_seen_at > now() - interval '2 minutes', false) AS \"online!\",\n              last_seen_at, created_at\n       FROM runners WHERE location_id = $1 AND revoked_at IS NULL ORDER BY name",
+  "query": "SELECT r.id, r.name, r.version AS \"version!\", l.id AS location_id, l.org_id AS \"org_id!\",\n              l.name AS location\n       FROM runners r JOIN locations l ON l.id = r.location_id\n       WHERE l.org_id IS NOT NULL AND r.revoked_at IS NULL AND r.version IS NOT NULL\n         AND r.last_seen_at > now() - interval '2 minutes'\n         AND r.version_checked IS DISTINCT FROM (r.version || ' for ' || $1)\n       FOR UPDATE OF r SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "version",
+        "name": "version!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,47 +38,41 @@
       },
       {
         "ordinal": 3,
-        "name": "capacity",
-        "type_info": "Int4",
+        "name": "location_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "runners",
-            "name": "capacity"
+            "table": "locations",
+            "name": "id"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "online!",
-        "type_info": "Bool",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 5,
-        "name": "last_seen_at",
-        "type_info": "Timestamptz",
+        "name": "org_id!",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "runners",
-            "name": "last_seen_at"
+            "table": "locations",
+            "name": "org_id"
           }
         }
       },
       {
-        "ordinal": 6,
-        "name": "created_at",
-        "type_info": "Timestamptz",
+        "ordinal": 5,
+        "name": "location",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "runners",
-            "name": "created_at"
+            "table": "locations",
+            "name": "name"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Text"
       ]
     },
     "nullable": [
@@ -86,10 +80,9 @@
       false,
       true,
       false,
-      null,
       true,
       false
     ]
   },
-  "hash": "4110ed3764ebe675e03e5f3a4745c4e4ee945ccacb2e3e70bc5eb005eb181189"
+  "hash": "d8e152f78c7452ecb9240b60033bb534006959638d3a9649549b56a9185a2e17"
 }

@@ -348,6 +348,8 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
     browser,
     capture: ferricheck_core::capture::CapturePolicy::default(),
     context: ferricheck_core::BrowserContext::default(),
+    tls: ferricheck_core::TlsOptions::default(),
+    trace_hosts: Vec::new(),
   });
   enqueue_trial(
     state,

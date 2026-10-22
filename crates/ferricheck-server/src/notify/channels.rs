@@ -271,9 +271,13 @@ impl ChannelPatch {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
-  /// `opened`, `escalated`, `reminder`, `acknowledged`, `resolved`, `test`.
+  /// `opened`, `escalated`, `reminder`, `acknowledged`, `resolved`, `test`,
+  /// or, about a private location, `location.offline`,
+  /// `location.recovered` and `runner.outdated`.
   pub event: String,
-  pub incident_id: Uuid,
+  /// Absent on alerts about a location, which belong to no incident.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub incident_id: Option<Uuid>,
   pub title: String,
   /// `critical`, `major` or `minor`.
   pub severity: String,
@@ -287,16 +291,38 @@ pub struct Message {
   pub opened_at: DateTime<Utc>,
   pub resolved_at: Option<DateTime<Utc>>,
   pub url: String,
+  /// The private location an alert about one names.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub location: Option<String>,
+  /// What an incident tool deduplicates on when there is no incident: an
+  /// offline alert and the recovery that resolves it share one.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub dedup_key: Option<String>,
 }
 
 impl Message {
   fn subject(&self) -> &str {
-    self.check_name.as_deref().unwrap_or(&self.title)
+    self
+      .check_name
+      .as_deref()
+      .or(self.location.as_deref())
+      .unwrap_or(&self.title)
+  }
+
+  fn dedup_key(&self) -> String {
+    self
+      .dedup_key
+      .clone()
+      .or_else(|| self.incident_id.map(|id| id.to_string()))
+      .unwrap_or_default()
   }
 
   fn headline(&self) -> String {
     let subject = self.subject();
     match self.event.as_str() {
+      "location.offline" => format!("Location offline: {subject}"),
+      "location.recovered" => format!("Location back online: {subject}"),
+      "runner.outdated" => format!("Runner outdated: {subject}"),
       "resolved" => format!("Resolved: {subject}"),
       "acknowledged" => format!("Acknowledged: {subject}"),
       "escalated" => format!("Escalated: {subject}"),
@@ -325,7 +351,7 @@ impl Message {
     } else if let Some(error) = &self.error {
       let _ = write!(text, "\n{error}");
     }
-    if let Some(resolved) = self.resolved_at {
+    if let (Some(resolved), Some(_)) = (self.resolved_at, self.incident_id) {
       let minutes = (resolved - self.opened_at).num_minutes();
       let _ = write!(text, "\nDown for {minutes} min");
     }
@@ -334,8 +360,8 @@ impl Message {
 
   fn color(&self) -> &'static str {
     match self.event.as_str() {
-      "resolved" => "#16a34a",
-      "acknowledged" => "#ca8a04",
+      "resolved" | "location.recovered" => "#16a34a",
+      "acknowledged" | "runner.outdated" => "#ca8a04",
       "test" => "#2563eb",
       _ => "#dc2626",
     }
@@ -414,7 +440,7 @@ pub async fn deliver(
     },
     ChannelConfig::Pagerduty { routing_key } => {
       let action = match message.event.as_str() {
-        "resolved" => "resolve",
+        "resolved" | "location.recovered" => "resolve",
         "acknowledged" => "acknowledge",
         _ => "trigger",
       };
@@ -426,14 +452,14 @@ pub async fn deliver(
       let payload = json!({
         "routing_key": routing_key,
         "event_action": action,
-        "dedup_key": message.incident_id.to_string(),
+        "dedup_key": message.dedup_key(),
         "payload": {
           "summary": message.title,
           "source": message.subject(),
           "severity": severity,
           "custom_details": { "error": message.error, "cause": message.cause, "project": message.project },
         },
-        "links": [{ "href": message.url, "text": "Incident in ferricheck" }],
+        "links": [{ "href": message.url, "text": "Open in ferricheck" }],
       });
       post(http, "https://events.pagerduty.com/v2/enqueue", &payload).await
     },

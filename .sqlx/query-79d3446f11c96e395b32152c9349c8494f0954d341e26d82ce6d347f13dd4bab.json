@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT otlp_endpoint, otlp_headers FROM org_observability WHERE org_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "otlp_endpoint",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_endpoint"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "otlp_headers",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "otlp_headers"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "79d3446f11c96e395b32152c9349c8494f0954d341e26d82ce6d347f13dd4bab"
+}

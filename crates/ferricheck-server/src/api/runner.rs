@@ -12,7 +12,8 @@ use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep
 use ferricheck_core::protocol::{
   Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, LiveStep, MAX_LIVE_STEPS, RunReport, Task,
 };
-use ferricheck_core::{BrowserName, CheckConfig, CheckKind, ErrorCause, JobKind, Trigger};
+use ferricheck_core::{BrowserName, CheckConfig, CheckKind, ErrorCause, JobKind, TlsOptions, TraceContext, Trigger};
+use rand::RngExt as _;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -106,11 +107,18 @@ async fn claim(
   Json(request): Json<ClaimRequest>,
 ) -> ApiResult<Json<ClaimResponse>> {
   let lease = RUNNER_LEASE.as_secs_f64();
+  let count = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
   sqlx::query!(
-    "UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3 WHERE id = $1",
+    "UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
+                        ferridriver_version = $6, browsers = $7
+     WHERE id = $1",
     runner.runner,
     request.version,
     i32::try_from(request.capacity).unwrap_or(i32::MAX),
+    i32::try_from(request.slots).unwrap_or(i32::MAX),
+    count(request.in_flight.len()),
+    request.ferridriver.as_deref(),
+    serde_json::to_value(&request.browsers).map_err(anyhow::Error::from)?,
   )
   .execute(&state.db)
   .await?;
@@ -134,10 +142,7 @@ async fn claim(
 
   let capacity = request.capacity.min(MAX_JOBS_PER_CLAIM);
   if capacity == 0 {
-    return Ok(Json(ClaimResponse {
-      jobs: Vec::new(),
-      cancelled,
-    }));
+    return respond(&state, runner, Vec::new(), cancelled).await;
   }
   let wait = Duration::from_millis(u64::from(request.wait_ms)).min(MAX_CLAIM_WAIT);
   let deadline = tokio::time::Instant::now() + wait;
@@ -150,15 +155,35 @@ async fn claim(
     notified.as_mut().enable();
     let jobs = take_jobs(&state, runner, capacity).await?;
     if !jobs.is_empty() {
-      return Ok(Json(ClaimResponse { jobs, cancelled }));
+      return respond(&state, runner, jobs, cancelled).await;
     }
     if tokio::time::timeout_at(deadline, notified).await.is_err() {
-      return Ok(Json(ClaimResponse {
-        jobs: Vec::new(),
-        cancelled,
-      }));
+      return respond(&state, runner, Vec::new(), cancelled).await;
     }
   }
+}
+
+/// The claim's answer, with how much work is still waiting at the
+/// location, which the runner exposes for autoscaling.
+async fn respond(
+  state: &AppState,
+  runner: RunnerAuth,
+  jobs: Vec<Job>,
+  cancelled: Vec<Uuid>,
+) -> ApiResult<Json<ClaimResponse>> {
+  let queued = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "count!" FROM jobs
+       WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now() AND ($2::uuid IS NULL OR org_id = $2)"#,
+    runner.location,
+    runner.org,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(Json(ClaimResponse {
+    jobs,
+    cancelled,
+    queued: u32::try_from(queued).unwrap_or(u32::MAX),
+  }))
 }
 
 struct Claimed {
@@ -179,6 +204,8 @@ struct Claimed {
   kept_failures: Option<i32>,
   since_kept_failure: Option<i64>,
   since_baseline: Option<i64>,
+  trace_propagation: bool,
+  trace_state: Option<String>,
 }
 
 async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiResult<Vec<Job>> {
@@ -205,9 +232,11 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
               c.kind AS "check_kind?", c.config AS "config?", c.timeout_ms AS "timeout_ms?", c.degraded_ms,
               c.project_id AS "project_id?", cs.kept_failures AS "kept_failures?",
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
-              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline
+              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
+              coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?"
        FROM leased l LEFT JOIN checks c ON c.id = l.check_id
-       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1"#,
+       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1
+       LEFT JOIN org_observability ob ON ob.org_id = l.org_id"#,
     runner.location,
     i64::from(capacity),
     runner.runner,
@@ -216,9 +245,16 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
   )
   .fetch_all(&state.db)
   .await?;
+  if rows.is_empty() {
+    return Ok(Vec::new());
+  }
+  let location_tls = sqlx::query_scalar!("SELECT tls FROM locations WHERE id = $1", runner.location)
+    .fetch_one(&state.db)
+    .await?;
+  let location_tls: TlsOptions = serde_json::from_value(location_tls).unwrap_or_default();
   let mut jobs = Vec::with_capacity(rows.len());
   for row in rows {
-    match build_job(state, &row).await {
+    match build_job(state, &row, &location_tls).await {
       Ok(job) => jobs.push(job),
       Err(error) => {
         // A job that cannot be described cannot run; record why instead of
@@ -233,6 +269,8 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
           cause: Some(ErrorCause::Platform),
           detail: ferricheck_core::protocol::RunDetail::default(),
           artifacts: Vec::new(),
+          trace: None,
+          browser: None,
         };
         match (row.kind.parse::<JobKind>(), row.check_id) {
           (Ok(JobKind::Run), Some(check_id)) => {
@@ -242,6 +280,7 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
                 org_id: row.org_id,
                 check_id,
                 location_id: runner.location,
+                runner_id: Some(runner.runner),
                 job_id: Some(row.id),
                 trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
                 attempt: u16::try_from(row.attempt).unwrap_or(0),
@@ -272,9 +311,28 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
   Ok(jobs)
 }
 
-async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
+/// Fresh ids for one job's requests: the trace, and the span that stands
+/// for the run.
+fn new_trace(state: Option<&str>) -> TraceContext {
+  let mut rng = rand::rng();
+  loop {
+    let trace: [u8; 16] = rng.random();
+    let span: [u8; 8] = rng.random();
+    let context = TraceContext {
+      trace_id: hex::encode(trace),
+      span_id: hex::encode(span),
+      state: state.map(str::to_owned),
+    };
+    // All zeros is the one value the specification forbids.
+    if context.is_valid() {
+      return context;
+    }
+  }
+}
+
+async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
   let kind: JobKind = row.kind.parse()?;
-  let (task, project, overrides) = match kind {
+  let (mut task, project, overrides) = match kind {
     JobKind::Run => {
       let check_kind: CheckKind = row
         .check_kind
@@ -322,6 +380,20 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
       (Task::Explore { url, browser }, None, Vec::new())
     },
   };
+  // A private location's CA bundle and client certificate fill in what the
+  // check leaves unset, before secrets are chosen, so the ones they name
+  // travel with the job.
+  if let Task::Check { spec } = &mut task
+    && let Some(tls) = spec.config.tls_mut()
+  {
+    *tls = tls.over(location_tls);
+  }
+  let trace = match &task {
+    Task::Check { spec } if row.trace_propagation && spec.config.propagates_trace() => {
+      Some(new_trace(row.trace_state.as_deref()))
+    },
+    _ => None,
+  };
   let env = secrets_for(state, row.org_id, project, &task, overrides).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = match &task {
@@ -353,6 +425,7 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
     env,
     lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
     capture: capture.unwrap_or_default(),
+    trace,
   })
 }
 
@@ -486,6 +559,7 @@ async fn report(
           org_id: leased.org_id,
           check_id,
           location_id: leased.location_id,
+          runner_id: Some(runner.runner),
           job_id: Some(job),
           trigger: leased.trigger.parse().unwrap_or(Trigger::Schedule),
           attempt: u16::try_from(leased.attempt).unwrap_or(0),

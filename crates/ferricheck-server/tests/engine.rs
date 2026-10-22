@@ -69,6 +69,7 @@ async fn report_at(setup: &Setup, location: Uuid, status: RunStatus, retry: Opti
       org_id: setup.org,
       check_id: setup.check,
       location_id: location,
+      runner_id: None,
       job_id: None,
       trigger: if retry.is_some() {
         Trigger::Retry
@@ -88,6 +89,8 @@ async fn report_at(setup: &Setup, location: Uuid, status: RunStatus, retry: Opti
         cause: None,
         detail: RunDetail::default(),
         artifacts: Vec::new(),
+        trace: None,
+        browser: None,
       },
     },
   )
@@ -104,6 +107,7 @@ async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Op
       org_id: setup.org,
       check_id: setup.check,
       location_id: location,
+      runner_id: None,
       job_id: None,
       trigger: if retry_of.is_some() {
         Trigger::Retry
@@ -124,6 +128,8 @@ async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Op
         cause: Some(cause),
         detail: RunDetail::default(),
         artifacts: Vec::new(),
+        trace: None,
+        browser: None,
       },
     },
   )

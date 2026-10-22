@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE notifications SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1\n       WHERE id IN (\n         SELECT id FROM notifications WHERE status = 'pending' AND next_attempt_at <= now()\n         ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, channel_id, incident_id, event, attempts",
+  "query": "UPDATE notifications SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1\n       WHERE id IN (\n         SELECT id FROM notifications WHERE status = 'pending' AND next_attempt_at <= now()\n         ORDER BY next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, channel_id, incident_id, event, payload, attempts, created_at",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "channel_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "incident_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "event",
         "type_info": "Text",
         "origin": {
@@ -48,13 +59,35 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "attempts",
         "type_info": "Int2",
         "origin": {
           "Table": {
             "table": "notifications",
             "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "created_at"
           }
         }
       }
@@ -68,9 +101,12 @@
       false,
       false,
       true,
+      true,
+      false,
+      false,
       false,
       false
     ]
   },
-  "hash": "9dfd19774d009a420ee974123e5265d8657039052715f601116f992d9bd61988"
+  "hash": "e0aad3cf527474036690d92c877b9369e1b79d37fd22a3e278a67d1f0d08c1f3"
 }

@@ -28,6 +28,8 @@ pub struct RunInput {
   pub org_id: Uuid,
   pub check_id: Uuid,
   pub location_id: Uuid,
+  /// The runner that ran it, whose name and builds the run keeps.
+  pub runner_id: Option<Uuid>,
   pub job_id: Option<Uuid>,
   pub trigger: Trigger,
   pub attempt: u16,
@@ -64,6 +66,9 @@ struct CheckFacts {
   version: i32,
   severity: String,
   plan: String,
+  org_slug: String,
+  project: String,
+  otlp: bool,
 }
 
 pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
@@ -72,8 +77,10 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     CheckFacts,
     r#"SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
               c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
-              c.version, c.severity, o.plan
-       FROM checks c JOIN organizations o ON o.id = c.org_id
+              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project,
+              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
+                AS "otlp!"
+       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id
        WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
     input.check_id,
     input.org_id,
@@ -133,6 +140,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     } else if !manual {
       retry_platform_error(&mut tx, &input, run_id).await?;
     }
+    export_span(&mut tx, state, &input, &check, run_id, status).await?;
     publish_run(&mut tx, &input, run_id, status).await?;
     tx.commit().await?;
     if platform {
@@ -164,6 +172,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     outcome.resolved_incident = recover(&mut tx, &input, run_id, silenced).await?;
   }
 
+  export_span(&mut tx, state, &input, &check, run_id, status).await?;
   publish_run(&mut tx, &input, run_id, status).await?;
   tx.commit().await?;
   metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
@@ -330,11 +339,16 @@ async fn insert_run(
   )
   .fetch_one(&mut **tx)
   .await?;
+  let trace = input.report.trace.as_ref().filter(|trace| trace.is_valid());
+  let browser = input.report.browser.as_ref();
   sqlx::query!(
     r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
                          duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause,
-                         flaky)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)"#,
+                         flaky, runner_id, runner_name, runner_version, ferridriver_version, browser_name,
+                         browser_version, trace_id, span_id)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+              $19::uuid, rn.name, rn.version, rn.ferridriver_version, $20, $21, $22, $23
+       FROM (SELECT 1) AS one LEFT JOIN runners rn ON rn.id = $19"#,
     run_id,
     input.org_id,
     input.check_id,
@@ -357,10 +371,69 @@ async fn insert_run(
       .filter(|_| status == RunStatus::Error)
       .map(ErrorCause::as_str),
     flaky,
+    input.runner_id,
+    browser.map(|b| b.name.as_str()),
+    browser.map(|b| truncate(&b.version, 100)),
+    trace.map(|t| t.trace_id.as_str()),
+    trace.map(|t| t.span_id.as_str()),
   )
   .execute(&mut **tx)
   .await?;
   Ok(in_maintenance)
+}
+
+fn truncate(text: &str, max: usize) -> &str {
+  match text.char_indices().nth(max) {
+    Some((at, _)) => &text[..at],
+    None => text,
+  }
+}
+
+/// Queues the run's span for the organization's OTLP collector, in the
+/// run's own transaction, when it has one.
+async fn export_span(
+  tx: &mut Transaction<'_, Postgres>,
+  state: &AppState,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+  status: RunStatus,
+) -> sqlx::Result<()> {
+  if !check.otlp {
+    return Ok(());
+  }
+  let place = sqlx::query!(
+    r#"SELECT l.slug, l.name, (SELECT name FROM runners WHERE id = $2) AS "runner?"
+       FROM locations l WHERE l.id = $1"#,
+    input.location_id,
+    input.runner_id,
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  let body = crate::notify::otlp::export_request(&crate::notify::otlp::RunSpan {
+    organization: &check.org_slug,
+    run_id,
+    run_url: state.config.link(&format!("/{}/runs/{run_id}", check.org_slug)),
+    check_id: input.check_id,
+    check_name: &check.name,
+    check_kind: &check.kind,
+    project: &check.project,
+    location_slug: &place.slug,
+    location_name: &place.name,
+    status: status.as_str(),
+    attempt: input.attempt,
+    trigger: input.trigger.as_str(),
+    runner: place.runner.as_deref(),
+    report: &input.report,
+  });
+  sqlx::query!(
+    "INSERT INTO notifications (org_id, event, payload) VALUES ($1, 'otlp.span', $2)",
+    input.org_id,
+    body,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Heavy artifacts get the plan's expiry; the network log and anything the

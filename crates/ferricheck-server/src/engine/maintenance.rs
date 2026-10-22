@@ -42,6 +42,12 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;
+  // One span per run adds up; a delivered span has nothing left to show.
+  sqlx::query!(
+    "DELETE FROM notifications WHERE event = 'otlp.span' AND status <> 'pending' AND created_at < now() - interval '1 day'"
+  )
+  .execute(&state.db)
+  .await?;
   sqlx::query!("DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'")
     .execute(&state.db)
     .await?;

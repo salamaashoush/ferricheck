@@ -116,6 +116,8 @@ pub fn not_run(reason: &str) -> serde_json::Value {
     cause: None,
     detail: RunDetail::default(),
     artifacts: Vec::new(),
+    trace: None,
+    browser: None,
   })
   .unwrap_or_default()
 }

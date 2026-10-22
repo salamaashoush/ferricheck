@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
   "describe": {
     "columns": [
       {
@@ -156,6 +156,34 @@
             "name": "plan"
           }
         }
+      },
+      {
+        "ordinal": 14,
+        "name": "org_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "otlp!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -178,8 +206,11 @@
       true,
       false,
       false,
-      false
+      false,
+      false,
+      false,
+      null
     ]
   },
-  "hash": "e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825"
+  "hash": "957c1995d346cb4542dc66e30ebdb84ba86a6252cdc132226e974d48a1090828"
 }

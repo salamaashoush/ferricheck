@@ -128,6 +128,7 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
         org_id: row.org_id,
         check_id: row.id,
         location_id: CONTROL_PLANE_LOCATION,
+        runner_id: None,
         job_id: None,
         trigger: Trigger::Schedule,
         attempt: 0,
@@ -151,6 +152,8 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
             ..RunDetail::default()
           },
           artifacts: Vec::new(),
+          trace: None,
+          browser: None,
         },
       },
     )
@@ -260,7 +263,8 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt, retry_of, judged_location_id"#,
+       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt, retry_of, judged_location_id,
+                 runner_id"#,
     MAX_LEASE_LOSSES,
   )
   .fetch_all(&mut *tx)
@@ -285,6 +289,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
         org_id: job.org_id,
         check_id: job.check_id,
         location_id: job.location_id,
+        runner_id: job.runner_id,
         job_id: Some(job.id),
         trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
         attempt: u16::try_from(job.attempt).unwrap_or(0),
@@ -298,6 +303,8 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
           cause: Some(ErrorCause::Platform),
           detail: RunDetail::default(),
           artifacts: Vec::new(),
+          trace: None,
+          browser: None,
         },
       },
     )

@@ -24,7 +24,8 @@ pub struct Event {
   #[serde(skip_serializing)]
   pub org_id: Uuid,
   /// `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
-  /// `incident.resolved`, `check.updated`, `draft.updated`.
+  /// `incident.resolved`, `check.updated`, `draft.updated`, `location.updated`,
+  /// `observability.updated`.
   #[serde(rename = "type")]
   pub kind: String,
   pub data: serde_json::Value,

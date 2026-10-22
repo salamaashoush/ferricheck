@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, channel_id, event, payload)\n       SELECT $1, channel, $2, $3 FROM unnest($4::uuid[]) AS channel",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5c6276618bab4dc10125ee753a88aad35e04bf800f5677d28305eafc4d01d080"
+}

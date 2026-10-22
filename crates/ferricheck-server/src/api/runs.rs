@@ -153,6 +153,31 @@ pub struct Run {
   pub detail: RunDetail,
   pub artifacts: Vec<Artifact>,
   pub diagnosis: Option<Diagnosis>,
+  /// What ran it. Absent parts were not known: runs from before this was
+  /// recorded, and runs no runner took part in.
+  pub provenance: RunProvenance,
+  /// The trace the run's requests carried.
+  pub trace: Option<RunTrace>,
+}
+
+#[derive(Debug, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProvenance {
+  pub runner_id: Option<Uuid>,
+  pub runner_name: Option<String>,
+  pub runner_version: Option<String>,
+  pub ferridriver_version: Option<String>,
+  pub browser_name: Option<String>,
+  pub browser_version: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTrace {
+  pub trace_id: String,
+  pub span_id: String,
+  /// The organization's tracing backend, when it set a link template.
+  pub url: Option<String>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}", tag = "runs",
@@ -170,7 +195,9 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
   let row = sqlx::query!(
     r#"SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,
               r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
-              r.check_version, r.retry_of, r.flaky
+              r.check_version, r.retry_of, r.flaky, r.runner_id, r.runner_name, r.runner_version,
+              r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,
+              (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.id = $1 AND r.org_id = $2"#,
     id,
@@ -202,6 +229,22 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
     artifacts: serde_json::from_value(row.artifacts).map_err(anyhow::Error::from)?,
     // A diagnosis written by an older shape is dropped rather than failing the run.
     diagnosis: row.diagnosis.and_then(|value| serde_json::from_value(value).ok()),
+    provenance: RunProvenance {
+      runner_id: row.runner_id,
+      runner_name: row.runner_name,
+      runner_version: row.runner_version,
+      ferridriver_version: row.ferridriver_version,
+      browser_name: row.browser_name,
+      browser_version: row.browser_version,
+    },
+    trace: row.trace_id.zip(row.span_id).map(|(trace_id, span_id)| RunTrace {
+      url: row
+        .trace_url_template
+        .as_deref()
+        .map(|template| ferricheck_core::trace::trace_url(template, &trace_id)),
+      trace_id,
+      span_id,
+    }),
   })
 }
 
