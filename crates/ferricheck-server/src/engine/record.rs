@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::events::{publish, wake_location};
 use crate::notify::alerts;
+use crate::notify::channels::WebhookEvent;
 use crate::state::AppState;
 
 pub const CONTROL_PLANE_LOCATION: Uuid = Uuid::from_u128(1);
@@ -69,6 +70,7 @@ struct CheckFacts {
   org_slug: String,
   project: String,
   otlp: bool,
+  artifact_retention_days: Option<i32>,
 }
 
 pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
@@ -77,7 +79,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     CheckFacts,
     r#"SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
               c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
-              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project,
+              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,
               EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
                 AS "otlp!"
        FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id
@@ -114,7 +116,13 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
 
   let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
-  expire_artifacts(&mut tx, &mut input.report.artifacts, &check.plan).await?;
+  let artifact_days = crate::plans::limits(&check.plan)
+    .narrowed(&crate::plans::DataControls {
+      artifact_retention_days: check.artifact_retention_days.and_then(|days| u32::try_from(days).ok()),
+      ..crate::plans::DataControls::default()
+    })
+    .artifact_days;
+  expire_artifacts(&mut tx, &mut input.report.artifacts, artifact_days).await?;
   let flaky = passed_after_failing(&mut tx, &input, status).await?;
   let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
   if matches!(check.kind.as_str(), "browser" | "performance") {
@@ -154,10 +162,14 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   }
 
   rollup(&mut tx, &input, status, duration, in_maintenance, flaky).await?;
-  let (failures, passes) = advance_state(&mut tx, &input, run_id, status, duration).await?;
+  let streak = advance_state(&mut tx, &input, run_id, status, duration).await?;
+  let (failures, passes) = (streak.failures, streak.passes);
   usage(&mut tx, &input, &check, duration).await?;
 
   let silenced = in_maintenance || check.muted_until.is_some_and(|until| until > Utc::now());
+  if !silenced {
+    announce_run(&mut tx, &input, &check, run_id, status, &streak).await?;
+  }
   let mut outcome = Outcome {
     run_id,
     opened_incident: None,
@@ -436,14 +448,14 @@ async fn export_span(
   Ok(())
 }
 
-/// Heavy artifacts get the plan's expiry; the network log and anything the
-/// run summary depends on live as long as the run.
+/// Heavy artifacts get the organization's artifact retention; the network
+/// log and anything the run summary depends on live as long as the run.
 async fn expire_artifacts(
   tx: &mut Transaction<'_, Postgres>,
   artifacts: &mut [Artifact],
-  plan: &str,
+  days: u32,
 ) -> sqlx::Result<()> {
-  let expires_at = Utc::now() + chrono::Days::new(u64::from(crate::plans::limits(plan).artifact_days));
+  let expires_at = Utc::now() + chrono::Days::new(u64::from(days));
   for artifact in artifacts.iter_mut() {
     if matches!(artifact.kind(), ArtifactKind::Detail | ArtifactKind::Log) {
       continue;
@@ -555,13 +567,20 @@ async fn rollup(
   Ok(())
 }
 
+/// A location's streak after a run, and the failing streak it ended.
+struct Streak {
+  failures: i32,
+  passes: i32,
+  ended_failures: i32,
+}
+
 async fn advance_state(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
   run_id: Uuid,
   status: RunStatus,
   duration: i32,
-) -> sqlx::Result<(i32, i32)> {
+) -> sqlx::Result<Streak> {
   let failed = status.is_failure();
   let row = sqlx::query!(
     r#"INSERT INTO check_state (check_id, location_id, status, consecutive_failures, consecutive_passes,
@@ -574,7 +593,7 @@ async fn advance_state(
          last_run_id = EXCLUDED.last_run_id,
          last_run_at = EXCLUDED.last_run_at,
          last_duration_ms = EXCLUDED.last_duration_ms
-       RETURNING consecutive_failures, consecutive_passes"#,
+       RETURNING consecutive_failures, consecutive_passes, old.consecutive_failures AS "ended?""#,
     input.check_id,
     input.judged_location(),
     status.as_str(),
@@ -587,7 +606,40 @@ async fn advance_state(
   )
   .fetch_one(&mut **tx)
   .await?;
-  Ok((row.consecutive_failures, row.consecutive_passes))
+  Ok(Streak {
+    failures: row.consecutive_failures,
+    passes: row.consecutive_passes,
+    ended_failures: if failed { 0 } else { row.ended.unwrap_or(0) },
+  })
+}
+
+/// Tells subscribed webhooks a judged run failed, or that a location's
+/// failing streak ended.
+async fn announce_run(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+  status: RunStatus,
+  streak: &Streak,
+) -> sqlx::Result<()> {
+  let (event, data) = if status.is_failure() {
+    (
+      WebhookEvent::RunFailed,
+      json!({ "runId": run_id, "checkId": input.check_id, "checkName": check.name,
+              "locationId": input.judged_location(), "status": status, "error": input.report.error,
+              "attempt": input.attempt, "consecutiveFailures": streak.failures }),
+    )
+  } else if streak.ended_failures > 0 {
+    (
+      WebhookEvent::RunRecovered,
+      json!({ "runId": run_id, "checkId": input.check_id, "checkName": check.name,
+              "locationId": input.judged_location(), "status": status, "failedRuns": streak.ended_failures }),
+    )
+  } else {
+    return Ok(());
+  };
+  crate::notify::emit(&mut **tx, input.org_id, event, data).await
 }
 
 async fn usage(

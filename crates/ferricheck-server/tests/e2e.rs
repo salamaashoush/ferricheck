@@ -198,7 +198,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
       .unwrap();
     assert_eq!(
       signature,
-      ferricheck_server::notify::channels::sign("hook-secret", timestamp, &raw).unwrap()
+      ferricheck_server::notify::deliver::sign("hook-secret", timestamp, &raw)
     );
 
     let incidents = app

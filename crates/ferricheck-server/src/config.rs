@@ -58,6 +58,11 @@ pub struct ServerConfig {
   /// for tests against a stand-in provider.
   #[arg(long, env = "FERRICHECK_OAUTH_TEST_BASE", hide = true)]
   pub oauth_test_base: Option<url::Url>,
+  /// Sends `PagerDuty`, Jira Service Management and incident.io alerts to
+  /// `{base}/{vendor}/...` instead of their own hosts, for tests against a
+  /// stand-in.
+  #[arg(long, env = "FERRICHECK_VENDOR_TEST_BASE", hide = true)]
+  pub vendor_test_base: Option<url::Url>,
 
   /// Stripe billing; without it every organization stays on its current plan.
   #[arg(long, env = "STRIPE_SECRET_KEY", hide_env_values = true)]

@@ -64,7 +64,17 @@ pub async fn enqueue(tx: &mut Transaction<'_, Postgres>, incident: Uuid, event: 
       }
     }
   }
-  let mut channels: Vec<Uuid> = Vec::new();
+  // Webhooks subscribed to the incident event hear about every check's,
+  // as a route covering the organization would send it.
+  let mut channels: Vec<Uuid> = sqlx::query_scalar!(
+    r#"SELECT ch.id FROM incidents i
+       JOIN alert_channels ch ON ch.org_id = i.org_id AND ch.enabled AND ch.kind = 'webhook'
+       WHERE i.id = $1 AND ('incident.' || $2) = ANY(ch.events)"#,
+    incident,
+    event,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
   for route in &routes {
     let reached = reached_steps(tx, incident, route.id).await?;
     channels.extend(

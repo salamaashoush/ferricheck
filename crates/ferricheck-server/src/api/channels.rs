@@ -12,9 +12,10 @@ use uuid::Uuid;
 use crate::api::audit;
 use crate::api::checks::normalize_tags;
 use crate::api::types::{Cursor, Page, required};
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
-use crate::notify::channels::{ChannelConfig, ChannelPatch, ChannelSettings, Message};
+use crate::notify::channels::{ChannelConfig, ChannelPatch, ChannelSettings, Message, WebhookEvent};
+use crate::notify::deliver::{Envelope, Payload, new_secret};
 use crate::notify::send_checked;
 use crate::state::AppState;
 
@@ -23,6 +24,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list, create))
     .routes(routes!(get_channel, update, delete))
     .routes(routes!(test))
+    .routes(routes!(rotate_secret))
+    .routes(routes!(replay))
     .routes(routes!(list_routes, create_route))
     .routes(routes!(update_route, delete_route))
     .routes(routes!(deliveries))
@@ -37,6 +40,10 @@ pub struct Channel {
   /// The non-secret description, e.g. the webhook's host.
   pub summary: String,
   pub enabled: bool,
+  /// Events a webhook receives beyond its routes' incidents.
+  pub events: Vec<String>,
+  /// Why ferricheck switched the channel off itself.
+  pub disabled_reason: Option<String>,
   pub created_at: DateTime<Utc>,
 }
 
@@ -45,7 +52,8 @@ pub struct Channel {
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Channel>>> {
   let channels = sqlx::query_as!(
     Channel,
-    "SELECT id, kind, name, summary, enabled, created_at FROM alert_channels WHERE org_id = $1 ORDER BY name",
+    "SELECT id, kind, name, summary, enabled, events, disabled_reason, created_at
+     FROM alert_channels WHERE org_id = $1 ORDER BY name",
     access.org_id
   )
   .fetch_all(&state.db)
@@ -63,6 +71,9 @@ pub struct ChannelInput {
   /// Route every check in the organization here on creation.
   #[serde(default)]
   pub route_all: bool,
+  /// For a webhook: the events it subscribes to.
+  #[serde(default)]
+  pub events: Vec<WebhookEvent>,
 }
 
 const fn yes() -> bool {
@@ -74,24 +85,37 @@ const fn yes() -> bool {
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<ChannelInput>,
 ) -> ApiResult<(StatusCode, Json<Channel>)> {
   access.require(Role::Admin)?;
   let name = required("name", &input.name, 80)?;
-  validate(&input.config)?;
-  let sealed = state.crypto.seal_json(&input.config)?;
+  let mut config = input.config;
+  if let ChannelConfig::Webhook {
+    previous_secret,
+    previous_until,
+    ..
+  } = &mut config
+  {
+    // A rotation only starts from the rotate endpoint.
+    *previous_secret = None;
+    *previous_until = None;
+  }
+  validate(&config)?;
+  let events = subscriptions(&config, &input.events)?;
+  let sealed = state.crypto.seal_json(&config)?;
   let mut tx = state.db.begin().await?;
   let channel = sqlx::query_as!(
     Channel,
-    "INSERT INTO alert_channels (org_id, kind, name, config, summary, enabled) VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING id, kind, name, summary, enabled, created_at",
+    "INSERT INTO alert_channels (org_id, kind, name, config, summary, enabled, events)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING id, kind, name, summary, enabled, events, disabled_reason, created_at",
     access.org_id,
-    input.config.kind().as_str(),
+    config.kind().as_str(),
     name,
     sealed,
-    input.config.summary(),
+    config.summary(),
     input.enabled,
+    &events,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -107,10 +131,9 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "channel.created",
     channel.id,
-    json!({ "name": channel.name, "kind": channel.kind }),
+    json!({ "name": channel.name, "kind": channel.kind, "summary": channel.summary, "events": channel.events }),
   )
   .await?;
   tx.commit().await?;
@@ -120,7 +143,18 @@ async fn create(
 fn validate(config: &ChannelConfig) -> ApiResult<()> {
   config
     .validate()
-    .map_err(|message| ApiError::invalid(format!("config.{}", config.field()), message))
+    .map_err(|(field, message)| ApiError::invalid(format!("config.{field}"), message))
+}
+
+/// The events a channel may subscribe to: only webhooks take any.
+fn subscriptions(config: &ChannelConfig, events: &[WebhookEvent]) -> ApiResult<Vec<String>> {
+  if !events.is_empty() && !matches!(config, ChannelConfig::Webhook { .. }) {
+    return Err(ApiError::invalid("events", "only webhooks subscribe to events"));
+  }
+  let mut names: Vec<String> = events.iter().map(|event| event.as_str().to_owned()).collect();
+  names.sort_unstable();
+  names.dedup();
+  Ok(names)
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -142,7 +176,8 @@ async fn get_channel(
   let (_, id) = path;
   access.require(Role::Admin)?;
   let row = sqlx::query!(
-    "SELECT id, kind, name, summary, enabled, created_at, config FROM alert_channels WHERE id = $1 AND org_id = $2",
+    "SELECT id, kind, name, summary, enabled, events, disabled_reason, created_at, config
+     FROM alert_channels WHERE id = $1 AND org_id = $2",
     id,
     access.org_id
   )
@@ -157,6 +192,8 @@ async fn get_channel(
       name: row.name,
       summary: row.summary,
       enabled: row.enabled,
+      events: row.events,
+      disabled_reason: row.disabled_reason,
       created_at: row.created_at,
     },
     settings: ChannelSettings::from(&config),
@@ -169,7 +206,10 @@ pub struct ChannelUpdate {
   /// The new configuration; credentials left out keep their stored value.
   /// Omit to keep the configuration as it is.
   pub config: Option<ChannelPatch>,
+  /// Turning a channel back on clears why it was switched off.
   pub enabled: Option<bool>,
+  /// For a webhook: the events it subscribes to, replacing the list.
+  pub events: Option<Vec<WebhookEvent>>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/channels/{id}", tag = "alerting",
@@ -177,7 +217,6 @@ pub struct ChannelUpdate {
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<ChannelUpdate>,
 ) -> ApiResult<Json<Channel>> {
@@ -189,51 +228,61 @@ async fn update(
     .map(|name| required("name", name, 80))
     .transpose()?;
   let mut tx = state.db.begin().await?;
-  let (sealed, summary, kind) = match input.config {
-    Some(change) => {
-      let stored = sqlx::query_scalar!(
-        "SELECT config FROM alert_channels WHERE id = $1 AND org_id = $2 FOR UPDATE",
-        id,
-        access.org_id
-      )
-      .fetch_optional(&mut *tx)
-      .await?
-      .ok_or(ApiError::NotFound("channel"))?;
-      let config = change
-        .apply(state.crypto.open_json(&stored)?)
-        .map_err(|(field, message)| ApiError::invalid(format!("config.{field}"), message))?;
-      validate(&config)?;
-      (
-        Some(state.crypto.seal_json(&config)?),
-        Some(config.summary()),
-        Some(config.kind().as_str()),
-      )
-    },
-    None => (None, None, None),
-  };
-  let channel = sqlx::query_as!(
-    Channel,
-    "UPDATE alert_channels SET name = coalesce($3, name), config = coalesce($4, config), summary = coalesce($5, summary),
-            kind = coalesce($6, kind), enabled = coalesce($7, enabled)
-     WHERE id = $1 AND org_id = $2 RETURNING id, kind, name, summary, enabled, created_at",
+  let before = sqlx::query!(
+    "SELECT name, kind, summary, enabled, events, config FROM alert_channels WHERE id = $1 AND org_id = $2 FOR UPDATE",
     id,
-    access.org_id,
-    name,
-    sealed,
-    summary,
-    kind,
-    input.enabled,
+    access.org_id
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("channel"))?;
+  let stored: ChannelConfig = state.crypto.open_json(&before.config)?;
+  let config = match input.config {
+    Some(change) => {
+      let config = change
+        .apply(stored)
+        .map_err(|(field, message)| ApiError::invalid(format!("config.{field}"), message))?;
+      validate(&config)?;
+      config
+    },
+    None => stored,
+  };
+  let events = match &input.events {
+    Some(events) => subscriptions(&config, events)?,
+    None if matches!(config, ChannelConfig::Webhook { .. }) => before.events.clone(),
+    None => Vec::new(),
+  };
+  let channel = sqlx::query_as!(
+    Channel,
+    "UPDATE alert_channels SET name = coalesce($3, name), config = $4, summary = $5, kind = $6,
+            enabled = coalesce($7, enabled), events = $8,
+            disabled_reason = CASE WHEN $7 THEN NULL ELSE disabled_reason END
+     WHERE id = $1 AND org_id = $2
+     RETURNING id, kind, name, summary, enabled, events, disabled_reason, created_at",
+    id,
+    access.org_id,
+    name,
+    state.crypto.seal_json(&config)?,
+    config.summary(),
+    config.kind().as_str(),
+    input.enabled,
+    &events,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  // Credentials never reach the log: the summary stands in for them.
+  let changes = audit::diff(
+    &json!({ "name": before.name, "kind": before.kind, "summary": before.summary, "enabled": before.enabled,
+             "events": before.events }),
+    &json!({ "name": channel.name, "kind": channel.kind, "summary": channel.summary, "enabled": channel.enabled,
+             "events": channel.events }),
+  );
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "channel.updated",
     id,
-    json!({ "name": channel.name }),
+    json!({ "name": channel.name, "changes": changes }),
   )
   .await?;
   tx.commit().await?;
@@ -245,7 +294,6 @@ async fn update(
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -269,12 +317,13 @@ async fn delete(
   )
   .execute(&mut *tx)
   .await?;
-  audit::record(&mut *tx, &access, ip, "channel.deleted", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "channel.deleted", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
-/// Sends a sample alert now and reports what the channel answered.
+/// Sends a sample alert now and reports what the channel answered. The
+/// attempt is kept in the delivery log like any other.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/channels/{id}/test", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 503, description = "Delivery failed")))]
 async fn test(
@@ -311,10 +360,128 @@ async fn test(
     location: None,
     dedup_key: None,
   };
-  send_checked(&state, &config, &message)
-    .await
-    .map_err(|error| ApiError::Unavailable(format!("the channel did not accept the message: {error:#}")))?;
-  Ok(StatusCode::NO_CONTENT)
+  let record = serde_json::to_value(&message).map_err(anyhow::Error::from)?;
+  let envelope = Envelope {
+    id: Uuid::now_v7(),
+    payload: Payload::Incident(Box::new(message)),
+    link: None,
+  };
+  let outcome = send_checked(&state, &config, &envelope).await;
+  let (receipt, error) = match outcome {
+    Ok(receipt) => (receipt, None),
+    Err(failure) => (failure.receipt, Some(failure.message)),
+  };
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "INSERT INTO notifications (id, org_id, channel_id, event, payload, status, attempts, last_error, sent_at,
+                                attempted_at, response_status, latency_ms, response_excerpt)
+     VALUES ($1, $2, $3, 'test', $4, $5, 1, $6, CASE WHEN $6::text IS NULL THEN now() END, now(), $7, $8, $9)",
+    envelope.id,
+    access.org_id,
+    id,
+    record,
+    if error.is_none() { "sent" } else { "failed" },
+    error,
+    receipt.status.and_then(|s| i16::try_from(s).ok()),
+    receipt.latency_ms.and_then(|ms| i32::try_from(ms).ok()),
+    receipt.excerpt,
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "channel.tested",
+    id,
+    json!({ "delivered": error.is_none() }),
+  )
+  .await?;
+  tx.commit().await?;
+  match error {
+    None => Ok(StatusCode::NO_CONTENT),
+    Some(error) => Err(ApiError::Unavailable(format!(
+      "the channel did not accept the message: {error}"
+    ))),
+  }
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Rotation {
+  /// How long the previous secret keeps signing beside the new one; a day
+  /// unless given, at most a week.
+  pub overlap_minutes: Option<u32>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RotatedSecret {
+  /// The new signing secret, shown this once.
+  pub secret: String,
+  /// Until when requests also carry a signature with the previous secret.
+  pub previous_valid_until: Option<DateTime<Utc>>,
+}
+
+/// Replaces a webhook's signing secret with a new Standard Webhooks one.
+/// Until the overlap ends, every request carries a signature with each, so
+/// receivers can switch over without dropping a delivery.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/channels/{id}/rotate-secret", tag = "alerting",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Rotation, responses((status = 200, body = RotatedSecret)))]
+async fn rotate_secret(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  body: Option<Json<Rotation>>,
+) -> ApiResult<Json<RotatedSecret>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let overlap = body.and_then(|Json(body)| body.overlap_minutes).unwrap_or(24 * 60);
+  if overlap > 7 * 24 * 60 {
+    return Err(ApiError::invalid("overlapMinutes", "at most a week"));
+  }
+  let mut tx = state.db.begin().await?;
+  let stored = sqlx::query_scalar!(
+    "SELECT config FROM alert_channels WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("channel"))?;
+  let ChannelConfig::Webhook { url, secret, .. } = state.crypto.open_json(&stored)? else {
+    return Err(ApiError::Unprocessable(
+      "only webhooks have a signing secret".to_owned(),
+    ));
+  };
+  let fresh = new_secret();
+  let until = (secret.is_some() && overlap > 0).then(|| Utc::now() + chrono::Duration::minutes(i64::from(overlap)));
+  let config = ChannelConfig::Webhook {
+    url,
+    previous_secret: secret.filter(|_| until.is_some()),
+    previous_until: until,
+    secret: Some(fresh.clone()),
+  };
+  sqlx::query!(
+    "UPDATE alert_channels SET config = $2, summary = $3 WHERE id = $1",
+    id,
+    state.crypto.seal_json(&config)?,
+    config.summary(),
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "channel.secret_rotated",
+    id,
+    json!({ "overlapMinutes": overlap }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(RotatedSecret {
+    secret: fresh,
+    previous_valid_until: until,
+  }))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -335,6 +502,11 @@ pub struct Route {
   /// Repeats the alert this often while the incident stays open and
   /// unacknowledged.
   pub remind_minutes: Option<i32>,
+}
+
+fn route_data(route: &Route) -> serde_json::Value {
+  json!({ "channelId": route.channel_id, "policyId": route.policy_id, "projectId": route.project_id,
+          "checkId": route.check_id, "tags": route.tags, "events": route.events, "remindMinutes": route.remind_minutes })
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path)),
@@ -453,6 +625,7 @@ async fn create_route(
 ) -> ApiResult<(StatusCode, Json<Route>)> {
   access.write()?;
   let valid = check_route(&state, access.org_id, &input).await?;
+  let mut tx = state.db.begin().await?;
   let route = sqlx::query_as!(
     Route,
     "INSERT INTO alert_routes (org_id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes)
@@ -467,8 +640,10 @@ async fn create_route(
     &valid.events,
     valid.remind_minutes,
   )
-  .fetch_one(&state.db)
+  .fetch_one(&mut *tx)
   .await?;
+  audit::record(&mut *tx, &access, "alert_route.created", route.id, route_data(&route)).await?;
+  tx.commit().await?;
   Ok((StatusCode::CREATED, Json(route)))
 }
 
@@ -485,6 +660,7 @@ async fn update_route(
   let (_, id) = path;
   access.write()?;
   let valid = check_route(&state, access.org_id, &input).await?;
+  let mut tx = state.db.begin().await?;
   let route = sqlx::query_as!(
     Route,
     "UPDATE alert_routes SET channel_id = $3, policy_id = $4, project_id = $5, check_id = $6, tags = $7, events = $8,
@@ -501,9 +677,11 @@ async fn update_route(
     &valid.events,
     valid.remind_minutes,
   )
-  .fetch_optional(&state.db)
+  .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("route"))?;
+  audit::record(&mut *tx, &access, "alert_route.updated", route.id, route_data(&route)).await?;
+  tx.commit().await?;
   Ok(Json(route))
 }
 
@@ -516,13 +694,18 @@ async fn delete_route(
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
   access.write()?;
-  sqlx::query!(
+  let mut tx = state.db.begin().await?;
+  let deleted = sqlx::query!(
     "DELETE FROM alert_routes WHERE id = $1 AND org_id = $2",
     id,
     access.org_id
   )
-  .execute(&state.db)
+  .execute(&mut *tx)
   .await?;
+  if deleted.rows_affected() > 0 {
+    audit::record(&mut *tx, &access, "alert_route.deleted", id, json!({})).await?;
+  }
+  tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
@@ -533,34 +716,116 @@ pub struct Delivery {
   pub channel_id: Uuid,
   pub channel_name: String,
   pub incident_id: Option<Uuid>,
+  /// An incident event (`opened`, `resolved`, ...), `test`, or a webhook
+  /// event type (`check.updated`, `audit.recorded`, ...).
   pub event: String,
+  /// `pending`, `sent` or `failed`.
   pub status: String,
   pub attempts: i16,
   pub last_error: Option<String>,
+  /// The HTTP status of the latest attempt.
+  pub response_status: Option<i16>,
+  pub latency_ms: Option<i32>,
+  /// The start of the latest response body.
+  pub response_excerpt: Option<String>,
+  pub attempted_at: Option<DateTime<Utc>>,
+  /// The delivery this one replays; both carry the same `webhook-id`.
+  pub replay_of: Option<Uuid>,
   pub created_at: DateTime<Utc>,
   pub sent_at: Option<DateTime<Utc>>,
 }
 
-/// The delivery log: what was sent where, and what failed.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/notifications", tag = "alerting", params(("org" = String, Path), Cursor),
-  responses((status = 200, body = Page<Delivery>)))]
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct DeliveryFilter {
+  /// Only this channel's deliveries.
+  pub channel: Option<Uuid>,
+  /// `pending`, `sent` or `failed`.
+  pub status: Option<String>,
+}
+
+/// The delivery log: what was sent where, what the far end answered, and
+/// what failed.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/notifications", tag = "alerting",
+  params(("org" = String, Path), Cursor, DeliveryFilter), responses((status = 200, body = Page<Delivery>)))]
 async fn deliveries(
   State(state): State<AppState>,
   access: OrgAccess,
   Query(cursor): Query<Cursor>,
+  Query(filter): Query<DeliveryFilter>,
 ) -> ApiResult<Json<Page<Delivery>>> {
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Delivery,
     r#"SELECT n.id, n.channel_id AS "channel_id!", c.name AS channel_name, n.incident_id, n.event, n.status, n.attempts, n.last_error,
-            n.created_at, n.sent_at
+            n.response_status, n.latency_ms, n.response_excerpt, n.attempted_at, n.replay_of, n.created_at, n.sent_at
      FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
-     WHERE n.org_id = $1 AND n.id < $2 ORDER BY n.id DESC LIMIT $3"#,
+     WHERE n.org_id = $1 AND n.id < $2 AND ($4::uuid IS NULL OR n.channel_id = $4)
+       AND ($5::text IS NULL OR n.status = $5)
+     ORDER BY n.id DESC LIMIT $3"#,
     access.org_id,
     cursor.before(),
     limit + 1,
+    filter.channel,
+    filter.status,
   )
   .fetch_all(&state.db)
   .await?;
   Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+}
+
+/// Sends a delivery again, as a new entry in the log under the same
+/// `webhook-id`, so a receiver that deduplicates sees one message.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/notifications/{id}/replay", tag = "alerting",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 201, body = Delivery)))]
+async fn replay(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<(StatusCode, Json<Delivery>)> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let mut tx = state.db.begin().await?;
+  let original = sqlx::query!(
+    "SELECT n.channel_id, n.event, c.enabled FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
+     WHERE n.id = $1 AND n.org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("delivery"))?;
+  if original.event == "test" {
+    return Err(ApiError::Unprocessable("send a new test instead".to_owned()));
+  }
+  if !original.enabled {
+    return Err(ApiError::Conflict("turn the channel on first".to_owned()));
+  }
+  let delivery = sqlx::query_as!(
+    Delivery,
+    r#"WITH copy AS (
+         INSERT INTO notifications (org_id, channel_id, incident_id, event, payload, replay_of)
+         SELECT org_id, channel_id, incident_id, event, payload, coalesce(replay_of, id)
+         FROM notifications WHERE id = $1
+         RETURNING *
+       )
+       SELECT n.id AS "id!", n.channel_id AS "channel_id!", c.name AS channel_name, n.incident_id, n.event AS "event!",
+              n.status AS "status!", n.attempts AS "attempts!", n.last_error, n.response_status, n.latency_ms,
+              n.response_excerpt, n.attempted_at, n.replay_of, n.created_at AS "created_at!", n.sent_at
+       FROM copy n JOIN alert_channels c ON c.id = n.channel_id"#,
+    id,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "notification.replayed",
+    id,
+    json!({ "channelId": original.channel_id, "event": original.event, "replay": delivery.id }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(delivery)))
 }

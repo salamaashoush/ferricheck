@@ -120,6 +120,10 @@ text_enum!(ChannelKind {
   Pagerduty = "pagerduty",
   Discord = "discord",
   Teams = "teams",
+  Jsm = "jsm",
+  IncidentIo = "incident_io",
+  Servicenow = "servicenow",
+  Jira = "jira",
 });
 
 #[cfg(test)]
