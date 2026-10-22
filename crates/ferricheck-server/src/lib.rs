@@ -13,6 +13,7 @@ pub mod limiter;
 pub mod mail;
 pub mod mcp;
 pub mod notify;
+pub mod oauth_client;
 pub mod oidc;
 pub mod plans;
 pub mod scopes;

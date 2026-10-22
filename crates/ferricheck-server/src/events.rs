@@ -26,7 +26,7 @@ pub struct Event {
   /// `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
   /// `incident.resolved`, `check.updated`, `draft.updated`, `location.updated`,
   /// `observability.updated`, `config.updated` (secrets, variables and
-  /// environments).
+  /// environments), `agent.updated`.
   #[serde(rename = "type")]
   pub kind: String,
   pub data: serde_json::Value,

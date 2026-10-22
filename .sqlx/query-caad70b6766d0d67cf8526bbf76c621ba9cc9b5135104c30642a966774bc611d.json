@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oauth_clients (id, kind, name, uri, redirect_uris, grant_types, secret_hash)\n       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING extract(epoch FROM created_at)::bigint AS \"issued!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "caad70b6766d0d67cf8526bbf76c621ba9cc9b5135104c30642a966774bc611d"
+}

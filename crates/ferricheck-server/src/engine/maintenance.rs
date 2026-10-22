@@ -63,6 +63,7 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
     .execute(&state.db)
     .await?;
   crate::api::idempotency::sweep(state).await?;
+  crate::api::authorize::sweep(state).await?;
   Ok(())
 }
 

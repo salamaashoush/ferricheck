@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO oauth_clients (id, kind, name, uri, redirect_uris, grant_types, refresh_at)\n     VALUES ($1, 'metadata_document', $2, $3, $4, $5, now() + make_interval(secs => $6))\n     ON CONFLICT (id) DO UPDATE SET name = excluded.name, uri = excluded.uri, redirect_uris = excluded.redirect_uris,\n       grant_types = excluded.grant_types, refresh_at = excluded.refresh_at\n     WHERE oauth_clients.kind = 'metadata_document'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3bea4548cd80f4f7ae16c206905479ed2117f264aa74e7cd657e990473193840"
+}

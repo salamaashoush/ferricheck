@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n           SELECT 1 FROM api_keys WHERE token_hash = $1 AND revoked_at IS NULL\n             AND (expires_at IS NULL OR expires_at > now())) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e59b804829a37d35945b2eec12ac5e13992ff0e7f6ec28aceac172a5e6b2c168"
+}

@@ -2,8 +2,10 @@
 //! `/runner/v1`, heartbeat pings, health and metrics.
 
 pub mod admin;
+pub mod agents;
 pub mod audit;
 pub mod auth;
+pub mod authorize;
 pub mod batches;
 pub mod billing;
 pub mod channels;
@@ -75,7 +77,8 @@ use crate::state::AppState;
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "status-pages"), (name = "drafts"), (name = "audit"), (name = "sso"), (name = "scim")
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "audit"), (name = "sso"),
+    (name = "scim")
   )
 )]
 struct ApiDoc;
@@ -126,6 +129,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(locations::router())
     .merge(observability::router())
     .merge(keys::router())
+    .merge(agents::router())
     .merge(status_pages::router())
     .merge(drafts::router())
     .merge(editor::router())
@@ -202,6 +206,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let bounded = Router::new()
     .merge(api)
     .merge(scim::router().layer(DefaultBodyLimit::max(1024 * 1024)))
+    .merge(authorize::router())
     .merge(runner::router())
     .merge(ping::router())
     .merge(trace_viewer::router())
@@ -224,12 +229,19 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
         )),
     );
 
+  let mcp = Router::new()
+    .nest_service("/mcp", mcp)
+    .route_layer(axum::middleware::from_fn_with_state(
+      state.clone(),
+      authorize::protect_mcp,
+    ));
+
   // Server-sent events (and MCP's streams) live as long as the client
   // stays, and must not sit in a compressor's buffer.
   Router::new()
     .merge(bounded)
     .merge(events::router())
-    .nest_service("/mcp", mcp)
+    .merge(mcp)
     .with_state(state)
     .layer(
       ServiceBuilder::new()

@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id, o.require_mfa, m.role, u.email::text AS \"email!\",\n              coalesce((SELECT array_agg(mp.role) FROM member_projects mp\n                        WHERE mp.org_id = o.id AND mp.user_id = m.user_id), '{}') AS \"project_roles!\"\n       FROM organizations o\n       JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL\n       JOIN users u ON u.id = m.user_id\n       WHERE o.slug = $1 AND o.deletion_requested_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "require_mfa",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "require_mfa"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "project_roles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "3038fdb3767084bbc9bea0ee21da20ef9216f9e5a6e95024607ed43f5ce8437e"
+}

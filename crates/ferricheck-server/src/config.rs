@@ -137,6 +137,20 @@ impl ServerConfig {
   pub fn link(&self, path: &str) -> String {
     format!("{}{path}", self.public_url.as_str().trim_end_matches('/'))
   }
+
+  /// The OAuth authorization server's issuer identifier (RFC 8414): the
+  /// public URL, since clients reach the server through the web app.
+  #[must_use]
+  pub fn issuer(&self) -> String {
+    self.link("")
+  }
+
+  /// The MCP endpoint's resource identifier (RFC 8707, RFC 9728), the only
+  /// audience OAuth access tokens are issued for.
+  #[must_use]
+  pub fn mcp_resource(&self) -> String {
+    self.link("/mcp")
+  }
 }
 
 pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
