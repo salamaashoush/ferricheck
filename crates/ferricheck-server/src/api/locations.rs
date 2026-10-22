@@ -66,6 +66,86 @@ pub struct Location {
   pub offline_alert_minutes: Option<i32>,
   /// Since when the location has been reported offline.
   pub offline_since: Option<DateTime<Utc>>,
+  /// The warm floor of workers an autoscaler should keep, by time window.
+  pub minimum_schedule: MinimumSchedule,
+  /// What the schedule asks for now.
+  pub desired_minimum: i32,
+}
+
+/// Workers to keep running whatever the queue, by time window, so a burst
+/// of scheduled checks never meets a pool scaled to nothing.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MinimumSchedule {
+  /// The IANA time zone the windows are read in.
+  pub timezone: String,
+  pub windows: Vec<MinimumWindow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MinimumWindow {
+  /// ISO weekdays: 1 is Monday, 7 Sunday.
+  pub days: Vec<u8>,
+  /// `HH:MM`, inclusive.
+  pub start: String,
+  /// `HH:MM`, exclusive; `24:00` for the end of the day.
+  pub end: String,
+  pub workers: u32,
+}
+
+const MAX_WINDOWS: usize = 20;
+
+fn minutes(text: &str) -> Option<u32> {
+  let (hours, mins) = text.split_once(':')?;
+  if hours.len() != 2 || mins.len() != 2 {
+    return None;
+  }
+  let (hours, mins): (u32, u32) = (hours.parse().ok()?, mins.parse().ok()?);
+  (mins < 60 && (hours < 24 || (hours == 24 && mins == 0))).then_some(hours * 60 + mins)
+}
+
+async fn valid_schedule(state: &AppState, schedule: &MinimumSchedule) -> ApiResult<()> {
+  let known = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1) AS "e!""#,
+    schedule.timezone
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !known {
+    return Err(ApiError::invalid(
+      "minimumSchedule.timezone",
+      "an IANA time zone such as Europe/Berlin or UTC",
+    ));
+  }
+  if schedule.windows.len() > MAX_WINDOWS {
+    return Err(ApiError::invalid(
+      "minimumSchedule.windows",
+      format!("at most {MAX_WINDOWS} windows"),
+    ));
+  }
+  for (at, window) in schedule.windows.iter().enumerate() {
+    let field = |name: &str| format!("minimumSchedule.windows.{at}.{name}");
+    if window.days.is_empty() || window.days.iter().any(|day| !(1..=7).contains(day)) {
+      return Err(ApiError::invalid(
+        field("days"),
+        "weekdays from 1 (Monday) to 7 (Sunday)",
+      ));
+    }
+    match (minutes(&window.start), minutes(&window.end)) {
+      (Some(start), Some(end)) if start < end && start < 24 * 60 => {},
+      _ => {
+        return Err(ApiError::invalid(
+          field("end"),
+          "a window runs from HH:MM to a later HH:MM, at most 24:00; split one across midnight in two",
+        ));
+      },
+    }
+    if window.workers > 10_000 {
+      return Err(ApiError::invalid(field("workers"), "at most 10000 workers"));
+    }
+  }
+  Ok(())
 }
 
 struct LocationRow {
@@ -84,6 +164,8 @@ struct LocationRow {
   tls: serde_json::Value,
   offline_alert_minutes: Option<i32>,
   offline_alerted_at: Option<DateTime<Utc>>,
+  minimum_schedule: serde_json::Value,
+  desired_minimum: i32,
 }
 
 impl From<LocationRow> for Location {
@@ -121,6 +203,11 @@ impl From<LocationRow> for Location {
       tls: serde_json::from_value(row.tls).unwrap_or_default(),
       offline_alert_minutes: row.offline_alert_minutes.filter(|_| row.private),
       offline_since: row.offline_alerted_at,
+      minimum_schedule: serde_json::from_value(row.minimum_schedule).unwrap_or(MinimumSchedule {
+        timezone: "UTC".to_owned(),
+        windows: Vec::new(),
+      }),
+      desired_minimum: row.desired_minimum,
     }
   }
 }
@@ -133,7 +220,8 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult
               (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'
                  AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "queued!",
               coalesce(h.slots, 0) AS "slots!", coalesce(h.in_flight, 0) AS "in_flight!", h.last_seen_at,
-              coalesce(h.versions, '{}') AS "online_versions!", l.tls, l.offline_alert_minutes, l.offline_alerted_at
+              coalesce(h.versions, '{}') AS "online_versions!", l.tls, l.offline_alert_minutes, l.offline_alerted_at,
+              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS "desired_minimum!"
        FROM locations l
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,
@@ -254,6 +342,9 @@ pub struct LocationPatch {
   #[serde(default)]
   #[schema(value_type = Option<i32>)]
   pub offline_alert_minutes: Patch<i32>,
+  /// The warm floor of workers by time window, which the pool's autoscaling
+  /// signal reports as `desiredMinimum`.
+  pub minimum_schedule: Option<MinimumSchedule>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
@@ -283,6 +374,15 @@ async fn update(
   {
     return Err(ApiError::invalid("offlineAlertMinutes", "between 2 and 1440 minutes"));
   }
+  if let Some(schedule) = &changes.minimum_schedule {
+    valid_schedule(&state, schedule).await?;
+  }
+  let schedule = changes
+    .minimum_schedule
+    .as_ref()
+    .map(serde_json::to_value)
+    .transpose()
+    .map_err(anyhow::Error::from)?;
   let tls = match changes.tls {
     Some(mut tls) => {
       tls.validate("tls").map_err(|e| match e.field() {
@@ -311,7 +411,8 @@ async fn update(
   let mut tx = state.db.begin().await?;
   sqlx::query!(
     "UPDATE locations SET name = coalesce($2, name), region = coalesce($3, region), tls = coalesce($4, tls),
-                          offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END
+                          offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,
+                          minimum_schedule = coalesce($7, minimum_schedule)
      WHERE id = $1",
     id,
     name,
@@ -319,6 +420,7 @@ async fn update(
     tls,
     changes.offline_alert_minutes != Patch::Keep,
     changes.offline_alert_minutes.value(),
+    schedule,
   )
   .execute(&mut *tx)
   .await?;
@@ -332,6 +434,7 @@ async fn update(
       "region": region,
       "tls": tls.is_some(),
       "offlineAlertMinutes": changes.offline_alert_minutes.value(),
+      "minimumSchedule": changes.minimum_schedule,
     }),
   )
   .await?;

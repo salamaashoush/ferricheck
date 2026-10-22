@@ -21,7 +21,12 @@ pub fn router(metrics: Option<PrometheusHandle>) -> Router<AppState> {
         if let Err(error) = export_queue(&state).await {
           tracing::warn!(%error, "reading the queue for metrics failed");
         }
-        handle.render()
+        let mut text = handle.render();
+        match crate::api::signals::signals(&state.db, None).await {
+          Ok(signals) => text.push_str(&crate::api::signals::render(&signals)),
+          Err(error) => tracing::warn!(%error, "reading the pools' signals for metrics failed"),
+        }
+        text
       }),
     ),
     None => router,
