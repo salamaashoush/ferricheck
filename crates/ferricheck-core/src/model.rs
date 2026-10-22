@@ -112,7 +112,7 @@ text_enum!(Trigger { Schedule = "schedule", Manual = "manual", Api = "api", Retr
 
 text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolved = "resolved" });
 
-text_enum!(JobKind { Run = "run", Trial = "trial", Explore = "explore" });
+text_enum!(JobKind { Run = "run", Trial = "trial", Explore = "explore", Recording = "recording" });
 
 text_enum!(ChannelKind {
   Email = "email",

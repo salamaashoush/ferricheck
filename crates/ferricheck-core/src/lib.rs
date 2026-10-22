@@ -11,6 +11,7 @@ pub mod model;
 pub mod net;
 pub mod policy;
 pub mod protocol;
+pub mod recording;
 pub mod stats;
 pub mod tls;
 pub mod trace;

@@ -7,6 +7,10 @@
 //! - `PUT /runner/v1/jobs/{job}/artifacts/{name}` with the artifact bytes,
 //!   answered with [`Artifact`].
 //! - `POST /runner/v1/jobs/{job}/report` with [`RunReport`].
+//! - For a [`Task::Record`] job, a WebSocket at
+//!   `/runner/v1/recordings/{job}/socket` while it runs, and
+//!   `POST /runner/v1/recordings/{job}/finish` with
+//!   [`crate::recording::RecordingOutcome`] at the end, instead of a report.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -111,6 +115,9 @@ pub enum Task {
   },
   /// Open a page and report what is on it, for the AI author.
   Explore { url: String, browser: BrowserName },
+  /// Open a page for a person to record a check on, relayed through the
+  /// control plane (see [`crate::recording`]).
+  Record(crate::recording::RecordTask),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
