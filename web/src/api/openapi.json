@@ -1906,6 +1906,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4224,6 +4233,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5029,7 +5047,8 @@
         "required": [
           "runs",
           "failures",
-          "degraded"
+          "degraded",
+          "flaky"
         ],
         "properties": {
           "runs": {
@@ -5044,6 +5063,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "flaky": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs that passed only on a retry after a failed attempt."
+          },
           "uptime": {
             "type": [
               "number",
@@ -5051,6 +5075,14 @@
             ],
             "format": "double",
             "description": "Percent of runs that did not fail; `null` with no runs."
+          },
+          "flakeRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent of runs that were flaky; `null` with no runs."
           },
           "avgMs": {
             "type": [
@@ -5609,6 +5641,26 @@
           },
           "ignoreHttpsErrors": {
             "type": "boolean"
+          },
+          "network": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Network",
+                "description": "Chromium only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuSlowdown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many times slower the page's CPU runs, from 2 to 20. Chromium only.",
+            "minimum": 0
           }
         }
       },
@@ -5681,6 +5733,13 @@
             ],
             "format": "date-time",
             "description": "`mute`: when the mute ends."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`mute`: why, shown on each check while it is muted."
           },
           "confirmation": {
             "type": [
@@ -6323,6 +6382,20 @@
                 ],
                 "format": "date-time"
               },
+              "mutedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Who muted the check, by name, while it is muted."
+              },
+              "muteReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it was muted, as whoever muted it said."
+              },
               "locations": {
                 "type": "array",
                 "items": {
@@ -6360,6 +6433,14 @@
                   "null"
                 ],
                 "format": "double"
+              },
+              "flakeRate7d": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "Percent of the last 7 days' runs that passed only on a retry."
               },
               "version": {
                 "type": "integer",
@@ -9045,6 +9126,54 @@
             ],
             "format": "date-time",
             "description": "`null` unmutes."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, shown on the check while it is muted: a known flaky dependency,\na migration, who is fixing it."
+          }
+        }
+      },
+      "Network": {
+        "type": "object",
+        "description": "The network a browser check's page is throttled to: a preset, or added\nlatency and bandwidth caps.",
+        "properties": {
+          "preset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NetworkPreset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latencyMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "downloadKbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Kilobits per second.",
+            "minimum": 0
+          },
+          "uploadKbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -9178,6 +9307,15 @@
             "description": "The film strip, for a run whose trace was kept."
           }
         }
+      },
+      "NetworkPreset": {
+        "type": "string",
+        "description": "The throttling presets Chrome's developer tools offer, with their\nnumbers, so a slow run here is one a developer can reproduce there.",
+        "enum": [
+          "slow-3g",
+          "slow-4g",
+          "fast-4g"
+        ]
       },
       "Notice": {
         "type": "object",
@@ -9836,7 +9974,8 @@
                 "attempt",
                 "startedAt",
                 "durationMs",
-                "inMaintenance"
+                "inMaintenance",
+                "flaky"
               ],
               "properties": {
                 "id": {
@@ -9890,6 +10029,10 @@
                 },
                 "inMaintenance": {
                   "type": "boolean"
+                },
+                "flaky": {
+                  "type": "boolean",
+                  "description": "Passed only on a retry after a failed attempt."
                 }
               }
             }
@@ -11011,7 +11154,8 @@
           "attempt",
           "startedAt",
           "durationMs",
-          "inMaintenance"
+          "inMaintenance",
+          "flaky"
         ],
         "properties": {
           "id": {
@@ -11065,6 +11209,10 @@
           },
           "inMaintenance": {
             "type": "boolean"
+          },
+          "flaky": {
+            "type": "boolean",
+            "description": "Passed only on a retry after a failed attempt."
           }
         }
       },

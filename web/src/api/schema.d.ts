@@ -1653,10 +1653,20 @@ export interface components {
             /** Format: int64 */
             degraded: number;
             /**
+             * Format: int64
+             * @description Runs that passed only on a retry after a failed attempt.
+             */
+            flaky: number;
+            /**
              * Format: double
              * @description Percent of runs that did not fail; `null` with no runs.
              */
             uptime?: number | null;
+            /**
+             * Format: double
+             * @description Percent of runs that were flaky; `null` with no runs.
+             */
+            flakeRate?: number | null;
             /** Format: double */
             avgMs?: number | null;
             /** Format: double */
@@ -1828,6 +1838,12 @@ export interface components {
             extraHeaders?: components["schemas"]["Header"][];
             httpCredentials?: components["schemas"]["Credentials"] | null;
             ignoreHttpsErrors?: boolean;
+            network?: components["schemas"]["Network"] | null;
+            /**
+             * Format: int32
+             * @description How many times slower the page's CPU runs, from 2 to 20. Chromium only.
+             */
+            cpuSlowdown?: number | null;
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -1851,6 +1867,8 @@ export interface components {
              * @description `mute`: when the mute ends.
              */
             until?: string | null;
+            /** @description `mute`: why, shown on each check while it is muted. */
+            reason?: string | null;
             /**
              * @description The token from a `confirmation_required` answer. With an API key,
              *     `delete`, and `pause` of more than ten checks, need it.
@@ -2022,6 +2040,10 @@ export interface components {
             tags: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
+            /** @description Who muted the check, by name, while it is muted. */
+            mutedBy?: string | null;
+            /** @description Why it was muted, as whoever muted it said. */
+            muteReason?: string | null;
             locations: string[];
             /** @description Heartbeat checks: where the monitored job reports in. */
             pingUrl?: string | null;
@@ -2035,6 +2057,11 @@ export interface components {
             openIncident?: string | null;
             /** Format: double */
             uptime24h?: number | null;
+            /**
+             * Format: double
+             * @description Percent of the last 7 days' runs that passed only on a retry.
+             */
+            flakeRate7d?: number | null;
             /** Format: int32 */
             version: number;
             /**
@@ -2865,6 +2892,27 @@ export interface components {
              * @description `null` unmutes.
              */
             until?: string | null;
+            /**
+             * @description Why, shown on the check while it is muted: a known flaky dependency,
+             *     a migration, who is fixing it.
+             */
+            reason?: string | null;
+        };
+        /**
+         * @description The network a browser check's page is throttled to: a preset, or added
+         *     latency and bandwidth caps.
+         */
+        Network: {
+            preset?: components["schemas"]["NetworkPreset"] | null;
+            /** Format: int32 */
+            latencyMs?: number | null;
+            /**
+             * Format: int32
+             * @description Kilobits per second.
+             */
+            downloadKbps?: number | null;
+            /** Format: int32 */
+            uploadKbps?: number | null;
         };
         /** @description One request a browser made. */
         NetworkEntry: {
@@ -2907,6 +2955,12 @@ export interface components {
             /** @description The film strip, for a run whose trace was kept. */
             frames?: components["schemas"]["Frame"][];
         };
+        /**
+         * @description The throttling presets Chrome's developer tools offer, with their
+         *     numbers, so a slow run here is one a developer can reproduce there.
+         * @enum {string}
+         */
+        NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
         Notice: {
             /** Format: uuid */
             id: string;
@@ -3115,6 +3169,8 @@ export interface components {
                  */
                 errorCause?: string | null;
                 inMaintenance: boolean;
+                /** @description Passed only on a retry after a failed attempt. */
+                flaky: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -3472,6 +3528,8 @@ export interface components {
              */
             errorCause?: string | null;
             inMaintenance: boolean;
+            /** @description Passed only on a retry after a failed attempt. */
+            flaky: boolean;
         };
         Runner: {
             /** Format: uuid */
@@ -5192,6 +5250,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
             };
             header?: never;
             path: {
@@ -6516,6 +6576,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
             };
             header?: never;
             path: {
