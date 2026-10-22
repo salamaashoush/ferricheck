@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,\n                       attempt = attempt + 1, scheduled_at = now()\n       WHERE id IN (\n         -- A recording's browser and everything done in it went with its\n         -- runner, so it ends rather than starting over elsewhere.\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt < $1 AND kind <> 'recording'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING location_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "630a03f35b16469ecfa88b2ed6b39edcc1aefba6adaf018009611a118e753e54"
+}

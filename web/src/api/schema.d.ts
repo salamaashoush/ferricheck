@@ -1837,6 +1837,103 @@ export interface paths {
         patch: operations["projects_update"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent recordings, newest first. */
+        get: operations["recordings_list"];
+        put?: never;
+        /**
+         * Starts a recording: a runner at the location opens the page, and the
+         *     recording's socket shows it and takes input.
+         */
+        post: operations["recordings_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/recordings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["recordings_get_recording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/recordings/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ends a recording and keeps nothing. */
+        post: operations["recordings_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/recordings/{id}/socket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The recording's live view: binary messages are screencast frames (an
+         *     8-byte header holding the viewport's width and height as big-endian
+         *     `u32`s, then a JPEG), text messages are `RecorderUpdate`s. Send
+         *     `RecorderCommand`s as text to drive the page.
+         */
+        get: operations["recordings_socket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/recordings/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends a recording and keeps what it recorded: the runner stops the
+         *     recorder and reports the spec, which the recording then holds. One no
+         *     runner has started yet is cancelled instead.
+         */
+        post: operations["recordings_stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/reports/sla": {
         parameters: {
             query?: never;
@@ -4162,6 +4259,8 @@ export interface components {
             /** @description Organizations of yours that require a second factor. */
             requiredBy: string[];
         };
+        /** @enum {string} */
+        MouseButton: "left" | "right" | "middle";
         /**
          * @description HTTP requests in order, each able to use values earlier ones returned:
          *     sign in, then call the API with the token.
@@ -4364,6 +4463,11 @@ export interface components {
             /** @description Runs per hour over the last day, organization-wide. */
             series: components["schemas"]["Point"][];
         };
+        /**
+         * @description An assertion about the page itself rather than an element on it.
+         * @enum {string}
+         */
+        PageAssertion: "url" | "title";
         PageError: {
             /** Format: int32 */
             atMs?: number | null;
@@ -4563,6 +4667,45 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
+        Page_Recording: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                projectId: string;
+                /** Format: uuid */
+                locationId: string;
+                url: string;
+                device?: string | null;
+                viewport?: components["schemas"]["Viewport"] | null;
+                /** @description `queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`. */
+                status: string;
+                /**
+                 * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
+                 *     `runner_lost` or `no_runner`.
+                 */
+                endedReason?: string | null;
+                error?: string | null;
+                /** @description The recorded test, once it finished. */
+                spec?: string | null;
+                /** @description ferridriver's recorded actions, once it finished. */
+                actions: Record<string, never>[];
+                /** Format: int32 */
+                maxSeconds: number;
+                /** Format: int32 */
+                idleSeconds: number;
+                /** @description The person asked it to stop; the runner is producing the spec. */
+                stopRequested: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                startedAt?: string | null;
+                /** Format: date-time */
+                endedAt?: string | null;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
         Page_RunSummary: {
             items: {
                 /** Format: uuid */
@@ -4673,6 +4816,168 @@ export interface components {
         };
         /** @enum {string} */
         RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "CAA" | "SOA" | "SRV";
+        /** @description One action the recorder turned into code. */
+        RecordedStep: {
+            /**
+             * @description ferridriver's description of the action: `type` (`navigate`, `click`,
+             *     `fill`, `press`, `assertText`, ...) and its fields.
+             */
+            action: Record<string, never>;
+            /** @description The statement that reproduces it. */
+            code: string;
+        };
+        /**
+         * @description One message from the person recording, relayed to the runner. Mouse
+         *     coordinates are CSS pixels in the viewport of the frames.
+         */
+        RecorderCommand: {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            /** @enum {string} */
+            type: "mouse_move";
+        } | {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            button?: components["schemas"]["MouseButton"];
+            /** Format: int32 */
+            clickCount?: number;
+            /** @enum {string} */
+            type: "mouse_down";
+        } | {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            button?: components["schemas"]["MouseButton"];
+            /** Format: int32 */
+            clickCount?: number;
+            /** @enum {string} */
+            type: "mouse_up";
+        } | {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            /** Format: double */
+            deltaX?: number;
+            /** Format: double */
+            deltaY?: number;
+            /** @enum {string} */
+            type: "mouse_wheel";
+        } | {
+            key: string;
+            /** @enum {string} */
+            type: "key_down";
+        } | {
+            key: string;
+            /** @enum {string} */
+            type: "key_up";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "insert_text";
+        } | {
+            mode: components["schemas"]["RecorderMode"];
+            /** @enum {string} */
+            type: "mode";
+        } | {
+            kind: components["schemas"]["PageAssertion"];
+            /** @enum {string} */
+            type: "assert";
+        } | {
+            /** @enum {string} */
+            type: "stop";
+        } | {
+            /** @enum {string} */
+            type: "cancel";
+        };
+        /**
+         * @description What the next click on the recorded page means.
+         * @enum {string}
+         */
+        RecorderMode: "recording" | "none" | "assertingVisibility" | "assertingText" | "assertingValue";
+        /** @description What the person recording receives, beside frames. */
+        RecorderUpdate: {
+            /** @enum {string} */
+            type: "waiting";
+        } | {
+            steps: components["schemas"]["RecordedStep"][];
+            mode: components["schemas"]["RecorderMode"];
+            /** @enum {string} */
+            type: "steps";
+        } | {
+            step: components["schemas"]["RecordedStep"];
+            replacesPrevious?: boolean;
+            /** @enum {string} */
+            type: "recorded";
+        } | {
+            mode: components["schemas"]["RecorderMode"];
+            /** @enum {string} */
+            type: "mode";
+        } | {
+            message: string;
+            /** @enum {string} */
+            type: "notice";
+        };
+        Recording: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            locationId: string;
+            url: string;
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+            /** @description `queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`. */
+            status: string;
+            /**
+             * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
+             *     `runner_lost` or `no_runner`.
+             */
+            endedReason?: string | null;
+            error?: string | null;
+            /** @description The recorded test, once it finished. */
+            spec?: string | null;
+            /** @description ferridriver's recorded actions, once it finished. */
+            actions: Record<string, never>[];
+            /** Format: int32 */
+            maxSeconds: number;
+            /** Format: int32 */
+            idleSeconds: number;
+            /** @description The person asked it to stop; the runner is producing the spec. */
+            stopRequested: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            endedAt?: string | null;
+        };
+        RecordingInput: {
+            /**
+             * Format: uuid
+             * @description Where the check will live; the recording belongs to it.
+             */
+            projectId: string;
+            /**
+             * Format: uuid
+             * @description Where the browser runs: a location with a runner online.
+             */
+            locationId: string;
+            /** @description The page the recording opens on. */
+            url: string;
+            /**
+             * @description A device from the editor's device list, whose viewport and user agent
+             *     the browser takes.
+             */
+            device?: string | null;
+            viewport?: components["schemas"]["Viewport"] | null;
+        };
         RecoveryCodes: {
             /** @description Shown once. Each signs in once in place of a code. */
             recoveryCodes: string[];
@@ -8993,6 +9298,154 @@ export interface operations {
         };
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordings_list: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Recording"];
+                };
+            };
+        };
+    };
+    recordings_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recording"];
+                };
+            };
+        };
+    };
+    recordings_get_recording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recording"];
+                };
+            };
+        };
+    };
+    recordings_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recording"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordings_socket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switches to a WebSocket */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recordings_stop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recording"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -5311,6 +5311,244 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/recordings": {
+      "get": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "Recent recordings, newest first.",
+        "operationId": "recordings_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Recording"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "Starts a recording: a runner at the location opens the page, and the\nrecording's socket shows it and takes input.",
+        "operationId": "recordings_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/recordings/{id}": {
+      "get": {
+        "tags": [
+          "recordings"
+        ],
+        "operationId": "recordings_get_recording",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/recordings/{id}/cancel": {
+      "post": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "Ends a recording and keeps nothing.",
+        "operationId": "recordings_cancel",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/recordings/{id}/socket": {
+      "get": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "The recording's live view: binary messages are screencast frames (an\n8-byte header holding the viewport's width and height as big-endian\n`u32`s, then a JPEG), text messages are `RecorderUpdate`s. Send\n`RecorderCommand`s as text to drive the page.",
+        "operationId": "recordings_socket",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switches to a WebSocket"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/recordings/{id}/stop": {
+      "post": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "Ends a recording and keeps what it recorded: the runner stops the\nrecorder and reports the spec, which the recording then holds. One no\nrunner has started yet is cancelled instead.",
+        "operationId": "recordings_stop",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/reports/sla": {
       "get": {
         "tags": [
@@ -12617,6 +12855,14 @@
           }
         }
       },
+      "MouseButton": {
+        "type": "string",
+        "enum": [
+          "left",
+          "right",
+          "middle"
+        ]
+      },
       "MultistepConfig": {
         "type": "object",
         "description": "HTTP requests in order, each able to use values earlier ones returned:\nsign in, then call the API with the token.",
@@ -13207,6 +13453,14 @@
             "description": "Runs per hour over the last day, organization-wide."
           }
         }
+      },
+      "PageAssertion": {
+        "type": "string",
+        "description": "An assertion about the page itself rather than an element on it.",
+        "enum": [
+          "url",
+          "title"
+        ]
       },
       "PageError": {
         "type": "object",
@@ -13817,6 +14071,133 @@
           }
         }
       },
+      "Page_Recording": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "projectId",
+                "locationId",
+                "url",
+                "status",
+                "actions",
+                "maxSeconds",
+                "idleSeconds",
+                "stopRequested",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "viewport": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Viewport"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`."
+                },
+                "endedReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "spec": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The recorded test, once it finished."
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  },
+                  "description": "ferridriver's recorded actions, once it finished."
+                },
+                "maxSeconds": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "idleSeconds": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "stopRequested": {
+                  "type": "boolean",
+                  "description": "The person asked it to stop; the runner is producing the spec."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Page_RunSummary": {
         "type": "object",
         "required": [
@@ -14184,6 +14565,537 @@
           "SOA",
           "SRV"
         ]
+      },
+      "RecordedStep": {
+        "type": "object",
+        "description": "One action the recorder turned into code.",
+        "required": [
+          "action",
+          "code"
+        ],
+        "properties": {
+          "action": {
+            "type": "object",
+            "description": "ferridriver's description of the action: `type` (`navigate`, `click`,\n`fill`, `press`, `assertText`, ...) and its fields."
+          },
+          "code": {
+            "type": "string",
+            "description": "The statement that reproduces it."
+          }
+        }
+      },
+      "RecorderCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "x",
+              "y",
+              "type"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "format": "double"
+              },
+              "y": {
+                "type": "number",
+                "format": "double"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mouse_move"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`clickCount` is the press's place in a run of clicks: 2 for the\nsecond press of a double click.",
+            "required": [
+              "x",
+              "y",
+              "type"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "format": "double"
+              },
+              "y": {
+                "type": "number",
+                "format": "double"
+              },
+              "button": {
+                "$ref": "#/components/schemas/MouseButton"
+              },
+              "clickCount": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mouse_down"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "x",
+              "y",
+              "type"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "format": "double"
+              },
+              "y": {
+                "type": "number",
+                "format": "double"
+              },
+              "button": {
+                "$ref": "#/components/schemas/MouseButton"
+              },
+              "clickCount": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mouse_up"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "x",
+              "y",
+              "type"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "format": "double"
+              },
+              "y": {
+                "type": "number",
+                "format": "double"
+              },
+              "deltaX": {
+                "type": "number",
+                "format": "double"
+              },
+              "deltaY": {
+                "type": "number",
+                "format": "double"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mouse_wheel"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A key by its DOM `key` name (`Enter`, `Tab`, `ArrowDown`, `a`).",
+            "required": [
+              "key",
+              "type"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key_down"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "type"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key_up"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Text entered at once, as an input method would, with no key events.",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "insert_text"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mode",
+              "type"
+            ],
+            "properties": {
+              "mode": {
+                "$ref": "#/components/schemas/RecorderMode"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mode"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "type"
+            ],
+            "properties": {
+              "kind": {
+                "$ref": "#/components/schemas/PageAssertion"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "assert"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "End the recording and keep its spec.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "End the recording and keep nothing. Only the control plane sends it.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One message from the person recording, relayed to the runner. Mouse\ncoordinates are CSS pixels in the viewport of the frames."
+      },
+      "RecorderMode": {
+        "type": "string",
+        "description": "What the next click on the recorded page means.",
+        "enum": [
+          "recording",
+          "none",
+          "assertingVisibility",
+          "assertingText",
+          "assertingValue"
+        ]
+      },
+      "RecorderUpdate": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "No runner is connected yet, or its connection dropped and it has not\ncome back.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "waiting"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Every step so far, replacing what the client holds.",
+            "required": [
+              "steps",
+              "mode",
+              "type"
+            ],
+            "properties": {
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RecordedStep"
+                }
+              },
+              "mode": {
+                "$ref": "#/components/schemas/RecorderMode"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "steps"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "step",
+              "type"
+            ],
+            "properties": {
+              "step": {
+                "$ref": "#/components/schemas/RecordedStep"
+              },
+              "replacesPrevious": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "recorded"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mode",
+              "type"
+            ],
+            "properties": {
+              "mode": {
+                "$ref": "#/components/schemas/RecorderMode"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mode"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "notice"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the person recording receives, beside frames."
+      },
+      "Recording": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "locationId",
+          "url",
+          "status",
+          "actions",
+          "maxSeconds",
+          "idleSeconds",
+          "stopRequested",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string"
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`."
+          },
+          "endedReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recorded test, once it finished."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "ferridriver's recorded actions, once it finished."
+          },
+          "maxSeconds": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "idleSeconds": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "stopRequested": {
+            "type": "boolean",
+            "description": "The person asked it to stop; the runner is producing the spec."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "RecordingInput": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "locationId",
+          "url"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Where the check will live; the recording belongs to it."
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Where the browser runs: a location with a runner online."
+          },
+          "url": {
+            "type": "string",
+            "description": "The page the recording opens on."
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A device from the editor's device list, whose viewport and user agent\nthe browser takes."
+          },
+          "viewport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Viewport",
+                "description": "The viewport, overriding the device's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "RecoveryCodes": {
         "type": "object",
@@ -17133,6 +18045,9 @@
     },
     {
       "name": "drafts"
+    },
+    {
+      "name": "recordings"
     },
     {
       "name": "audit"

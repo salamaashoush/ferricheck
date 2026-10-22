@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE recordings SET relay_replica = $2, relay_url = $3, status = 'recording',\n            started_at = coalesce(started_at, now())\n     WHERE id = $1 AND status IN ('starting', 'recording')\n     RETURNING stop_requested_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stop_requested_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "recordings",
+            "name": "stop_requested_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "044b7b2cf8038e04d503e8d0ad54a9b317d1e12b962c463499431112b689be15"
+}

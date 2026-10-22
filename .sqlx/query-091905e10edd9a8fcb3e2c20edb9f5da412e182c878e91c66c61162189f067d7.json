@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE recordings SET status = $2, ended_reason = $3, error = $4, spec = $5, actions = $6, ended_at = now(),\n            relay_replica = NULL, relay_url = NULL\n     WHERE id = $1 AND status = ANY($7) RETURNING status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recordings",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "091905e10edd9a8fcb3e2c20edb9f5da412e182c878e91c66c61162189f067d7"
+}

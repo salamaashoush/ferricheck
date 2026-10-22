@@ -1,6 +1,12 @@
 {
   "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-bda529254bb7e219b4d82b55e9cec4b2854c285c1e9bd9813de50df879b2a22d.json
   "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
+|||||||| parent of e177c54 (build: regenerate query metadata and API types for recordings):.sqlx/query-ab3d4a2992dd816cfb9559b860a96b4e51257a99ebc6826d552a9bba95749641.json
+  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
+========
+  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload, j.recording_id\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, l.recording_id\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
+>>>>>>>> e177c54 (build: regenerate query metadata and API types for recordings):.sqlx/query-0efcd2421caf0171d1497550e878660be14981bbdda0d31b80ba846aab971c99.json
   "describe": {
     "columns": [
       {
@@ -240,6 +246,17 @@
             "name": "video_capture"
           }
         }
+      },
+      {
+        "ordinal": 21,
+        "name": "recording_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "recording_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -274,8 +291,15 @@
       null,
       true,
       true,
+      true,
       true
     ]
   },
+<<<<<<<< HEAD:.sqlx/query-bda529254bb7e219b4d82b55e9cec4b2854c285c1e9bd9813de50df879b2a22d.json
   "hash": "bda529254bb7e219b4d82b55e9cec4b2854c285c1e9bd9813de50df879b2a22d"
+|||||||| parent of e177c54 (build: regenerate query metadata and API types for recordings):.sqlx/query-ab3d4a2992dd816cfb9559b860a96b4e51257a99ebc6826d552a9bba95749641.json
+  "hash": "ab3d4a2992dd816cfb9559b860a96b4e51257a99ebc6826d552a9bba95749641"
+========
+  "hash": "0efcd2421caf0171d1497550e878660be14981bbdda0d31b80ba846aab971c99"
+>>>>>>>> e177c54 (build: regenerate query metadata and API types for recordings):.sqlx/query-0efcd2421caf0171d1497550e878660be14981bbdda0d31b80ba846aab971c99.json
 }

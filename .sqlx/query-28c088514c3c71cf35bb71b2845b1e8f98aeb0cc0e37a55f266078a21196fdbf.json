@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE recordings SET stop_requested_at = coalesce(stop_requested_at, now())\n     WHERE id = $1 AND status IN ('starting', 'recording') RETURNING status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recordings",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "28c088514c3c71cf35bb71b2845b1e8f98aeb0cc0e37a55f266078a21196fdbf"
+}
