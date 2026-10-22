@@ -56,10 +56,12 @@ import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$
 import { Route as AppOrgSettingsSecretsRouteImport } from './routes/_app/$org/settings/secrets'
 import { Route as AppOrgSettingsSsoRouteImport } from './routes/_app/$org/settings/sso'
 import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/settings/usage'
+import { Route as AppOrgSettingsVariablesRouteImport } from './routes/_app/$org/settings/variables'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
 import { Route as AppOrgStatusPagesPageIdRouteImport } from './routes/_app/$org/status-pages/$pageId'
 import { Route as AppOrgChecksCheckIdIndexRouteImport } from './routes/_app/$org/checks/$checkId/index'
 import { Route as AppOrgChecksCheckIdEditRouteImport } from './routes/_app/$org/checks/$checkId/edit'
+import { Route as AppOrgSettingsProjectsProjectIdRouteImport } from './routes/_app/$org/settings/projects/$projectId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -298,6 +300,11 @@ const AppOrgSettingsUsageRoute = AppOrgSettingsUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsVariablesRoute = AppOrgSettingsVariablesRouteImport.update({
+  id: '/variables',
+  path: '/variables',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
 const AppOrgStatusPagesIndexRoute = AppOrgStatusPagesIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -319,6 +326,12 @@ const AppOrgChecksCheckIdEditRoute = AppOrgChecksCheckIdEditRouteImport.update({
   path: '/edit',
   getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
 } as any)
+const AppOrgSettingsProjectsProjectIdRoute =
+  AppOrgSettingsProjectsProjectIdRouteImport.update({
+    id: '/projects/$projectId',
+    path: '/projects/$projectId',
+    getParentRoute: () => AppOrgSettingsRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -360,6 +373,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
+  '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
   '/$org/drafts/': typeof AppOrgDraftsIndexRoute
@@ -369,6 +383,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
+  '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
   '/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -402,6 +417,7 @@ export interface FileRoutesByTo {
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
+  '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
   '/$org/drafts': typeof AppOrgDraftsIndexRoute
@@ -411,6 +427,7 @@ export interface FileRoutesByTo {
   '/$org/settings': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages': typeof AppOrgStatusPagesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
+  '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdIndexRoute
 }
 export interface FileRoutesById {
@@ -456,6 +473,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
+  '/_app/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
   '/_app/$org/drafts/': typeof AppOrgDraftsIndexRoute
@@ -465,6 +483,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/_app/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
+  '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
   '/_app/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -509,6 +528,7 @@ export interface FileRouteTypes {
     | '/$org/settings/secrets'
     | '/$org/settings/sso'
     | '/$org/settings/usage'
+    | '/$org/settings/variables'
     | '/$org/status-pages/$pageId'
     | '/$org/checks/'
     | '/$org/drafts/'
@@ -518,6 +538,7 @@ export interface FileRouteTypes {
     | '/$org/settings/'
     | '/$org/status-pages/'
     | '/$org/checks/$checkId/edit'
+    | '/$org/settings/projects/$projectId'
     | '/$org/checks/$checkId/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -551,6 +572,7 @@ export interface FileRouteTypes {
     | '/$org/settings/secrets'
     | '/$org/settings/sso'
     | '/$org/settings/usage'
+    | '/$org/settings/variables'
     | '/$org/status-pages/$pageId'
     | '/$org/checks'
     | '/$org/drafts'
@@ -560,6 +582,7 @@ export interface FileRouteTypes {
     | '/$org/settings'
     | '/$org/status-pages'
     | '/$org/checks/$checkId/edit'
+    | '/$org/settings/projects/$projectId'
     | '/$org/checks/$checkId'
   id:
     | '__root__'
@@ -604,6 +627,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/secrets'
     | '/_app/$org/settings/sso'
     | '/_app/$org/settings/usage'
+    | '/_app/$org/settings/variables'
     | '/_app/$org/status-pages/$pageId'
     | '/_app/$org/checks/'
     | '/_app/$org/drafts/'
@@ -613,6 +637,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/'
     | '/_app/$org/status-pages/'
     | '/_app/$org/checks/$checkId/edit'
+    | '/_app/$org/settings/projects/$projectId'
     | '/_app/$org/checks/$checkId/'
   fileRoutesById: FileRoutesById
 }
@@ -955,6 +980,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsUsageRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/variables': {
+      id: '/_app/$org/settings/variables'
+      path: '/variables'
+      fullPath: '/$org/settings/variables'
+      preLoaderRoute: typeof AppOrgSettingsVariablesRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/status-pages/': {
       id: '/_app/$org/status-pages/'
       path: '/'
@@ -982,6 +1014,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/checks/$checkId/edit'
       preLoaderRoute: typeof AppOrgChecksCheckIdEditRouteImport
       parentRoute: typeof AppOrgChecksCheckIdRouteRoute
+    }
+    '/_app/$org/settings/projects/$projectId': {
+      id: '/_app/$org/settings/projects/$projectId'
+      path: '/projects/$projectId'
+      fullPath: '/$org/settings/projects/$projectId'
+      preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
     }
   }
 }
@@ -1084,7 +1123,9 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsSecretsRoute: typeof AppOrgSettingsSecretsRoute
   AppOrgSettingsSsoRoute: typeof AppOrgSettingsSsoRoute
   AppOrgSettingsUsageRoute: typeof AppOrgSettingsUsageRoute
+  AppOrgSettingsVariablesRoute: typeof AppOrgSettingsVariablesRoute
   AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
+  AppOrgSettingsProjectsProjectIdRoute: typeof AppOrgSettingsProjectsProjectIdRoute
 }
 
 const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
@@ -1098,7 +1139,9 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsSecretsRoute: AppOrgSettingsSecretsRoute,
   AppOrgSettingsSsoRoute: AppOrgSettingsSsoRoute,
   AppOrgSettingsUsageRoute: AppOrgSettingsUsageRoute,
+  AppOrgSettingsVariablesRoute: AppOrgSettingsVariablesRoute,
   AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,
+  AppOrgSettingsProjectsProjectIdRoute: AppOrgSettingsProjectsProjectIdRoute,
 }
 
 const AppOrgSettingsRouteRouteWithChildren =

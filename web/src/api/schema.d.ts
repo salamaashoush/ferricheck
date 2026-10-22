@@ -1134,6 +1134,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["environments_list"];
+        put?: never;
+        post: operations["environments_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/environments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Deletes the environment with its variables and secrets. One that checks
+         *     still run in is refused: they would quietly lose its values.
+         */
+        delete: operations["environments_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Renames the environment. A declaration that deploys to it by its old
+         *     name creates a new one, so rename it there too.
+         */
+        patch: operations["environments_update"];
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/escalation-policies": {
         parameters: {
             query?: never;
@@ -1180,10 +1220,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * A project's checks exactly as `deploy` takes them, so what was built in
-         *     the web app can move into a repository. Exporting hands the project to
-         *     code: a check without a key gets one derived from its name, and from then
-         *     on a deploy that leaves it out deletes it.
+         * A project's checks in one environment exactly as `deploy` takes them,
+         *     with the project's variables and every environment's, so what was built
+         *     in the web app can move into a repository. Exporting hands those checks
+         *     to code: a check without a key gets one derived from its name, and from
+         *     then on a deploy that leaves it out deletes it.
          */
         post: operations["checks_export"];
         delete?: never;
@@ -2048,6 +2089,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/variables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["variables_list"];
+        put?: never;
+        post: operations["variables_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/variables/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["variables_update"];
+        post?: never;
+        delete: operations["variables_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/status/{slug}": {
         parameters: {
             query?: never;
@@ -2687,7 +2760,20 @@ export interface components {
             id: string;
             /** Format: uuid */
             projectId: string;
+            /**
+             * Format: uuid
+             * @description The environment of the project it runs in, whose variables and
+             *     secrets override the project's.
+             */
+            environmentId?: string | null;
             name: string;
+            /**
+             * @description The check's own variable values, over every environment's, project's
+             *     and organization's of the same name.
+             */
+            variables: {
+                [key: string]: string;
+            };
             enabled: boolean;
             /** Format: int32 */
             intervalSeconds: number;
@@ -2780,7 +2866,20 @@ export interface components {
         CheckInput: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
             projectId: string;
+            /**
+             * Format: uuid
+             * @description An environment of the project to run in; `null` runs with the
+             *     project's values alone.
+             */
+            environmentId?: string | null;
             name: string;
+            /**
+             * @description Variable values for this check alone, over every scope's. Names are
+             *     `UPPER_SNAKE_CASE`.
+             */
+            variables?: {
+                [key: string]: string;
+            };
             enabled?: boolean;
             /** Format: int32 */
             intervalSeconds: number;
@@ -2812,7 +2911,18 @@ export interface components {
         CheckPatch: {
             /** Format: uuid */
             projectId?: string | null;
+            /**
+             * Format: uuid
+             * @description `null` runs the check with its project's values alone. Moving the
+             *     check to another project leaves its environment behind unless this
+             *     names one there.
+             */
+            environmentId?: string | null;
             name?: string | null;
+            /** @description Replaces the check's own variables. */
+            variables?: {
+                [key: string]: string;
+            } | null;
             /** @description Replaces the whole definition, in the shape the check's kind takes. */
             config?: Record<string, never> | null;
             enabled?: boolean | null;
@@ -3000,6 +3110,13 @@ export interface components {
         /** @description What `deploy` takes, without its options. */
         Declaration: {
             project: string;
+            environment?: string | null;
+            variables?: {
+                [key: string]: string;
+            };
+            environments?: {
+                [key: string]: components["schemas"]["EnvironmentOverlay"];
+            };
             checks: components["schemas"]["DeployCheck"][];
         };
         Delivery: {
@@ -3045,6 +3162,10 @@ export interface components {
             /** @description Stable identity across deploys: `^[a-z0-9][a-z0-9_-]*$`. */
             key: string;
             name: string;
+            /** @description The check's own variable values, over the environment's and project's. */
+            variables?: {
+                [key: string]: string;
+            };
             enabled?: boolean;
             /** Format: int32 */
             intervalSeconds: number;
@@ -3066,6 +3187,25 @@ export interface components {
         DeployRequest: {
             /** @description The project's slug. */
             project: string;
+            /**
+             * @description The environment the declared checks run in, by name. The deploy
+             *     creates, updates and prunes only the project's checks in it.
+             */
+            environment?: string | null;
+            /**
+             * @description The project's variables. Each one listed is set; others are left as
+             *     they are.
+             */
+            variables?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Environments by name, each with its variables over the project's.
+             *     Missing ones are created; none is deleted.
+             */
+            environments?: {
+                [key: string]: components["schemas"]["EnvironmentOverlay"];
+            };
             checks: components["schemas"]["DeployCheck"][];
             /** @description Report what would change without changing it. */
             dryRun?: boolean;
@@ -3082,6 +3222,13 @@ export interface components {
             updated: string[];
             unchanged: string[];
             deleted: string[];
+            /** @description Environments the deploy created. */
+            environments: string[];
+            /**
+             * @description Variables it created or changed: `NAME` for the project's,
+             *     `environment/NAME` for an environment's.
+             */
+            variables: string[];
             dryRun: boolean;
         };
         /**
@@ -3198,6 +3345,35 @@ export interface components {
             name: string;
             value: string;
         };
+        Environment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            /** @description Lowercase, as `deploy --environment` names it. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Checks that run in it.
+             */
+            checks: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EnvironmentInput: {
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+        };
+        /** @description An environment's values in a declaration, over the project's. */
+        EnvironmentOverlay: {
+            variables?: {
+                [key: string]: string;
+            };
+        };
+        EnvironmentRename: {
+            name: string;
+        };
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
@@ -3251,6 +3427,11 @@ export interface components {
         ExportRequest: {
             /** @description The project's slug. */
             project: string;
+            /**
+             * @description The checks of this environment, by name; without it, the checks that
+             *     run in none.
+             */
+            environment?: string | null;
         };
         /**
          * @description Takes a value from a step's response for later steps to use as
@@ -4728,6 +4909,12 @@ export interface components {
              * @description `null`: shared by every project.
              */
             projectId?: string | null;
+            /**
+             * Format: uuid
+             * @description Set: only checks running in this environment of the project read it,
+             *     over the project's own value.
+             */
+            environmentId?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -4739,6 +4926,11 @@ export interface components {
             value: string;
             /** Format: uuid */
             projectId?: string | null;
+            /**
+             * Format: uuid
+             * @description An environment of the project; the project may then be left out.
+             */
+            environmentId?: string | null;
         };
         SecretValue: {
             value: string;
@@ -4977,9 +5169,21 @@ export interface components {
             timeoutMs?: number | null;
             /**
              * Format: uuid
-             * @description Resolves secrets as this project's checks would.
+             * @description Resolves secrets and variables as this project's checks would.
              */
             projectId?: string | null;
+            /**
+             * Format: uuid
+             * @description And as those running in this environment of the project would.
+             */
+            environmentId?: string | null;
+            /**
+             * @description Variable values as a saved check's own, over every scope's. Shown in
+             *     the result as they are.
+             */
+            variables?: {
+                [key: string]: string;
+            };
             /**
              * @description Values for `{{NAME}}` and `process.env.NAME` in this test only, over
              *     any secret of the same name. They are kept encrypted on the job until
@@ -5115,6 +5319,42 @@ export interface components {
             /** @description Identity providers linked to the account. */
             providers: string[];
             preferences: components["schemas"]["Preferences"];
+        };
+        Variable: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            value: string;
+            /**
+             * Format: uuid
+             * @description `null`: shared by every project.
+             */
+            projectId?: string | null;
+            /**
+             * Format: uuid
+             * @description Set: only checks running in this environment of the project read it,
+             *     over the project's own value.
+             */
+            environmentId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        VariableInput: {
+            /** @description `UPPER_SNAKE_CASE`. */
+            name: string;
+            value: string;
+            /** Format: uuid */
+            projectId?: string | null;
+            /**
+             * Format: uuid
+             * @description An environment of the project; the project may then be left out.
+             */
+            environmentId?: string | null;
+        };
+        VariableValue: {
+            value: string;
         };
         /**
          * @description A deterministic reading of the evidence: the sentence a person reads
@@ -6524,6 +6764,7 @@ export interface operations {
         parameters: {
             query?: {
                 project?: string;
+                environment?: string;
                 kind?: components["schemas"]["CheckKind"];
                 /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
                 status?: string;
@@ -7209,6 +7450,105 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    environments_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"][];
+                };
+            };
+        };
+    };
+    environments_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"];
+                };
+            };
+        };
+    };
+    environments_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Checks still run in it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    environments_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"];
+                };
             };
         };
     };
@@ -9081,6 +9421,98 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Usage"];
                 };
+            };
+        };
+    };
+    variables_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"][];
+                };
+            };
+        };
+    };
+    variables_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VariableInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+        };
+    };
+    variables_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VariableValue"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+        };
+    };
+    variables_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

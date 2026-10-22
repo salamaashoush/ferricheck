@@ -30,6 +30,8 @@ type Definition = Record<string, unknown>;
 const LABELS: Record<string, string> = {
   name: "name",
   projectId: "project",
+  environmentId: "environment",
+  variables: "variables",
   intervalSeconds: "schedule",
   timeoutMs: "timeout",
   retries: "retries",
@@ -40,12 +42,15 @@ const LABELS: Record<string, string> = {
   locations: "locations",
 };
 
+/** What a field held in versions saved before it existed. */
+const ABSENT: Definition = { environmentId: null, variables: {} };
+
 /** What changed from `before` to `after`, as a short list of field names. */
 function changes(before: Definition | undefined, after: Definition): string[] {
   if (!before) return ["created"];
   const changed: string[] = [];
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
+    if (JSON.stringify(before[key] ?? ABSENT[key]) === JSON.stringify(after[key] ?? ABSENT[key])) continue;
     if (key === "config") {
       const a = (before.config ?? {}) as Definition;
       const b = (after.config ?? {}) as Definition;

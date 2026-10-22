@@ -4,7 +4,14 @@ import { GitCompare } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { ApiError } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { locationsQuery, projectsQuery, secretsQuery, usageQuery } from "#/api/queries";
+import {
+  environmentsQuery,
+  locationsQuery,
+  projectsQuery,
+  secretsQuery,
+  usageQuery,
+  variablesQuery,
+} from "#/api/queries";
 import { CodeDiff } from "#/components/app/code/code-diff";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
@@ -13,7 +20,7 @@ import { MultistepFields } from "#/components/app/check-form/multistep-fields";
 import { DnsFields, SslFields, TcpFields } from "#/components/app/check-form/network-fields";
 import { PerformanceFields } from "#/components/app/check-form/performance-fields";
 import { AccessibilityFields } from "#/components/app/check-form/accessibility-fields";
-import { Errors, INTERVALS } from "#/components/app/check-form/shared";
+import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import { formField, inputFrom } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
@@ -78,6 +85,32 @@ const KINDS = [
   "heartbeat",
 ] as const;
 
+const NO_ENVIRONMENT = "none";
+
+function variableName(text: string) {
+  return text.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+}
+
+/**
+ * The names a check in `projectId` and `environmentId` reads, as the
+ * control plane resolves them: the organization's, its project's, and its
+ * environment's.
+ */
+function readableNames(
+  values: readonly { name: string; projectId?: string | null; environmentId?: string | null }[],
+  projectId: string,
+  environmentId: string,
+): string[] {
+  const names = values
+    .filter(
+      (value) =>
+        !value.projectId ||
+        (value.projectId === projectId && (!value.environmentId || value.environmentId === environmentId)),
+    )
+    .map((value) => value.name);
+  return [...new Set(names)].sort();
+}
+
 export function CheckForm({
   org,
   initial,
@@ -105,6 +138,8 @@ export function CheckForm({
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const secrets = useQuery(secretsQuery(org)).data;
+  const variables = useQuery(variablesQuery(org)).data;
+  const environments = useQuery(environmentsQuery(org)).data;
   const limits = useQuery(usageQuery(org)).data?.limits;
   const minInterval = (kind: CheckKind) =>
     kind === "browser" || kind === "performance" || kind === "accessibility"
@@ -149,10 +184,32 @@ export function CheckForm({
   });
 
   const projectId = useStore(form.store, (state) => state.values.projectId);
+  const environmentId = useStore(form.store, (state) => state.values.environmentId);
+  const ownNames = useStore(form.store, (state) =>
+    state.values.variables
+      .map((row) => row.name.trim())
+      .filter(Boolean)
+      .join("\n"),
+  );
   const dirty = useStore(form.store, (state) => state.isDirty);
+  const projectEnvironments = useMemo(
+    () => (environments ?? []).filter((e) => e.projectId === projectId),
+    [environments, projectId],
+  );
   const secretNames = useMemo(
-    () => (secrets ?? []).filter((s) => !s.projectId || s.projectId === projectId).map((s) => s.name),
-    [secrets, projectId],
+    () => readableNames(secrets ?? [], projectId, environmentId),
+    [secrets, projectId, environmentId],
+  );
+  const names = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...secretNames,
+          ...readableNames(variables ?? [], projectId, environmentId),
+          ...(ownNames ? ownNames.split("\n") : []),
+        ]),
+      ].sort(),
+    [secretNames, variables, projectId, environmentId, ownNames],
   );
 
   return (
@@ -246,7 +303,12 @@ export function CheckForm({
               <form.AppField name="name">
                 {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
               </form.AppField>
-              <form.Field name="projectId">
+              <form.Field
+                name="projectId"
+                listeners={{
+                  onChange: () => form.setFieldValue("environmentId", ""),
+                }}
+              >
                 {(field) => (
                   <Field>
                     <FieldLabel>Project</FieldLabel>
@@ -266,15 +328,49 @@ export function CheckForm({
                 )}
               </form.Field>
             </div>
-            <form.AppField name="tags">
-              {(field) => (
-                <field.TextField
-                  label="Tags"
-                  placeholder="prod, checkout"
-                  description="Comma separated. Maintenance windows, alert routes and CI runs can select checks by tag."
-                />
-              )}
-            </form.AppField>
+            <div className="grid gap-4 md:grid-cols-2">
+              <form.Field name="environmentId">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Environment</FieldLabel>
+                    <Select
+                      value={field.state.value || NO_ENVIRONMENT}
+                      onValueChange={(value) => field.handleChange(value === NO_ENVIRONMENT ? "" : value)}
+                    >
+                      <SelectTrigger aria-label="Environment" aria-invalid={field.state.meta.errors.length > 0}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NO_ENVIRONMENT}>None</SelectItem>
+                        {projectEnvironments.map((environment) => (
+                          <SelectItem key={environment.id} value={environment.id}>
+                            {environment.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {field.state.meta.errors.length > 0 ? (
+                      <Errors meta={field.state.meta} />
+                    ) : (
+                      <FieldDescription>
+                        {projectEnvironments.length > 0
+                          ? "Its variables and secrets override the project's."
+                          : "The project has no environments yet; add them on its settings page."}
+                      </FieldDescription>
+                    )}
+                  </Field>
+                )}
+              </form.Field>
+              <form.AppField name="tags">
+                {(field) => (
+                  <field.TextField
+                    label="Tags"
+                    placeholder="prod, checkout"
+                    description="Comma separated. Maintenance windows, alert routes and CI runs can select checks by tag."
+                  />
+                )}
+              </form.AppField>
+            </div>
           </FieldGroup>
         </FormSection>
 
@@ -282,11 +378,12 @@ export function CheckForm({
           {(kind) => (
             <>
               <FormSection title={TARGET[kind].title} description={TARGET[kind].description}>
-                {kind === "http" && <HttpFields form={form} secretNames={secretNames} />}
+                {kind === "http" && <HttpFields form={form} variables={names} secretNames={secretNames} />}
                 {kind === "tcp" && <TcpFields form={form} />}
                 {kind === "browser" && (
                   <BrowserFields
                     form={form}
+                    variables={names}
                     secretNames={secretNames}
                     scriptExtensions={SCRIPT_INTELLIGENCE}
                     onRun={() => runTest.current?.()}
@@ -296,7 +393,7 @@ export function CheckForm({
                 {kind === "accessibility" && <AccessibilityFields form={form} />}
                 {kind === "dns" && <DnsFields form={form} />}
                 {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
-                {kind === "multistep" && <MultistepFields form={form} secretNames={secretNames} />}
+                {kind === "multistep" && <MultistepFields form={form} variables={names} secretNames={secretNames} />}
                 {kind === "heartbeat" && (
                   <div className="grid gap-4 md:grid-cols-2">
                     <form.AppField name="heartbeat.periodSeconds">
@@ -320,6 +417,28 @@ export function CheckForm({
                   </div>
                 )}
               </FormSection>
+              {kind !== "heartbeat" && (
+                <FormSection
+                  title="Variables"
+                  description="Values for this check alone, over its environment's, project's and organization's. Shown in clear, so keep credentials in secrets."
+                >
+                  <form.Field name="variables">
+                    {(field) => (
+                      <div className="flex flex-col gap-2">
+                        <HeaderRows
+                          label="Variable"
+                          headers={field.state.value}
+                          onChange={field.handleChange}
+                          namePlaceholder="BASE_URL"
+                          valuePlaceholder="https://staging.example.com"
+                          nameOf={variableName}
+                        />
+                        <Errors meta={field.state.meta} />
+                      </div>
+                    )}
+                  </form.Field>
+                </FormSection>
+              )}
               {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
                 <FormSection
                   title="Evidence"

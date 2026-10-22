@@ -1828,6 +1828,15 @@
             }
           },
           {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "kind",
             "in": "query",
             "required": false,
@@ -3020,6 +3029,156 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/environments": {
+      "get": {
+        "tags": [
+          "environments"
+        ],
+        "operationId": "environments_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Environment"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "environments"
+        ],
+        "operationId": "environments_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environment"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/environments/{id}": {
+      "delete": {
+        "tags": [
+          "environments"
+        ],
+        "summary": "Deletes the environment with its variables and secrets. One that checks\nstill run in is refused: they would quietly lose its values.",
+        "operationId": "environments_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Checks still run in it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "environments"
+        ],
+        "summary": "Renames the environment. A declaration that deploys to it by its old\nname creates a new one, so rename it there too.",
+        "operationId": "environments_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environment"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/escalation-policies": {
       "get": {
         "tags": [
@@ -3207,7 +3366,7 @@
         "tags": [
           "checks"
         ],
-        "summary": "A project's checks exactly as `deploy` takes them, so what was built in\nthe web app can move into a repository. Exporting hands the project to\ncode: a check without a key gets one derived from its name, and from then\non a deploy that leaves it out deletes it.",
+        "summary": "A project's checks in one environment exactly as `deploy` takes them,\nwith the project's variables and every environment's, so what was built\nin the web app can move into a repository. Exporting hands those checks\nto code: a check without a key gets one derived from its name, and from\nthen on a deploy that leaves it out deletes it.",
         "operationId": "checks_export",
         "parameters": [
           {
@@ -6200,6 +6359,151 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/variables": {
+      "get": {
+        "tags": [
+          "variables"
+        ],
+        "operationId": "variables_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Variable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "variables"
+        ],
+        "operationId": "variables_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariableInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/variables/{id}": {
+      "put": {
+        "tags": [
+          "variables"
+        ],
+        "operationId": "variables_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariableValue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variable"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "operationId": "variables_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/public/status/{slug}": {
       "get": {
         "tags": [
@@ -8263,6 +8567,7 @@
               "id",
               "projectId",
               "name",
+              "variables",
               "enabled",
               "intervalSeconds",
               "timeoutMs",
@@ -8287,8 +8592,26 @@
                 "type": "string",
                 "format": "uuid"
               },
+              "environmentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The environment of the project it runs in, whose variables and\nsecrets override the project's."
+              },
               "name": {
                 "type": "string"
+              },
+              "variables": {
+                "type": "object",
+                "description": "The check's own variable values, over every environment's, project's\nand organization's of the same name.",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
               },
               "enabled": {
                 "type": "boolean"
@@ -8606,8 +8929,26 @@
                 "type": "string",
                 "format": "uuid"
               },
+              "environmentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "An environment of the project to run in; `null` runs with the\nproject's values alone."
+              },
               "name": {
                 "type": "string"
+              },
+              "variables": {
+                "type": "object",
+                "description": "Variable values for this check alone, over every scope's. Names are\n`UPPER_SNAKE_CASE`.",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
               },
               "enabled": {
                 "type": "boolean"
@@ -8708,11 +9049,32 @@
             ],
             "format": "uuid"
           },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`null` runs the check with its project's values alone. Moving the\ncheck to another project leaves its environment behind unless this\nnames one there."
+          },
           "name": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "variables": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Replaces the check's own variables.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "config": {
             "type": [
@@ -9339,6 +9701,30 @@
           "project": {
             "type": "string"
           },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "environments": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EnvironmentOverlay"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "checks": {
             "type": "array",
             "items": {
@@ -9468,6 +9854,16 @@
               "name": {
                 "type": "string"
               },
+              "variables": {
+                "type": "object",
+                "description": "The check's own variable values, over the environment's and project's.",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
               "enabled": {
                 "type": "boolean"
               },
@@ -9544,6 +9940,33 @@
             "type": "string",
             "description": "The project's slug."
           },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment the declared checks run in, by name. The deploy\ncreates, updates and prunes only the project's checks in it."
+          },
+          "variables": {
+            "type": "object",
+            "description": "The project's variables. Each one listed is set; others are left as\nthey are.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "environments": {
+            "type": "object",
+            "description": "Environments by name, each with its variables over the project's.\nMissing ones are created; none is deleted.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EnvironmentOverlay"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "checks": {
             "type": "array",
             "items": {
@@ -9574,6 +9997,8 @@
           "updated",
           "unchanged",
           "deleted",
+          "environments",
+          "variables",
           "dryRun"
         ],
         "properties": {
@@ -9600,6 +10025,20 @@
             "items": {
               "type": "string"
             }
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Environments the deploy created."
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variables it created or changed: `NAME` for the project's,\n`environment/NAME` for an environment's."
           },
           "dryRun": {
             "type": "boolean"
@@ -9944,6 +10383,81 @@
           }
         }
       },
+      "Environment": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "checks",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lowercase, as `deploy --environment` names it."
+          },
+          "checks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks that run in it."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EnvironmentInput": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "name"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "EnvironmentOverlay": {
+        "type": "object",
+        "description": "An environment's values in a declaration, over the project's.",
+        "properties": {
+          "variables": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "EnvironmentRename": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -10103,6 +10617,13 @@
           "project": {
             "type": "string",
             "description": "The project's slug."
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The checks of this environment, by name; without it, the checks that\nrun in none."
           }
         }
       },
@@ -14578,6 +15099,14 @@
             "format": "uuid",
             "description": "`null`: shared by every project."
           },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set: only checks running in this environment of the project read it,\nover the project's own value."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -14608,6 +15137,14 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An environment of the project; the project may then be left out."
           }
         }
       },
@@ -15327,7 +15864,25 @@
                   "null"
                 ],
                 "format": "uuid",
-                "description": "Resolves secrets as this project's checks would."
+                "description": "Resolves secrets and variables as this project's checks would."
+              },
+              "environmentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "And as those running in this environment of the project would."
+              },
+              "variables": {
+                "type": "object",
+                "description": "Variable values as a saved check's own, over every scope's. Shown in\nthe result as they are.",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
               },
               "env": {
                 "type": "array",
@@ -15714,6 +16269,94 @@
           }
         }
       },
+      "Variable": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "value",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`null`: shared by every project."
+          },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set: only checks running in this environment of the project read it,\nover the project's own value."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VariableInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "`UPPER_SNAKE_CASE`."
+          },
+          "value": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An environment of the project; the project may then be left out."
+          }
+        }
+      },
+      "VariableValue": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "Verdict": {
         "type": "object",
         "description": "A deterministic reading of the evidence: the sentence a person reads\nfirst, and where in the run it points.",
@@ -16088,6 +16731,12 @@
     },
     {
       "name": "secrets"
+    },
+    {
+      "name": "variables"
+    },
+    {
+      "name": "environments"
     },
     {
       "name": "locations"

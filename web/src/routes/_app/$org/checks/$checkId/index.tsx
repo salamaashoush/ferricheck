@@ -2,7 +2,14 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Activity, ArrowRight, Pencil, Zap } from "lucide-react";
 import { z } from "zod";
-import { checkQuery, checkRunsQuery, checkStatsQuery, locationsQuery, vitalsQuery } from "#/api/queries";
+import {
+  checkQuery,
+  checkRunsQuery,
+  checkStatsQuery,
+  environmentsQuery,
+  locationsQuery,
+  vitalsQuery,
+} from "#/api/queries";
 import type { Check } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
@@ -287,6 +294,9 @@ function CheckDetail() {
   const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter));
   const { runNow } = useCheckActions(org, check);
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
+  const environment = useQuery({ ...environmentsQuery(org), enabled: Boolean(check.environmentId) }).data?.find(
+    (e) => e.id === check.environmentId,
+  );
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   const daily = window === "30d" || window === "90d";
   const perLocation = new Map((stats.data?.locations ?? []).map((l) => [l.locationId, l]));
@@ -307,6 +317,11 @@ function CheckDetail() {
             {checkTarget(check)}
           </span>,
           check.kind !== "heartbeat" && schedule(check),
+          environment && (
+            <span key="environment" className="font-mono type-meta">
+              in {environment.name}
+            </span>
+          ),
           ...check.tags.map((tag) => (
             <span key={tag} className="rounded-sm border px-1 type-meta">
               {tag}

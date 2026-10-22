@@ -72,10 +72,15 @@ export type AccessibilityValues = {
 
 export const DEFAULT_ACCESSIBILITY_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
+export type VariableRow = { name: string; value: string };
+
 export type CheckValues = {
   kind: CheckKind;
   name: string;
   projectId: string;
+  /** Blank runs the check with its project's values alone. */
+  environmentId: string;
+  variables: VariableRow[];
   enabled: boolean;
   intervalSeconds: number;
   timeoutMs: number;
@@ -182,6 +187,8 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     kind: "http",
     name: "",
     projectId,
+    environmentId: "",
+    variables: [],
     enabled: true,
     intervalSeconds: 300,
     timeoutMs: 10_000,
@@ -291,6 +298,8 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     ...base,
     kind: check.kind,
     name: check.name,
+    environmentId: check.environmentId ?? "",
+    variables: Object.entries(check.variables).map(([name, value]) => ({ name, value })),
     enabled: check.enabled,
     intervalSeconds: check.intervalSeconds,
     timeoutMs: check.timeoutMs,
@@ -551,6 +560,8 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
   return {
     ...configOf(values),
     projectId: values.projectId,
+    environmentId: values.environmentId || null,
+    variables: variablesOf(values.variables),
     name: values.name.trim(),
     enabled: values.enabled,
     intervalSeconds: values.intervalSeconds,
@@ -572,6 +583,11 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
     locations: values.locations,
     version,
   };
+}
+
+/** Rows with a name, as the map the API takes; a later row wins a repeated name. */
+export function variablesOf(rows: VariableRow[]): Record<string, string> {
+  return Object.fromEntries(rows.filter((row) => row.name.trim()).map((row) => [row.name.trim(), row.value]));
 }
 
 const CONTEXT_FIELDS: Record<string, string> = {

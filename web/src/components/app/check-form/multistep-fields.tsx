@@ -101,6 +101,7 @@ function StepEditor({
   index,
   count,
   variables,
+  secrets,
   onChange,
   onMove,
   onRemove,
@@ -109,6 +110,8 @@ function StepEditor({
   index: number;
   count: number;
   variables: readonly string[];
+  /** The names in `variables` redacted from results: secrets and earlier steps' values. */
+  secrets: readonly string[];
   onChange: (step: StepValues) => void;
   onMove: (to: number) => void;
   onRemove: () => void;
@@ -217,6 +220,7 @@ function StepEditor({
                 value={step.body}
                 onChange={(body) => set({ body })}
                 variables={variables}
+                secrets={secrets}
                 lineNumbers={false}
                 className="h-36"
               />
@@ -237,8 +241,8 @@ function StepEditor({
 
 export const MultistepFields = withForm({
   defaultValues: defaults("", []),
-  props: { secretNames: [] as readonly string[] },
-  render: function MultistepFields({ form, secretNames }) {
+  props: { variables: [] as readonly string[], secretNames: [] as readonly string[] },
+  render: function MultistepFields({ form, variables, secretNames }) {
     return (
       <div className="flex flex-col gap-6">
         <form.Field name="multistep.steps">
@@ -253,27 +257,28 @@ export const MultistepFields = withForm({
             return (
               <div className="flex flex-col gap-2">
                 <p className="text-muted-foreground">
-                  Requests run in order and the check stops at the first that fails. Use secrets and earlier values as{" "}
-                  <code>{"{{NAME}}"}</code>.
+                  Requests run in order and the check stops at the first that fails. Use secrets, variables and earlier
+                  values as <code>{"{{NAME}}"}</code>.
                 </p>
-                {steps.map((step, index) => (
-                  <StepEditor
-                    key={index}
-                    step={step}
-                    index={index}
-                    count={steps.length}
-                    variables={[
-                      ...secretNames,
-                      ...steps
-                        .slice(0, index)
-                        .flatMap((s) => s.extract.map((e) => e.name))
-                        .filter(Boolean),
-                    ]}
-                    onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
-                    onMove={(to) => move(index, to)}
-                    onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}
-                  />
-                ))}
+                {steps.map((step, index) => {
+                  const extracted = steps
+                    .slice(0, index)
+                    .flatMap((s) => s.extract.map((e) => e.name))
+                    .filter(Boolean);
+                  return (
+                    <StepEditor
+                      key={index}
+                      step={step}
+                      index={index}
+                      count={steps.length}
+                      variables={[...variables, ...extracted]}
+                      secrets={[...secretNames, ...extracted]}
+                      onChange={(next) => field.handleChange(steps.map((s, i) => (i === index ? next : s)))}
+                      onMove={(to) => move(index, to)}
+                      onRemove={() => field.handleChange(steps.filter((_, i) => i !== index))}
+                    />
+                  );
+                })}
                 <Button
                   type="button"
                   variant="outline"

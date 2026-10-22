@@ -26,7 +26,13 @@ export const PerformanceFields = withForm({
       <FieldGroup>
         <div className="grid gap-2 md:grid-cols-[1fr_160px]">
           <form.AppField name="performance.url">
-            {(field) => <field.TextField label="Page" placeholder="https://www.example.com/" />}
+            {(field) => (
+              <field.TextField
+                label="Page"
+                placeholder="https://www.example.com/"
+                description="Variables work, as {{BASE_URL}}/pricing; secrets do not, since the trace keeps the URL."
+              />
+            )}
           </form.AppField>
           <form.Field name="performance.device">
             {(field) => (

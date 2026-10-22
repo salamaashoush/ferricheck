@@ -163,11 +163,12 @@ function numberOrUndefined(text: string): number | undefined {
 export const BrowserFields = withForm({
   defaultValues: defaults("", []),
   props: {
+    variables: [] as readonly string[],
     secretNames: [] as readonly string[],
     scriptExtensions: [] as Extension,
     onRun: undefined as (() => void) | undefined,
   },
-  render: function BrowserFields({ form, secretNames, scriptExtensions, onRun }) {
+  render: function BrowserFields({ form, variables, secretNames, scriptExtensions, onRun }) {
     const zones = useMemo(timeZones, []);
     return (
       <FieldGroup>
@@ -214,14 +215,15 @@ export const BrowserFields = withForm({
                 language="typescript"
                 value={field.state.value}
                 onChange={field.handleChange}
-                variables={secretNames}
+                variables={variables}
+                secrets={secretNames}
                 extensions={scriptExtensions}
                 onRun={onRun}
                 aria-invalid={field.state.meta.errors.length > 0}
                 className="h-[30rem]"
               />
               <FieldDescription>
-                Playwright specs run unchanged. Read secrets with <code>process.env.NAME</code>; type{" "}
+                Playwright specs run unchanged. Read secrets and variables with <code>process.env.NAME</code>; type{" "}
                 <code>process.env.</code> to list them. For a sign-in behind an authenticator app, store its key as a
                 secret and fill <code>totp(process.env.MFA_SECRET)</code>, imported from <code>@ferridriver/test</code>.
               </FieldDescription>

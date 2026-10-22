@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { cn } from "cn";
 import { api, errorMessage, unwrap } from "#/api/client";
-import { locationsQuery, watchedJobQuery } from "#/api/queries";
+import { environmentsQuery, locationsQuery, watchedJobQuery } from "#/api/queries";
 import type { Job } from "#/api/queries";
 import { TrialResult } from "#/components/app/check-form/trial-result";
-import { configOf } from "#/components/app/check-form/values";
+import { configOf, variablesOf } from "#/components/app/check-form/values";
 import type { Assertion, CheckValues } from "#/components/app/check-form/values";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { StatusBadge } from "#/components/app/status";
@@ -22,7 +22,13 @@ const FINISHED = ["done", "cancelled"];
 
 /** What a test of this definition sends, so an edit afterwards marks the result stale. */
 function fingerprint(values: CheckValues): string {
-  return JSON.stringify([configOf(values), values.timeoutMs, values.projectId]);
+  return JSON.stringify([
+    configOf(values),
+    values.timeoutMs,
+    values.projectId,
+    values.environmentId,
+    variablesOf(values.variables),
+  ]);
 }
 
 /**
@@ -42,6 +48,7 @@ export function TestPanel({
   onAddAssertion: (assertion: Assertion) => void;
 }) {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const environment = useQuery(environmentsQuery(org)).data?.find((e) => e.id === values.environmentId);
   const fallback = locations.find((l) => l.runnersOnline > 0)?.id ?? locations[0]?.id;
   const [chosen, setChosen] = useState<string[]>(() =>
     values.locations.length > 0 ? values.locations : fallback ? [fallback] : [],
@@ -72,7 +79,13 @@ export function TestPanel({
     setSent(fingerprint(values));
     setTrials(targets.map((location) => ({ location })));
     setActive(targets[0]);
-    const body = { ...configOf(values), timeoutMs: values.timeoutMs, projectId: values.projectId };
+    const body = {
+      ...configOf(values),
+      timeoutMs: values.timeoutMs,
+      projectId: values.projectId,
+      environmentId: values.environmentId || null,
+      variables: variablesOf(values.variables),
+    };
     const started = await Promise.all(
       targets.map(async (location): Promise<Trial> => {
         try {
@@ -116,7 +129,16 @@ export function TestPanel({
         <h2 id="test-heading" className="flex items-center gap-2 type-heading">
           <FlaskConical className="size-4 text-muted-foreground" /> Test
         </h2>
-        <p className="mt-0.5 text-muted-foreground">Runs this definition once from each location, without saving it.</p>
+        <p className="mt-0.5 text-muted-foreground">
+          Runs this definition once from each location, without saving it,{" "}
+          {environment ? (
+            <>
+              with the values of <span className="font-medium text-foreground">{environment.name}</span>.
+            </>
+          ) : (
+            "with the project's values."
+          )}
+        </p>
       </div>
       <div className="flex flex-col gap-3 rounded-lg border bg-card p-3">
         <div role="group" aria-label="Locations to test from" className="flex flex-wrap gap-1.5">

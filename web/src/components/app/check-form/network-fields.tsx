@@ -102,7 +102,7 @@ export const TcpFields = withForm({
                 <>
                   Written once connected, such as <code>PING\r\n</code>. <code>\r</code>, <code>\n</code>,{" "}
                   <code>\t</code>, <code>\0</code> and <code>\xHH</code> stand for those bytes, and{" "}
-                  <code>{"{{NAME}}"}</code> for a secret.
+                  <code>{"{{NAME}}"}</code> for a secret or variable.
                 </>
               }
             />

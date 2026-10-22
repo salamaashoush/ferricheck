@@ -22,12 +22,17 @@ export function HeaderRows({
   label,
   headers,
   onChange,
+  namePlaceholder = "Authorization",
   valuePlaceholder = "Bearer {{API_TOKEN}}",
+  nameOf = (text: string) => text,
 }: {
   label: string;
   headers: Header[];
   onChange: (headers: Header[]) => void;
+  namePlaceholder?: string;
   valuePlaceholder?: string;
+  /** Normalizes a name as it is typed. */
+  nameOf?: (text: string) => string;
 }) {
   const update = (index: number, patch: Partial<Header>) =>
     onChange(headers.map((header, i) => (i === index ? { ...header, ...patch } : header)));
@@ -37,10 +42,10 @@ export function HeaderRows({
         <div key={index} className="flex gap-2">
           <Input
             aria-label={`${label} ${index + 1} name`}
-            placeholder="Authorization"
+            placeholder={namePlaceholder}
             className="w-2/5 font-mono text-xs"
             value={header.name}
-            onChange={(e) => update(index, { name: e.target.value })}
+            onChange={(e) => update(index, { name: nameOf(e.target.value) })}
           />
           <Input
             aria-label={`${label} ${index + 1} value`}

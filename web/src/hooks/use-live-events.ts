@@ -39,6 +39,12 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [[...keys.org(org), "locations"]];
     case "observability.updated":
       return [[...keys.org(org), "observability"]];
+    case "config.updated":
+      return [
+        [...keys.org(org), "secrets"],
+        [...keys.org(org), "variables"],
+        [...keys.org(org), "environments"],
+      ];
     default:
       return [];
   }
@@ -55,6 +61,7 @@ const EVENTS = [
   "job.completed",
   "location.updated",
   "observability.updated",
+  "config.updated",
 ];
 
 /**

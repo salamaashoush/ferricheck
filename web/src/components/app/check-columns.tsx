@@ -61,11 +61,14 @@ export const STATUS_ORDER: Record<string, number> = { failing: 0, degraded: 1, p
 export function checkColumns({
   org,
   locationName,
+  environmentName,
   onTag,
   actions = true,
 }: {
   org: string;
   locationName: Map<string, string>;
+  /** Names a check's environment beside its name. */
+  environmentName?: Map<string, string>;
   onTag?: (tag: string) => void;
   actions?: boolean;
 }): Column<Check>[] {
@@ -83,6 +86,11 @@ export function checkColumns({
             <Link to="/$org/checks/$checkId" params={{ org, checkId: check.id }} className={`truncate ${rowLink}`}>
               {check.name}
             </Link>
+            {check.environmentId && environmentName?.has(check.environmentId) && (
+              <span className="shrink-0 rounded-sm border px-1 font-mono type-meta text-muted-foreground">
+                {environmentName.get(check.environmentId)}
+              </span>
+            )}
             {muted && (
               <Tooltip>
                 <TooltipTrigger asChild>

@@ -107,11 +107,12 @@ export const editorTheme = EditorView.theme({
 });
 
 /**
- * Completes secret names: after `process.env.` in a script, and after `{{`
- * in a template, where the closing braces come with the name.
+ * Completes secret and variable names: after `process.env.` in a script,
+ * and after `{{` in a template, where the closing braces come with the name.
  */
-function variableCompletions(names: readonly string[], language: CodeLanguage) {
+function variableCompletions(names: readonly string[], secrets: readonly string[], language: CodeLanguage) {
   const script = language === "typescript" || language === "javascript";
+  const detail = (name: string) => (secrets.includes(name) ? "secret" : "variable");
   return (context: CompletionContext): CompletionResult | null => {
     if (names.length === 0) return null;
     if (script) {
@@ -119,7 +120,7 @@ function variableCompletions(names: readonly string[], language: CodeLanguage) {
       if (!env) return null;
       return {
         from: env.from + "process.env.".length,
-        options: names.map((name) => ({ label: name, type: "variable", detail: "secret" })),
+        options: names.map((name) => ({ label: name, type: "variable", detail: detail(name) })),
         validFor: /^\w*$/,
       };
     }
@@ -131,7 +132,7 @@ function variableCompletions(names: readonly string[], language: CodeLanguage) {
       options: names.map((name) => ({
         label: name,
         type: "variable",
-        detail: "secret",
+        detail: detail(name),
         apply: after === "}}" ? name : `${name}}}`,
       })),
       validFor: /^\w*$/,
@@ -149,6 +150,8 @@ export type CodeEditorProps = {
   "aria-invalid"?: boolean;
   /** Names offered after `process.env.` or `{{`. */
   variables?: readonly string[];
+  /** Which of `variables` are secrets, as the completion list labels them. */
+  secrets?: readonly string[];
   placeholder?: string;
   readOnly?: boolean;
   /** Runs on Cmd/Ctrl+Enter. */
@@ -173,6 +176,7 @@ export function CodeEditor({
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   variables = [],
+  secrets = [],
   placeholder,
   readOnly = false,
   onRun,
@@ -274,12 +278,17 @@ export function CodeEditor({
 
   // `variables` is usually a fresh array holding the same names.
   const variableKey = variables.join("\n");
+  const secretKey = secrets.join("\n");
   useEffect(() => {
-    const source = variableCompletions(variableKey ? variableKey.split("\n") : [], language);
+    const source = variableCompletions(
+      variableKey ? variableKey.split("\n") : [],
+      secretKey ? secretKey.split("\n") : [],
+      language,
+    );
     view.current?.dispatch({
       effects: compartments.completion.reconfigure(EditorState.languageData.of(() => [{ autocomplete: source }])),
     });
-  }, [variableKey, language, compartments]);
+  }, [variableKey, secretKey, language, compartments]);
 
   useEffect(() => {
     view.current?.dispatch({

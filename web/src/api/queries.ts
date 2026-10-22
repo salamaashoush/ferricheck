@@ -301,6 +301,18 @@ export const secretsQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/secrets", { params: { path: { org } } })),
   });
 
+export const variablesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/variables", { params: { path: { org } } })),
+  });
+
+export const environmentsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "environments"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/environments", { params: { path: { org } } })),
+  });
+
 export const apiKeysQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "api-keys"],

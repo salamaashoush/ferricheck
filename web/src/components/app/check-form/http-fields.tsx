@@ -213,8 +213,8 @@ function count(n: number) {
 
 export const HttpFields = withForm({
   defaultValues: defaults("", []),
-  props: { secretNames: [] as readonly string[] },
-  render: function HttpFields({ form, secretNames }) {
+  props: { variables: [] as readonly string[], secretNames: [] as readonly string[] },
+  render: function HttpFields({ form, variables, secretNames }) {
     return (
       <FieldGroup>
         <div className="grid gap-2 md:grid-cols-[112px_1fr]">
@@ -243,7 +243,7 @@ export const HttpFields = withForm({
                 label="URL"
                 placeholder="https://api.example.com/health"
                 className="font-mono text-xs"
-                description="Use {{SECRET_NAME}} to insert a secret."
+                description="Use {{NAME}} to insert a secret or variable, such as {{BASE_URL}}/health."
               />
             )}
           </form.AppField>
@@ -305,13 +305,15 @@ export const HttpFields = withForm({
                               )}
                               value={field.state.value}
                               onChange={field.handleChange}
-                              variables={secretNames}
+                              variables={variables}
+                              secrets={secretNames}
                               lineNumbers={false}
                               aria-invalid={field.state.meta.errors.length > 0}
                               className="h-48"
                             />
                             <FieldDescription>
-                              Type <code>{"{{"}</code> to insert a secret. The language follows the Content-Type header.
+                              Type <code>{"{{"}</code> to insert a secret or variable. The language follows the
+                              Content-Type header.
                             </FieldDescription>
                             <Errors meta={field.state.meta} />
                           </Field>

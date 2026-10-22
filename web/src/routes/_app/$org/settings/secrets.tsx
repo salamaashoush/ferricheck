@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { keys, projectsQuery, secretsQuery } from "#/api/queries";
+import { environmentsQuery, keys, projectsQuery, secretsQuery } from "#/api/queries";
 import { Confirm } from "#/components/app/confirm";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -35,6 +35,7 @@ function Secrets() {
   const { org } = Route.useParams();
   const { data: secrets } = useSuspenseQuery(secretsQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const environments = useQuery(environmentsQuery(org)).data ?? [];
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [project, setProject] = useState("all");
@@ -89,6 +90,7 @@ function Secrets() {
     },
   );
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
+  const environmentName = new Map(environments.map((e) => [e.id, e.name]));
   return (
     <Narrow>
       <PageHeader
@@ -97,7 +99,8 @@ function Secrets() {
           <>
             Reference them as <code className="font-mono type-meta">{"{{NAME}}"}</code> in HTTP checks or{" "}
             <code className="font-mono type-meta">process.env.NAME</code> in browser checks. A runner receives only the
-            secrets the check it runs mentions, and scrubs them from every result.
+            secrets the check it runs mentions, and scrubs them from every result. A name is either a secret or a
+            variable at one scope; values that need no hiding, like a base URL, belong under Variables.
           </>
         }
       />
@@ -201,6 +204,7 @@ function Secrets() {
               cell: (secret) => (
                 <span className="text-muted-foreground">
                   {secret.projectId ? projectName.get(secret.projectId) : "Every project"}
+                  {secret.environmentId && `, ${environmentName.get(secret.environmentId) ?? "an environment"}`}
                 </span>
               ),
             },

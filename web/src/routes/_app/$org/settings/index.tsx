@@ -1,11 +1,11 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys, meQuery, orgQuery, projectsQuery } from "#/api/queries";
 import { Confirm } from "#/components/app/confirm";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { FormSection } from "#/components/app/form";
 import { Narrow, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -132,7 +132,8 @@ function General() {
       <section className="mt-8">
         <h2 className="type-heading">Projects</h2>
         <p className="mt-0.5 mb-3 text-muted-foreground">
-          Group checks by product or team; alerts and secrets can be scoped to one.
+          Group checks by product or team; alerts, secrets and variables can be scoped to one. Open a project for its
+          values and environments.
         </p>
         <DataTable
           label="Projects"
@@ -143,7 +144,15 @@ function General() {
               id: "name",
               header: "Name",
               grow: true,
-              cell: (p) => <span className="truncate font-medium">{p.name}</span>,
+              cell: (p) => (
+                <Link
+                  to="/$org/settings/projects/$projectId"
+                  params={{ org, projectId: p.id }}
+                  className={`truncate ${rowLink}`}
+                >
+                  {p.name}
+                </Link>
+              ),
             },
             { id: "checks", header: "Checks", align: "end", cell: (p) => p.checks },
             {
@@ -165,7 +174,7 @@ function General() {
                     action="Delete project"
                     onConfirm={() => removeProject.mutate(p.id)}
                   >
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${p.name}`}>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${p.name}`} className={aboveRowLink}>
                       <Trash2 />
                     </Button>
                   </Confirm>

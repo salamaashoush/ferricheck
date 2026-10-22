@@ -1,9 +1,9 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ListChecks, Plus, Sparkles, X } from "lucide-react";
 import { z } from "zod";
-import { checksQuery, locationsQuery, projectsQuery } from "#/api/queries";
+import { checksQuery, environmentsQuery, locationsQuery, projectsQuery } from "#/api/queries";
 import { CheckBulkBar } from "#/components/app/check-bulk";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
 import { DataTable } from "#/components/app/data-table";
@@ -53,6 +53,8 @@ function Checks() {
   const [query, setQuery] = useState(filters.q ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const locationName = useMemo(() => new Map(locations.map((l) => [l.id, l.name])), [locations]);
+  const environments = useQuery(environmentsQuery(org)).data;
+  const environmentName = useMemo(() => new Map((environments ?? []).map((e) => [e.id, e.name])), [environments]);
 
   const set = (patch: Partial<Filters>) => navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
 
@@ -178,7 +180,7 @@ function Checks() {
         selection={{ selected, onChange: setSelected }}
         rows={visible}
         rowKey={(check) => check.id}
-        columns={checkColumns({ org, locationName, onTag: (tag) => set({ tag }) })}
+        columns={checkColumns({ org, locationName, environmentName, onTag: (tag) => set({ tag }) })}
         sort={filters.sort && { id: filters.sort, desc: filters.desc ?? false }}
         onSort={(sort) => set({ sort: sort.id as Filters["sort"], desc: sort.desc })}
         empty={
