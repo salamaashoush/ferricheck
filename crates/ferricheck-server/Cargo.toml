@@ -69,6 +69,8 @@ http-body-util.workspace = true
 jsonschema.workspace = true
 # The stand-in identity provider's signing keys, made fresh for each run.
 rsa = { workspace = true, features = ["getrandom"] }
+# The MCP client a Rust agent would use, OAuth flow included, against a live server.
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "auth", "reqwest"] }
 
 [lints]
 workspace = true

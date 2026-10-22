@@ -1,0 +1,1186 @@
+#![cfg(test)]
+//! OAuth for the MCP endpoint: discovery, client registration, consent,
+//! tokens, and every refusal around them, driven the way an MCP client and
+//! a person in the browser would drive them. The last test runs rmcp's own
+//! OAuth client against a live server through to a tool call.
+
+mod common;
+
+use std::net::SocketAddr;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::{ORIGIN, TestApp};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const REDIRECT: &str = "http://127.0.0.1:7777/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const RESOURCE: &str = "http://localhost:3000/mcp";
+
+fn challenge(verifier: &str) -> String {
+  URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+struct Reply {
+  status: StatusCode,
+  headers: HeaderMap,
+  body: Value,
+}
+
+impl Reply {
+  fn location(&self) -> url::Url {
+    let location = self
+      .headers
+      .get(header::LOCATION)
+      .unwrap_or_else(|| panic!("no Location in a {} answer: {}", self.status, self.body));
+    url::Url::parse(location.to_str().unwrap()).unwrap()
+  }
+
+  fn header(&self, name: header::HeaderName) -> String {
+    self
+      .headers
+      .get(name)
+      .map(|value| value.to_str().unwrap().to_owned())
+      .unwrap_or_default()
+  }
+}
+
+fn query(url: &url::Url, name: &str) -> Option<String> {
+  url
+    .query_pairs()
+    .find(|(key, _)| key == name)
+    .map(|(_, value)| value.into_owned())
+}
+
+async fn send(
+  app: &TestApp,
+  method: Method,
+  uri: &str,
+  headers: &[(&str, &str)],
+  body: Option<(&str, String)>,
+) -> Reply {
+  let mut builder = Request::builder().method(method).uri(uri);
+  for (name, value) in headers {
+    builder = builder.header(*name, *value);
+  }
+  let request = match body {
+    Some((kind, text)) => builder.header(header::CONTENT_TYPE, kind).body(Body::from(text)),
+    None => builder.body(Body::empty()),
+  }
+  .unwrap();
+  let response = app.router.clone().oneshot(request).await.unwrap();
+  let status = response.status();
+  let headers = response.headers().clone();
+  let bytes = response.into_body().collect().await.unwrap().to_bytes();
+  let text = String::from_utf8_lossy(&bytes);
+  // A tool answer may come as a single server-sent event.
+  let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+    text
+      .lines()
+      .filter_map(|line| line.strip_prefix("data:"))
+      .find_map(|data| serde_json::from_str(data.trim()).ok())
+      .unwrap_or(Value::Null)
+  });
+  Reply { status, headers, body }
+}
+
+async fn form(app: &TestApp, uri: &str, pairs: &[(&str, &str)]) -> Reply {
+  let body = url::form_urlencoded::Serializer::new(String::new())
+    .extend_pairs(pairs)
+    .finish();
+  send(
+    app,
+    Method::POST,
+    uri,
+    &[],
+    Some(("application/x-www-form-urlencoded", body)),
+  )
+  .await
+}
+
+/// A public client registered the way MCP clients before Client ID
+/// Metadata Documents do.
+async fn register(app: &TestApp) -> String {
+  let reply = send(
+    app,
+    Method::POST,
+    "/api/v1/oauth/register",
+    &[],
+    Some((
+      "application/json",
+      json!({
+        "client_name": "Test agent",
+        "redirect_uris": [REDIRECT],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none"
+      })
+      .to_string(),
+    )),
+  )
+  .await;
+  assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+  assert!(reply.body.get("client_secret").is_none(), "{}", reply.body);
+  reply.body["client_id"].as_str().unwrap().to_owned()
+}
+
+/// The authorization request a client sends the browser to, with
+/// `changes` replacing (or, given `None`, removing) the usual parameters.
+async fn authorize(app: &TestApp, client_id: &str, changes: &[(&str, Option<&str>)]) -> Reply {
+  let code_challenge = challenge(VERIFIER);
+  let mut params: Vec<(&str, String)> = vec![
+    ("response_type", "code".to_owned()),
+    ("client_id", client_id.to_owned()),
+    ("redirect_uri", REDIRECT.to_owned()),
+    ("code_challenge", code_challenge),
+    ("code_challenge_method", "S256".to_owned()),
+    ("state", "opaque-state".to_owned()),
+    ("scope", "checks:read incidents:write".to_owned()),
+    ("resource", RESOURCE.to_owned()),
+  ];
+  for (name, value) in changes {
+    params.retain(|(key, _)| key != name);
+    if let Some(value) = value {
+      params.push((name, (*value).to_owned()));
+    }
+  }
+  let query = url::form_urlencoded::Serializer::new(String::new())
+    .extend_pairs(params)
+    .finish();
+  let reply = send(app, Method::GET, &format!("/api/v1/oauth/authorize?{query}"), &[], None).await;
+  assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+  reply
+}
+
+/// The parked request the browser lands on the consent screen with.
+async fn request_id(app: &TestApp, client_id: &str) -> String {
+  let landing = authorize(app, client_id, &[]).await.location();
+  assert_eq!(landing.path(), "/authorize", "{landing}");
+  query(&landing, "request").unwrap_or_else(|| panic!("no request in {landing}"))
+}
+
+async fn approve(app: &TestApp, cookie: &str, request: &str, org: &str, scopes: &[&str]) -> Reply {
+  send(
+    app,
+    Method::POST,
+    &format!("/api/v1/oauth/requests/{request}/approve"),
+    &[("cookie", cookie), ("origin", ORIGIN)],
+    Some(("application/json", json!({ "org": org, "scopes": scopes }).to_string())),
+  )
+  .await
+}
+
+/// A code for `client_id`, approved by the person behind `cookie`.
+async fn code_for(app: &TestApp, cookie: &str, org: &str, client_id: &str, scopes: &[&str]) -> String {
+  let request = request_id(app, client_id).await;
+  let approved = approve(app, cookie, &request, org, scopes).await;
+  assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+  let back = url::Url::parse(approved.body["redirectTo"].as_str().unwrap()).unwrap();
+  assert_eq!(query(&back, "state").as_deref(), Some("opaque-state"));
+  assert_eq!(query(&back, "iss").as_deref(), Some(ORIGIN));
+  query(&back, "code").unwrap()
+}
+
+async fn redeem(app: &TestApp, client_id: &str, code: &str, verifier: &str) -> Reply {
+  form(
+    app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", client_id),
+      ("code", code),
+      ("code_verifier", verifier),
+      ("redirect_uri", REDIRECT),
+      ("resource", RESOURCE),
+    ],
+  )
+  .await
+}
+
+async fn refresh(app: &TestApp, client_id: &str, token: &str, scope: Option<&str>) -> Reply {
+  let mut pairs = vec![
+    ("grant_type", "refresh_token"),
+    ("client_id", client_id),
+    ("refresh_token", token),
+    ("resource", RESOURCE),
+  ];
+  if let Some(scope) = scope {
+    pairs.push(("scope", scope));
+  }
+  form(app, "/api/v1/oauth/token", &pairs).await
+}
+
+struct Connected {
+  client_id: String,
+  access: String,
+  refresh: String,
+}
+
+/// The whole flow: registration, consent, code, tokens.
+async fn connect(app: &TestApp, cookie: &str, org: &str, scopes: &[&str]) -> Connected {
+  let client_id = register(app).await;
+  let code = code_for(app, cookie, org, &client_id, scopes).await;
+  let tokens = redeem(app, &client_id, &code, VERIFIER).await;
+  assert_eq!(tokens.status, StatusCode::OK, "{}", tokens.body);
+  assert_eq!(tokens.header(header::CACHE_CONTROL), "no-store");
+  assert_eq!(tokens.body["token_type"], "Bearer");
+  assert_eq!(tokens.body["expires_in"], 3600);
+  Connected {
+    client_id,
+    access: tokens.body["access_token"].as_str().unwrap().to_owned(),
+    refresh: tokens.body["refresh_token"].as_str().unwrap().to_owned(),
+  }
+}
+
+async fn mcp(app: &TestApp, token: &str, message: Value) -> Reply {
+  let mut headers = vec![
+    ("host", "ferricheck.example.com".to_owned()),
+    ("authorization", format!("Bearer {token}")),
+    ("accept", "application/json, text/event-stream".to_owned()),
+  ];
+  if message["method"] != "initialize" {
+    headers.push(("mcp-protocol-version", "2025-06-18".to_owned()));
+  }
+  let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
+  send(
+    app,
+    Method::POST,
+    "/mcp",
+    &headers,
+    Some(("application/json", message.to_string())),
+  )
+  .await
+}
+
+async fn tools(app: &TestApp, token: &str) -> Vec<String> {
+  let listed = mcp(app, token, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).await;
+  let mut names: Vec<String> = listed.body["result"]["tools"]
+    .as_array()
+    .cloned()
+    .unwrap_or_default()
+    .iter()
+    .map(|tool| tool["name"].as_str().unwrap().to_owned())
+    .collect();
+  names.sort();
+  names
+}
+
+async fn call(app: &TestApp, token: &str, name: &str, arguments: Value) -> Reply {
+  mcp(
+    app,
+    token,
+    json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments,
+                        "_meta": { "io.modelcontextprotocol/clientInfo": { "name": "self-reported", "version": "1" } } } }),
+  )
+  .await
+}
+
+/// Signs someone up with their own organization, then adds them to `org`
+/// in `role`.
+async fn join(app: &TestApp, org: &str, email: &str, role: &str) -> (String, Uuid) {
+  let (cookie, _) = app.signup(email, &format!("{email} own")).await;
+  let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+    .bind(email)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query("INSERT INTO memberships (org_id, user_id, role) SELECT id, $2, $3 FROM organizations WHERE slug = $1")
+    .bind(org)
+    .bind(user)
+    .bind(role)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  (cookie, user)
+}
+
+async fn audit_actions(app: &TestApp, cookie: &str, org: &str) -> Vec<Value> {
+  let entries = app.get(&format!("/api/v1/orgs/{org}/audit"), cookie).await;
+  assert_eq!(entries.status, StatusCode::OK, "{}", entries.body);
+  entries.body["items"].as_array().cloned().unwrap_or_default()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn mcp_points_clients_at_its_authorization_server(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+  let anonymous = send(
+    &app,
+    Method::POST,
+    "/mcp",
+    &[("accept", "application/json, text/event-stream")],
+    Some(("application/json", initialize.to_string())),
+  )
+  .await;
+  assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+  let challenge = anonymous.header(header::WWW_AUTHENTICATE);
+  assert!(
+    challenge
+      .starts_with(r#"Bearer resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource/mcp""#),
+    "{challenge}"
+  );
+  assert!(challenge.contains(r#"scope="checks:read"#), "{challenge}");
+  let stale = mcp(&app, "fcoa_not-a-token", initialize.clone()).await;
+  assert_eq!(stale.status, StatusCode::UNAUTHORIZED);
+  assert!(
+    stale
+      .header(header::WWW_AUTHENTICATE)
+      .contains(r#"error="invalid_token""#)
+  );
+
+  for path in [
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-protected-resource",
+  ] {
+    let resource = send(&app, Method::GET, path, &[], None).await;
+    assert_eq!(resource.status, StatusCode::OK);
+    assert_eq!(resource.body["resource"], RESOURCE);
+    assert_eq!(resource.body["authorization_servers"], json!([ORIGIN]));
+  }
+  let server = send(&app, Method::GET, "/.well-known/oauth-authorization-server", &[], None).await;
+  assert_eq!(server.body["issuer"], ORIGIN);
+  assert_eq!(server.body["code_challenge_methods_supported"], json!(["S256"]));
+  assert_eq!(server.body["client_id_metadata_document_supported"], true);
+  assert_eq!(server.body["authorization_response_iss_parameter_supported"], true);
+  assert_eq!(
+    server.body["registration_endpoint"],
+    "http://localhost:3000/api/v1/oauth/register"
+  );
+  // Browser-based clients read these from another origin.
+  let preflight = send(
+    &app,
+    Method::OPTIONS,
+    "/api/v1/oauth/token",
+    &[
+      ("origin", "https://inspector.example.com"),
+      ("access-control-request-method", "POST"),
+    ],
+    None,
+  )
+  .await;
+  assert_eq!(preflight.header(header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_authorized_agent_calls_tools_as_its_person(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let agent = connect(&app, &owner, &org, &["checks:read", "incidents:write"]).await;
+  assert!(agent.access.starts_with("fcoa_"));
+
+  let names = tools(&app, &agent.access).await;
+  for expected in ["list_projects", "list_checks", "acknowledge_incident", "list_incidents"] {
+    assert!(names.contains(&expected.to_owned()), "{names:?}");
+  }
+  for hidden in ["create_check", "deploy", "run_check", "trigger_checks"] {
+    assert!(!names.contains(&hidden.to_owned()), "{names:?}");
+  }
+  let projects = call(&app, &agent.access, "list_projects", json!({})).await;
+  assert_eq!(projects.body["result"]["isError"], false, "{}", projects.body);
+  assert_eq!(
+    projects.body["result"]["structuredContent"]["items"]
+      .as_array()
+      .unwrap()
+      .len(),
+    1
+  );
+
+  // A write through the agent is the person's, by way of the client.
+  let incident = app
+    .post(
+      &format!("/api/v1/orgs/{org}/incidents"),
+      &owner,
+      json!({ "title": "Checkout is slow" }),
+    )
+    .await;
+  assert_eq!(incident.status, StatusCode::CREATED, "{}", incident.body);
+  let id = incident.body["id"].as_str().unwrap();
+  let acknowledged = call(&app, &agent.access, "acknowledge_incident", json!({ "id": id })).await;
+  assert_eq!(acknowledged.body["result"]["isError"], false, "{}", acknowledged.body);
+  let entries = audit_actions(&app, &owner, &org).await;
+  let ack = entries
+    .iter()
+    .find(|entry| entry["action"] == "incident.acknowledged")
+    .unwrap();
+  assert_eq!(ack["actorKind"], "user", "{ack}");
+  assert_eq!(ack["actorEmail"], "salama@example.com");
+  assert_eq!(ack["authMethod"], "mcp");
+  assert_eq!(
+    ack["mcpClient"], "Test agent",
+    "the registered name, not the self-reported one"
+  );
+  let granted = entries
+    .iter()
+    .find(|entry| entry["action"] == "agent.authorized")
+    .unwrap();
+  assert_eq!(granted["authMethod"], "session");
+  assert_eq!(granted["data"]["clientName"], "Test agent");
+  assert_eq!(granted["data"]["scopes"], json!(["checks:read", "incidents:write"]));
+  assert_eq!(granted["data"]["redirectHost"], "127.0.0.1");
+
+  // The token is for the MCP endpoint, not the API behind it.
+  let direct = send(
+    &app,
+    Method::GET,
+    &format!("/api/v1/orgs/{org}/projects"),
+    &[("authorization", &format!("Bearer {}", agent.access))],
+    None,
+  )
+  .await;
+  assert_eq!(direct.status, StatusCode::UNAUTHORIZED);
+
+  let listed = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
+  assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+  assert_eq!(listed.body[0]["clientName"], "Test agent");
+  assert_eq!(listed.body[0]["clientId"], agent.client_id);
+  assert_eq!(listed.body[0]["mine"], true);
+  assert!(listed.body[0]["lastUsedAt"].is_string(), "{}", listed.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn pkce_is_required_and_checked(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let client_id = register(&app).await;
+
+  let missing = authorize(&app, &client_id, &[("code_challenge", None)])
+    .await
+    .location();
+  assert_eq!(missing.as_str().split('?').next(), Some(REDIRECT));
+  assert_eq!(query(&missing, "error").as_deref(), Some("invalid_request"));
+  assert_eq!(query(&missing, "state").as_deref(), Some("opaque-state"));
+  assert_eq!(query(&missing, "iss").as_deref(), Some(ORIGIN));
+  let plain = authorize(&app, &client_id, &[("code_challenge_method", Some("plain"))])
+    .await
+    .location();
+  assert_eq!(query(&plain, "error").as_deref(), Some("invalid_request"));
+  let unnamed = authorize(&app, &client_id, &[("code_challenge_method", None)])
+    .await
+    .location();
+  assert_eq!(query(&unnamed, "error").as_deref(), Some("invalid_request"));
+
+  let code = code_for(&app, &owner, &org, &client_id, &["checks:read"]).await;
+  let no_verifier = form(
+    &app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", &client_id),
+      ("code", &code),
+    ],
+  )
+  .await;
+  assert_eq!(no_verifier.status, StatusCode::BAD_REQUEST);
+  assert_eq!(no_verifier.body["error"], "invalid_request");
+  let wrong = redeem(&app, &client_id, &code, &"x".repeat(43)).await;
+  assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+  assert_eq!(wrong.body["error"], "invalid_grant");
+  // A wrong verifier does not spend the code for its rightful holder.
+  let right = redeem(&app, &client_id, &code, VERIFIER).await;
+  assert_eq!(right.status, StatusCode::OK, "{}", right.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn redirects_go_only_where_the_client_registered(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let client_id = register(&app).await;
+
+  // Never back to an unregistered address, not even with an error.
+  for elsewhere in ["https://evil.example.com/callback", "http://127.0.0.1:7777/other"] {
+    let refused = authorize(&app, &client_id, &[("redirect_uri", Some(elsewhere))])
+      .await
+      .location();
+    assert_eq!(refused.path(), "/authorize", "{refused}");
+    assert_eq!(refused.host_str(), Some("localhost"));
+    assert!(
+      query(&refused, "error")
+        .unwrap()
+        .contains("not one this application registered")
+    );
+  }
+  let unknown = authorize(&app, "fcoc_nobody", &[]).await.location();
+  assert_eq!(unknown.path(), "/authorize");
+  assert!(query(&unknown, "error").unwrap().contains("not registered"));
+  // A loopback redirect may name another port.
+  let other_port = authorize(
+    &app,
+    &client_id,
+    &[("redirect_uri", Some("http://127.0.0.1:50123/callback"))],
+  )
+  .await
+  .location();
+  assert!(query(&other_port, "request").is_some(), "{other_port}");
+
+  let code = code_for(&app, &owner, &org, &client_id, &["checks:read"]).await;
+  let switched = form(
+    &app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", &client_id),
+      ("code", &code),
+      ("code_verifier", VERIFIER),
+      ("redirect_uri", "http://127.0.0.1:7777/other"),
+    ],
+  )
+  .await;
+  assert_eq!(switched.body["error"], "invalid_grant", "{}", switched.body);
+
+  let bad_registration = send(
+    &app,
+    Method::POST,
+    "/api/v1/oauth/register",
+    &[],
+    Some((
+      "application/json",
+      json!({ "client_name": "x", "redirect_uris": ["http://evil.example.com/cb"] }).to_string(),
+    )),
+  )
+  .await;
+  assert_eq!(bad_registration.status, StatusCode::BAD_REQUEST);
+  assert_eq!(bad_registration.body["error"], "invalid_redirect_uri");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn tokens_are_bound_to_the_mcp_endpoint(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let client_id = register(&app).await;
+
+  let elsewhere = authorize(&app, &client_id, &[("resource", Some("https://api.example.com/mcp"))])
+    .await
+    .location();
+  assert_eq!(query(&elsewhere, "error").as_deref(), Some("invalid_target"));
+  // RFC 3986 lets the case of the scheme and host and a trailing slash differ.
+  let spelled = authorize(&app, &client_id, &[("resource", Some("HTTP://LOCALHOST:3000/mcp/"))])
+    .await
+    .location();
+  assert!(query(&spelled, "request").is_some(), "{spelled}");
+
+  let code = code_for(&app, &owner, &org, &client_id, &["checks:read"]).await;
+  let wrong_target = form(
+    &app,
+    "/api/v1/oauth/token",
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", &client_id),
+      ("code", &code),
+      ("code_verifier", VERIFIER),
+      ("resource", "https://api.example.com/mcp"),
+    ],
+  )
+  .await;
+  assert_eq!(wrong_target.body["error"], "invalid_target");
+
+  // A server answering at another address is another audience.
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  let moved = TestApp::with(pool, |config| {
+    config.public_url = "https://ferricheck.example.com".parse().unwrap();
+  });
+  assert_ne!(tools(&app, &agent.access).await, Vec::<String>::new());
+  let refused = mcp(
+    &moved,
+    &agent.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_replayed_code_revokes_what_it_granted(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let client_id = register(&app).await;
+  let code = code_for(&app, &owner, &org, &client_id, &["checks:read"]).await;
+  let first = redeem(&app, &client_id, &code, VERIFIER).await;
+  assert_eq!(first.status, StatusCode::OK);
+  let access = first.body["access_token"].as_str().unwrap();
+  assert_ne!(tools(&app, access).await, Vec::<String>::new());
+
+  let replay = redeem(&app, &client_id, &code, VERIFIER).await;
+  assert_eq!(replay.status, StatusCode::BAD_REQUEST);
+  assert_eq!(replay.body["error"], "invalid_grant");
+  let after = mcp(
+    &app,
+    access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+  let refreshed = refresh(&app, &client_id, first.body["refresh_token"].as_str().unwrap(), None).await;
+  assert_eq!(refreshed.body["error"], "invalid_grant");
+  let entries = audit_actions(&app, &owner, &org).await;
+  let revoked = entries.iter().find(|entry| entry["action"] == "agent.revoked").unwrap();
+  assert_eq!(revoked["data"]["reason"], "code_replayed");
+  assert_eq!(revoked["actorKind"], "system");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn refresh_tokens_rotate_and_a_reused_one_revokes_the_family(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let agent = connect(&app, &owner, &org, &["checks:read", "incidents:write"]).await;
+
+  let rotated = refresh(&app, &agent.client_id, &agent.refresh, None).await;
+  assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+  let access = rotated.body["access_token"].as_str().unwrap().to_owned();
+  let next = rotated.body["refresh_token"].as_str().unwrap().to_owned();
+  assert_ne!(next, agent.refresh);
+  assert_ne!(tools(&app, &access).await, Vec::<String>::new());
+  // A refresh may narrow what the new access token holds.
+  let narrowed = refresh(&app, &agent.client_id, &next, Some("checks:read")).await;
+  assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
+  assert_eq!(narrowed.body["scope"], "checks:read");
+  let narrow_access = narrowed.body["access_token"].as_str().unwrap().to_owned();
+  assert!(
+    !tools(&app, &narrow_access)
+      .await
+      .contains(&"acknowledge_incident".to_owned())
+  );
+  let latest = narrowed.body["refresh_token"].as_str().unwrap().to_owned();
+
+  // Someone holds the first refresh token after it was exchanged.
+  let stolen = refresh(&app, &agent.client_id, &agent.refresh, None).await;
+  assert_eq!(stolen.status, StatusCode::BAD_REQUEST);
+  assert_eq!(stolen.body["error"], "invalid_grant");
+  let family = refresh(&app, &agent.client_id, &latest, None).await;
+  assert_eq!(family.body["error"], "invalid_grant", "every token of the grant goes");
+  for token in [&agent.access, &access, &narrow_access] {
+    let refused = mcp(
+      &app,
+      token,
+      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+  }
+  let entries = audit_actions(&app, &owner, &org).await;
+  assert!(
+    entries
+      .iter()
+      .any(|entry| entry["action"] == "agent.revoked" && entry["data"]["reason"] == "refresh_token_reused"),
+    "{entries:?}"
+  );
+  let listed = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
+  assert_eq!(listed.body, json!([]));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn revoked_and_expired_tokens_are_refused(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+
+  // Expired.
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  sqlx::query("UPDATE oauth_tokens SET expires_at = now() - interval '1 second' WHERE kind = 'access'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let expired = mcp(
+    &app,
+    &agent.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(expired.status, StatusCode::UNAUTHORIZED);
+  assert!(expired.header(header::WWW_AUTHENTICATE).contains("invalid_token"));
+  // The refresh token gets a new one, until it expires too.
+  let renewed = refresh(&app, &agent.client_id, &agent.refresh, None).await;
+  assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.body);
+  sqlx::query("UPDATE oauth_tokens SET expires_at = now() - interval '1 second' WHERE kind = 'refresh'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let stale = refresh(
+    &app,
+    &agent.client_id,
+    renewed.body["refresh_token"].as_str().unwrap(),
+    None,
+  )
+  .await;
+  assert_eq!(stale.body["error"], "invalid_grant");
+
+  // Revoked by the person in Settings.
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  let grant = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await.body[0]["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let revoked = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/agents/{grant}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+  let refused = mcp(
+    &app,
+    &agent.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+  assert_eq!(
+    refresh(&app, &agent.client_id, &agent.refresh, None).await.body["error"],
+    "invalid_grant"
+  );
+
+  // Revoked by the client (RFC 7009): an access token alone, then the
+  // refresh token with its grant. Unknown tokens answer the same.
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  let gone = form(
+    &app,
+    "/api/v1/oauth/revoke",
+    &[("client_id", &agent.client_id), ("token", &agent.access)],
+  )
+  .await;
+  assert_eq!(gone.status, StatusCode::OK);
+  let refused = mcp(
+    &app,
+    &agent.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+  let renewed = refresh(&app, &agent.client_id, &agent.refresh, None).await;
+  assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.body);
+  let next = renewed.body["refresh_token"].as_str().unwrap();
+  let gone = form(
+    &app,
+    "/api/v1/oauth/revoke",
+    &[
+      ("client_id", &agent.client_id),
+      ("token", next),
+      ("token_type_hint", "refresh_token"),
+    ],
+  )
+  .await;
+  assert_eq!(gone.status, StatusCode::OK);
+  let refused = mcp(
+    &app,
+    renewed.body["access_token"].as_str().unwrap(),
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+  let unknown = form(
+    &app,
+    "/api/v1/oauth/revoke",
+    &[("client_id", &agent.client_id), ("token", "fcoa_unknown")],
+  )
+  .await;
+  assert_eq!(unknown.status, StatusCode::OK);
+  let entries = audit_actions(&app, &owner, &org).await;
+  let by_client = entries
+    .iter()
+    .find(|entry| entry["action"] == "agent.revoked" && entry["data"]["reason"] == "revoked_by_client")
+    .unwrap();
+  assert_eq!(by_client["mcpClient"], "Test agent");
+  assert!(
+    entries
+      .iter()
+      .any(|entry| entry["action"] == "agent.revoked" && entry["data"]["reason"] == "revoked")
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_never_holds_more_than_its_person(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (_, org) = app.signup("salama@example.com", "Acme").await;
+  let (viewer, viewer_id) = join(&app, &org, "viewer@example.com", "viewer").await;
+  let client_id = register(&app).await;
+
+  let request = request_id(&app, &client_id).await;
+  let consent = send(
+    &app,
+    Method::GET,
+    &format!("/api/v1/oauth/requests/{request}"),
+    &[("cookie", &viewer)],
+    None,
+  )
+  .await;
+  assert_eq!(consent.status, StatusCode::OK, "{}", consent.body);
+  assert_eq!(consent.body["client"]["name"], "Test agent");
+  assert!(
+    consent.body["client"]["host"].is_null(),
+    "a registration vouches for nothing"
+  );
+  assert_eq!(consent.body["redirectHost"], "127.0.0.1");
+  assert_eq!(consent.body["local"], true);
+  let acme = consent.body["organizations"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|o| o["slug"] == org.as_str())
+    .unwrap()
+    .clone();
+  assert_eq!(acme["role"], "viewer");
+  assert!(!acme["allowed"].as_array().unwrap().contains(&json!("checks:write")));
+
+  let escalated = approve(&app, &viewer, &request, &org, &["checks:write"]).await;
+  assert_eq!(escalated.status, StatusCode::FORBIDDEN, "{}", escalated.body);
+  let unknown = authorize(&app, &client_id, &[("scope", Some("checks:read checks:delete"))])
+    .await
+    .location();
+  assert_eq!(query(&unknown, "error").as_deref(), Some("invalid_scope"));
+
+  let agent = connect(&app, &viewer, &org, &["checks:read"]).await;
+  let widened = refresh(&app, &agent.client_id, &agent.refresh, Some("checks:read admin")).await;
+  assert_eq!(widened.body["error"], "invalid_scope", "{}", widened.body);
+
+  // A grant follows the person's role down: promoted, granted writes,
+  // then demoted, the agent can only read.
+  sqlx::query("UPDATE memberships SET role = 'member' WHERE user_id = $1")
+    .bind(viewer_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let writer = connect(&app, &viewer, &org, &["checks:read", "incidents:write"]).await;
+  assert!(
+    tools(&app, &writer.access)
+      .await
+      .contains(&"acknowledge_incident".to_owned())
+  );
+  sqlx::query("UPDATE memberships SET role = 'viewer' WHERE user_id = $1")
+    .bind(viewer_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let names = tools(&app, &writer.access).await;
+  assert!(names.contains(&"list_incidents".to_owned()), "{names:?}");
+  assert!(!names.contains(&"acknowledge_incident".to_owned()), "{names:?}");
+  // Leaving the organization takes the grant with the membership.
+  sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND org_id = (SELECT id FROM organizations WHERE slug = $2)")
+    .bind(viewer_id)
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let gone = mcp(
+    &app,
+    &writer.access,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+  )
+  .await;
+  assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_agent_stays_in_the_organization_it_was_granted(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (other_owner, other) = app.signup("someone@example.com", "Globex").await;
+  let incident = app
+    .post(
+      &format!("/api/v1/orgs/{other}/incidents"),
+      &other_owner,
+      json!({ "title": "Globex is down" }),
+    )
+    .await;
+  let foreign = incident.body["id"].as_str().unwrap();
+
+  // Not a member there: no grant for it.
+  let client_id = register(&app).await;
+  let request = request_id(&app, &client_id).await;
+  let refused = approve(&app, &owner, &request, &other, &["incidents:read"]).await;
+  assert_eq!(refused.status, StatusCode::NOT_FOUND);
+
+  let agent = connect(&app, &owner, &org, &["incidents:write"]).await;
+  let reached = call(&app, &agent.access, "get_incident", json!({ "id": foreign })).await;
+  assert_eq!(reached.body["result"]["isError"], true, "{}", reached.body);
+  assert_eq!(
+    reached.body["result"]["structuredContent"]["error"]["code"],
+    "not_found"
+  );
+  let acknowledged = call(&app, &agent.access, "acknowledge_incident", json!({ "id": foreign })).await;
+  assert_eq!(acknowledged.body["result"]["isError"], true);
+  let state: String = sqlx::query_scalar("SELECT status FROM incidents WHERE id = $1::uuid")
+    .bind(foreign)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(state, "open");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn client_metadata_documents_at_private_addresses_are_refused(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.allow_private_egress = false);
+  for client_id in [
+    "https://127.0.0.1/client.json",
+    "https://169.254.169.254/latest/meta-data",
+    "https://localhost/client.json",
+  ] {
+    let refused = authorize(&app, client_id, &[]).await.location();
+    assert_eq!(refused.path(), "/authorize", "{client_id}: {refused}");
+    let message = query(&refused, "error").unwrap();
+    assert!(
+      message.contains("private address") || message.contains("could not be fetched"),
+      "{client_id}: {message}"
+    );
+  }
+  let insecure = authorize(&app, "http://app.example.com/client.json", &[])
+    .await
+    .location();
+  assert!(query(&insecure, "error").unwrap().contains("https"));
+  let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_clients")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(stored, 0);
+  let parked: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_requests")
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(parked, 0);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn consent_meets_the_organization_policies(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let agent = connect(&app, &owner, &org, &["checks:read"]).await;
+  sqlx::query("UPDATE organizations SET require_mfa = true WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let client_id = register(&app).await;
+  let request = request_id(&app, &client_id).await;
+  let refused = approve(&app, &owner, &request, &org, &["checks:read"]).await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN);
+  assert_eq!(refused.body["error"]["code"], "mfa_required");
+  // An agent granted before the policy meets it too: it sees nothing.
+  assert_eq!(tools(&app, &agent.access).await, Vec::<String>::new());
+
+  // Denied: back to the client with access_denied, and the request is spent.
+  sqlx::query("UPDATE organizations SET require_mfa = false WHERE slug = $1")
+    .bind(&org)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let denied = send(
+    &app,
+    Method::POST,
+    &format!("/api/v1/oauth/requests/{request}/deny"),
+    &[("cookie", &owner), ("origin", ORIGIN)],
+    None,
+  )
+  .await;
+  assert_eq!(denied.status, StatusCode::OK, "{}", denied.body);
+  let back = url::Url::parse(denied.body["redirectTo"].as_str().unwrap()).unwrap();
+  assert_eq!(query(&back, "error").as_deref(), Some("access_denied"));
+  assert_eq!(query(&back, "state").as_deref(), Some("opaque-state"));
+  let spent = approve(&app, &owner, &request, &org, &["checks:read"]).await;
+  assert_eq!(spent.status, StatusCode::GONE);
+  // A cross-site page cannot approve with the person's cookie.
+  let request = request_id(&app, &client_id).await;
+  let forged = send(
+    &app,
+    Method::POST,
+    &format!("/api/v1/oauth/requests/{request}/approve"),
+    &[("cookie", &owner), ("origin", "https://evil.example.com")],
+    Some((
+      "application/json",
+      json!({ "org": org, "scopes": ["checks:read"] }).to_string(),
+    )),
+  )
+  .await;
+  assert_eq!(forged.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn members_manage_their_own_agents_and_admins_everyone(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let (member, _) = join(&app, &org, "member@example.com", "member").await;
+  connect(&app, &owner, &org, &["checks:read"]).await;
+  connect(&app, &member, &org, &["checks:read"]).await;
+
+  let mine = app.get(&format!("/api/v1/orgs/{org}/agents"), &member).await;
+  assert_eq!(mine.body.as_array().unwrap().len(), 1, "{}", mine.body);
+  assert_eq!(mine.body[0]["user"]["email"], "member@example.com");
+  let everyone = app.get(&format!("/api/v1/orgs/{org}/agents"), &owner).await;
+  assert_eq!(everyone.body.as_array().unwrap().len(), 2);
+  let owners = everyone
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|agent| agent["user"]["email"] == "salama@example.com")
+    .unwrap()["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let members = mine.body[0]["id"].as_str().unwrap().to_owned();
+  let refused = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/agents/{owners}"),
+      Some(&member),
+      None,
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN);
+  let revoked = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/agents/{members}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+  let entries = audit_actions(&app, &owner, &org).await;
+  let entry = entries.iter().find(|entry| entry["action"] == "agent.revoked").unwrap();
+  assert_eq!(entry["actorEmail"], "salama@example.com");
+  assert_eq!(entry["target"], members);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn confidential_clients_prove_themselves(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let registered = send(
+    &app,
+    Method::POST,
+    "/api/v1/oauth/register",
+    &[],
+    Some((
+      "application/json",
+      json!({ "client_name": "Hosted agent", "redirect_uris": [REDIRECT] }).to_string(),
+    )),
+  )
+  .await;
+  assert_eq!(registered.status, StatusCode::CREATED);
+  assert_eq!(registered.body["token_endpoint_auth_method"], "client_secret_basic");
+  let client_id = registered.body["client_id"].as_str().unwrap().to_owned();
+  let secret = registered.body["client_secret"].as_str().unwrap().to_owned();
+  let code = code_for(&app, &owner, &org, &client_id, &["checks:read"]).await;
+  let anonymous = redeem(&app, &client_id, &code, VERIFIER).await;
+  assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+  assert_eq!(anonymous.body["error"], "invalid_client");
+  let basic = base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{secret}"));
+  let body = url::form_urlencoded::Serializer::new(String::new())
+    .extend_pairs([
+      ("grant_type", "authorization_code"),
+      ("code", code.as_str()),
+      ("code_verifier", VERIFIER),
+    ])
+    .finish();
+  let proven = send(
+    &app,
+    Method::POST,
+    "/api/v1/oauth/token",
+    &[("authorization", &format!("Basic {basic}"))],
+    Some(("application/x-www-form-urlencoded", body)),
+  )
+  .await;
+  assert_eq!(proven.status, StatusCode::OK, "{}", proven.body);
+  // It asked for no refresh_token grant, so it gets none.
+  assert!(proven.body.get("refresh_token").is_none(), "{}", proven.body);
+}
+
+/// rmcp's OAuth client discovers the server from `/mcp`'s challenge,
+/// registers, sends the person to consent, redeems the code with PKCE and
+/// the resource, and then calls a tool with the token.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn rmcp_client_connects_through_oauth(pool: PgPool) {
+  use rmcp::ServiceExt as _;
+  use rmcp::model::CallToolRequestParams;
+  use rmcp::transport::StreamableHttpClientTransport;
+  use rmcp::transport::auth::{
+    AuthClient, AuthorizationManager, AuthorizationMetadataSource, AuthorizationRequest, AuthorizationSession,
+  };
+  use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let base = format!("http://{}", listener.local_addr().unwrap());
+  let app = TestApp::with(pool, |config| config.public_url = base.parse().unwrap());
+  let router = app.router.clone();
+  tokio::spawn(async move {
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+      .await
+      .unwrap();
+  });
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+
+  let mut manager = AuthorizationManager::new(format!("{base}/mcp").as_str()).await.unwrap();
+  let resolution = manager.resolve_metadata().await.unwrap();
+  assert_eq!(
+    resolution.source,
+    AuthorizationMetadataSource::ProtectedResourceMetadata
+  );
+  manager.set_metadata(resolution.metadata);
+  let session = AuthorizationSession::new(
+    manager,
+    AuthorizationRequest::new(REDIRECT)
+      .with_client_name("rmcp agent")
+      .with_scopes(["checks:read", "incidents:read"]),
+  )
+  .await
+  .map_err(|(_, error)| error)
+  .unwrap();
+
+  // The person's browser: the authorization URL, the consent screen's
+  // approval, and the redirect back carrying the code.
+  let browser = reqwest::Client::builder()
+    .redirect(reqwest::redirect::Policy::none())
+    .build()
+    .unwrap();
+  let parked = browser.get(session.get_authorization_url()).send().await.unwrap();
+  assert_eq!(parked.status(), reqwest::StatusCode::SEE_OTHER);
+  let landing = url::Url::parse(parked.headers()["location"].to_str().unwrap()).unwrap();
+  let request = query(&landing, "request").unwrap();
+  let approved = send(
+    &app,
+    Method::POST,
+    &format!("/api/v1/oauth/requests/{request}/approve"),
+    &[("cookie", &owner), ("origin", &base)],
+    Some((
+      "application/json",
+      json!({ "org": org, "scopes": ["checks:read", "incidents:read"] }).to_string(),
+    )),
+  )
+  .await;
+  assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+  session
+    .handle_callback_url(approved.body["redirectTo"].as_str().unwrap())
+    .await
+    .unwrap();
+
+  let transport = StreamableHttpClientTransport::with_client(
+    AuthClient::new(reqwest::Client::new(), session.auth_manager),
+    StreamableHttpClientTransportConfig::with_uri(format!("{base}/mcp")),
+  );
+  let client = ().serve(transport).await.unwrap();
+  let tools: Vec<String> = client
+    .list_all_tools()
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|tool| tool.name.into_owned())
+    .collect();
+  assert!(tools.contains(&"list_projects".to_owned()), "{tools:?}");
+  assert!(!tools.contains(&"create_check".to_owned()), "{tools:?}");
+  let projects = client
+    .call_tool(CallToolRequestParams::new("list_projects"))
+    .await
+    .unwrap();
+  assert_ne!(projects.is_error, Some(true), "{projects:?}");
+  let items = &projects.structured_content.unwrap()["items"];
+  assert_eq!(items.as_array().unwrap().len(), 1);
+  client.cancel().await.unwrap();
+}

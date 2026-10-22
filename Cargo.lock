@@ -3777,9 +3777,11 @@ dependencies = [
  "http-body",
  "http-body-util",
  "indexmap 2.14.2",
+ "oauth2",
  "pastey",
  "pin-project-lite",
  "rand 0.10.3",
+ "reqwest",
  "rmcp-macros",
  "schemars 1.2.3",
  "serde",
@@ -3791,6 +3793,7 @@ dependencies = [
  "tokio-util",
  "tower-service",
  "tracing",
+ "url",
  "uuid",
 ]
 
