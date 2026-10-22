@@ -15,12 +15,12 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::api::audit;
 use crate::api::check_edits::record_version;
 use crate::api::checks::{CheckFilter, CheckInput, FirstRun, Validated, fetch, store, validate};
+use crate::api::{audit, confirm};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::publish;
 use crate::plans;
 use crate::state::AppState;
@@ -77,6 +77,9 @@ pub struct DeployRequest {
   /// Delete key-managed checks the declaration no longer lists.
   #[serde(default = "yes")]
   pub prune: bool,
+  /// The token from a `confirmation_required` answer. A deploy made with an
+  /// API key that would delete checks needs it.
+  pub confirmation: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -221,8 +224,12 @@ async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) 
   Ok(())
 }
 
+/// Syncs the project to the declaration. With an API key, a deploy that
+/// would delete checks first answers 428 with the plan and a confirmation
+/// token, and changes nothing.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/deploy", tag = "checks", params(("org" = String, Path)),
-  request_body = DeployRequest, responses((status = 200, body = DeployResult)))]
+  request_body = DeployRequest, responses((status = 200, body = DeployResult),
+    (status = 428, body = ErrorBody, description = "The deploy deletes checks; resend it with `confirmation`")))]
 async fn deploy(
   State(state): State<AppState>,
   access: OrgAccess,
@@ -230,6 +237,11 @@ async fn deploy(
   Json(request): Json<DeployRequest>,
 ) -> ApiResult<Json<DeployResult>> {
   access.write()?;
+  let declared = json!({
+    "project": request.project,
+    "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
+    "prune": request.prune,
+  });
   let project = project_id(&state, access.org_id, &request.project).await?;
 
   let Prepared {
@@ -275,6 +287,26 @@ async fn deploy(
   }
 
   within_plan(&mut tx, access.org_id).await?;
+
+  if !request.dry_run && !result.deleted.is_empty() {
+    let count = result.deleted.len();
+    let summary = format!(
+      "This deploy deletes {count} {} and {} runs: {}.",
+      if count == 1 { "check" } else { "checks" },
+      if count == 1 { "its" } else { "their" },
+      result.deleted.join(", ")
+    );
+    let plan = serde_json::to_value(&result).map_err(anyhow::Error::from)?;
+    confirm::require(
+      &state,
+      &access,
+      "deploy",
+      &declared,
+      plan,
+      request.confirmation.as_deref(),
+      &summary,
+    )?;
+  }
 
   if request.dry_run {
     tx.rollback().await?;

@@ -9,12 +9,14 @@ pub mod billing;
 pub mod channels;
 pub mod check_edits;
 pub mod checks;
+pub mod confirm;
 pub mod deploy;
 pub mod drafts;
 pub mod editor;
 pub mod escalation;
 pub mod events;
 pub mod health;
+pub mod idempotency;
 pub mod incidents;
 pub mod jobs;
 pub mod keys;
@@ -32,6 +34,7 @@ pub mod stats;
 pub mod status_pages;
 pub mod trace_viewer;
 pub mod types;
+pub mod wait;
 
 use std::time::Duration;
 
@@ -122,6 +125,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
 pub fn openapi() -> utoipa::openapi::OpenApi {
   let mut doc = openapi_router().into_openapi();
   name_operations(&mut doc);
+  idempotency::document(&mut doc);
   doc
 }
 
@@ -160,7 +164,10 @@ fn name_operations(doc: &mut utoipa::openapi::OpenApi) {
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let (api, mut doc) = openapi_router().split_for_parts();
   name_operations(&mut doc);
+  idempotency::document(&mut doc);
+  // A route layer runs after routing, so the guard sees which route matched.
   let api = api
+    .route_layer(axum::middleware::from_fn_with_state(state.clone(), idempotency::guard))
     .merge(Scalar::with_url("/api/docs", doc.clone()))
     .route(
       "/api/openapi.json",
@@ -168,7 +175,11 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     )
     .layer(DefaultBodyLimit::max(1024 * 1024));
   // The MCP endpoint forwards to the JSON API in-process.
-  let mcp = crate::mcp::service(api.clone().with_state(state.clone()), &state.shutdown);
+  let mcp = crate::mcp::service(
+    api.clone().with_state(state.clone()),
+    state.config.public_url.as_str(),
+    &state.shutdown,
+  );
 
   // Bounded, compressed request/response routes. The runner's long-poll
   // stays under the timeout by design (it waits at most 25 seconds).

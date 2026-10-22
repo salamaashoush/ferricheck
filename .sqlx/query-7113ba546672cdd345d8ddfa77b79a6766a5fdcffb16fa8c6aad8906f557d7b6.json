@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO idempotency_keys (org_id, principal, key, fingerprint, locked_until, expires_at)\n       VALUES ($1, $2, $3, $4, now() + interval '5 minutes', now() + interval '24 hours')\n       ON CONFLICT (org_id, principal, key) DO UPDATE\n         SET fingerprint = EXCLUDED.fingerprint, status = NULL, content_type = NULL, body = NULL,\n             locked_until = EXCLUDED.locked_until, created_at = now(), expires_at = EXCLUDED.expires_at\n         WHERE idempotency_keys.expires_at <= now()\n            OR (idempotency_keys.status IS NULL AND idempotency_keys.locked_until <= now()\n                AND idempotency_keys.fingerprint = EXCLUDED.fingerprint)\n       RETURNING true AS \"claimed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "claimed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7113ba546672cdd345d8ddfa77b79a6766a5fdcffb16fa8c6aad8906f557d7b6"
+}

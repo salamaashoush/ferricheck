@@ -26,6 +26,13 @@ pub enum ApiError {
   TooMany(&'static str),
   #[error("{0}")]
   Unavailable(String),
+  /// A destructive or wide change made with an API key: nothing was done,
+  /// and the same request with the token goes ahead.
+  #[error("{message}")]
+  ConfirmationRequired {
+    message: String,
+    confirmation: Box<Confirmation>,
+  },
   #[error(transparent)]
   Internal(#[from] anyhow::Error),
 }
@@ -45,6 +52,21 @@ pub struct ErrorDetail {
   /// The input field at fault, as a dotted path (`config.assertions.2`).
   #[serde(skip_serializing_if = "Option::is_none")]
   pub field: Option<String>,
+  /// `confirmation_required`: what the change would do, and the token that
+  /// lets the same request go ahead.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub confirmation: Option<Box<Confirmation>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirmation {
+  /// Sent back as the request's `confirmation` field.
+  pub token: String,
+  pub expires_at: chrono::DateTime<chrono::Utc>,
+  /// What the request would change, in the shape of its normal result.
+  #[schema(value_type = Object)]
+  pub plan: serde_json::Value,
 }
 
 impl ApiError {
@@ -66,6 +88,7 @@ impl ApiError {
       Self::Gone(_) => (StatusCode::GONE, "gone"),
       Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+      Self::ConfirmationRequired { .. } => (StatusCode::PRECONDITION_REQUIRED, "confirmation_required"),
       Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }
   }
@@ -74,10 +97,6 @@ impl ApiError {
 impl IntoResponse for ApiError {
   fn into_response(self) -> Response {
     let (status, code) = self.parts();
-    let field = match &self {
-      Self::Invalid { field, .. } => Some(field.clone()),
-      _ => None,
-    };
     let message = match &self {
       Self::Internal(error) => {
         tracing::error!(error = ?error, "request failed");
@@ -85,10 +104,20 @@ impl IntoResponse for ApiError {
       },
       other => other.to_string(),
     };
+    let (field, confirmation) = match self {
+      Self::Invalid { field, .. } => (Some(field), None),
+      Self::ConfirmationRequired { confirmation, .. } => (None, Some(confirmation)),
+      _ => (None, None),
+    };
     (
       status,
       Json(ErrorBody {
-        error: ErrorDetail { code, message, field },
+        error: ErrorDetail {
+          code,
+          message,
+          field,
+          confirmation,
+        },
       }),
     )
       .into_response()

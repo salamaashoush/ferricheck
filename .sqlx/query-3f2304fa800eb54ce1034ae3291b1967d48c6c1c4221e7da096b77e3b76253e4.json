@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotency_keys WHERE (org_id, principal, key) IN (\n         SELECT org_id, principal, key FROM idempotency_keys WHERE expires_at <= now()\n         LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3f2304fa800eb54ce1034ae3291b1967d48c6c1c4221e7da096b77e3b76253e4"
+}

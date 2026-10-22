@@ -15,10 +15,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::api::audit;
 use crate::api::checks::{Check, CheckInput, FirstRun, load, store, sync_schedules, validate};
+use crate::api::{audit, confirm};
 use crate::auth::{ClientIp, OrgAccess};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::{publish, wake_location};
 use crate::state::AppState;
 
@@ -259,6 +259,9 @@ pub struct BulkRequest {
   /// `mute`: why, shown on each check while it is muted.
   #[serde(default)]
   pub reason: Option<String>,
+  /// The token from a `confirmation_required` answer. With an API key,
+  /// `delete`, and `pause` of more than ten checks, need it.
+  pub confirmation: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -272,9 +275,15 @@ pub struct BulkResult {
 
 const MAX_BULK: usize = 500;
 
+/// Pausing more checks than this at once with an API key needs confirming.
+pub const PAUSE_WITHOUT_CONFIRMATION: usize = 10;
+
 /// One action over many checks, in one transaction: all of them or none.
+/// With an API key, `delete` and a `pause` of more than ten checks first
+/// answer 428 with the checks they would change and a confirmation token.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/checks/bulk", tag = "checks", params(("org" = String, Path)),
-  request_body = BulkRequest, responses((status = 200, body = BulkResult)))]
+  request_body = BulkRequest, responses((status = 200, body = BulkResult),
+    (status = 428, body = ErrorBody, description = "The action needs confirming; resend it with `confirmation`")))]
 async fn bulk(
   State(state): State<AppState>,
   access: OrgAccess,
@@ -314,6 +323,7 @@ async fn bulk(
   if usize::try_from(owned).unwrap_or(0) != ids.len() {
     return Err(ApiError::NotFound("check"));
   }
+  confirm_bulk(&state, &access, &request, &ids, &tags).await?;
 
   let mut tx = state.db.begin().await?;
   let mut jobs = Vec::new();
@@ -378,6 +388,55 @@ async fn bulk(
   }
   tx.commit().await?;
   Ok(Json(BulkResult { checks: changed, jobs }))
+}
+
+/// Holds a delete, or a pause that would stop more than ten checks, made
+/// with an API key until it comes back with a confirmation for exactly
+/// those checks.
+async fn confirm_bulk(
+  state: &AppState,
+  access: &OrgAccess,
+  request: &BulkRequest,
+  ids: &[Uuid],
+  tags: &[String],
+) -> ApiResult<()> {
+  if access.actor.key_id().is_none() || !matches!(request.action, BulkAction::Delete | BulkAction::Pause) {
+    return Ok(());
+  }
+  let affected = sqlx::query!(
+    "SELECT id, name FROM checks WHERE id = ANY($1) AND org_id = $2 AND ($3 OR enabled) ORDER BY name, id",
+    ids,
+    access.org_id,
+    request.action == BulkAction::Delete,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let count = affected.len();
+  if request.action == BulkAction::Pause && count <= PAUSE_WITHOUT_CONFIRMATION {
+    return Ok(());
+  }
+  let (verb, consequence) = match request.action {
+    BulkAction::Delete => ("deletes", " with their runs"),
+    _ => ("pauses", ", which stop running until resumed"),
+  };
+  let summary = format!(
+    "This {verb} {count} {}{consequence}.",
+    if count == 1 { "check" } else { "checks" }
+  );
+  let plan = json!({
+    "action": request.action,
+    "checks": affected.iter().map(|check| json!({ "id": check.id, "name": check.name })).collect::<Vec<_>>(),
+  });
+  let sent = json!({ "ids": ids, "action": request.action, "tags": tags, "until": request.until });
+  confirm::require(
+    state,
+    access,
+    "checks.bulk",
+    &sent,
+    plan,
+    request.confirmation.as_deref(),
+    &summary,
+  )
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;

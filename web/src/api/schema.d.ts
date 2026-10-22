@@ -478,6 +478,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * The batch's verdict so far. With `waitSeconds` the answer waits until
+         *     every run has settled.
+         */
         get: operations["runs_get_batch"];
         put?: never;
         post?: never;
@@ -595,7 +599,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** One action over many checks, in one transaction: all of them or none. */
+        /**
+         * One action over many checks, in one transaction: all of them or none.
+         *     With an API key, `delete` and a `pause` of more than ten checks first
+         *     answer 428 with the checks they would change and a confirmation token.
+         */
         post: operations["checks_bulk"];
         delete?: never;
         options?: never;
@@ -762,6 +770,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Syncs the project to the declaration. With an API key, a deploy that
+         *     would delete checks first answers 428 with the plan and a confirmation
+         *     token, and changes nothing.
+         */
         post: operations["checks_deploy"];
         delete?: never;
         options?: never;
@@ -1011,6 +1024,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * A job's state. With `waitSeconds` the answer waits until the job is done
+         *     or cancelled, so a client waiting on a test need not poll.
+         */
         get: operations["jobs_get_job"];
         put?: never;
         post?: never;
@@ -1636,20 +1653,10 @@ export interface components {
             /** Format: int64 */
             degraded: number;
             /**
-             * Format: int64
-             * @description Runs that passed only on a retry after a failed attempt.
-             */
-            flaky: number;
-            /**
              * Format: double
              * @description Percent of runs that did not fail; `null` with no runs.
              */
             uptime?: number | null;
-            /**
-             * Format: double
-             * @description Percent of runs that were flaky; `null` with no runs.
-             */
-            flakeRate?: number | null;
             /** Format: double */
             avgMs?: number | null;
             /** Format: double */
@@ -1821,12 +1828,6 @@ export interface components {
             extraHeaders?: components["schemas"]["Header"][];
             httpCredentials?: components["schemas"]["Credentials"] | null;
             ignoreHttpsErrors?: boolean;
-            network?: components["schemas"]["Network"] | null;
-            /**
-             * Format: int32
-             * @description How many times slower the page's CPU runs, from 2 to 20. Chromium only.
-             */
-            cpuSlowdown?: number | null;
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -1850,8 +1851,11 @@ export interface components {
              * @description `mute`: when the mute ends.
              */
             until?: string | null;
-            /** @description `mute`: why, shown on each check while it is muted. */
-            reason?: string | null;
+            /**
+             * @description The token from a `confirmation_required` answer. With an API key,
+             *     `delete`, and `pause` of more than ten checks, need it.
+             */
+            confirmation?: string | null;
         };
         BulkResult: {
             /** @description The checks the action changed; ones it would not change are left out. */
@@ -2018,10 +2022,6 @@ export interface components {
             tags: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
-            /** @description Who muted the check, by name, while it is muted. */
-            mutedBy?: string | null;
-            /** @description Why it was muted, as whoever muted it said. */
-            muteReason?: string | null;
             locations: string[];
             /** @description Heartbeat checks: where the monitored job reports in. */
             pingUrl?: string | null;
@@ -2035,11 +2035,6 @@ export interface components {
             openIncident?: string | null;
             /** Format: double */
             uptime24h?: number | null;
-            /**
-             * Format: double
-             * @description Percent of the last 7 days' runs that passed only on a retry.
-             */
-            flakeRate7d?: number | null;
             /** Format: int32 */
             version: number;
             /**
@@ -2204,6 +2199,14 @@ export interface components {
             name: string;
             groupName?: string;
         };
+        Confirmation: {
+            /** @description Sent back as the request's `confirmation` field. */
+            token: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description What the request would change, in the shape of its normal result. */
+            plan: Record<string, never>;
+        };
         ConsoleEntry: {
             /** Format: int32 */
             atMs?: number | null;
@@ -2300,6 +2303,11 @@ export interface components {
             dryRun?: boolean;
             /** @description Delete key-managed checks the declaration no longer lists. */
             prune?: boolean;
+            /**
+             * @description The token from a `confirmation_required` answer. A deploy made with an
+             *     API key that would delete checks needs it.
+             */
+            confirmation?: string | null;
         };
         DeployResult: {
             created: string[];
@@ -2398,6 +2406,9 @@ export interface components {
             name: string;
             value: string;
         };
+        ErrorBody: {
+            error: components["schemas"]["ErrorDetail"];
+        };
         /**
          * @description Why a run ended in `error`. The check's own definition (a script with
          *     no tests, one that does not compile) counts against it like a failure;
@@ -2407,6 +2418,14 @@ export interface components {
          * @enum {string}
          */
         ErrorCause: "check" | "platform";
+        ErrorDetail: {
+            /** @description Stable machine-readable code. */
+            code: string;
+            message: string;
+            /** @description The input field at fault, as a dotted path (`config.assertions.2`). */
+            field?: string | null;
+            confirmation?: components["schemas"]["Confirmation"] | null;
+        };
         EscalationPolicy: {
             /** Format: uuid */
             id: string;
@@ -2846,27 +2865,6 @@ export interface components {
              * @description `null` unmutes.
              */
             until?: string | null;
-            /**
-             * @description Why, shown on the check while it is muted: a known flaky dependency,
-             *     a migration, who is fixing it.
-             */
-            reason?: string | null;
-        };
-        /**
-         * @description The network a browser check's page is throttled to: a preset, or added
-         *     latency and bandwidth caps.
-         */
-        Network: {
-            preset?: components["schemas"]["NetworkPreset"] | null;
-            /** Format: int32 */
-            latencyMs?: number | null;
-            /**
-             * Format: int32
-             * @description Kilobits per second.
-             */
-            downloadKbps?: number | null;
-            /** Format: int32 */
-            uploadKbps?: number | null;
         };
         /** @description One request a browser made. */
         NetworkEntry: {
@@ -2909,12 +2907,6 @@ export interface components {
             /** @description The film strip, for a run whose trace was kept. */
             frames?: components["schemas"]["Frame"][];
         };
-        /**
-         * @description The throttling presets Chrome's developer tools offer, with their
-         *     numbers, so a slow run here is one a developer can reproduce there.
-         * @enum {string}
-         */
-        NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
         Notice: {
             /** Format: uuid */
             id: string;
@@ -3123,8 +3115,6 @@ export interface components {
                  */
                 errorCause?: string | null;
                 inMaintenance: boolean;
-                /** @description Passed only on a retry after a failed attempt. */
-                flaky: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -3482,8 +3472,6 @@ export interface components {
              */
             errorCause?: string | null;
             inMaintenance: boolean;
-            /** @description Passed only on a retry after a failed attempt. */
-            flaky: boolean;
         };
         Runner: {
             /** Format: uuid */
@@ -4672,7 +4660,10 @@ export interface operations {
     runs_create_batch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -4696,7 +4687,13 @@ export interface operations {
     };
     runs_get_batch: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -4931,7 +4928,10 @@ export interface operations {
     checks_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -4976,12 +4976,24 @@ export interface operations {
                     "application/json": components["schemas"]["BulkResult"];
                 };
             };
+            /** @description The action needs confirming; resend it with `confirmation` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     checks_test_config: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5146,7 +5158,10 @@ export interface operations {
     checks_run_now: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
                 id: string;
@@ -5177,8 +5192,6 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
-                /** @description Only runs that passed on a retry after a failed attempt. */
-                flaky?: boolean;
             };
             header?: never;
             path: {
@@ -5274,7 +5287,10 @@ export interface operations {
     checks_deploy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5292,6 +5308,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployResult"];
+                };
+            };
+            /** @description The deploy deletes checks; resend it with `confirmation` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -5323,7 +5348,10 @@ export interface operations {
     drafts_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5568,7 +5596,10 @@ export interface operations {
     incidents_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5780,7 +5811,13 @@ export interface operations {
     };
     jobs_get_job: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -6479,8 +6516,6 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
-                /** @description Only runs that passed on a retry after a failed attempt. */
-                flaky?: boolean;
             };
             header?: never;
             path: {

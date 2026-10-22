@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use ferricheck_core::{CheckKind, RunStatus, Trigger};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::deploy::location_ids;
+use crate::api::wait::{self, Wait};
 use crate::auth::OrgAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
@@ -187,15 +188,35 @@ async fn create_batch(
   Ok((StatusCode::ACCEPTED, Json(load(&state, access.org_id, id).await?)))
 }
 
+/// The batch's verdict so far. With `waitSeconds` the answer waits until
+/// every run has settled.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/batches/{id}", tag = "runs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Batch)))]
+  params(("org" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = Batch)))]
 async fn get_batch(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
+  Query(wait): Query<Wait>,
 ) -> ApiResult<Json<Batch>> {
   let (_, id) = path;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  let batch = wait::until(
+    &state,
+    access.org_id,
+    &wait,
+    || load(&state, access.org_id, id),
+    |batch: &Batch| batch.pending == 0,
+    |event, batch| {
+      let pending: Vec<Uuid> = batch
+        .runs
+        .iter()
+        .filter(|run| !run.settled())
+        .map(|run| run.job_id)
+        .collect();
+      wait::finishes(event, &pending)
+    },
+  )
+  .await?;
+  Ok(Json(batch))
 }
 
 pub(crate) async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Batch> {

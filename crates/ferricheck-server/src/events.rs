@@ -23,8 +23,8 @@ pub const JOBS_CHANNEL: &str = "fc_jobs";
 pub struct Event {
   #[serde(skip_serializing)]
   pub org_id: Uuid,
-  /// `run.completed`, `incident.opened`, `incident.updated`, `incident.resolved`,
-  /// `check.updated`, `draft.updated`.
+  /// `run.completed`, `job.completed`, `incident.opened`, `incident.updated`,
+  /// `incident.resolved`, `check.updated`, `draft.updated`.
   #[serde(rename = "type")]
   pub kind: String,
   pub data: serde_json::Value,

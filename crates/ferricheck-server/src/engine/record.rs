@@ -432,6 +432,7 @@ async fn publish_run(
     "run.completed",
     json!({
       "runId": run_id,
+      "jobId": input.job_id,
       "checkId": input.check_id,
       "locationId": input.location_id,
       "status": status,

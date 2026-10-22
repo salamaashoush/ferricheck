@@ -3,7 +3,7 @@
 //! never count towards a check's history.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -17,6 +17,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::runs::{live, read_network_log, serve_artifact, serve_entry};
+use crate::api::wait::{self, Wait};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -49,26 +50,49 @@ pub struct JobView {
   pub progress: Option<Vec<LiveStep>>,
 }
 
+impl JobView {
+  #[must_use]
+  pub fn settled(&self) -> bool {
+    matches!(self.status.as_str(), "done" | "cancelled")
+  }
+}
+
+/// A job's state. With `waitSeconds` the answer waits until the job is done
+/// or cancelled, so a client waiting on a test need not poll.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/jobs/{id}", tag = "jobs",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = JobView)))]
+  params(("org" = String, Path), ("id" = Uuid, Path), Wait), responses((status = 200, body = JobView)))]
 async fn get_job(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
+  Query(wait): Query<Wait>,
 ) -> ApiResult<Json<JobView>> {
   let (_, id) = path;
+  let view = wait::until(
+    &state,
+    access.org_id,
+    &wait,
+    || load(&state, access.org_id, id),
+    JobView::settled,
+    |event, _| wait::finishes(event, &[id]),
+  )
+  .await?;
+  Ok(Json(view))
+}
+
+async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<JobView> {
   let row = sqlx::query!(
     r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
        FROM jobs j WHERE j.id = $1 AND j.org_id = $2"#,
     id,
-    access.org_id,
+    org,
   )
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("job"))?;
-  Ok(Json(JobView {
+  Ok(JobView {
     id: row.id,
     kind: row.kind,
     status: row.status,
@@ -78,7 +102,7 @@ async fn get_job(
     result: row.result.and_then(|value| serde_json::from_value(value).ok()),
     run_id: row.run_id,
     progress: row.progress.and_then(|value| serde_json::from_value(value).ok()),
-  }))
+  })
 }
 
 /// The report recorded on a job that never ran.
