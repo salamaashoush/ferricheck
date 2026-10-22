@@ -222,7 +222,8 @@ export const BrowserFields = withForm({
               />
               <FieldDescription>
                 Playwright specs run unchanged. Read secrets with <code>process.env.NAME</code>; type{" "}
-                <code>process.env.</code> to list them.
+                <code>process.env.</code> to list them. For a sign-in behind an authenticator app, store its key as a
+                secret and fill <code>totp(process.env.MFA_SECRET)</code>, imported from <code>@ferridriver/test</code>.
               </FieldDescription>
               <Errors meta={field.state.meta} />
             </Field>

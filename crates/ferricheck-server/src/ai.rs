@@ -78,6 +78,8 @@ API, run natively. Rules:
 - Assert outcomes users care about with web-first assertions: await expect(locator).toBeVisible(),
   toHaveText, toHaveURL, toHaveTitle. No fixed sleeps; assertions retry.
 - Secrets are environment variables: process.env.APP_PASSWORD. Never inline credentials.
+- A sign-in that asks for an authenticator code: import { totp } from '@ferridriver/test' and fill
+  totp(process.env.MFA_SECRET!), the secret being the base32 key or otpauth:// link the account was set up with.
 - Keep it fast: no screenshots in the script (the runner records traces), no console.log noise.
 Reply with the complete file in one ```ts block and nothing else.";
 
