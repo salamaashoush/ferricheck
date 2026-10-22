@@ -28,8 +28,9 @@ replica that dies mid-claim leaves a lease that expires and is retaken. The
 MCP endpoint keeps no session either: each tool call forwards to the API
 in-process with the caller's key, so any replica answers it.
 
-Runners only make outbound HTTPS requests to the control plane, so a private
-location is a runner inside a customer's network with nothing exposed. A
+Runners only make outbound connections to the control plane (HTTPS
+requests, and a WebSocket while a recording runs), so a private location is
+a runner inside a customer's network with nothing exposed. A
 runner can serve `/healthz`, `/readyz` and `/metrics` on a port of its own
 for the platform it is deployed on; the control plane never calls it.
 
@@ -298,6 +299,76 @@ a set of checks in each. A declaration's `[variables]` and
 is deleted), and changing them needs what changing them in the app needs:
 a project admin and, for a key, `secrets:write`. Export writes the same
 sections back, so its output deploys unchanged.
+
+## Recording a browser check
+
+A person can write a browser check by doing it: the web app shows a
+headless Chromium running on one of the organization's runners, passes
+their mouse and keyboard through, and ferridriver's recorder turns what
+they do into a spec.
+
+A recording is a row in `recordings` and a job of kind `recording` at the
+chosen location. The runner that claims it runs `ferridriver session open`
+with the environment a browser check gets (nothing of the runner's beyond
+what the browser needs), listening on loopback behind a random token, with
+the recording's viewport and, for a device, its user agent. It checks the
+starting URL against `FERRICHECK_ALLOW_PRIVATE_TARGETS` first, as the
+explore job does. Three connections to the session carry the screencast,
+the recorder and the person's input, since a session answers a
+connection's commands in order. The runner then opens a WebSocket out to
+the control plane (`/runner/v1/recordings/{job}/socket`, its runner token),
+so a runner behind NAT needs nothing opened inbound. When the recording
+ends it reports the spec with `POST /runner/v1/recordings/{job}/finish`,
+retried like a run's report, rather than over the socket, which may be the
+thing that broke. The person's page opens its socket on the web app, whose server
+relays it to `/api/v1/orgs/{org}/recordings/{id}/socket` (`/sockets/recordings/...`,
+since the `/api` proxy is fetch-based and cannot carry a WebSocket).
+
+```
+ web app ──socket──> replica B ──/internal/v1/...──> replica A <──socket── runner ── ferridriver session
+                     (any)        (token sealed with   (holds the                    (loopback, token)
+                                   the shared key)      session)
+```
+
+**Where the two sockets meet.** The replica the runner's socket lands on
+holds the recording's session in memory: the newest frame, the steps so
+far, and the queue of commands for the runner. It writes its replica id and
+`FERRICHECK_INTERNAL_URL` on the row and publishes `recording.updated`. The
+person's socket can land on any replica, and reads the row. If this
+replica holds the session, it attaches. If another does, it opens a socket
+to that replica's internal address and relays both ways; the request
+carries a token sealed with the secret key every replica shares, good for a
+minute. If no runner is connected yet, it says so and waits for the next
+`recording.updated`. The runner's side is the anchor because its connection
+lives as long as the recording, while the person's comes and goes with page
+reloads. A runner that reconnects to another replica moves the session
+there, and every viewer finds it again the same way. With one replica no
+internal address is needed: everything meets locally.
+
+Stop and cancel go through the row, not the socket: the API records
+`stop_requested_at` (or ends the recording) and publishes
+`recording.updated`, which reaches whichever replica holds the session, and
+that replica tells the runner. A runner that connects after a stop was
+asked for is told at once.
+
+**Nothing queues without bound.** Frames are the newest one only, at the
+runner and at the holding replica: each socket is sent the latest frame
+whenever it can take one, so a slow viewer, a slow replica link or a slow
+runner uplink sees fewer frames, never older ones. Commands for the runner
+wait in a queue of 256 that drops pointer moves when full and holds key
+presses and clicks, pushing back on the person's socket. A viewer that
+falls 256 updates behind is sent the whole step list again.
+
+**Limits.** The runner stops a recording at its maximum length
+(`FERRICHECK_RECORDING_MAX_MINUTES`, 15) and after
+`FERRICHECK_RECORDING_IDLE_SECONDS` (300) without input, and still reports
+the spec; the reason is kept on the row (`time_limit`, `idle`). A recording
+whose runner stops calling in ends (`runner_lost`) instead of being retried
+elsewhere, since its browser went with the runner; one no runner takes in
+two minutes ends (`no_runner`); and the reaper ends one still open five
+minutes past its limit. An organization has at most five open. Ended
+recordings are deleted after 30 days; the spec lives on in the check made
+from it.
 
 ## Provenance and tracing
 

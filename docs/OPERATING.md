@@ -15,7 +15,10 @@
   requests to the control plane.
 - **Web app**: the `web/` image, with `FERRICHECK_API_URL` pointing at the
   control plane. It proxies `/api`, `/ping`, `/mcp` and the OAuth metadata
-  under `/.well-known/`, so put only the web app on the public hostname.
+  under `/.well-known/`, and relays a recording's live socket from
+  `/sockets/recordings/{org}/{id}`, so put only the web app on the public
+  hostname. The `/api` proxy takes `FERRICHECK_API_URL` when the image is
+  built; the socket relay reads it when the server starts, so set it for both.
 - The image runs browser checks on `linux/amd64`. On `linux/arm64`,
   ferridriver installs the x86-64 Chrome for Testing build, which cannot run
   there, so arm64 runners handle HTTP, TCP and heartbeat work only until
@@ -41,6 +44,8 @@
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
 | `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain; the system resolver when unset |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
+| `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a recording between replicas; leave it unset with one replica |
+| `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes) and go without input (default 300 seconds) |
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
 settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
@@ -470,6 +475,41 @@ full report. Each test is `POST /api/v1/orgs/{org}/checks/test`, which an
 agent reaches as the MCP tool `test_check`. A pull request job that runs
 `ferricheck test --reporter junit > ferricheck.xml` before the deploy job
 keeps a failing check from going live.
+
+## Recording browser checks
+
+A person can record a browser check in the web app against a headless
+Chromium on one of the organization's runners. Each recording holds one of
+the runner's browser slots (`FERRICHECK_RUNNER_BROWSERS`) for as long as it
+runs, at most `FERRICHECK_RECORDING_MAX_MINUTES`; an organization may have
+five open at once.
+
+- The runner opens a WebSocket to `{FERRICHECK_URL}/runner/v1/recordings/{job}/socket`,
+  through `HTTPS_PROXY` when one is set, and the web app relays the page's
+  socket to `/api/v1/orgs/{org}/recordings/{id}/socket`. Whatever sits in
+  front of the web app and the control plane must pass WebSocket upgrades on
+  these paths and keep an idle connection open for more than 20 seconds;
+  each side pings every 20.
+- With more than one replica, set `FERRICHECK_INTERNAL_URL` on each to an
+  address the other replicas reach it at directly, not through the load
+  balancer: a person's socket that lands on another replica than the
+  runner's is relayed over `/internal/v1/recordings/{id}/socket`. Those
+  requests carry a token sealed with `FERRICHECK_SECRET_KEY`, but the path
+  need not be public, so route it only between replicas. A replica without
+  the address cannot relay, and the person is told so.
+- The starting URL is held to `FERRICHECK_ALLOW_PRIVATE_TARGETS` like a
+  check's. Once the page is open the person can go wherever the runner's
+  network reaches, as a browser check's script can.
+- A device sets the viewport and user agent while recording; its touch
+  input and pixel ratio apply when the saved check runs.
+- What the person types is recorded as typed, passwords included. Replace
+  such values with `process.env.NAME` and a secret before saving the check.
+- A runner killed mid-recording leaves its browser open; the next runner to
+  start with the same `FERRICHECK_RUNNER_WORK_DIR` closes it, and the
+  control plane ends the recording once the runner stops calling in.
+- `GET /api/v1/orgs/{org}/recordings` lists recent recordings with their
+  status, why they ended and the spec; they are deleted 30 days after they
+  end.
 
 ## Running checks from CI
 
