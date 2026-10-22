@@ -7,8 +7,12 @@
   shared between them. `FERRICHECK_ROLE=api` makes a replica serve requests
   only.
 - **Runners**: `ferricheck runner`, one or more per location. They need
-  `ferridriver` and Chromium for browser checks (the image has both) and only
-  make outbound HTTPS requests to the control plane.
+  `ferridriver` and Chromium for browser, performance and accessibility
+  checks, and axe-core (`ferridriver install axe`) for accessibility checks;
+  the image has all three. A runner without axe-core reports an
+  accessibility run as a platform error, not judged and retried at another
+  location, rather than failing the check. Runners only make outbound HTTPS
+  requests to the control plane.
 - **Web app**: the `web/` image, with `FERRICHECK_API_URL` pointing at the
   control plane. It proxies `/api`, `/ping` and `/mcp`, so put only the web app
   on the public hostname.

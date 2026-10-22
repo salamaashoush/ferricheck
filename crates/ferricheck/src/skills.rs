@@ -38,9 +38,9 @@ const OPERATING: [&str; 3] = ["serve", "runner", "migrate"];
 const OVERVIEW: &str = "\
 # ferricheck for agents
 
-ferricheck runs synthetic checks (HTTP, multistep, TCP, DNS, SSL, browser, performance, heartbeat) against
-websites and APIs on a schedule, opens incidents when they fail and notifies people. Drive it with the CLI
-from a repository or CI, or with the MCP server at `/mcp`.
+ferricheck runs synthetic checks (HTTP, multistep, TCP, DNS, SSL, browser, performance, accessibility,
+heartbeat) against websites and APIs on a schedule, opens incidents when they fail and notifies people. Drive
+it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
 
 ## Connecting
 

@@ -171,6 +171,17 @@ the plan, and only the same request carrying it goes ahead, on any replica.
   the job. See `design/run-detail.md`.
 - `performance`: one page load under a Chromium trace, judged on Web Vitals
   budgets.
+- `accessibility`: one page load in Chromium (optionally emulating a
+  device), audited in the page by axe-core for the WCAG tags the check
+  names, and optionally by Lighthouse's SEO and best-practices audits
+  (`page.checkAccessibility()` and `page.checkPageQuality()` in a
+  `ferridriver run` script). The check fails past its most violated rules
+  per impact or under its page-quality minimums; ignored rules are reported
+  and never judged. The run keeps each rule with a bounded list of failing
+  elements (selector, HTML, axe's explanation), and the run page marks
+  rules and elements that are new since the last pass. The page's
+  Playwright trace is kept per the capture policy, a screenshot otherwise
+  on failure. A runner without axe-core installed reports a platform error.
 - `heartbeat`: the monitored job pings `/ping/{token}`; a missed deadline is a
   failed run produced by the control plane, no runner involved.
 
