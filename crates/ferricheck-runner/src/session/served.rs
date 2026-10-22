@@ -37,6 +37,8 @@ pub(crate) struct Served {
   /// The browser's `DevTools` WebSocket, token included.
   cdp_url: String,
   endpoint: Endpoint,
+  /// Answers the job's egress proxy for every page, when it has one.
+  credentials: Option<super::credentials::Credentials>,
 }
 
 /// A process's output, line by line from both its streams, read for as
@@ -111,6 +113,7 @@ impl Served {
       mcp: None,
       cdp_url: String::new(),
       endpoint: Endpoint::Cdp { url: String::new() },
+      credentials: None,
     };
     match served.launch(ctx, &dir, task).await {
       Ok(()) => Ok(served),
@@ -138,6 +141,12 @@ impl Served {
     if let Some(agent) = &task.user_agent {
       serve.arg(format!("--arg=--user-agent={agent}"));
     }
+    // Every context of the browser leaves through the job's proxy, loopback
+    // included, so a tunnel reaching `localhost` on its far side works.
+    if let Some(egress) = &ctx.egress {
+      serve.arg(format!("--arg=--proxy-server={}", egress.server()));
+      serve.arg("--arg=--proxy-bypass-list=<-loopback>");
+    }
     let mut browser = serve
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
@@ -147,6 +156,9 @@ impl Served {
     self.browser = Some(browser);
     self.remember().await;
     self.cdp_url = wait_for(&mut output, "the browser", devtools_endpoint).await?;
+    if let Some(egress) = &ctx.egress {
+      self.credentials = Some(super::credentials::arm(&self.cdp_url, &super::local_client()?, egress).await?);
+    }
     self.endpoint = Endpoint::Cdp {
       url: self.cdp_url.clone(),
     };
@@ -219,6 +231,7 @@ impl Served {
   /// Ends the MCP server and the browser, each asked first and killed if
   /// it does not go.
   pub(crate) async fn close(mut self) {
+    self.credentials = None;
     for child in [self.mcp.take(), self.browser.take()].into_iter().flatten() {
       stop(child).await;
     }

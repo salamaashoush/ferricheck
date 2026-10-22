@@ -384,6 +384,15 @@ fn ferridriver(unit: &Unit<'_>, cwd: &Path, paths: &Paths) -> tokio::process::Co
     }
   }
   child.env("FERRIDRIVER_TEST__OUTPUT_DIR", &paths.out);
+  if let Some(egress) = &unit.ctx.egress {
+    child.env(
+      "FERRIDRIVER_TEST__BROWSER__USE__PROXY",
+      egress.browser(task.browser).to_string(),
+    );
+  }
+  if task.skip_web_server {
+    child.env("FERRIDRIVER_TEST__WEB_SERVER", "[]");
+  }
   let vars = unit.secrets.vars();
   let names: Vec<&str> = vars.iter().map(|var| var.name.as_str()).collect();
   let hidden: Vec<&str> = vars

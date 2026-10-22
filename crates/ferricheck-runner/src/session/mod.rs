@@ -13,6 +13,7 @@
 
 mod bridge;
 mod cdp;
+mod credentials;
 mod ferridriver;
 mod served;
 
@@ -22,10 +23,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
+use ferricheck_core::mux::{Chunk, Control, Outgoing, Streams};
 use ferricheck_core::recording::{RecordedStep, RecorderCommand, RecorderMode, RunnerEvent};
-use ferricheck_core::session::{
-  Binary, Chunk, Control, Outgoing, SessionEnd, SessionOutcome, SessionTask, Streams, decode_binary,
-};
+use ferricheck_core::session::{Binary, MAX_STREAMS, SessionEnd, SessionOutcome, SessionTask, decode_binary};
 use futures::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -128,7 +128,7 @@ async fn run(ctx: &Context, plane: &ControlPlane, job: Uuid, task: &SessionTask)
 
 /// For the session's own endpoints on loopback: HTTP/1.1, since a
 /// WebSocket is an HTTP/1.1 upgrade, and never through the runner's proxy.
-fn local_client() -> anyhow::Result<reqwest::Client> {
+pub(crate) fn local_client() -> anyhow::Result<reqwest::Client> {
   Ok(
     reqwest::Client::builder()
       .http1_only()
@@ -382,7 +382,7 @@ impl Live {
     local: &reqwest::Client,
     stream: u32,
     endpoint: SessionKind,
-    request: Option<ferricheck_core::session::HttpRequestHead>,
+    request: Option<ferricheck_core::mux::HttpRequestHead>,
   ) {
     let target = self.endpoint.clone().filter(|target| target.kind() == endpoint);
     let opened = target.and_then(|target| streams.open(stream).map(|halves| (target, halves)));
@@ -411,7 +411,7 @@ impl Live {
       return Some(Ending::Failed(anyhow::anyhow!("the update queue was lost")));
     };
     let (out, outgoing) = mpsc::channel(STREAM_QUEUE);
-    let streams = Streams::new(out);
+    let streams = Streams::new(out, MAX_STREAMS);
     self.streams = Some(streams.clone());
     let mut bridges = JoinSet::new();
     let uploader = tokio::spawn(upload(

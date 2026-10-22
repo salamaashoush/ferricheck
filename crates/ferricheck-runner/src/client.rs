@@ -274,6 +274,16 @@ impl ControlPlane {
     ferricheck_core::recording::websocket(self.authed(self.sockets.get(url))).await
   }
 
+  /// The job's tunnel socket, carrying its connections to the tunnel it
+  /// names.
+  pub async fn tunnel_socket(
+    &self,
+    job: Uuid,
+  ) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
+    let url = self.url(&format!("runner/v1/jobs/{job}/tunnel"))?;
+    ferricheck_core::recording::websocket(self.authed(self.sockets.get(url))).await
+  }
+
   /// Reports how a session ended, retrying transient failures: a
   /// recording's spec exists nowhere else.
   pub async fn finish_session(&self, job: Uuid, outcome: &SessionOutcome) -> anyhow::Result<()> {

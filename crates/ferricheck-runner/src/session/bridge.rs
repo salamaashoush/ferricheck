@@ -4,9 +4,8 @@
 
 use bytes::Bytes;
 use ferricheck_core::SessionKind;
-use ferricheck_core::session::{
-  DataKind, HttpRequestHead, Incoming, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, StreamReceiver, StreamSender,
-};
+use ferricheck_core::mux::{DataKind, HttpRequestHead, Incoming, StreamReceiver, StreamSender};
+use ferricheck_core::session::{MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS};
 use futures::{SinkExt as _, StreamExt as _};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -62,7 +61,7 @@ async fn cdp(url: &str, local: &reqwest::Client, sender: StreamSender, mut recei
             Ok(text) => Message::Text(text.into()),
             Err(_) => break,
           },
-          DataKind::Binary => Message::Binary(chunk.payload),
+          DataKind::Binary | DataKind::Bytes => Message::Binary(chunk.payload),
         },
         Incoming::Response { .. } => continue,
         Incoming::End(_) => break,

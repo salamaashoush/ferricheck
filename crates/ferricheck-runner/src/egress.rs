@@ -1,0 +1,891 @@
+//! A job's egress proxy: a listener on loopback that every connection the
+//! job makes leaves through, open only to whoever holds the job's own
+//! credentials, so another process on the machine cannot borrow its way
+//! out. It speaks HTTP (`CONNECT` for anything, the absolute form for plain
+//! HTTP) and SOCKS5, names resolved on the far side, and hands each
+//! connection to its upstream: the tunnel the job names, through the
+//! control plane to one of the tunnel's agents, or straight out under the
+//! runner's reachability policy. TLS passes through untouched.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use bytes::Bytes;
+use ferricheck_core::BrowserName;
+use ferricheck_core::mux::{Control, Handlers, Streams, Tungstenite, drive, pump};
+use ferricheck_core::tunnel::{
+  Halves, JOB_STREAMS, OPEN_TIMEOUT, Opened, Refusal, connect, literal, normalize_host, refuse_open,
+};
+use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Uri, header};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt as _, Empty, Full};
+use hyper::body::Incoming;
+use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::client::ControlPlane;
+use crate::exec::Context;
+
+/// How long a client has to say what it wants before it is dropped.
+const HANDSHAKE: Duration = Duration::from_secs(10);
+/// How long a direct connection may take to open.
+const DIAL: Duration = Duration::from_secs(10);
+/// How long a job waits for its tunnel's answer: the control plane's own
+/// wait for the agent, and the hop to it.
+const TUNNEL_PATIENCE: Duration = Duration::from_secs(OPEN_TIMEOUT.as_secs() + 5);
+const SOCKS_VERSION: u8 = 5;
+
+/// Where a job's connections go once the proxy has them.
+pub enum Upstream {
+  /// Through the tunnel the job names.
+  Tunnel(Arc<TunnelSocket>),
+  /// Straight out, refusing what the runner's policy refuses: private
+  /// addresses, unless the runner may reach them.
+  Direct(Context),
+}
+
+/// A connection the upstream opened.
+pub enum Connection {
+  Stream(Halves),
+  Tcp(TcpStream),
+}
+
+impl Connection {
+  /// Joins the connection to a client's until both are done.
+  async fn join<S>(self, client: S)
+  where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+  {
+    match self {
+      Self::Stream((sender, receiver)) => {
+        pump(client, sender, receiver).await;
+      },
+      Self::Tcp(mut target) => {
+        let mut client = client;
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut target).await;
+      },
+    }
+  }
+
+  /// The connection as something an HTTP client can talk over.
+  fn into_io(self) -> Box<dyn Io> {
+    match self {
+      Self::Tcp(stream) => Box::new(stream),
+      Self::Stream((sender, receiver)) => {
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(pump(far, sender, receiver));
+        Box::new(near)
+      },
+    }
+  }
+}
+
+trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
+
+impl Upstream {
+  async fn connect(&self, host: &str, port: u16) -> Result<Connection, Refusal> {
+    match self {
+      Self::Tunnel(socket) => socket.connect(host, port).await.map(Connection::Stream),
+      Self::Direct(ctx) => direct(ctx, host, port).await.map(Connection::Tcp),
+    }
+  }
+}
+
+/// A job's socket to the control plane for its tunnel, opened when the
+/// first connection needs it and again after it drops.
+pub struct TunnelSocket {
+  plane: ControlPlane,
+  job: Uuid,
+  live: tokio::sync::Mutex<Option<(Arc<Streams>, CancellationToken)>>,
+}
+
+impl TunnelSocket {
+  #[must_use]
+  pub fn new(plane: ControlPlane, job: Uuid) -> Arc<Self> {
+    Arc::new(Self {
+      plane,
+      job,
+      live: tokio::sync::Mutex::new(None),
+    })
+  }
+
+  async fn streams(&self) -> anyhow::Result<Arc<Streams>> {
+    let mut live = self.live.lock().await;
+    if let Some((streams, closed)) = live.as_ref()
+      && !closed.is_cancelled()
+    {
+      return Ok(streams.clone());
+    }
+    let socket = self.plane.tunnel_socket(self.job).await?;
+    let (out, outgoing) = mpsc::channel(1024);
+    let streams = Streams::new(out, JOB_STREAMS);
+    let closed = CancellationToken::new();
+    let (held, ended) = (streams.clone(), closed.clone());
+    tokio::spawn(async move {
+      let (_texts, texts) = mpsc::channel(1);
+      let handlers = Handlers {
+        open: |control: Control| refuse_open(&held, &control),
+        text: |_: String| {},
+      };
+      drive(
+        Tungstenite,
+        socket,
+        held.clone(),
+        outgoing,
+        texts,
+        handlers,
+        ended.clone(),
+      )
+      .await;
+      ended.cancel();
+    });
+    *live = Some((streams.clone(), closed));
+    Ok(streams)
+  }
+
+  async fn connect(&self, host: &str, port: u16) -> Result<Halves, Refusal> {
+    let streams = self.streams().await.map_err(|error| {
+      Refusal::new(
+        Opened::NoAgent,
+        format!("the job's tunnel socket could not be opened: {error:#}"),
+      )
+    })?;
+    connect(&streams, host, port, (None, None), TUNNEL_PATIENCE).await
+  }
+}
+
+impl Drop for TunnelSocket {
+  fn drop(&mut self) {
+    if let Ok(live) = self.live.try_lock()
+      && let Some((_, closed)) = live.as_ref()
+    {
+      closed.cancel();
+    }
+  }
+}
+
+/// Opens a connection straight to `host:port`, refusing addresses the
+/// runner may not reach. Every address the name has is checked, and only
+/// one that passed is dialled, so the name cannot point the check one way
+/// and the connection another. Through the runner's own proxy, which
+/// resolves the name itself, the name must have no address the runner may
+/// not reach.
+async fn direct(ctx: &Context, host: &str, port: u16) -> Result<TcpStream, Refusal> {
+  let host = normalize_host(host);
+  let refused = |what: String| Refusal::new(Opened::Refused, format!("{what}, which this runner may not reach"));
+  let addresses: Vec<SocketAddr> = match literal(&host) {
+    Some(ip) => vec![SocketAddr::new(ip, port)],
+    None => tokio::net::lookup_host((host.as_str(), port))
+      .await
+      .map_err(|error| Refusal::new(Opened::Unreachable, format!("{host} did not resolve: {error}")))?
+      .collect(),
+  };
+  let allowed: Vec<SocketAddr> = addresses
+    .iter()
+    .copied()
+    .filter(|address| ctx.policy.allows(address.ip()))
+    .collect();
+  if ctx.proxies.intercepts(true, &host, port) {
+    if allowed.len() != addresses.len() {
+      return Err(refused(format!("{host} resolves to a private address")));
+    }
+    let dialed = crate::exec::net::dial(ctx, true, &host, port, &mut |_| {})
+      .await
+      .map_err(|(_, error)| Refusal::new(Opened::Unreachable, error))?;
+    return Ok(dialed.stream);
+  }
+  if allowed.is_empty() {
+    return Err(match addresses.first() {
+      Some(address) => refused(format!("{host} is {}", address.ip())),
+      None => Refusal::new(Opened::Unreachable, format!("{host} has no address")),
+    });
+  }
+  let mut last = String::new();
+  for address in allowed {
+    match tokio::time::timeout(DIAL, TcpStream::connect(address)).await {
+      Ok(Ok(stream)) => return Ok(stream),
+      Ok(Err(error)) => last = format!("could not connect to {address}: {error}"),
+      Err(_) => {
+        return Err(Refusal::new(
+          Opened::TimedOut,
+          format!("{address} did not answer within {} s", DIAL.as_secs()),
+        ));
+      },
+    }
+  }
+  Err(Refusal::new(Opened::Unreachable, last))
+}
+
+/// How a job's children and checks reach the proxy.
+#[derive(Clone)]
+pub struct Settings {
+  pub address: SocketAddr,
+  pub username: String,
+  pub password: String,
+}
+
+impl std::fmt::Debug for Settings {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("Settings")
+      .field("address", &self.address)
+      .field("password", &"<redacted>")
+      .finish_non_exhaustive()
+  }
+}
+
+impl Settings {
+  /// The proxy as `HTTP_PROXY` and friends name one, credentials included.
+  #[must_use]
+  pub fn url(&self) -> String {
+    format!("http://{}:{}@{}", self.username, self.password, self.address)
+  }
+
+  #[must_use]
+  pub fn server(&self) -> String {
+    format!("http://{}", self.address)
+  }
+
+  /// Playwright's `proxy` option for a browser context. Chromium sends
+  /// loopback addresses around any proxy unless told otherwise, and a job
+  /// whose tunnel reaches `localhost` on the far side needs them through it.
+  #[must_use]
+  pub fn browser(&self, browser: BrowserName) -> serde_json::Value {
+    let mut proxy = serde_json::json!({
+      "server": self.server(),
+      "username": self.username,
+      "password": self.password,
+    });
+    if browser == BrowserName::Chromium {
+      proxy["bypass"] = serde_json::json!("<-loopback>");
+    }
+    proxy
+  }
+}
+
+struct Shared {
+  upstream: Upstream,
+  /// `Basic` credentials as a client sends them, and the SOCKS pair.
+  basic: String,
+  username: String,
+  password: String,
+}
+
+impl Shared {
+  fn authorized(&self, headers: &HeaderMap) -> bool {
+    headers
+      .get(header::PROXY_AUTHORIZATION)
+      .and_then(|value| value.to_str().ok())
+      .is_some_and(|value| same(value.trim(), &self.basic))
+  }
+
+  fn matches(&self, username: &[u8], password: &[u8]) -> bool {
+    same_bytes(username, self.username.as_bytes()) & same_bytes(password, self.password.as_bytes())
+  }
+}
+
+/// Compares in time that depends only on the lengths.
+fn same_bytes(given: &[u8], expected: &[u8]) -> bool {
+  given.len() == expected.len() && given.iter().zip(expected).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
+}
+
+fn same(given: &str, expected: &str) -> bool {
+  same_bytes(given.as_bytes(), expected.as_bytes())
+}
+
+/// A job's proxy, listening until it is dropped.
+pub struct Egress {
+  settings: Settings,
+  stop: CancellationToken,
+}
+
+impl Egress {
+  pub async fn start(upstream: Upstream) -> std::io::Result<Self> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let settings = Settings {
+      address: listener.local_addr()?,
+      username: Uuid::new_v4().simple().to_string(),
+      password: Uuid::new_v4().simple().to_string(),
+    };
+    let basic = format!(
+      "Basic {}",
+      base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", settings.username, settings.password))
+    );
+    let shared = Arc::new(Shared {
+      upstream,
+      basic,
+      username: settings.username.clone(),
+      password: settings.password.clone(),
+    });
+    let stop = CancellationToken::new();
+    tokio::spawn(accept(listener, shared, stop.clone()));
+    Ok(Self { settings, stop })
+  }
+
+  #[must_use]
+  pub fn settings(&self) -> &Settings {
+    &self.settings
+  }
+}
+
+impl Drop for Egress {
+  fn drop(&mut self) {
+    self.stop.cancel();
+  }
+}
+
+async fn accept(listener: TcpListener, shared: Arc<Shared>, stop: CancellationToken) {
+  loop {
+    let accepted = tokio::select! {
+      accepted = listener.accept() => accepted,
+      () = stop.cancelled() => return,
+    };
+    let Ok((stream, _)) = accepted else { continue };
+    let _ = stream.set_nodelay(true);
+    let (shared, stop) = (shared.clone(), stop.clone());
+    tokio::spawn(async move {
+      tokio::select! {
+        () = serve(stream, shared) => {},
+        () = stop.cancelled() => {},
+      }
+    });
+  }
+}
+
+async fn serve(stream: TcpStream, shared: Arc<Shared>) {
+  let mut first = [0u8; 1];
+  let peeked = tokio::time::timeout(HANDSHAKE, stream.peek(&mut first)).await;
+  if !matches!(peeked, Ok(Ok(1))) {
+    return;
+  }
+  if first[0] == SOCKS_VERSION {
+    let _ = socks(stream, &shared).await;
+  } else {
+    http(stream, shared).await;
+  }
+}
+
+// ── HTTP ──
+
+type Body = BoxBody<Bytes, hyper::Error>;
+type Pool = Arc<tokio::sync::Mutex<HashMap<(String, u16), hyper::client::conn::http1::SendRequest<Incoming>>>>;
+
+fn text(status: StatusCode, message: &str) -> Response<Body> {
+  let mut response = Response::new(
+    Full::new(Bytes::from(format!("{message}\n")))
+      .map_err(|never| match never {})
+      .boxed(),
+  );
+  *response.status_mut() = status;
+  response.headers_mut().insert(
+    header::CONTENT_TYPE,
+    HeaderValue::from_static("text/plain; charset=utf-8"),
+  );
+  response
+}
+
+fn refused(refusal: &Refusal) -> Response<Body> {
+  let status = match refusal.opened {
+    Opened::Refused => StatusCode::FORBIDDEN,
+    Opened::NoAgent => StatusCode::SERVICE_UNAVAILABLE,
+    Opened::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+    Opened::Connected | Opened::Unreachable => StatusCode::BAD_GATEWAY,
+  };
+  text(status, &refusal.reason)
+}
+
+async fn http(stream: TcpStream, shared: Arc<Shared>) {
+  let pool: Pool = Arc::default();
+  let service = hyper::service::service_fn(move |request| handle(request, shared.clone(), pool.clone()));
+  let _ = hyper::server::conn::http1::Builder::new()
+    .timer(hyper_util::rt::TokioTimer::new())
+    .header_read_timeout(HANDSHAKE)
+    .serve_connection(TokioIo::new(stream), service)
+    .with_upgrades()
+    .await;
+}
+
+async fn handle(request: Request<Incoming>, shared: Arc<Shared>, pool: Pool) -> Result<Response<Body>, Infallible> {
+  if !shared.authorized(request.headers()) {
+    let mut response = text(
+      StatusCode::PROXY_AUTHENTICATION_REQUIRED,
+      "the job's proxy credentials are required",
+    );
+    response.headers_mut().insert(
+      header::PROXY_AUTHENTICATE,
+      HeaderValue::from_static("Basic realm=\"ferricheck\""),
+    );
+    return Ok(response);
+  }
+  if request.method() == Method::CONNECT {
+    return Ok(tunnel(request, shared).await);
+  }
+  Ok(forward(request, &shared, &pool).await)
+}
+
+fn target(uri: &Uri, default_port: Option<u16>) -> Option<(String, u16)> {
+  let authority = uri.authority()?;
+  let port = authority.port_u16().or(default_port)?;
+  Some((authority.host().trim_matches(['[', ']']).to_owned(), port))
+}
+
+/// `CONNECT host:port`: once the upstream has the connection, the client's
+/// becomes a plain pipe to it.
+async fn tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Response<Body> {
+  let Some((host, port)) = target(request.uri(), None) else {
+    return text(StatusCode::BAD_REQUEST, "CONNECT names host:port");
+  };
+  let connection = match shared.upstream.connect(&host, port).await {
+    Ok(connection) => connection,
+    Err(refusal) => return refused(&refusal),
+  };
+  let upgrade = hyper::upgrade::on(&mut request);
+  tokio::spawn(async move {
+    if let Ok(upgraded) = upgrade.await {
+      connection.join(TokioIo::new(upgraded)).await;
+    }
+  });
+  Response::new(Empty::new().map_err(|never| match never {}).boxed())
+}
+
+/// Headers that describe one hop, not the request: never passed on.
+const HOP_BY_HOP: &[&str] = &[
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+];
+
+/// A plain HTTP request in the absolute form: sent on to its host over a
+/// connection the upstream opened, kept for the client's next request to
+/// the same host.
+async fn forward(mut request: Request<Incoming>, shared: &Shared, pool: &Pool) -> Response<Body> {
+  if request.uri().scheme_str() != Some("http") {
+    return text(
+      StatusCode::BAD_REQUEST,
+      "send an absolute http:// URL, or CONNECT for anything else",
+    );
+  }
+  let Some((host, port)) = target(request.uri(), Some(80)) else {
+    return text(StatusCode::BAD_REQUEST, "the URL names no host");
+  };
+  let path = request
+    .uri()
+    .path_and_query()
+    .map_or_else(|| "/".to_owned(), ToString::to_string);
+  *request.uri_mut() = match path.parse() {
+    Ok(uri) => uri,
+    Err(_) => return text(StatusCode::BAD_REQUEST, "the URL's path is not valid"),
+  };
+  let listed: Vec<String> = request
+    .headers()
+    .get_all(header::CONNECTION)
+    .iter()
+    .filter_map(|value| value.to_str().ok())
+    .flat_map(|value| value.split(','))
+    .map(|name| name.trim().to_ascii_lowercase())
+    .collect();
+  let headers = request.headers_mut();
+  for name in HOP_BY_HOP.iter().copied().map(str::to_owned).chain(listed) {
+    headers.remove(name.as_str());
+  }
+  if !headers.contains_key(header::HOST) {
+    let authority = if port == 80 {
+      host.clone()
+    } else {
+      format!("{host}:{port}")
+    };
+    if let Ok(value) = HeaderValue::from_str(&authority) {
+      headers.insert(header::HOST, value);
+    }
+  }
+  let mut pool = pool.lock().await;
+  let key = (host.clone(), port);
+  if pool
+    .get(&key)
+    .is_none_or(hyper::client::conn::http1::SendRequest::is_closed)
+  {
+    let connection = match shared.upstream.connect(&host, port).await {
+      Ok(connection) => connection,
+      Err(refusal) => return refused(&refusal),
+    };
+    match hyper::client::conn::http1::handshake(TokioIo::new(connection.into_io())).await {
+      Ok((sender, driver)) => {
+        tokio::spawn(driver);
+        pool.insert(key.clone(), sender);
+      },
+      Err(error) => {
+        return text(
+          StatusCode::BAD_GATEWAY,
+          &format!("{host}:{port} did not speak HTTP: {error}"),
+        );
+      },
+    }
+  }
+  let Some(sender) = pool.get_mut(&key) else {
+    return text(StatusCode::BAD_GATEWAY, "the connection was lost");
+  };
+  if sender.ready().await.is_err() {
+    pool.remove(&key);
+    return text(StatusCode::BAD_GATEWAY, &format!("{host}:{port} closed the connection"));
+  }
+  match sender.send_request(request).await {
+    Ok(response) => response.map(http_body_util::BodyExt::boxed),
+    Err(error) => {
+      pool.remove(&key);
+      text(
+        StatusCode::BAD_GATEWAY,
+        &format!("{host}:{port} did not answer: {error}"),
+      )
+    },
+  }
+}
+
+// ── SOCKS5 (RFC 1928, with RFC 1929 credentials) ──
+
+/// The reply to a SOCKS request, by how its connection went.
+const fn socks_code(opened: Opened) -> u8 {
+  match opened {
+    Opened::Connected => 0,
+    Opened::NoAgent => 1,
+    Opened::Refused => 2,
+    Opened::Unreachable => 4,
+    Opened::TimedOut => 6,
+  }
+}
+
+async fn socks_reply(stream: &mut TcpStream, code: u8) -> std::io::Result<()> {
+  stream.write_all(&[SOCKS_VERSION, code, 0, 1, 0, 0, 0, 0, 0, 0]).await
+}
+
+async fn read_vec(stream: &mut TcpStream, len: usize) -> std::io::Result<Vec<u8>> {
+  let mut bytes = vec![0u8; len];
+  stream.read_exact(&mut bytes).await?;
+  Ok(bytes)
+}
+
+/// The greeting, the credentials and the request; the target when the
+/// client asked to connect somewhere with the job's credentials.
+async fn socks_handshake(stream: &mut TcpStream, shared: &Shared) -> std::io::Result<Option<(String, u16)>> {
+  let mut head = [0u8; 2];
+  stream.read_exact(&mut head).await?;
+  let methods = read_vec(stream, usize::from(head[1])).await?;
+  if !methods.contains(&2) {
+    stream.write_all(&[SOCKS_VERSION, 0xff]).await?;
+    return Ok(None);
+  }
+  stream.write_all(&[SOCKS_VERSION, 2]).await?;
+  let mut version = [0u8; 2];
+  stream.read_exact(&mut version).await?;
+  let username = read_vec(stream, usize::from(version[1])).await?;
+  let length = stream.read_u8().await?;
+  let password = read_vec(stream, usize::from(length)).await?;
+  if version[0] != 1 || !shared.matches(&username, &password) {
+    stream.write_all(&[1, 1]).await?;
+    return Ok(None);
+  }
+  stream.write_all(&[1, 0]).await?;
+  let mut request = [0u8; 4];
+  stream.read_exact(&mut request).await?;
+  let host = match request[3] {
+    1 => {
+      let mut octets = [0u8; 4];
+      stream.read_exact(&mut octets).await?;
+      IpAddr::V4(Ipv4Addr::from(octets)).to_string()
+    },
+    3 => {
+      let length = stream.read_u8().await?;
+      String::from_utf8_lossy(&read_vec(stream, usize::from(length)).await?).into_owned()
+    },
+    4 => {
+      let mut octets = [0u8; 16];
+      stream.read_exact(&mut octets).await?;
+      IpAddr::V6(Ipv6Addr::from(octets)).to_string()
+    },
+    _ => {
+      socks_reply(stream, 8).await?;
+      return Ok(None);
+    },
+  };
+  let port = stream.read_u16().await?;
+  if request[0] != SOCKS_VERSION || request[1] != 1 {
+    socks_reply(stream, 7).await?;
+    return Ok(None);
+  }
+  Ok(Some((host, port)))
+}
+
+async fn socks(mut stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
+  let Ok(handshake) = tokio::time::timeout(HANDSHAKE, socks_handshake(&mut stream, shared)).await else {
+    return Ok(());
+  };
+  let Some((host, port)) = handshake? else {
+    return Ok(());
+  };
+  match shared.upstream.connect(&host, port).await {
+    Ok(connection) => {
+      socks_reply(&mut stream, 0).await?;
+      connection.join(stream).await;
+    },
+    Err(refusal) => socks_reply(&mut stream, socks_code(refusal.opened)).await?,
+  }
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use super::*;
+  use crate::exec::net::Proxies;
+  use crate::exec::testing::ctx;
+
+  /// An echo server: each connection gets back what it sends.
+  async fn echo() -> SocketAddr {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+          let (mut read, mut write) = stream.split();
+          let _ = tokio::io::copy(&mut read, &mut write).await;
+        });
+      }
+    });
+    address
+  }
+
+  /// An HTTP server answering every request with its method, path and
+  /// `Host`, keeping connections alive; counts the connections it took.
+  async fn site() -> (SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = connections.clone();
+    tokio::spawn(async move {
+      while let Ok((stream, _)) = listener.accept().await {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::spawn(async move {
+          let service = hyper::service::service_fn(|request: Request<Incoming>| async move {
+            let host = request
+              .headers()
+              .get(header::HOST)
+              .and_then(|value| value.to_str().ok())
+              .unwrap_or_default()
+              .to_owned();
+            let leaked = request.headers().contains_key(header::PROXY_AUTHORIZATION);
+            let body = format!("{} {} host={host} leaked={leaked}", request.method(), request.uri());
+            Ok::<_, Infallible>(Response::new(Full::new(Bytes::from(body))))
+          });
+          let _ = hyper::server::conn::http1::Builder::new()
+            .serve_connection(TokioIo::new(stream), service)
+            .await;
+        });
+      }
+    });
+    (address, connections)
+  }
+
+  async fn proxy(allow_private: bool) -> Egress {
+    Egress::start(Upstream::Direct(ctx(allow_private, Proxies::none())))
+      .await
+      .unwrap()
+  }
+
+  /// Sends raw bytes and reads the answer's head.
+  async fn head(stream: &mut TcpStream, request: &str) -> String {
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let mut byte = [0u8; 1];
+    while !answer.ends_with(b"\r\n\r\n") {
+      if stream.read(&mut byte).await.unwrap() == 0 {
+        break;
+      }
+      answer.push(byte[0]);
+    }
+    String::from_utf8_lossy(&answer).into_owned()
+  }
+
+  fn basic(settings: &Settings) -> String {
+    base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", settings.username, settings.password))
+  }
+
+  #[tokio::test]
+  async fn connect_needs_the_job_s_credentials_and_then_pipes_bytes() {
+    let target = echo().await;
+    let egress = proxy(true).await;
+    let settings = egress.settings().clone();
+    let mut anonymous = TcpStream::connect(settings.address).await.unwrap();
+    let refused = head(
+      &mut anonymous,
+      &format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n"),
+    )
+    .await;
+    assert!(refused.starts_with("HTTP/1.1 407"), "{refused}");
+    assert!(
+      refused.to_ascii_lowercase().contains("proxy-authenticate: basic"),
+      "{refused}"
+    );
+    let mut wrong = TcpStream::connect(settings.address).await.unwrap();
+    let refused = head(
+      &mut wrong,
+      &format!("CONNECT {target} HTTP/1.1\r\nProxy-Authorization: Basic d3Jvbmc6cGFzcw==\r\n\r\n"),
+    )
+    .await;
+    assert!(refused.starts_with("HTTP/1.1 407"), "{refused}");
+
+    let mut stream = TcpStream::connect(settings.address).await.unwrap();
+    let opened = head(
+      &mut stream,
+      &format!(
+        "CONNECT {target} HTTP/1.1\r\nProxy-Authorization: Basic {}\r\n\r\n",
+        basic(&settings)
+      ),
+    )
+    .await;
+    assert!(opened.starts_with("HTTP/1.1 200"), "{opened}");
+    let payload: Vec<u8> = (0..200_000u32).map(|n| (n % 253) as u8).collect();
+    let (mut read, mut write) = stream.into_split();
+    let sent = payload.clone();
+    tokio::spawn(async move { write.write_all(&sent).await.unwrap() });
+    let mut back = vec![0u8; payload.len()];
+    read.read_exact(&mut back).await.unwrap();
+    assert_eq!(back, payload);
+  }
+
+  #[tokio::test]
+  async fn plain_http_is_forwarded_in_origin_form_over_one_kept_connection() {
+    let (site, connections) = site().await;
+    let egress = proxy(true).await;
+    let settings = egress.settings().clone();
+    let client = reqwest::Client::builder()
+      .proxy(reqwest::Proxy::http(settings.url()).unwrap())
+      .build()
+      .unwrap();
+    for path in ["/a?x=1", "/b"] {
+      let body = client
+        .get(format!("http://{site}{path}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+      assert_eq!(body, format!("GET {path} host={site} leaked=false"));
+    }
+    assert_eq!(
+      connections.load(std::sync::atomic::Ordering::SeqCst),
+      1,
+      "the second request reused the upstream connection"
+    );
+    let anonymous = reqwest::Client::builder()
+      .proxy(reqwest::Proxy::http(settings.server()).unwrap())
+      .build()
+      .unwrap();
+    let refused = anonymous.get(format!("http://{site}/")).send().await.unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED);
+  }
+
+  /// The SOCKS greeting offering credentials, and the credentials: the
+  /// method chosen and whether they were taken.
+  async fn greet(stream: &mut TcpStream, user: &str, pass: &str) -> [u8; 4] {
+    let mut bytes = vec![SOCKS_VERSION, 1, 2, 1, u8::try_from(user.len()).unwrap()];
+    bytes.extend(user.as_bytes());
+    bytes.push(u8::try_from(pass.len()).unwrap());
+    bytes.extend(pass.as_bytes());
+    stream.write_all(&bytes).await.unwrap();
+    let mut answer = [0u8; 4];
+    stream.read_exact(&mut answer).await.unwrap();
+    answer
+  }
+
+  #[tokio::test]
+  async fn socks5_takes_names_and_the_job_s_credentials() {
+    let target = echo().await;
+    let egress = proxy(true).await;
+    let settings = egress.settings().clone();
+    let mut stream = TcpStream::connect(settings.address).await.unwrap();
+    assert_eq!(
+      greet(&mut stream, &settings.username, "wrong").await,
+      [SOCKS_VERSION, 2, 1, 1],
+      "a wrong password is refused"
+    );
+    let mut stream = TcpStream::connect(settings.address).await.unwrap();
+    assert_eq!(
+      greet(&mut stream, &settings.username, &settings.password).await,
+      [SOCKS_VERSION, 2, 1, 0]
+    );
+    let name = b"localhost";
+    let mut request = vec![SOCKS_VERSION, 1, 0, 3, u8::try_from(name.len()).unwrap()];
+    request.extend(name);
+    request.extend(target.port().to_be_bytes());
+    stream.write_all(&request).await.unwrap();
+    let mut reply = [0u8; 10];
+    stream.read_exact(&mut reply).await.unwrap();
+    assert_eq!(reply[1], 0, "connected by name");
+    stream.write_all(b"over socks").await.unwrap();
+    let mut back = [0u8; 10];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"over socks");
+  }
+
+  /// The direct upstream keeps the runner's policy: private addresses are
+  /// refused, by address or by a name resolving to one, on every protocol.
+  #[tokio::test]
+  async fn the_direct_upstream_refuses_private_addresses() {
+    let target = echo().await;
+    let egress = proxy(false).await;
+    let settings = egress.settings().clone();
+    for host in [target.to_string(), format!("localhost:{}", target.port())] {
+      let mut stream = TcpStream::connect(settings.address).await.unwrap();
+      let answer = head(
+        &mut stream,
+        &format!(
+          "CONNECT {host} HTTP/1.1\r\nProxy-Authorization: Basic {}\r\n\r\n",
+          basic(&settings)
+        ),
+      )
+      .await;
+      assert!(answer.starts_with("HTTP/1.1 403"), "{host}: {answer}");
+    }
+    let client = reqwest::Client::builder()
+      .proxy(reqwest::Proxy::http(settings.url()).unwrap())
+      .build()
+      .unwrap();
+    let refused = client.get(format!("http://{target}/")).send().await.unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(refused.text().await.unwrap().contains("may not reach"));
+  }
+
+  #[test]
+  fn the_browser_s_proxy_carries_credentials_and_proxies_loopback_on_chromium() {
+    let settings = Settings {
+      address: "127.0.0.1:4100".parse().unwrap(),
+      username: "u".into(),
+      password: "p".into(),
+    };
+    let chromium = settings.browser(BrowserName::Chromium);
+    assert_eq!(chromium["server"], "http://127.0.0.1:4100");
+    assert_eq!(chromium["username"], "u");
+    assert_eq!(chromium["bypass"], "<-loopback>");
+    assert!(settings.browser(BrowserName::Firefox).get("bypass").is_none());
+    assert_eq!(settings.url(), "http://u:p@127.0.0.1:4100");
+    assert!(
+      !format!("{settings:?}").contains("\"p\""),
+      "the password stays out of logs"
+    );
+  }
+}

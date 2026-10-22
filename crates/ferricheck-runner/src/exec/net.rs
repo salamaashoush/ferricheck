@@ -61,10 +61,16 @@ impl Proxies {
     Self(Matcher::builder().build())
   }
 
-  #[cfg(test)]
+  /// Every connection through `proxy`, whatever the environment says.
   #[must_use]
   pub fn all(proxy: &str) -> Self {
     Self(Matcher::builder().all(proxy.to_owned()).build())
+  }
+
+  /// Whether a connection to `host:port` goes through one of these.
+  #[must_use]
+  pub fn intercepts(&self, https: bool, host: &str, port: u16) -> bool {
+    self.intercept(https, host, port).is_some()
   }
 
   fn intercept(&self, https: bool, host: &str, port: u16) -> Option<hyper_util::client::proxy::matcher::Intercept> {

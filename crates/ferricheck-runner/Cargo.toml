@@ -22,8 +22,8 @@ http.workspace = true
 parking_lot.workspace = true
 rustc-hash.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { workspace = true, features = ["server"] }
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

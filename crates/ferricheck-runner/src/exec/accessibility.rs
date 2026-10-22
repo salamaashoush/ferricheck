@@ -45,6 +45,7 @@ if (options.device) {
   use = descriptor;
 }
 if (options.viewport) use = { ...use, viewport: options.viewport };
+if (options.proxy) use = { ...use, proxy: options.proxy };
 const browser = await chromium().launch({ headless: true });
 const context = await browser.newContext(use);
 if (options.trace) await context.tracing.start({ screenshots: true, snapshots: true });
@@ -190,6 +191,7 @@ pub async fn run(
     "quality": config.page_quality.is_some(),
     "trace": capture.trace != Keep::Never,
     "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+    "proxy": ctx.egress.as_ref().map(|egress| egress.browser(ferricheck_core::BrowserName::Chromium)),
   })
   .to_string();
   let mut child = command(ctx, &dir, &Secrets::default());

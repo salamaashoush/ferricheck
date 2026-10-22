@@ -47,6 +47,21 @@ async fn connect(
       update(&mut reached);
     }
   };
+  // Through the job's tunnel the name is resolved on the far side, so the
+  // connection is a `CONNECT` to the job's proxy.
+  if ctx.egress.is_some() {
+    let dialed = crate::exec::net::dial(ctx, true, host, port, &mut |event| {
+      if let crate::exec::net::Event::Connected(ms) = event {
+        note(&|r| r.connect = Some(ms));
+      }
+    })
+    .await?;
+    let address = dialed
+      .stream
+      .peer_addr()
+      .map_err(|e| (FailureKind::Connect, format!("the tunnel's connection dropped: {e}")))?;
+    return Ok((dialed.stream, address));
+  }
   let addresses: Vec<_> = tokio::net::lookup_host((host, port))
     .await
     .map_err(|e| (FailureKind::Dns, format!("DNS lookup failed for {host}: {e}")))?
@@ -333,6 +348,7 @@ mod tests {
       proxies: std::sync::Arc::new(crate::exec::net::Proxies::none()),
       ferridriver: "ferridriver".into(),
       work_dir: std::env::temp_dir(),
+      egress: None,
     }
   }
 

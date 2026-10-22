@@ -3,11 +3,13 @@
 //! It only ever makes outbound requests, so it can sit behind any firewall.
 
 pub mod client;
+pub mod egress;
 pub mod environment;
 pub mod exec;
 pub mod health;
 pub mod secrets;
 pub mod session;
+pub mod tunnel;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -85,6 +87,14 @@ pub struct RunnerConfig {
   /// runners carrying all of them.
   #[arg(long, env = "FERRICHECK_RUNNER_LABELS", value_delimiter = ',')]
   pub labels: Vec<String>,
+
+  /// Send every browser job's connections through a proxy of the job's
+  /// own that refuses private, loopback and link-local addresses (unless
+  /// `FERRICHECK_ALLOW_PRIVATE_TARGETS` is set), so a page cannot reach
+  /// the runner's network by name or by address. Jobs naming a tunnel
+  /// always leave through the tunnel instead.
+  #[arg(long, env = "FERRICHECK_EGRESS_PROXY", default_value_t = false)]
+  pub egress_proxy: bool,
 }
 
 /// How often the runner asks ferridriver and its browsers for their
@@ -153,6 +163,7 @@ struct Runner {
   probed: Probed,
   health: Arc<Health>,
   suites: exec::suite::Cache,
+  egress_proxy: bool,
 }
 
 impl Runner {
@@ -178,6 +189,7 @@ impl Runner {
       },
       labels: self.labels.clone(),
       isolation: Isolation::Process,
+      tunnels: true,
     }
   }
 }
@@ -256,6 +268,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       proxies: Arc::new(exec::net::Proxies::from_env()),
       ferridriver: config.ferridriver.clone(),
       work_dir: work_dir.clone(),
+      egress: None,
     },
     slots,
     browsers,
@@ -270,6 +283,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     probed: Probed::default(),
     health,
     suites: exec::suite::Cache::new(&work_dir),
+    egress_proxy: config.egress_proxy,
   };
   tracing::info!(
     url = %config.url,
@@ -277,6 +291,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     labels = ?runner.labels,
     proxies = ?runner.ctx.proxies,
     extra_roots = roots.len(),
+    egress_proxy = config.egress_proxy,
     "runner started"
   );
   Ok(runner)
@@ -646,20 +661,49 @@ fn attach(results: &mut UnitResults, uploaded: &[(Artifact, Option<exec::Owner>)
   }
 }
 
+/// The job's egress proxy, when its connections leave through one: the
+/// tunnel it names, or the runner's policy for a browser job on a runner
+/// that enforces it there.
+async fn egress_for(runner: &Runner, plane: &ControlPlane, job: &Job) -> std::io::Result<Option<egress::Egress>> {
+  let upstream = if job.tunnel.is_some() {
+    egress::Upstream::Tunnel(egress::TunnelSocket::new(plane.clone(), job.id))
+  } else if runner.egress_proxy && needs_browser(&job.task) {
+    egress::Upstream::Direct(runner.ctx.clone())
+  } else {
+    return Ok(None);
+  };
+  egress::Egress::start(upstream).await.map(Some)
+}
+
 async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
-  if let Task::Session(task) = &job.task {
+  let egress = match egress_for(runner, plane, job).await {
+    Ok(egress) => egress,
+    Err(error) => {
+      // A loopback port that cannot be bound is the machine's trouble: the
+      // lease lapses and another delivery runs the job.
+      tracing::error!(job = %job.id, %error, "could not start the job's egress proxy");
+      return;
+    },
+  };
+  let ctx = egress
+    .as_ref()
+    .map_or_else(|| runner.ctx.clone(), |egress| runner.ctx.through(egress.settings()));
+  if let Some(tunnel) = &job.tunnel {
+    tracing::info!(job = %job.id, tunnel = %tunnel.name, "the job's connections leave through its tunnel");
+  }
+  match &job.task {
     // A session that is taken away ends at once; its socket and browser go
     // with it.
-    tokio::select! {
-      () = session::host(&runner.ctx, plane, job.id, task) => {},
+    Task::Session(task) => tokio::select! {
+      () = session::host(&ctx, plane, job.id, task) => {},
       () = stop.cancelled() => tracing::info!(job = %job.id, "session stopped"),
-    }
-    return;
+    },
+    Task::Suite(task) => run_unit(runner, &ctx, plane, job, task, stop).await,
+    Task::Check { .. } | Task::Explore { .. } => run_check(runner, &ctx, plane, job, stop).await,
   }
-  if let Task::Suite(task) = &job.task {
-    run_unit(runner, plane, job, task, stop).await;
-    return;
-  }
+}
+
+async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
   let browser = match browser_of(&job.task) {
     Some(name) => browser_build(runner, name).await,
     None => None,
@@ -681,7 +725,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     outcome = exec::execute(
       &job.task,
       &secrets,
-      &runner.ctx,
+      ctx,
       job.id,
       job.capture,
       live,
@@ -740,6 +784,7 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
 /// worker the run asked for, as far as the runner has them free.
 async fn run_unit(
   runner: &Runner,
+  ctx: &exec::Context,
   plane: &ControlPlane,
   job: &Job,
   task: &ferricheck_core::suite::SuiteTask,
@@ -758,7 +803,7 @@ async fn run_unit(
   }
   let secrets = Secrets::new(job.env.clone());
   let outcome = exec::suite::run(exec::suite::Unit {
-    ctx: &runner.ctx,
+    ctx,
     cache: &runner.suites,
     plane,
     job,

@@ -152,6 +152,26 @@ pub struct Context {
   pub ferridriver: PathBuf,
   /// Scratch space; each job gets a directory removed when it ends.
   pub work_dir: PathBuf,
+  /// The job's egress proxy, when its traffic leaves through one: its
+  /// tunnel's, or the runner's policy enforced on every connection.
+  pub egress: Option<crate::egress::Settings>,
+}
+
+impl Context {
+  /// This runner's context for a job whose connections all leave through
+  /// `egress`: HTTP-family checks dial it as their proxy, and browsers and
+  /// scripts are pointed at it. The proxy applies the reachability policy
+  /// on the side the connection leaves from, so nothing is resolved or
+  /// refused here first.
+  #[must_use]
+  pub fn through(&self, egress: &crate::egress::Settings) -> Self {
+    Self {
+      policy: Policy { allow_private: true },
+      proxies: std::sync::Arc::new(net::Proxies::all(&egress.url())),
+      egress: Some(egress.clone()),
+      ..self.clone()
+    }
+  }
 }
 
 pub async fn execute(
@@ -175,6 +195,12 @@ pub async fn execute(
         },
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Accessibility(config) => accessibility::run(config, secrets, timeout, ctx, job, capture).await,
+        // Only a tunnel sets an egress proxy on a DNS check, which asks
+        // the runner's own resolver and cannot go through one.
+        CheckConfig::Dns(_) if ctx.egress.is_some() => Outcome::error(
+          0,
+          "a DNS check asks this runner's resolver, so it cannot go through a tunnel".to_owned(),
+        ),
         CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
         CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,
         CheckConfig::Multistep(config) => multistep::run(config, secrets, timeout, ctx, trace).await,

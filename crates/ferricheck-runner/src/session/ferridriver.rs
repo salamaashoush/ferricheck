@@ -64,9 +64,13 @@ struct Descriptor {
 }
 
 /// The run's ferridriver config: a headless browser in the session's
-/// viewport, with the emulated device's user agent.
-fn session_config(task: &SessionTask) -> serde_json::Value {
+/// viewport, with the emulated device's user agent, leaving through the
+/// job's egress proxy when it has one.
+fn session_config(task: &SessionTask, egress: Option<&crate::egress::Settings>) -> serde_json::Value {
   let mut browser = json!({ "headless": true });
+  if let Some(egress) = egress {
+    browser["proxy"] = egress.browser(ferricheck_core::BrowserName::Chromium);
+  }
   if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
   }
@@ -104,7 +108,11 @@ impl Session {
     let dir = job_dir(ctx, job);
     let registry = registry(ctx, job).await?;
     tokio::fs::create_dir_all(&dir).await?;
-    tokio::fs::write(dir.join("ferridriver.json"), session_config(task).to_string()).await?;
+    tokio::fs::write(
+      dir.join("ferridriver.json"),
+      session_config(task, ctx.egress.as_ref()).to_string(),
+    )
+    .await?;
     let mut session = Self {
       ctx: ctx.clone(),
       registry,
@@ -654,13 +662,23 @@ mod tests {
       max_seconds: 900,
       idle_seconds: 300,
     };
-    let config = session_config(&task);
+    let config = session_config(&task, None);
     assert_eq!(config["mcp"]["browser"]["viewport"]["width"], 390);
     assert_eq!(
       config["mcp"]["browser"]["chromeArgs"][0],
       "--user-agent=Mozilla/5.0 (iPhone)"
     );
     assert_eq!(config["mcp"]["browser"]["headless"], true);
+    assert!(config["mcp"]["browser"].get("proxy").is_none());
+    let egress = crate::egress::Settings {
+      address: "127.0.0.1:4100".parse().unwrap(),
+      username: "job".into(),
+      password: "secret".into(),
+    };
+    let proxied = session_config(&task, Some(&egress));
+    assert_eq!(proxied["mcp"]["browser"]["proxy"]["server"], "http://127.0.0.1:4100");
+    assert_eq!(proxied["mcp"]["browser"]["proxy"]["username"], "job");
+    assert_eq!(proxied["mcp"]["browser"]["proxy"]["bypass"], "<-loopback>");
   }
 
   #[test]

@@ -116,8 +116,17 @@ struct Launch {
   video: bool,
   /// Whether the trace extension beside the script is loaded.
   trace: bool,
-  /// Playwright's `proxy` option, from the runner's own environment.
+  /// Playwright's `proxy` option: the job's egress proxy, or the runner's
+  /// own from its environment.
   proxy: Option<serde_json::Value>,
+}
+
+/// The browser context's proxy for a job on `browser`.
+pub(crate) fn browser_proxy(ctx: &Context, browser: BrowserName) -> Option<serde_json::Value> {
+  match &ctx.egress {
+    Some(egress) => Some(egress.browser(browser)),
+    None => proxy_from_env(),
+  }
 }
 
 const TRACE_EXTENSION: &str = "ferricheck-trace.ts";
@@ -256,6 +265,15 @@ fn network_conditions(network: Network) -> serde_json::Value {
   })
 }
 
+const PROXY_VARIABLES: [&str; 6] = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+];
+
 pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
   let mut command = Command::new(&ctx.ferridriver);
   command
@@ -277,17 +295,27 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
     "PLAYWRIGHT_BROWSERS_PATH",
     "FERRIDRIVER_BROWSERS_PATH",
     "DISPLAY",
-    // A script's own requests go where the runner's do.
-    "HTTPS_PROXY",
-    "https_proxy",
-    "HTTP_PROXY",
-    "http_proxy",
-    "NO_PROXY",
-    "no_proxy",
   ] {
     if let Some(value) = std::env::var_os(key) {
       command.env(key, value);
     }
+  }
+  // A script's own requests go where the job's connections go: through its
+  // egress proxy, loopback included, or else where the runner's do.
+  match &ctx.egress {
+    Some(egress) => {
+      let url = egress.url();
+      for key in PROXY_VARIABLES {
+        command.env(key, &url);
+      }
+    },
+    None => {
+      for key in PROXY_VARIABLES.iter().chain(&["NO_PROXY", "no_proxy"]) {
+        if let Some(value) = std::env::var_os(key) {
+          command.env(key, value);
+        }
+      }
+    },
   }
   // The control plane refuses these names; a runner does not trust that,
   // since a value under one would replace what the child loads with.
@@ -401,7 +429,7 @@ pub async fn run(
   let launch = Launch {
     video: capture.video != Keep::Never,
     trace: trace.is_some(),
-    proxy: proxy_from_env(),
+    proxy: browser_proxy(ctx, config.browser),
   };
   let settings = config_json(config, timeout, secrets, &launch);
   let extension = trace.map(|trace| trace_extension(trace, &config.trace_hosts));
@@ -942,7 +970,7 @@ fn collect(listing: &Listing, finished: &[ForwardedEvent]) -> Vec<Collected> {
 
 const EXPLORE: &str = r"
 const browser = await BROWSER().launch({ headless: true });
-const page = await browser.newPage();
+const page = await browser.newPage(args[1] ? { proxy: JSON.parse(args[1]) } : {});
 await page.goto(args[0], { waitUntil: 'load' });
 const snapshot = await page.locator('body').ariaSnapshot();
 const result = { title: await page.title(), url: page.url(), snapshot };
@@ -978,6 +1006,9 @@ pub async fn explore(url: &str, browser: BrowserName, ctx: &Context, job: Uuid) 
   }
   let mut command = command(ctx, &dir, &Secrets::default());
   command.args(["run", "--no-inherit", "--json", "explore.js", "--", url]);
+  if let Some(egress) = &ctx.egress {
+    command.arg(egress.browser(browser).to_string());
+  }
   let finished = match run_child(command, Duration::from_secs(60), MAX_LOG).await {
     Ok(finished) => finished,
     Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
