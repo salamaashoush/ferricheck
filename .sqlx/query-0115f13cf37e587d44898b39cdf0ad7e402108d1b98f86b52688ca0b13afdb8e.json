@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE usage_hours SET closed_at = now() WHERE hour = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0115f13cf37e587d44898b39cdf0ad7e402108d1b98f86b52688ca0b13afdb8e"
+}

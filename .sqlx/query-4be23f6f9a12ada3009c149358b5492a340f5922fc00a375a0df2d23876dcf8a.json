@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT k.id, k.org_id, k.role, k.scopes, k.project_ids, k.last_used_at, o.plan FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "query": "SELECT id, name, prefix, role, scopes, project_ids, created_at, last_used_at, expires_at FROM api_keys\n     WHERE org_id = $1 AND revoked_at IS NULL AND oidc_claims IS NULL ORDER BY id DESC",
   "describe": {
     "columns": [
       {
@@ -16,17 +16,28 @@
       },
       {
         "ordinal": 1,
-        "name": "org_id",
-        "type_info": "Uuid",
+        "name": "name",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "api_keys",
-            "name": "org_id"
+            "name": "name"
           }
         }
       },
       {
         "ordinal": 2,
+        "name": "prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "role",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "scopes",
         "type_info": "TextArray",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "project_ids",
         "type_info": "UuidArray",
         "origin": {
@@ -59,7 +70,18 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "last_used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,31 +92,33 @@
         }
       },
       {
-        "ordinal": 6,
-        "name": "plan",
-        "type_info": "Text",
+        "ordinal": 8,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "organizations",
-            "name": "plan"
+            "table": "api_keys",
+            "name": "expires_at"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Bytea"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
       false,
+      false,
       true,
       true,
+      false,
       true,
-      false
+      true
     ]
   },
-  "hash": "fa679725ab78d5e7924ec15834ec3f786d54fbfaad3bdc58ff5d0f906cd937a7"
+  "hash": "4be23f6f9a12ada3009c149358b5492a340f5922fc00a375a0df2d23876dcf8a"
 }

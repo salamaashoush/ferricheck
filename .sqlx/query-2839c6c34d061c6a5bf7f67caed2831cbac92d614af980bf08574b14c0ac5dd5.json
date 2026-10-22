@@ -1,0 +1,109 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.slug, l.name, l.org_id IS NULL AS \"public!\",\n              pool_desired_minimum(l.minimum_schedule, now()) AS \"desired_minimum!\",\n              count(r.id) FILTER (WHERE r.online) AS \"workers!\",\n              coalesce(sum(r.cpu_free) FILTER (WHERE r.online), 0)::bigint AS \"cpu_free!\",\n              coalesce(sum(r.cpu_total) FILTER (WHERE r.online), 0)::bigint AS \"cpu_total!\",\n              coalesce(sum(r.browser_free) FILTER (WHERE r.online), 0)::bigint AS \"browser_free!\",\n              coalesce(sum(r.browser_total) FILTER (WHERE r.online), 0)::bigint AS \"browser_total!\",\n              greatest(coalesce(round(avg(r.cpu_total) FILTER (WHERE r.cpu_total > 0)), 1), 1)::bigint\n                AS \"slots_per_worker!\"\n       FROM locations l\n       LEFT JOIN LATERAL (\n         SELECT r.id, r.last_seen_at > now() - interval '2 minutes' AS online,\n                coalesce((r.capabilities->'slots'->'cpu'->>'free')::int, r.capacity) AS cpu_free,\n                coalesce((r.capabilities->'slots'->'cpu'->>'total')::int, r.slots) AS cpu_total,\n                coalesce((r.capabilities->'slots'->'browser'->>'free')::int, 0) AS browser_free,\n                coalesce((r.capabilities->'slots'->'browser'->>'total')::int, 0) AS browser_total\n         FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL\n       ) r ON true\n       WHERE l.id <> $1 AND ($2::uuid IS NULL OR l.id = $2)\n       GROUP BY l.id\n       ORDER BY l.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "public!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "desired_minimum!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "workers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "cpu_free!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "cpu_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "browser_free!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "browser_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "slots_per_worker!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2839c6c34d061c6a5bf7f67caed2831cbac92d614af980bf08574b14c0ac5dd5"
+}

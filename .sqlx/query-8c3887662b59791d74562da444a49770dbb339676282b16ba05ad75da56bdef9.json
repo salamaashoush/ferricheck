@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO usage_hours (hour)\n     SELECT generate_series(\n       coalesce((SELECT max(hour) + interval '1 hour' FROM usage_hours),\n                date_trunc('hour', now() - make_interval(secs => $1)) - interval '1 hour'),\n       date_trunc('hour', now() - make_interval(secs => $1)) - interval '1 hour',\n       interval '1 hour')\n     ON CONFLICT (hour) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c3887662b59791d74562da444a49770dbb339676282b16ba05ad75da56bdef9"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM usage_org_hourly WHERE hour = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba8d0b2e868625e1f5881f2c89b76436a5e82edc75ec3367905336f8fd6ae62c"
+}

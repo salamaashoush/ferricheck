@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH bounds AS (SELECT $1::timestamptz AS start, $1::timestamptz + interval '1 hour' AS stop),\n       held AS (\n         SELECT j.org_id, j.location_id, greatest(j.leased_at, b.start) AS s, least(j.finished_at, b.stop) AS e\n         FROM jobs j, bounds b\n         WHERE j.finished_at > b.start AND j.leased_at IS NOT NULL AND j.leased_at < b.stop\n         UNION ALL\n         SELECT j.org_id, j.location_id, greatest(j.leased_at, b.start), least(now(), b.stop)\n         FROM jobs j, bounds b\n         WHERE j.status IN ('offered', 'leased') AND j.leased_at IS NOT NULL AND j.leased_at < b.stop\n       ),\n       spans AS (SELECT * FROM held WHERE e > s),\n       edges AS (\n         SELECT org_id, location_id, s AS at, 1 AS delta FROM spans\n         UNION ALL\n         SELECT org_id, location_id, e, -1 FROM spans\n       ),\n       running AS (\n         SELECT org_id, location_id,\n                sum(delta) OVER (PARTITION BY org_id, location_id ORDER BY at, delta ROWS UNBOUNDED PRECEDING) AS n\n         FROM edges\n       ),\n       peaks AS (SELECT org_id, location_id, max(n) AS peak FROM running GROUP BY 1, 2),\n       totals AS (\n         SELECT org_id, location_id, sum(extract(epoch FROM e - s) * 1000) AS slot_ms FROM spans GROUP BY 1, 2\n       )\n       INSERT INTO usage_pool_hourly (org_id, hour, location_id, public, peak_slots, slot_ms)\n       SELECT t.org_id, $1, t.location_id, l.org_id IS NULL, p.peak::int, round(t.slot_ms)::bigint\n       FROM totals t JOIN peaks p USING (org_id, location_id) JOIN locations l ON l.id = t.location_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba894181318f7378b851196df437d9ad3ca3689fb3d85479e3fbbea564336d21"
+}

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT peak_slots, slot_ms FROM usage_pool_hourly WHERE org_id = $1 AND hour = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "peak_slots",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_pool_hourly",
+            "name": "peak_slots"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "slot_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "usage_pool_hourly",
+            "name": "slot_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "93acb39d6c3feaa5f7b8f325f99daa42f06a0bb65856b9df4ace5d240ac700a7"
+}

@@ -1,0 +1,184 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.id, k.org_id, k.role, k.scopes, k.project_ids, k.last_used_at, o.plan, k.oidc_claims,\n              p.id AS \"policy_id?\", p.provider AS \"provider?\", p.project_id AS \"policy_project?\",\n              p.scopes AS \"policy_scopes?\", p.environment_ids AS \"policy_environments?\",\n              p.conditions AS \"policy_conditions?\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled\n       WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "project_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "oidc_claims",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "oidc_claims"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "policy_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "provider?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "policy_project?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "policy_scopes?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "policy_environments?",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "environment_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "policy_conditions?",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "conditions"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b75a0adbb6f12a8a2d8c5cdfa608a702f18c4834bd61c3b23280dc32acbaa559"
+}

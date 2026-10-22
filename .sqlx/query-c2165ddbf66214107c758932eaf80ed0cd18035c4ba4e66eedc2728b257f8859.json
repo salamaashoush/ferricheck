@@ -1,0 +1,137 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH active AS (\n         SELECT j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation,\n                count(*) FILTER (WHERE j.status = 'queued' AND j.scheduled_at <= now()) AS queued,\n                count(*) FILTER (WHERE j.status = 'offered') AS offered,\n                count(*) FILTER (WHERE j.status = 'leased') AS running,\n                min(j.scheduled_at) FILTER (WHERE j.status = 'queued' AND j.scheduled_at <= now()) AS oldest\n         FROM jobs j\n         WHERE j.status IN ('queued', 'offered', 'leased') AND ($1::uuid IS NULL OR j.location_id = $1)\n         GROUP BY 1, 2, 3, 4, 5, 6\n       )\n       SELECT a.location_id, a.kind, a.resource, a.browser, a.labels, a.isolation,\n              a.queued AS \"queued!\", a.offered AS \"offered!\", a.running AS \"running!\",\n              extract(epoch FROM now() - a.oldest)::bigint AS oldest_queued_seconds,\n              fit.workers AS \"workers!\", fit.free_slots AS \"free_slots!\", known.scalable AS \"scalable!\"\n       FROM active a\n       CROSS JOIN LATERAL (\n         SELECT count(*) AS workers,\n                coalesce(sum(CASE WHEN r.capabilities IS NULL THEN r.capacity\n                                  ELSE (r.capabilities->'slots'->a.resource->>'free')::int END), 0)::bigint AS free_slots\n         FROM runners r\n         WHERE r.location_id = a.location_id AND r.revoked_at IS NULL\n           AND r.last_seen_at > now() - interval '2 minutes'\n           AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0 AND a.isolation = 'process'\n                    ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.labels, a.isolation, false) END\n       ) fit\n       CROSS JOIN LATERAL (\n         SELECT NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = a.location_id AND r.revoked_at IS NULL\n                                                       AND r.capabilities IS NOT NULL)\n                OR EXISTS (SELECT 1 FROM runners r WHERE r.location_id = a.location_id AND r.revoked_at IS NULL\n                             AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0\n                                      ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.labels,\n                                                    a.isolation, true) END) AS scalable\n       ) known\n       ORDER BY a.location_id, a.queued + a.offered + a.running DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "resource"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "isolation"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "offered!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "running!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "oldest_queued_seconds",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "workers!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "free_slots!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "scalable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c2165ddbf66214107c758932eaf80ed0cd18035c4ba4e66eedc2728b257f8859"
+}

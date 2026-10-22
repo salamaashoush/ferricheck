@@ -1,0 +1,75 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kind, browser, public, (sum(worker_ms) / 1000)::bigint AS \"worker_seconds!\",\n              sum(jobs)::bigint AS \"jobs!\", sum(platform_jobs)::bigint AS \"platform_jobs!\"\n       FROM usage_hourly\n       WHERE org_id = $1 AND hour >= $2::date AND hour < $3::date + 1\n       GROUP BY kind, browser, public ORDER BY public DESC, kind, browser",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_hourly",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_hourly",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "public",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "usage_hourly",
+            "name": "public"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "worker_seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "platform_jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "74bac573579e3e3a44978bb825aed7121afe30ca24d9835a84f03abb1c6743ea"
+}

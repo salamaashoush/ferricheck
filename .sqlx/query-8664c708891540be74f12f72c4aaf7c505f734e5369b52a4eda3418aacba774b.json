@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE trust_policies SET name = $2, provider = $3, issuer = $4, audience = $5, conditions = $6, scopes = $7,\n                               environment_ids = $8, enabled = $9, updated_at = now()\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "TextArray",
+        "UuidArray",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8664c708891540be74f12f72c4aaf7c505f734e5369b52a4eda3418aacba774b"
+}

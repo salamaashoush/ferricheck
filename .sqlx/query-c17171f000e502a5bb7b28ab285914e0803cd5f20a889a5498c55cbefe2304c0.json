@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET platform_error = EXISTS (SELECT 1 FROM suite_units WHERE id = $2 AND cause = 'platform')\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c17171f000e502a5bb7b28ab285914e0803cd5f20a889a5498c55cbefe2304c0"
+}

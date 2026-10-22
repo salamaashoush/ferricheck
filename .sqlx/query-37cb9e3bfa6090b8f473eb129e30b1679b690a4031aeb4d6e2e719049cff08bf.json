@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hour FROM usage_hours\n     WHERE closed_at IS NULL AND hour + interval '1 hour' + make_interval(secs => $1) <= now()\n     ORDER BY hour LIMIT 1\n     FOR UPDATE SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "usage_hours",
+            "name": "hour"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "37cb9e3bfa6090b8f473eb129e30b1679b690a4031aeb4d6e2e719049cff08bf"
+}

@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.day::date AS \"day!\",\n                coalesce((SELECT sum(worker_ms) / 1000 FROM usage_hourly u\n                          WHERE u.org_id = $1 AND u.public AND u.hour >= d.day AND u.hour < d.day + interval '1 day'),\n                         0)::bigint AS \"worker_seconds!\",\n                coalesce((SELECT sum(slot_ms) / 3600000.0 FROM usage_pool_hourly u\n                          WHERE u.org_id = $1 AND NOT u.public AND u.hour >= d.day\n                            AND u.hour < d.day + interval '1 day'), 0)::float8 AS \"private_slot_hours!\",\n                coalesce(o.runs, 0) AS \"runs!\", coalesce(o.test_results, 0) AS \"test_results!\",\n                coalesce(o.peak_sessions, 0) AS \"peak_sessions!\"\n         FROM generate_series($2::date::timestamptz, $3::date::timestamptz, interval '1 day') AS d(day)\n         LEFT JOIN LATERAL (\n           SELECT sum(runs)::bigint AS runs, sum(test_results)::bigint AS test_results,\n                  max(peak_sessions) AS peak_sessions\n           FROM usage_org_hourly u WHERE u.org_id = $1 AND u.hour >= d.day AND u.hour < d.day + interval '1 day'\n         ) o ON true\n         ORDER BY d.day",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "worker_seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "private_slot_hours!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "test_results!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "peak_sessions!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3b1cbfe17c2473748fe0bbaa9896a749b71dc04c7c68fbeb7e993777597a03dc"
+}

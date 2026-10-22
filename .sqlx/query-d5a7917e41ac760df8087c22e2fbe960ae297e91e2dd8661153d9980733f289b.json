@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM api_keys WHERE oidc_claims IS NOT NULL AND expires_at < now() - interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d5a7917e41ac760df8087c22e2fbe960ae297e91e2dd8661153d9980733f289b"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH bounds AS (SELECT $1::timestamptz AS start, $1::timestamptz + interval '1 hour' AS stop),\n       sessions AS (\n         SELECT j.org_id, greatest(j.leased_at, b.start) AS s, least(coalesce(j.finished_at, now()), b.stop) AS e\n         FROM jobs j, bounds b\n         WHERE j.kind = 'session' AND j.leased_at IS NOT NULL AND j.leased_at < b.stop\n           AND (j.finished_at > b.start OR (j.finished_at IS NULL AND j.status IN ('offered', 'leased')))\n       ),\n       edges AS (\n         SELECT org_id, s AS at, 1 AS delta FROM sessions WHERE e > s\n         UNION ALL\n         SELECT org_id, e, -1 FROM sessions WHERE e > s\n       ),\n       peaks AS (\n         SELECT org_id, max(n) AS peak FROM (\n           SELECT org_id, sum(delta) OVER (PARTITION BY org_id ORDER BY at, delta ROWS UNBOUNDED PRECEDING) AS n\n           FROM edges) r\n         GROUP BY org_id\n       ),\n       run_counts AS (\n         SELECT org_id, count(*) AS n FROM runs, bounds b\n         WHERE id >= uuid_floor(b.start) AND id < uuid_floor(b.stop) GROUP BY org_id\n       ),\n       result_counts AS (\n         SELECT org_id, count(*) AS n FROM test_results, bounds b\n         WHERE id >= uuid_floor(b.start) AND id < uuid_floor(b.stop) GROUP BY org_id\n       ),\n       orgs AS (SELECT org_id FROM peaks UNION SELECT org_id FROM run_counts UNION SELECT org_id FROM result_counts)\n       INSERT INTO usage_org_hourly (org_id, hour, runs, test_results, peak_sessions)\n       SELECT o.org_id, $1, coalesce(r.n, 0)::int, coalesce(t.n, 0)::int, coalesce(p.peak, 0)::int\n       FROM orgs o JOIN organizations org ON org.id = o.org_id\n       LEFT JOIN run_counts r USING (org_id) LEFT JOIN result_counts t USING (org_id)\n       LEFT JOIN peaks p USING (org_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dd39febefb72daa3fa9623b9857686ad827f3445aedc443a302f96c0e40311f6"
+}

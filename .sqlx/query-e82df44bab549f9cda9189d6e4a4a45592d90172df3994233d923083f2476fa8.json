@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'cancelled', lease_until = NULL, platform_error = $2\n     WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e82df44bab549f9cda9189d6e4a4a45592d90172df3994233d923083f2476fa8"
+}

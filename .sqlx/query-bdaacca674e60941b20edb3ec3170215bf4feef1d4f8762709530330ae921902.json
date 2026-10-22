@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.suite_run_id, u.delivery, u.tests, u.timeout_ms, u.status, r.mode, r.manifest, r.workdir, r.config,\n              r.workers,\n              r.retries, r.browser, r.project_id, r.environment_id, r.env_names, r.status AS run_status, r.org_id\n       FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id\n       WHERE u.id = $1 FOR UPDATE OF u",
+  "query": "SELECT u.suite_run_id, u.delivery, u.tests, u.timeout_ms, u.status, r.mode, r.manifest, r.workdir, r.config,\n              r.workers,\n              r.retries, r.browser, r.project_id, r.environment_id, r.env_names, r.status AS run_status, r.org_id,\n              r.oidc_claims\n       FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id\n       WHERE u.id = $1 FOR UPDATE OF u",
   "describe": {
     "columns": [
       {
@@ -189,6 +189,17 @@
             "name": "org_id"
           }
         }
+      },
+      {
+        "ordinal": 17,
+        "name": "oidc_claims",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "oidc_claims"
+          }
+        }
       }
     ],
     "parameters": {
@@ -213,8 +224,9 @@
       true,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "f1a9e6bc7bd7fad79731e2b5cc1f7a7d6ceb36fad27fcb3951a0cc9a5f9d02ce"
+  "hash": "bdaacca674e60941b20edb3ec3170215bf4feef1d4f8762709530330ae921902"
 }

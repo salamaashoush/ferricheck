@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH period AS (\n           SELECT $2::date::timestamptz AS start, least($3::date + 1, now()) AS stop\n         ),\n         work AS (\n           SELECT location_id, bool_or(public) AS public, (sum(worker_ms) / 1000)::bigint AS worker_seconds,\n                  sum(jobs)::bigint AS jobs\n           FROM usage_hourly, period p\n           WHERE org_id = $1 AND hour >= p.start AND hour < $3::date + 1\n           GROUP BY location_id\n         ),\n         held AS (\n           SELECT location_id, bool_or(public) AS public, max(peak_slots) AS peak_slots, sum(slot_ms) AS slot_ms\n           FROM usage_pool_hourly, period p\n           WHERE org_id = $1 AND hour >= p.start AND hour < $3::date + 1\n           GROUP BY location_id\n         )\n         SELECT coalesce(w.location_id, h.location_id) AS \"location_id!\", l.slug AS \"slug?\", l.name AS \"name?\",\n                coalesce(w.public, h.public) AS \"public!\", coalesce(w.worker_seconds, 0) AS \"worker_seconds!\",\n                coalesce(w.jobs, 0) AS \"jobs!\", coalesce(h.peak_slots, 0) AS \"peak_slots!\",\n                coalesce(h.slot_ms::float8 / greatest(extract(epoch FROM p.stop - p.start) * 1000, 1), 0)\n                  AS \"average_slots!\"\n         FROM work w FULL JOIN held h ON h.location_id = w.location_id\n         CROSS JOIN period p\n         LEFT JOIN locations l ON l.id = coalesce(w.location_id, h.location_id)\n         ORDER BY 4 DESC, 5 DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "public!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "worker_seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "peak_slots!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "average_slots!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d9d58c8ec00d38f50b8baf163cd27ae20219ae0ed7b89702028061cf60dcb14a"
+}

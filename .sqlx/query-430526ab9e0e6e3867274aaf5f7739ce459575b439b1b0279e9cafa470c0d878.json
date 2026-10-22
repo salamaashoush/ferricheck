@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE kind = 'suite' AND status = 'leased' AND lease_until < now()\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING suite_unit_id AS \"unit!\", (SELECT suite_run_id FROM suite_units u WHERE u.id = suite_unit_id) AS \"run!\"",
+  "query": "UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = true\n       WHERE id IN (\n         SELECT id FROM jobs WHERE kind = 'suite' AND status = 'leased' AND lease_until < now()\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING suite_unit_id AS \"unit!\", (SELECT suite_run_id FROM suite_units u WHERE u.id = suite_unit_id) AS \"run!\"",
   "describe": {
     "columns": [
       {
@@ -29,5 +29,5 @@
       null
     ]
   },
-  "hash": "025ed2e1862331c6d9cfa93729e666b26be1c8f953c021bf0e7a751e1a169af9"
+  "hash": "430526ab9e0e6e3867274aaf5f7739ce459575b439b1b0279e9cafa470c0d878"
 }

@@ -141,6 +141,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/oidc/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchanges a CI provider's OIDC id token for a short-lived token in the
+         *     project whose trust policy admits it: the issuer pinned, the audience
+         *     required, the signature checked against the issuer's published keys,
+         *     and every condition of the policy met by the token's claims.
+         */
+        post: operations["auth_exchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/providers": {
         parameters: {
             query?: never;
@@ -1709,6 +1731,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/locations/{id}/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One pool's signal. A private pool's is its organization's to read; a
+         *     public pool serves every organization, so only the platform's staff
+         *     read its signal here (its operators can also scrape `/metrics`).
+         */
+        get: operations["locations_signal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/maintenance": {
         parameters: {
             query?: never;
@@ -1938,6 +1981,39 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["projects_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{id}/trust-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects_list_trust_policies"];
+        put?: never;
+        post: operations["projects_create_trust_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{id}/trust-policies/{policy}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["projects_update_trust_policy"];
+        post?: never;
+        /** Deletes the policy and revokes every token exchanged under it. */
+        delete: operations["projects_delete_trust_policy"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/recordings": {
@@ -2752,6 +2828,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/usage/metered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage over a period of whole UTC days, from the hourly rollups the
+         *     meter writes; the current hour shows once the meter has counted it.
+         */
+        get: operations["organizations_metered"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/variables": {
         parameters: {
             query?: never;
@@ -3063,7 +3159,10 @@ export interface components {
             actorName?: string | null;
             actorEmail?: string | null;
             actorKey?: string | null;
-            /** @description `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`. */
+            /**
+             * @description `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,
+             *     `oidc` (a token a CI job exchanged) or `system`.
+             */
             authMethod: string;
             /** @description The MCP client's name, for changes an agent made through `/mcp`. */
             mcpClient?: string | null;
@@ -3792,6 +3891,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @enum {string} */
+        CiProvider: "github" | "gitlab" | "buildkite" | "custom";
         CodeRequest: {
             /** @description A code from the authenticator, or (where it says so) a recovery code. */
             code: string;
@@ -3808,6 +3909,11 @@ export interface components {
             checkId: string;
             name: string;
             groupName?: string;
+        };
+        Condition: {
+            claim: string;
+            match?: components["schemas"]["Match"];
+            value: string;
         };
         Confirmation: {
             /** @description Sent back as the request's `confirmation` field. */
@@ -3963,6 +4069,26 @@ export interface components {
             day: string;
             /** Format: double */
             uptime?: number | null;
+        };
+        DayUsage: {
+            /** Format: date */
+            day: string;
+            /**
+             * Format: int64
+             * @description Billed worker time on ferricheck's pools.
+             */
+            workerSeconds: number;
+            /**
+             * Format: double
+             * @description Slot-hours held on the organization's own pools.
+             */
+            privateSlotHours: number;
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            testResults: number;
+            /** Format: int32 */
+            peakSessions: number;
         };
         /** @description What `deploy` takes, without its options. */
         Declaration: {
@@ -4271,6 +4397,35 @@ export interface components {
              */
             delayMinutes: number;
             channelIds: string[];
+        };
+        ExchangeRequest: {
+            /** @description The organization's slug. */
+            organization: string;
+            /** @description The CI provider's OIDC id token. */
+            token: string;
+            /**
+             * @description A project's slug or id, when the token could match policies in more
+             *     than one project.
+             */
+            project?: string | null;
+            /** @description A policy's name, when the token matches more than one. */
+            policy?: string | null;
+        };
+        ExchangedToken: {
+            /**
+             * @description A bearer token for the API, like an API key, limited to the policy's
+             *     project and scopes. Shown once.
+             */
+            token: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            projectId: string;
+            project: string;
+            policy: string;
+            scopes: components["schemas"]["Scope"][];
+            /** @description What the id token said, as the policy matched it. */
+            claims: components["schemas"]["Summary"];
         };
         Export: {
             /** @description `pending`, `sent` or `failed`. */
@@ -4685,6 +4840,21 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string | null;
         };
+        KindUsage: {
+            kind: string;
+            /** @description Empty for work without a browser. */
+            browser: string;
+            public: boolean;
+            /** Format: int64 */
+            workerSeconds: number;
+            /** Format: int64 */
+            jobs: number;
+            /**
+             * Format: int64
+             * @description Deliveries the platform lost or could not run; never billed.
+             */
+            platformJobs: number;
+        };
         Limits: {
             /** Format: int64 */
             maxChecks: number;
@@ -4840,6 +5010,13 @@ export interface components {
              * @description Since when the location has been reported offline.
              */
             offlineSince?: string | null;
+            /** @description The warm floor of workers an autoscaler should keep, by time window. */
+            minimumSchedule: components["schemas"]["MinimumSchedule"];
+            /**
+             * Format: int32
+             * @description What the schedule asks for now.
+             */
+            desiredMinimum: number;
         };
         LocationInput: {
             name: string;
@@ -4858,6 +5035,7 @@ export interface components {
              *     told, 2 to 1440; `null` turns the alert off.
              */
             offlineAlertMinutes?: number | null;
+            minimumSchedule?: components["schemas"]["MinimumSchedule"] | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
@@ -4889,6 +5067,8 @@ export interface components {
              */
             size: number;
         };
+        /** @enum {string} */
+        Match: "exact" | "glob";
         Me: {
             user: components["schemas"]["User"];
             organizations: components["schemas"]["OrgSummary"][];
@@ -4917,6 +5097,42 @@ export interface components {
              */
             projects?: components["schemas"]["ProjectRole"][] | null;
         };
+        MeteredUsage: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /**
+             * Format: int64
+             * @description Worker time on ferricheck-operated pools: what is billed.
+             */
+            publicWorkerSeconds: number;
+            /** Format: int64 */
+            publicJobs: number;
+            /**
+             * Format: int64
+             * @description Deliveries the platform lost or could not run, on any pool; never
+             *     billed.
+             */
+            platformJobs: number;
+            /** Format: int64 */
+            runs: number;
+            /** Format: int64 */
+            testResults: number;
+            /**
+             * Format: int32
+             * @description The most browser sessions open at once in any hour, against the
+             *     plan's `maxSessions`.
+             */
+            peakSessions: number;
+            /** Format: int64 */
+            openSessions: number;
+            /** Format: int64 */
+            maxSessions: number;
+            byKind: components["schemas"]["KindUsage"][];
+            pools: components["schemas"]["PoolUsage"][];
+            days: components["schemas"]["DayUsage"][];
+        };
         /**
          * @description A page-load measurement a budget can cap.
          * @enum {string}
@@ -4942,6 +5158,25 @@ export interface components {
             recoveryCodesLeft: number;
             /** @description Organizations of yours that require a second factor. */
             requiredBy: string[];
+        };
+        /**
+         * @description Workers to keep running whatever the queue, by time window, so a burst
+         *     of scheduled checks never meets a pool scaled to nothing.
+         */
+        MinimumSchedule: {
+            /** @description The IANA time zone the windows are read in. */
+            timezone: string;
+            windows: components["schemas"]["MinimumWindow"][];
+        };
+        MinimumWindow: {
+            /** @description ISO weekdays: 1 is Monday, 7 Sunday. */
+            days: number[];
+            /** @description `HH:MM`, inclusive. */
+            start: string;
+            /** @description `HH:MM`, exclusive; `24:00` for the end of the day. */
+            end: string;
+            /** Format: int32 */
+            workers: number;
         };
         MissingBlobs: {
             /** @description The digests asked about that the organization has no blob for. */
@@ -5235,7 +5470,10 @@ export interface components {
                 actorName?: string | null;
                 actorEmail?: string | null;
                 actorKey?: string | null;
-                /** @description `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`. */
+                /**
+                 * @description `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim`,
+                 *     `oidc` (a token a CI job exchanged) or `system`.
+                 */
                 authMethod: string;
                 /** @description The MCP client's name, for changes an agent made through `/mcp`. */
                 mcpClient?: string | null;
@@ -5543,6 +5781,67 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
+        PoolSignal: {
+            /** Format: uuid */
+            poolId: string;
+            slug: string;
+            name: string;
+            public: boolean;
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: int64
+             * @description Workers that called in within two minutes.
+             */
+            workers: number;
+            /** @description Free and total slots across them, per resource. */
+            slots: components["schemas"]["Slots"];
+            /** Format: int64 */
+            queued: number;
+            /** Format: int64 */
+            offered: number;
+            /** Format: int64 */
+            running: number;
+            /** Format: int64 */
+            unsatisfiable: number;
+            /** Format: int64 */
+            oldestQueuedSeconds?: number | null;
+            /**
+             * Format: int32
+             * @description The warm floor the pool's minimum schedule asks for now.
+             */
+            desiredMinimum: number;
+            /**
+             * Format: int64
+             * @description Workers to run what is running, offered and queued (work more
+             *     workers could take), at the pool's usual slots per worker, and never
+             *     below `desiredMinimum`. An autoscaler targets this with a target of 1.
+             */
+            desiredWorkers: number;
+            requirements: components["schemas"]["RequirementSignal"][];
+        };
+        PoolUsage: {
+            /** Format: uuid */
+            locationId: string;
+            /** @description Absent once the pool is deleted; its usage stays. */
+            slug?: string | null;
+            name?: string | null;
+            public: boolean;
+            /** Format: int64 */
+            workerSeconds: number;
+            /** Format: int64 */
+            jobs: number;
+            /**
+             * Format: int32
+             * @description The most jobs this organization ran at once there in any hour.
+             */
+            peakSlots: number;
+            /**
+             * Format: double
+             * @description Slots held on average over the period, weighted by time.
+             */
+            averageSlots: number;
+        };
         Preferences: {
             /** @description Receives the weekly digest email. */
             weeklyDigest: boolean;
@@ -5570,6 +5869,24 @@ export interface components {
         };
         /** @enum {string} */
         Provider: "github" | "google";
+        /** @description A provider as the web app offers it. */
+        ProviderPreset: {
+            provider: components["schemas"]["CiProvider"];
+            /** @description The issuer its tokens carry; absent for a custom issuer. */
+            issuer?: string | null;
+            /**
+             * @description The issuer cannot be changed (GitHub, Buildkite); GitLab's can, for a
+             *     self-managed instance.
+             */
+            issuerFixed: boolean;
+            /** @description Claims a policy usually conditions on. */
+            claims: string[];
+            /**
+             * @description A policy must pin one of these with an exact value or a pattern with
+             *     a fixed start: they say whose pipeline the token comes from.
+             */
+            ownerClaims: string[];
+        };
         PublicComponent: {
             name: string;
             groupName: string;
@@ -5827,6 +6144,46 @@ export interface components {
             waitMs?: number | null;
             /** Format: double */
             receiveMs?: number | null;
+        };
+        /** @description Work needing one set of requirements at the pool. */
+        RequirementSignal: {
+            kind: components["schemas"]["JobKind"];
+            resource: components["schemas"]["Resource"];
+            browser?: components["schemas"]["BrowserName"] | null;
+            labels: string[];
+            isolation: components["schemas"]["Isolation"];
+            /**
+             * Format: int64
+             * @description Due and waiting for a worker.
+             */
+            queued: number;
+            /**
+             * Format: int64
+             * @description Handed to a worker that has not started it yet.
+             */
+            offered: number;
+            /** Format: int64 */
+            running: number;
+            /** Format: int64 */
+            oldestQueuedSeconds?: number | null;
+            /**
+             * Format: int64
+             * @description Connected workers able to run it, and the slots of its resource they
+             *     have free.
+             */
+            workers: number;
+            /** Format: int64 */
+            freeSlots: number;
+            /**
+             * Format: int64
+             * @description Queued work no connected worker can run.
+             */
+            unsatisfiable: number;
+            /**
+             * @description Whether a worker of this pool has ever said it can run it (or none
+             *     has said anything yet): more workers like them would help.
+             */
+            scalable: boolean;
         };
         ResetPassword: {
             token: string;
@@ -6356,6 +6713,16 @@ export interface components {
             /** Format: int32 */
             free: number;
         };
+        SlotCount: {
+            /** Format: int64 */
+            free: number;
+            /** Format: int64 */
+            total: number;
+        };
+        Slots: {
+            cpu: components["schemas"]["SlotCount"];
+            browser: components["schemas"]["SlotCount"];
+        };
         /** @enum {string} */
         Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol" | "response" | "response_bytes" | "connect_time";
         /**
@@ -6795,6 +7162,21 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string | null;
         };
+        /**
+         * @description What an exchanged token was issued for, in words common to every
+         *     provider.
+         */
+        Summary: {
+            subject: string;
+            repository?: string | null;
+            /**
+             * @description A branch or tag: `refs/heads/main` on GitHub, `main` on GitLab and
+             *     Buildkite.
+             */
+            ref?: string | null;
+            environment?: string | null;
+            workflow?: string | null;
+        };
         TagSla: components["schemas"]["Figures"] & {
             tag: string;
             /** @description Checks carrying the tag, with runs in the range or not. */
@@ -7014,6 +7396,62 @@ export interface components {
             spanId: string;
             /** @description Sent as `tracestate` when set. */
             state?: string | null;
+        };
+        TrustPolicies: {
+            policies: components["schemas"]["TrustPolicy"][];
+            presets: components["schemas"]["ProviderPreset"][];
+            /**
+             * @description The audience to configure in CI unless you pick another: this
+             *     server's public URL.
+             */
+            defaultAudience: string;
+            grantableScopes: components["schemas"]["Scope"][];
+        };
+        TrustPolicy: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            name: string;
+            provider: components["schemas"]["CiProvider"];
+            issuer: string;
+            /** @description The `aud` the id token must carry. */
+            audience: string;
+            /** @description Every one must hold for a token to be admitted. */
+            conditions: components["schemas"]["Condition"][];
+            scopes: components["schemas"]["Scope"][];
+            /**
+             * @description The project's environments whose secrets and variables tokens from
+             *     this policy may release; the project's and organization's own values
+             *     are released as to any key.
+             */
+            environmentIds: string[];
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Exchanged tokens still live.
+             */
+            liveTokens: number;
+            /** Format: date-time */
+            lastExchangedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TrustPolicyInput: {
+            name: string;
+            provider: components["schemas"]["CiProvider"];
+            /**
+             * @description Required for a custom issuer; for GitLab, a self-managed instance's
+             *     URL (gitlab.com when left out); fixed for GitHub and Buildkite.
+             */
+            issuer?: string | null;
+            audience: string;
+            conditions: components["schemas"]["Condition"][];
+            scopes: components["schemas"]["Scope"][];
+            environmentIds?: string[];
+            enabled?: boolean;
         };
         TypesFile: {
             /**
@@ -7443,6 +7881,43 @@ export interface operations {
         responses: {
             /** @description To the provider */
             303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_exchange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExchangeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExchangedToken"];
+                };
+            };
+            /** @description The id token was refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No trust policy admits the token's claims */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10255,6 +10730,28 @@ export interface operations {
             };
         };
     };
+    locations_signal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoolSignal"];
+                };
+            };
+        };
+    };
     maintenance_list: {
         parameters: {
             query?: never;
@@ -10736,6 +11233,102 @@ export interface operations {
                 "application/json": components["schemas"]["ProjectInput"];
             };
         };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects_list_trust_policies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustPolicies"];
+                };
+            };
+        };
+    };
+    projects_create_trust_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustPolicyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustPolicy"];
+                };
+            };
+        };
+    };
+    projects_update_trust_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustPolicyInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustPolicy"];
+                };
+            };
+        };
+    };
+    projects_delete_trust_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                policy: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             204: {
                 headers: {
@@ -12162,6 +12755,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Usage"];
+                };
+            };
+        };
+    };
+    organizations_metered: {
+        parameters: {
+            query?: {
+                /** @description The first day, in UTC; the first of this month when left out. */
+                from?: string;
+                /** @description The last day, included; today when left out. */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeteredUsage"];
                 };
             };
         };
