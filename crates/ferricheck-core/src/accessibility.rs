@@ -162,11 +162,8 @@ impl AccessibilityConfig {
       field: format!("config.{field}"),
       message,
     };
-    if self.url.contains("{{") {
-      return Err(ConfigError::Url(
-        "an accessibility check's page cannot use secrets".to_owned(),
-      ));
-    }
+    // Whether a placeholder names a variable rather than a secret, which
+    // the page's trace would expose, is for the control plane to decide.
     http_url(&self.url).map_err(ConfigError::Url)?;
     if self.device.as_deref().is_some_and(|d| d.trim().is_empty()) {
       self.device = None;
@@ -572,10 +569,6 @@ mod tests {
   #[test]
   fn refuses_what_cannot_run() {
     let bad = [
-      (
-        serde_json::json!({ "url": "https://example.com/{{PATH}}" }),
-        "config.url",
-      ),
       (serde_json::json!({ "url": "ftp://example.com/" }), "config.url"),
       (
         serde_json::json!({ "url": "https://example.com/", "viewport": { "width": 10, "height": 800 } }),

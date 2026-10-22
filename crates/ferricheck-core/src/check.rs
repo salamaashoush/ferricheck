@@ -479,13 +479,19 @@ impl BrowserContext {
 }
 
 /// An HTTP(S) URL once `{{NAME}}` placeholders are filled.
-pub(crate) fn http_url(text: &str) -> Result<url::Url, String> {
+pub(crate) fn http_url(text: &str) -> Result<(), String> {
+  // A URL led by a placeholder (`{{BASE_URL}}/health`) takes its scheme and
+  // host from a value that may differ per environment; the runner checks
+  // the URL it renders.
+  if text.trim_start().starts_with("{{") {
+    return Ok(());
+  }
   let probe = text.replace("{{", "x").replace("}}", "x");
   let url = url::Url::parse(&probe).map_err(|e| e.to_string())?;
   if !matches!(url.scheme(), "http" | "https") {
     return Err(format!("scheme `{}` is not http or https", url.scheme()));
   }
-  Ok(url)
+  Ok(())
 }
 
 fn is_token(name: &str) -> bool {
@@ -960,11 +966,8 @@ impl CheckConfig {
         validate_trace_hosts(&mut config.trace_hosts)?;
       },
       Self::Performance(config) => {
-        if config.url.contains("{{") {
-          return Err(ConfigError::Url(
-            "a performance check's page cannot use secrets".to_owned(),
-          ));
-        }
+        // Whether a placeholder names a variable rather than a secret, which
+        // its trace would expose, is for the control plane to decide.
         http_url(&config.url).map_err(ConfigError::Url)?;
         if config
           .budgets
@@ -1029,11 +1032,11 @@ impl CheckConfig {
 }
 
 impl CheckConfig {
-  /// The secret names the definition uses: `{{NAME}}` anywhere in its
-  /// text, and `process.env.NAME` in a browser script. Only literal
-  /// references are found; `process.env[name]` is not.
+  /// The secret and variable names the definition uses: `{{NAME}}`
+  /// anywhere in its text, and `process.env.NAME` in a browser script. Only
+  /// literal references are found; `process.env[name]` is not.
   #[must_use]
-  pub fn secret_references(&self) -> std::collections::BTreeSet<String> {
+  pub fn references(&self) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
     // A script's own `{{` is JavaScript, not a placeholder; only its
     // context options are templates.
@@ -1132,26 +1135,39 @@ mod tests {
   }
 
   #[test]
-  fn finds_secret_references() {
+  fn finds_references() {
     let http: CheckConfig = serde_json::from_value(serde_json::json!({ "kind": "http", "config": {
       "url": "https://example.com/{{ PATH }}",
       "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }],
       "body": "{{not a name}}"
     } }))
     .unwrap();
-    assert_eq!(
-      http.secret_references().into_iter().collect::<Vec<_>>(),
-      ["API_TOKEN", "PATH"]
-    );
+    assert_eq!(http.references().into_iter().collect::<Vec<_>>(), ["API_TOKEN", "PATH"]);
     let browser: CheckConfig = serde_json::from_value(serde_json::json!({ "kind": "browser", "config": {
       "script": "const a = process.env.APP_PASSWORD; const b = process.env['USER_NAME']; const c = process.env[key]; const t = `{{NOT_A_SECRET}}`;",
       "context": { "httpCredentials": { "username": "salama", "password": "{{BASIC_PASSWORD}}" } }
     } }))
     .unwrap();
     assert_eq!(
-      browser.secret_references().into_iter().collect::<Vec<_>>(),
+      browser.references().into_iter().collect::<Vec<_>>(),
       ["APP_PASSWORD", "BASIC_PASSWORD", "USER_NAME"]
     );
+  }
+
+  #[test]
+  fn urls_may_start_with_a_placeholder() {
+    for case in [
+      serde_json::json!({ "kind": "http", "config": { "url": "{{BASE_URL}}/health" } }),
+      serde_json::json!({ "kind": "performance", "config": { "url": "{{BASE_URL}}/" } }),
+      serde_json::json!({ "kind": "browser", "config": { "script": "x", "context": { "baseUrl": "{{BASE_URL}}" } } }),
+    ] {
+      let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
+      config.validate().unwrap_or_else(|e| panic!("{case}: {e}"));
+      assert_eq!(config.references().into_iter().collect::<Vec<_>>(), ["BASE_URL"]);
+    }
+    let mut ftp: CheckConfig =
+      serde_json::from_value(serde_json::json!({ "kind": "http", "config": { "url": "ftp://{{HOST}}/" } })).unwrap();
+    assert_eq!(ftp.validate().unwrap_err().field().as_deref(), Some("config.url"));
   }
 
   #[test]
@@ -1227,10 +1243,7 @@ mod tests {
     for case in ok {
       let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
       config.validate().unwrap_or_else(|e| panic!("{case}: {e}"));
-      assert!(
-        config.secret_references().is_empty(),
-        "extracted values are not secrets"
-      );
+      assert!(config.references().is_empty(), "extracted values are not secrets");
     }
     let bad = [
       (

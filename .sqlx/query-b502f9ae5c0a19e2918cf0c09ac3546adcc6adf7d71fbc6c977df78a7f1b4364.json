@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name FROM secrets WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)",
+  "query": "SELECT project_id FROM environments WHERE id = $1 AND org_id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "name",
-        "type_info": "Text",
+        "name": "project_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "secrets",
-            "name": "name"
+            "table": "environments",
+            "name": "project_id"
           }
         }
       }
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "fd1a017998b65a4f5021c4f80fb8535ad6dadc05633609c21a52cdb36ed0fdb7"
+  "hash": "b502f9ae5c0a19e2918cf0c09ac3546adcc6adf7d71fbc6c977df78a7f1b4364"
 }

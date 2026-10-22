@@ -1,7 +1,7 @@
 //! Changing checks without resending them whole: partial updates, bulk
 //! actions over many checks, copies, and the history every save leaves.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -16,6 +16,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::checks::{Check, CheckInput, FirstRun, check_project, load, store, sync_schedules, validate};
+use crate::api::locations::Patch;
 use crate::api::{audit, confirm};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult, ErrorBody};
@@ -65,8 +66,10 @@ pub(crate) async fn record_version(
 fn input_of(check: Check) -> CheckInput {
   CheckInput {
     project_id: check.project_id,
+    environment_id: check.environment_id,
     name: check.name,
     config: check.config,
+    variables: check.variables,
     enabled: check.enabled,
     interval_seconds: u32::try_from(check.interval_seconds).unwrap_or(0),
     timeout_ms: u32::try_from(check.timeout_ms).ok(),
@@ -103,7 +106,15 @@ impl<'de> Deserialize<'de> for Threshold {
 #[serde(rename_all = "camelCase")]
 pub struct CheckPatch {
   pub project_id: Option<Uuid>,
+  /// `null` runs the check with its project's values alone. Moving the
+  /// check to another project leaves its environment behind unless this
+  /// names one there.
+  #[serde(default)]
+  #[schema(value_type = Option<Uuid>)]
+  pub environment_id: Patch<Uuid>,
   pub name: Option<String>,
+  /// Replaces the check's own variables.
+  pub variables: Option<BTreeMap<String, String>>,
   /// Replaces the whole definition, in the shape the check's kind takes.
   #[schema(value_type = Option<Object>)]
   pub config: Option<serde_json::Value>,
@@ -143,10 +154,21 @@ async fn patch(
   let mut input = input_of(load(&state, &access, id).await?);
   if let Some(project) = change.project_id {
     access.write_in(project, "project")?;
+    if project != input.project_id {
+      input.environment_id = None;
+    }
     input.project_id = project;
+  }
+  match change.environment_id {
+    Patch::Keep => {},
+    Patch::Clear => input.environment_id = None,
+    Patch::Set(environment) => input.environment_id = Some(environment),
   }
   if let Some(name) = change.name {
     input.name = name;
+  }
+  if let Some(variables) = change.variables {
+    input.variables = variables;
   }
   if let Some(config) = change.config {
     input.config = CheckConfig::from_parts(input.config.kind(), config)?;

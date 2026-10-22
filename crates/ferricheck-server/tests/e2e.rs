@@ -1510,3 +1510,164 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
   })
   .await;
 }
+
+const API_TOKEN: &str = "api-s3cret-token";
+
+/// One environment's variable reaches an HTTP check and a browser script as
+/// it is, and shows in their results in clear, while the secrets beside it
+/// stay redacted everywhere.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(
+      Router::new()
+        .route("/", get(|| async { axum::response::Html(PAGE) }))
+        .route("/api/cart", get(|| async { StatusCode::OK }))
+        .route(
+          "/echo",
+          get(|headers: HeaderMap, uri: axum::http::Uri| async move {
+            let auth = headers
+              .get("authorization")
+              .and_then(|value| value.to_str().ok())
+              .unwrap_or_default()
+              .to_owned();
+            format!("query {} auth {auth}", uri.query().unwrap_or_default())
+          }),
+        ),
+    )
+    .await;
+    let base_url = format!("http://{site}");
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let base = format!("/api/v1/orgs/{org}");
+    let create = |path: &str, body: Value| {
+      let (app, cookie) = (&app, &cookie);
+      let path = format!("{base}/{path}");
+      async move {
+        let created = app.post(&path, cookie, body).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{path}: {}", created.body);
+        created.body["id"].as_str().unwrap().to_owned()
+      }
+    };
+    let staging = create("environments", json!({ "projectId": project, "name": "staging" })).await;
+    create(
+      "variables",
+      json!({ "name": "BASE_URL", "value": base_url, "environmentId": staging }),
+    )
+    .await;
+    create(
+      "secrets",
+      json!({ "name": "SIGNUP_EMAIL", "value": SECRET, "environmentId": staging }),
+    )
+    .await;
+    create(
+      "secrets",
+      json!({ "name": "API_TOKEN", "value": API_TOKEN, "projectId": project }),
+    )
+    .await;
+
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 2,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+      },
+      shutdown.clone(),
+    ));
+
+    let http = create(
+      "checks",
+      json!({ "projectId": project, "environmentId": staging, "name": "Echo", "kind": "http",
+              "intervalSeconds": 3600, "locations": [location], "variables": { "TEAM": "checkout" },
+              "config": { "url": "{{BASE_URL}}/echo?team={{TEAM}}",
+                          "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }],
+                          "assertions": [{ "source": "body", "comparison": "contains", "target": "team=checkout" }] } }),
+    )
+    .await;
+    let script = r"import { test, expect } from '@ferridriver/test';
+test('signs up', async ({ page }) => {
+  await page.goto(process.env.BASE_URL + '/');
+  await page.getByLabel('Email').fill(process.env.SIGNUP_EMAIL);
+  await page.getByRole('button', { name: 'Sign up' }).click();
+  console.log('signed up at ' + process.env.BASE_URL + ' as ' + process.env.SIGNUP_EMAIL);
+  await expect(page.locator('#out')).toHaveText('Signed up ' + process.env.SIGNUP_EMAIL);
+});
+";
+    let browser = create(
+      "checks",
+      json!({ "projectId": project, "environmentId": staging, "name": "Signup", "kind": "browser",
+              "intervalSeconds": 3600, "locations": [location], "config": { "script": script } }),
+    )
+    .await;
+
+    let latest = |id: String| {
+      let url = format!("{base}/checks/{id}/runs");
+      let (app, cookie) = (&app, &cookie);
+      async move {
+        let run = eventually("a run", || async {
+          app.get(&url, cookie).await.body["items"]
+            .as_array()
+            .and_then(|items| items.first().cloned())
+        })
+        .await;
+        app
+          .get(&format!("/api/v1/orgs/{}/runs/{}", url.split('/').nth(4).unwrap(), run["id"].as_str().unwrap()), cookie)
+          .await
+      }
+    };
+
+    let echo = latest(http).await;
+    assert_eq!(echo.body["status"], "passed", "{}", echo.body);
+    let exchange = &echo.body["detail"]["exchange"];
+    assert_eq!(
+      exchange["request"]["url"],
+      format!("{base_url}/echo?team=checkout"),
+      "variables show as they are: {exchange}"
+    );
+    assert!(
+      exchange["request"]["headers"]
+        .to_string()
+        .contains("Bearer <secret>API_TOKEN</secret>"),
+      "{exchange}"
+    );
+    let body = echo.body["detail"]["response"]["bodyPreview"].as_str().unwrap();
+    assert_eq!(body, "query team=checkout auth Bearer <secret>API_TOKEN</secret>");
+    assert!(!echo.body.to_string().contains(API_TOKEN), "the run leaks the secret: {}", echo.body);
+
+    let signup = latest(browser).await;
+    assert_eq!(signup.body["status"], "passed", "{}", signup.body);
+    let text = signup.body.to_string();
+    assert!(
+      text.contains(&format!("signed up at {base_url} as <secret>SIGNUP_EMAIL</secret>")),
+      "the variable shows, the secret does not: {}",
+      signup.body["detail"]
+    );
+    assert!(!text.contains(SECRET), "the run leaks the secret");
+    let id = signup.body["id"].as_str().unwrap();
+    for artifact in signup.body["artifacts"].as_array().unwrap() {
+      let name = artifact["name"].as_str().unwrap();
+      let (status, _, bytes) = app
+        .raw(&format!("{base}/runs/{id}/artifacts/{name}"), &cookie, None)
+        .await;
+      assert_eq!(status, StatusCode::OK, "{name}");
+      assert!(!artifact_text(name, &bytes).contains(SECRET), "{name} leaks the secret");
+    }
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}

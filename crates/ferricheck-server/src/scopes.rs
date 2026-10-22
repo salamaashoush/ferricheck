@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum Scope {
-  /// Projects, checks, runs, stats, reports, jobs, drafts, locations and
-  /// secret names.
+  /// Projects, checks, runs, stats, reports, jobs, drafts, locations,
+  /// environments, variables and secret names.
   #[serde(rename = "checks:read")]
   ChecksRead,
   /// Create, change and delete checks; deploy; drafts; test unsaved
@@ -37,6 +37,7 @@ pub enum Scope {
   StatusPagesRead,
   #[serde(rename = "status_pages:write")]
   StatusPagesWrite,
+  /// Secrets, variables and environments.
   #[serde(rename = "secrets:write")]
   SecretsWrite,
   /// Everything, including members, keys, single sign-on, locations, audit
@@ -235,7 +236,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       Need::Scope(ChecksRead)
     },
     ["projects" | "locations" | "runners", ..] => pick(ChecksRead, Admin),
-    ["secrets", ..] => pick(ChecksRead, SecretsWrite),
+    ["secrets" | "variables" | "environments", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",

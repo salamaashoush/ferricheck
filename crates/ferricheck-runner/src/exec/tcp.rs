@@ -365,6 +365,7 @@ mod tests {
     Secrets::new(vec![EnvVar {
       name: "PASS".into(),
       value: "hunter22".into(),
+      secret: true,
     }])
   }
 

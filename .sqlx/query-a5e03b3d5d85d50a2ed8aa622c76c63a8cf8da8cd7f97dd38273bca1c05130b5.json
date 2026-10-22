@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name FROM secrets WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) ORDER BY name",
+  "query": "SELECT name FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "secrets",
+            "table": "environments",
             "name": "name"
           }
         }
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "c672042de4b7ae4adaff939ff8a8572c641b50b58bd685563a26a488648ba025"
+  "hash": "a5e03b3d5d85d50a2ed8aa622c76c63a8cf8da8cd7f97dd38273bca1c05130b5"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
+  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
   "describe": {
     "columns": [
       {
@@ -159,6 +159,28 @@
       },
       {
         "ordinal": 14,
+        "name": "environment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "environment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "variables?",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "variables"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
         "name": "kept_failures?",
         "type_info": "Int4",
         "origin": {
@@ -169,25 +191,25 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 17,
         "name": "since_kept_failure",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 16,
+        "ordinal": 18,
         "name": "since_baseline",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 17,
+        "ordinal": 19,
         "name": "trace_propagation!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 18,
+        "ordinal": 20,
         "name": "trace_state?",
         "type_info": "Text",
         "origin": {
@@ -198,7 +220,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 21,
         "name": "trace_capture",
         "type_info": "Text",
         "origin": {
@@ -209,7 +231,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 22,
         "name": "video_capture",
         "type_info": "Text",
         "origin": {
@@ -245,6 +267,8 @@
       true,
       true,
       true,
+      true,
+      true,
       null,
       null,
       null,
@@ -253,5 +277,5 @@
       true
     ]
   },
-  "hash": "ab3d4a2992dd816cfb9559b860a96b4e51257a99ebc6826d552a9bba95749641"
+  "hash": "bda529254bb7e219b4d82b55e9cec4b2854c285c1e9bd9813de50df879b2a22d"
 }

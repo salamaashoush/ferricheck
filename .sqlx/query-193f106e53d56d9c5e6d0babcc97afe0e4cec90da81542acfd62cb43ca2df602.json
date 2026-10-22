@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, key FROM checks WHERE project_id = $1 ORDER BY name, id FOR UPDATE",
+  "query": "SELECT id, name FROM environments WHERE project_id = $1",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "checks",
+            "table": "environments",
             "name": "id"
           }
         }
@@ -20,19 +20,8 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "checks",
+            "table": "environments",
             "name": "name"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
-        "name": "key",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "checks",
-            "name": "key"
           }
         }
       }
@@ -44,9 +33,8 @@
     },
     "nullable": [
       false,
-      false,
-      true
+      false
     ]
   },
-  "hash": "79e5f135ec9defb1c7ae1c5e7c6d41c08c5d6934e856338a9984e9b93755f71c"
+  "hash": "193f106e53d56d9c5e6d0babcc97afe0e4cec90da81542acfd62cb43ca2df602"
 }

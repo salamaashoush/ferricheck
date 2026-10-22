@@ -1,5 +1,6 @@
 //! The runner protocol (see `ferricheck_core::protocol`).
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -202,6 +203,8 @@ struct Claimed {
   timeout_ms: Option<i32>,
   degraded_ms: Option<i32>,
   project_id: Option<Uuid>,
+  environment_id: Option<Uuid>,
+  variables: Option<serde_json::Value>,
   kept_failures: Option<i32>,
   since_kept_failure: Option<i64>,
   since_baseline: Option<i64>,
@@ -233,7 +236,8 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
        SELECT l.id AS "id!", l.org_id AS "org_id!", l.check_id, l.kind AS "kind!", l.attempt AS "attempt!",
               l.trigger AS "trigger!", l.retry_of, l.judged_location_id, l.payload,
               c.kind AS "check_kind?", c.config AS "config?", c.timeout_ms AS "timeout_ms?", c.degraded_ms,
-              c.project_id AS "project_id?", cs.kept_failures AS "kept_failures?",
+              c.project_id AS "project_id?", c.environment_id, c.variables AS "variables?",
+              cs.kept_failures AS "kept_failures?",
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
@@ -340,7 +344,7 @@ fn new_trace(state: Option<&str>) -> TraceContext {
 
 async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
   let kind: JobKind = row.kind.parse()?;
-  let (mut task, project, overrides) = match kind {
+  let (mut task, values) = match kind {
     JobKind::Run => {
       let check_kind: CheckKind = row
         .check_kind
@@ -354,7 +358,18 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
         timeout_ms: u32::try_from(row.timeout_ms.unwrap_or(10_000)).unwrap_or(10_000),
         degraded_ms: row.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
       };
-      (Task::Check { spec: Box::new(spec) }, row.project_id, Vec::new())
+      let values = Values {
+        project: row.project_id,
+        environment: row.environment_id,
+        variables: row
+          .variables
+          .clone()
+          .map(serde_json::from_value)
+          .transpose()?
+          .unwrap_or_default(),
+        overrides: Vec::new(),
+      };
+      (Task::Check { spec: Box::new(spec) }, values)
     },
     JobKind::Trial => {
       let payload = row
@@ -371,9 +386,14 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
           .unwrap_or(10_000),
         degraded_ms: None,
       };
-      let project = payload["projectId"].as_str().and_then(|p| p.parse().ok());
-      let overrides = crate::api::checks::trial_env(state, payload)?;
-      (Task::Check { spec: Box::new(spec) }, project, overrides)
+      let id = |key: &str| payload[key].as_str().and_then(|id| id.parse().ok());
+      let values = Values {
+        project: id("projectId"),
+        environment: id("environmentId"),
+        variables: serde_json::from_value(payload["variables"].clone()).unwrap_or_default(),
+        overrides: crate::api::checks::trial_env(state, payload)?,
+      };
+      (Task::Check { spec: Box::new(spec) }, values)
     },
     JobKind::Explore => {
       let payload = row
@@ -385,11 +405,11 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
         .ok_or_else(|| anyhow::anyhow!("explore without url"))?
         .to_owned();
       let browser: BrowserName = serde_json::from_value(payload["browser"].clone()).unwrap_or_default();
-      (Task::Explore { url, browser }, None, Vec::new())
+      (Task::Explore { url, browser }, Values::default())
     },
   };
   // A private location's CA bundle and client certificate fill in what the
-  // check leaves unset, before secrets are chosen, so the ones they name
+  // check leaves unset, before values are chosen, so the ones they name
   // travel with the job.
   if let Task::Check { spec } = &mut task
     && let Some(tls) = spec.config.tls_mut()
@@ -402,7 +422,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     },
     _ => None,
   };
-  let env = secrets_for(state, row.org_id, project, &task, overrides).await?;
+  let env = values_for(state, row.org_id, &task, values).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = capture_for(kind, &task, row, attempt);
   Ok(Job {
@@ -459,44 +479,63 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
     .unwrap_or_default()
 }
 
-/// Only the secrets the definition mentions by name: a runner never holds
-/// more of an organization's secrets than the job in hand needs. A test's
-/// own values stand in for secrets of the same name.
-async fn secrets_for(
-  state: &AppState,
-  org: Uuid,
+/// Where a job's values come from, most specific last.
+#[derive(Default)]
+struct Values {
   project: Option<Uuid>,
-  task: &Task,
+  environment: Option<Uuid>,
+  /// The check's own variables.
+  variables: BTreeMap<String, String>,
+  /// A test's own values, which stand in for secrets of the same name.
   overrides: Vec<EnvOverride>,
-) -> anyhow::Result<Vec<EnvVar>> {
+}
+
+/// Only the secrets and variables the definition mentions by name: a runner
+/// never holds more of an organization's secrets than the job in hand
+/// needs. Each name comes from the most specific place that defines it: a
+/// test's own values, the check's variables, its environment, its project,
+/// the organization.
+async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) -> anyhow::Result<Vec<EnvVar>> {
   let Task::Check { spec } = task else {
     return Ok(Vec::new());
   };
   let text = serde_json::to_string(&spec.config)?;
-  let rows = sqlx::query!(
-    "SELECT DISTINCT ON (name) name, ciphertext FROM secrets
-     WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)
-     ORDER BY name, project_id NULLS LAST",
-    org,
-    project,
-  )
-  .fetch_all(&state.db)
-  .await?;
-  let mut env: Vec<EnvVar> = overrides
+  // A page load's trace keeps its URL as loaded, so it never gets a secret
+  // to fill in, whatever the definition says.
+  let secrets = !matches!(spec.config, CheckConfig::Performance(_));
+  let mut env: Vec<EnvVar> = values
+    .overrides
     .into_iter()
-    .filter(|var| mentions(&text, &var.name))
+    .filter(|var| secrets && mentions(&text, &var.name))
     .map(|var| EnvVar {
       name: var.name,
       value: var.value,
+      secret: true,
     })
     .collect();
-  for row in rows {
-    if mentions(&text, &row.name) && !env.iter().any(|var| var.name == row.name) {
+  for (name, value) in values.variables {
+    if mentions(&text, &name) && !env.iter().any(|var| var.name == name) {
       env.push(EnvVar {
-        name: row.name,
-        value: String::from_utf8(state.crypto.open(&row.ciphertext)?)?,
+        name,
+        value,
+        secret: false,
       });
     }
+  }
+  for row in crate::api::variables::resolve(&state.db, org, values.project, values.environment).await? {
+    if !mentions(&text, &row.name) || env.iter().any(|var| var.name == row.name) {
+      continue;
+    }
+    let value = match (row.value, row.ciphertext) {
+      (Some(value), _) => value,
+      (None, Some(sealed)) if secrets => String::from_utf8(state.crypto.open(&sealed)?)?,
+      _ => continue,
+    };
+    env.push(EnvVar {
+      name: row.name,
+      value,
+      secret: row.secret,
+    });
   }
   Ok(env)
 }

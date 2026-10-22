@@ -330,19 +330,17 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
     &transcript,
   )
   .await?;
-  let secrets = sqlx::query_scalar!(
-    "SELECT name FROM secrets WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) ORDER BY name",
-    draft.org_id,
-    draft.project_id,
-  )
-  .fetch_all(&state.db)
-  .await?;
+  let names: Vec<String> = crate::api::variables::resolve(&state.db, draft.org_id, Some(draft.project_id), None)
+    .await?
+    .into_iter()
+    .map(|value| value.name)
+    .collect();
   let script = ai
     .write_check(
       &draft.goal,
       &draft.url,
       &snapshot,
-      &secrets,
+      &names,
       previous.as_ref().map(|(s, e)| (s.as_str(), e.as_str())),
     )
     .await?;
@@ -379,6 +377,8 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
       config: &config,
       timeout_ms: Some(90_000),
       project: Some(draft.project_id),
+      environment: None,
+      variables: std::collections::BTreeMap::new(),
       draft: Some(draft_id),
       user: draft.created_by,
       audit: None,

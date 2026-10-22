@@ -14,6 +14,7 @@ pub mod data;
 pub mod deploy;
 pub mod drafts;
 pub mod editor;
+pub mod environments;
 pub mod escalation;
 pub mod events;
 pub mod health;
@@ -39,6 +40,7 @@ pub mod stats;
 pub mod status_pages;
 pub mod trace_viewer;
 pub mod types;
+pub mod variables;
 pub mod wait;
 
 use std::time::Duration;
@@ -71,7 +73,8 @@ use crate::state::AppState;
   components(schemas(ferricheck_core::CheckKind)),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
-    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "locations"),
+    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
+    (name = "environments"), (name = "locations"),
     (name = "api-keys"), (name = "status-pages"), (name = "drafts"), (name = "audit"), (name = "sso"), (name = "scim")
   )
 )]
@@ -118,6 +121,8 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(escalation::router())
     .merge(maintenance::router())
     .merge(secrets::router())
+    .merge(variables::router())
+    .merge(environments::router())
     .merge(locations::router())
     .merge(observability::router())
     .merge(keys::router())

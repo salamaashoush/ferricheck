@@ -220,10 +220,12 @@ mod tests {
       EnvVar {
         name: "CORP_CA".into(),
         value: pki.ca_pem.clone(),
+        secret: true,
       },
       EnvVar {
         name: "CLIENT_KEY".into(),
         value: pki.client_key_pem.clone(),
+        secret: true,
       },
     ]);
     let check = |tls: TlsOptions| {

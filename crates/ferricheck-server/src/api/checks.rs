@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -46,9 +48,15 @@ pub struct CheckState {
 pub struct Check {
   pub id: Uuid,
   pub project_id: Uuid,
+  /// The environment of the project it runs in, whose variables and
+  /// secrets override the project's.
+  pub environment_id: Option<Uuid>,
   pub name: String,
   #[serde(flatten)]
   pub config: CheckConfig,
+  /// The check's own variable values, over every environment's, project's
+  /// and organization's of the same name.
+  pub variables: BTreeMap<String, String>,
   pub enabled: bool,
   pub interval_seconds: i32,
   pub timeout_ms: i32,
@@ -90,6 +98,7 @@ pub struct Check {
 #[into_params(parameter_in = Query)]
 pub struct CheckFilter {
   pub project: Option<Uuid>,
+  pub environment: Option<Uuid>,
   pub kind: Option<CheckKind>,
   /// `passing`, `degraded`, `failing`, `pending`, `paused`.
   pub status: Option<String>,
@@ -101,9 +110,11 @@ pub struct CheckFilter {
 struct CheckRow {
   id: Uuid,
   project_id: Uuid,
+  environment_id: Option<Uuid>,
   name: String,
   kind: String,
   config: serde_json::Value,
+  variables: serde_json::Value,
   enabled: bool,
   interval_seconds: i32,
   timeout_ms: i32,
@@ -143,7 +154,8 @@ pub(crate) async fn fetch(
 ) -> ApiResult<Vec<Check>> {
   let rows = sqlx::query_as!(
     CheckRow,
-    r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
+    r#"SELECT c.id, c.project_id, c.environment_id, c.name, c.kind, c.config, c.variables, c.enabled,
+              c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
               c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until,
               CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
@@ -175,6 +187,7 @@ pub(crate) async fn fetch(
          AND ($5::text IS NULL OR $5 = ANY(c.tags))
          AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')
          AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
+         AND ($8::uuid IS NULL OR c.environment_id = $8)
        ORDER BY c.name, c.id"#,
     access.org_id,
     id,
@@ -183,6 +196,7 @@ pub(crate) async fn fetch(
     filter.tag,
     filter.q,
     access.visible(),
+    filter.environment,
   )
   .fetch_all(&state.db)
   .await?;
@@ -213,8 +227,10 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   Ok(Check {
     id: row.id,
     project_id: row.project_id,
+    environment_id: row.environment_id,
     name: row.name,
     config: CheckConfig::from_parts(kind, row.config)?,
+    variables: serde_json::from_value(row.variables).map_err(anyhow::Error::from)?,
     enabled: row.enabled,
     interval_seconds: row.interval_seconds,
     timeout_ms: row.timeout_ms,
@@ -301,9 +317,17 @@ async fn get_check(
 #[serde(rename_all = "camelCase")]
 pub struct CheckInput {
   pub project_id: Uuid,
+  /// An environment of the project to run in; `null` runs with the
+  /// project's values alone.
+  #[serde(default)]
+  pub environment_id: Option<Uuid>,
   pub name: String,
   #[serde(flatten)]
   pub config: CheckConfig,
+  /// Variable values for this check alone, over every scope's. Names are
+  /// `UPPER_SNAKE_CASE`.
+  #[serde(default)]
+  pub variables: BTreeMap<String, String>,
   #[serde(default = "yes")]
   pub enabled: bool,
   pub interval_seconds: u32,
@@ -336,8 +360,10 @@ const fn yes() -> bool {
 /// A check input that passed validation, in the shape the database stores.
 pub(crate) struct Validated {
   project: Uuid,
+  environment: Option<Uuid>,
   pub(crate) name: String,
   config: CheckConfig,
+  variables: BTreeMap<String, String>,
   enabled: bool,
   interval: i32,
   timeout: i32,
@@ -364,10 +390,43 @@ pub(crate) async fn validate(
   input: CheckInput,
   existing: Option<Uuid>,
 ) -> ApiResult<Validated> {
+  validate_with(state, org, input, existing, &Declared::default()).await
+}
+
+/// What a deploy is about to create in the same transaction as the checks,
+/// so the checks it validates first may already name them.
+#[derive(Debug, Default)]
+pub(crate) struct Declared {
+  /// Variables it sets.
+  pub variables: std::collections::BTreeSet<String>,
+  /// An environment it creates.
+  pub environment: Option<Uuid>,
+}
+
+pub(crate) async fn validate_with(
+  state: &AppState,
+  org: Uuid,
+  input: CheckInput,
+  existing: Option<Uuid>,
+  declared: &Declared,
+) -> ApiResult<Validated> {
   let name = non_empty("name", &input.name, 120).map_err(|error| ApiError::invalid("name", error.to_string()))?;
   let mut config = input.config;
   config.validate()?;
-  check_references(state, org, Some(input.project_id), &config).await?;
+  crate::api::variables::validate_values("variables", &input.variables)?;
+  if let Some(environment) = input.environment_id
+    && declared.environment != Some(environment)
+  {
+    environment_in(state, org, input.project_id, environment).await?;
+  }
+  let scope = References {
+    project: Some(input.project_id),
+    environment: input.environment_id,
+    variables: &input.variables,
+    supplied: &[],
+    declared: &declared.variables,
+  };
+  check_references(state, org, &config, &scope).await?;
   let kind = config.kind();
   let (plan, controls) = crate::api::data::load(&state.db, org).await?;
   let limits = plans::limits(&plan);
@@ -431,6 +490,8 @@ pub(crate) async fn validate(
   let tags = normalize_tags(&input.tags)?;
   Ok(Validated {
     project: input.project_id,
+    environment: input.environment_id,
+    variables: input.variables,
     enabled: input.enabled,
     retries: i16::from(input.retries),
     failure_threshold: i16::from(input.failure_threshold.unwrap_or(1).clamp(1, 10)),
@@ -522,25 +583,46 @@ async fn valid_locations(
   Ok(locations)
 }
 
-/// Refuses secrets the definition names but the project cannot see, and
-/// devices ferridriver does not know: either would otherwise reach the run
-/// as a literal `{{NAME}}`, an undefined variable or a failed launch.
+/// An environment of `project`, or a field error naming why not.
+pub(crate) async fn environment_in(state: &AppState, org: Uuid, project: Uuid, environment: Uuid) -> ApiResult<()> {
+  let owner = sqlx::query_scalar!(
+    "SELECT project_id FROM environments WHERE id = $1 AND org_id = $2",
+    environment,
+    org
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  match owner {
+    Some(owner) if owner == project => Ok(()),
+    Some(_) => Err(ApiError::invalid(
+      "environmentId",
+      "the environment belongs to another project",
+    )),
+    None => Err(ApiError::invalid("environmentId", "unknown environment")),
+  }
+}
+
+/// Where a definition's names are looked up, and the values it brings.
+pub(crate) struct References<'a> {
+  pub project: Option<Uuid>,
+  pub environment: Option<Uuid>,
+  /// The check's own variables.
+  pub variables: &'a BTreeMap<String, String>,
+  /// A test's own values, which stand in for secrets.
+  pub supplied: &'a [EnvOverride],
+  /// Variables a deploy sets in the same transaction.
+  pub declared: &'a std::collections::BTreeSet<String>,
+}
+
+/// Refuses secrets and variables the definition names but cannot read, a
+/// secret in a performance check's page, and devices ferridriver does not
+/// know: each would otherwise reach the run as a literal `{{NAME}}`, an
+/// undefined variable, an unredacted trace or a failed launch.
 pub(crate) async fn check_references(
   state: &AppState,
   org: Uuid,
-  project: Option<Uuid>,
   config: &CheckConfig,
-) -> ApiResult<()> {
-  check_references_with(state, org, project, config, &[]).await
-}
-
-/// As `check_references`, counting names the caller supplies values for.
-async fn check_references_with(
-  state: &AppState,
-  org: Uuid,
-  project: Option<Uuid>,
-  config: &CheckConfig,
-  supplied: &[EnvOverride],
+  scope: &References<'_>,
 ) -> ApiResult<()> {
   if let CheckConfig::Browser(browser) = config
     && let Some(device) = &browser.context.device
@@ -560,19 +642,41 @@ async fn check_references_with(
       format!("`{device}` is not a device ferridriver can emulate"),
     ));
   }
-  let mut wanted = config.secret_references();
-  wanted.retain(|name| !supplied.iter().any(|var| var.name == *name));
+  let mut wanted = config.references();
+  // A page load's trace keeps every URL as Chromium loaded it, where no
+  // redaction reaches, so its page may use variables only.
+  let page = matches!(config, CheckConfig::Performance(_) | CheckConfig::Accessibility(_));
+  let no_secret = |name: &str| {
+    ApiError::invalid(
+      "config.url",
+      format!(
+        "a page audit's URL cannot use secrets or test values, which its trace would show; make `{name}` a variable"
+      ),
+    )
+  };
+  if page
+    && let Some(name) = wanted
+      .iter()
+      .find(|name| scope.supplied.iter().any(|var| var.name == **name))
+  {
+    return Err(no_secret(name));
+  }
+  wanted.retain(|name| {
+    !scope.supplied.iter().any(|var| var.name == *name)
+      && !scope.variables.contains_key(name)
+      && !scope.declared.contains(name)
+  });
   if wanted.is_empty() {
     return Ok(());
   }
-  let known = sqlx::query_scalar!(
-    "SELECT name FROM secrets WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2)",
-    org,
-    project,
-  )
-  .fetch_all(&state.db)
-  .await?;
-  let unknown: Vec<&String> = wanted.iter().filter(|name| !known.contains(name)).collect();
+  let known = crate::api::variables::resolve(&state.db, org, scope.project, scope.environment).await?;
+  if page && let Some(secret) = known.iter().find(|value| value.secret && wanted.contains(&value.name)) {
+    return Err(no_secret(&secret.name));
+  }
+  let unknown: Vec<&String> = wanted
+    .iter()
+    .filter(|name| !known.iter().any(|value| value.name == **name))
+    .collect();
   let Some(first) = unknown.first() else {
     return Ok(());
   };
@@ -582,9 +686,9 @@ async fn check_references_with(
     .collect::<Vec<_>>()
     .join(", ");
   let message = if unknown.len() == 1 {
-    format!("there is no secret named {list}; add it under Settings, Secrets")
+    format!("there is no secret or variable named {list}; add it under Settings, Variables or Secrets")
   } else {
-    format!("there are no secrets named {list}; add them under Settings, Secrets")
+    format!("there are no secrets or variables named {list}; add them under Settings, Variables or Secrets")
   };
   Err(ApiError::invalid(secret_field(config, first), message))
 }
@@ -744,8 +848,9 @@ async fn insert(
   let id = sqlx::query_scalar!(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
-                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere,
+                           environment_id, variables)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
        RETURNING id"#,
     org,
     valid.project,
@@ -768,6 +873,8 @@ async fn insert(
     valid.policy.run_strategy.as_str(),
     valid.severity.as_str(),
     valid.policy.retry_elsewhere,
+    valid.environment,
+    json!(valid.variables),
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -788,12 +895,13 @@ async fn update_fields(
     r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
          retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
          key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
-         run_strategy = $18, severity = $19, retry_elsewhere = $20, version = version + 1, updated_at = now()
+         run_strategy = $18, severity = $19, retry_elsewhere = $20, environment_id = $21, variables = $22,
+         version = version + 1, updated_at = now()
        WHERE id = $1 AND org_id = $2
          AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
-              run_strategy, severity, retry_elsewhere)
-             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20)
+              run_strategy, severity, retry_elsewhere, environment_id, variables)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20, $21, $22)
        RETURNING id"#,
     id,
     org,
@@ -815,6 +923,8 @@ async fn update_fields(
     valid.policy.run_strategy.as_str(),
     valid.severity.as_str(),
     valid.policy.retry_elsewhere,
+    valid.environment,
+    json!(valid.variables),
   )
   .fetch_optional(&mut **tx)
   .await?
@@ -1151,8 +1261,15 @@ pub struct TestRequest {
   pub config: CheckConfig,
   pub location_id: Uuid,
   pub timeout_ms: Option<u32>,
-  /// Resolves secrets as this project's checks would.
+  /// Resolves secrets and variables as this project's checks would.
   pub project_id: Option<Uuid>,
+  /// And as those running in this environment of the project would.
+  #[serde(default)]
+  pub environment_id: Option<Uuid>,
+  /// Variable values as a saved check's own, over every scope's. Shown in
+  /// the result as they are.
+  #[serde(default)]
+  pub variables: BTreeMap<String, String>,
   /// Values for `{{NAME}}` and `process.env.NAME` in this test only, over
   /// any secret of the same name. They are kept encrypted on the job until
   /// it ends and redacted from its report like secrets.
@@ -1218,7 +1335,21 @@ async fn test_config(
   }
   body.config.validate()?;
   validate_env(&body.env)?;
-  check_references_with(&state, access.org_id, body.project_id, &body.config, &body.env).await?;
+  crate::api::variables::validate_values("variables", &body.variables)?;
+  if let Some(environment) = body.environment_id {
+    let project = body
+      .project_id
+      .ok_or_else(|| ApiError::invalid("environmentId", "name the project the environment belongs to"))?;
+    environment_in(&state, access.org_id, project, environment).await?;
+  }
+  let scope = References {
+    project: body.project_id,
+    environment: body.environment_id,
+    variables: &body.variables,
+    supplied: &body.env,
+    declared: &std::collections::BTreeSet::new(),
+  };
+  check_references(&state, access.org_id, &body.config, &scope).await?;
   if body.config.kind() == CheckKind::Heartbeat {
     return Err(ApiError::Unprocessable(
       "heartbeat checks cannot be tested this way; ping their URL".to_owned(),
@@ -1232,6 +1363,8 @@ async fn test_config(
       config: &body.config,
       timeout_ms: body.timeout_ms,
       project: body.project_id,
+      environment: body.environment_id,
+      variables: body.variables,
       draft: None,
       user: access.actor.user_id(),
       env: body.env,
@@ -1247,6 +1380,8 @@ pub struct Trial<'a> {
   pub config: &'a CheckConfig,
   pub timeout_ms: Option<u32>,
   pub project: Option<Uuid>,
+  pub environment: Option<Uuid>,
+  pub variables: BTreeMap<String, String>,
   pub draft: Option<Uuid>,
   pub user: Option<Uuid>,
   pub env: Vec<EnvOverride>,
@@ -1274,6 +1409,8 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     config,
     timeout_ms,
     project,
+    environment,
+    variables,
     draft,
     user,
     env,
@@ -1295,6 +1432,8 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     "config": config,
     "timeoutMs": timeout_ms.unwrap_or(default_timeout).clamp(1_000, 300_000),
     "projectId": project,
+    "environmentId": environment,
+    "variables": variables,
   });
   if !env.is_empty() {
     let sealed = state.crypto.seal_json(&env)?;
@@ -1321,7 +1460,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
       access,
       "check.tested",
       id,
-      json!({ "kind": config.kind(), "locationId": location, "env": names }),
+      json!({ "kind": config.kind(), "locationId": location, "environmentId": environment, "env": names }),
     )
     .await?;
   }

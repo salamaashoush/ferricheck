@@ -1,27 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT key AS \"key!\", id FROM checks WHERE project_id = $1 AND key IS NOT NULL",
+  "query": "SELECT name, value FROM variables WHERE project_id = $1 AND environment_id IS NULL",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "key!",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "checks",
-            "name": "key"
+            "table": "variables",
+            "name": "name"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "id",
-        "type_info": "Uuid",
+        "name": "value",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "checks",
-            "name": "id"
+            "table": "variables",
+            "name": "value"
           }
         }
       }
@@ -32,9 +32,9 @@
       ]
     },
     "nullable": [
-      true,
+      false,
       false
     ]
   },
-  "hash": "26a18cdd012521c5adf2137a1aa38e593051b3e3a07e086c93e53d6d577f2910"
+  "hash": "317630d4770f423b4ea843a677f1afa59455a78fc7f82ae598bcee167eda73f0"
 }

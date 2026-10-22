@@ -88,7 +88,8 @@ pub struct Job {
   pub kind: JobKind,
   pub attempt: u16,
   pub task: Task,
-  /// Secrets the check may reference, decrypted for this job only.
+  /// The secrets and variables the check references, secrets decrypted
+  /// for this job only.
   #[serde(default)]
   pub env: Vec<EnvVar>,
   pub lease_ms: u32,
@@ -128,13 +129,24 @@ pub struct CheckSpec {
 pub struct EnvVar {
   pub name: String,
   pub value: String,
+  /// Redacted from everything the runner reports. A variable (`false`) is
+  /// shown as it is. A control plane that predates variables sends no
+  /// flag, and its values are all secrets.
+  #[serde(default = "secret")]
+  pub secret: bool,
+}
+
+const fn secret() -> bool {
+  true
 }
 
 impl std::fmt::Debug for EnvVar {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let value: &dyn std::fmt::Debug = if self.secret { &"<redacted>" } else { &self.value };
     f.debug_struct("EnvVar")
       .field("name", &self.name)
-      .field("value", &"<redacted>")
+      .field("value", value)
+      .field("secret", &self.secret)
       .finish()
   }
 }
@@ -421,7 +433,8 @@ mod tests {
       },
       env: vec![EnvVar {
         name: "TOKEN".into(),
-        value: "secret".into(),
+        value: "s3cr3t-token".into(),
+        secret: true,
       }],
       lease_ms: 60_000,
       capture: CaptureDirective::default(),
@@ -433,7 +446,15 @@ mod tests {
     assert_eq!(value["task"]["config"]["port"], 443);
     let back: Job = serde_json::from_value(value).unwrap();
     assert!(matches!(back.task, Task::Check { .. }));
-    assert!(!format!("{job:?}").contains("secret"));
+    assert!(!format!("{job:?}").contains("s3cr3t-token"));
+  }
+
+  #[test]
+  fn values_without_a_flag_are_secrets() {
+    let old: EnvVar = serde_json::from_str(r#"{ "name": "TOKEN", "value": "s3cr3t" }"#).unwrap();
+    assert!(old.secret, "a control plane that predates variables sends only secrets");
+    let variable: EnvVar = serde_json::from_str(r#"{ "name": "BASE_URL", "value": "x", "secret": false }"#).unwrap();
+    assert!(!variable.secret);
   }
 
   #[test]

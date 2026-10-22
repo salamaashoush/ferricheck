@@ -73,6 +73,7 @@ pub async fn run(
         vars.push(EnvVar {
           name: extract.name.clone(),
           value,
+          secret: true,
         });
         extracted.push(extract.name.clone());
       }

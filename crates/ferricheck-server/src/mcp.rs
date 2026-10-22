@@ -290,6 +290,16 @@ pub struct CreateCheck {
 pub struct Deploy {
   /// The project's slug.
   pub project: String,
+  /// The environment the checks run in, by name. A deploy manages the
+  /// project's checks in that environment only.
+  pub environment: Option<String>,
+  /// The project's variables to set, by name.
+  #[serde(default)]
+  pub variables: std::collections::BTreeMap<String, String>,
+  /// Environments by name, each with the variables it sets over the
+  /// project's: `{ "staging": { "variables": { "BASE_URL": "..." } } }`.
+  #[serde(default)]
+  pub environments: Map<String, Value>,
   /// Declared checks, each with a stable `key`.
   pub checks: Vec<DeployCheckValue>,
   /// Report the changes without making them.
@@ -309,8 +319,10 @@ pub struct TestCheck {
   pub definition: CheckConfigValue,
   /// Where it runs: a location id from `list_locations`.
   pub location_id: String,
-  /// Resolves `{{SECRET}}` names as this project's checks would.
+  /// Resolves `{{NAME}}` secrets and variables as this project's checks would.
   pub project_id: Option<String>,
+  /// And as its checks in this environment would; from `list_environments`.
+  pub environment_id: Option<String>,
   pub timeout_ms: Option<u32>,
   /// Values for `{{NAME}}` in this test only, by name, over any secret of
   /// the same name. Redacted from the result like secrets.
@@ -324,6 +336,11 @@ pub struct TestCheck {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateCheck {
   pub id: String,
+  /// An environment of the check's project from `list_environments`; an
+  /// empty string runs it with the project's values alone.
+  pub environment_id: Option<String>,
+  /// Replaces the check's own variable values.
+  pub variables: Option<std::collections::BTreeMap<String, String>>,
   /// The `version` the edit starts from, as `get_check` returned it. If the
   /// check changed since, the update fails instead of overwriting the newer
   /// edit.
@@ -355,6 +372,18 @@ pub struct UpdateCheck {
   /// Keys of the check's `config` to set, shaped as `create_check` describes
   /// for its kind; `null` removes a key. The kind cannot change.
   pub config: Option<Map<String, Value>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVariable {
+  /// `UPPER_SNAKE_CASE`.
+  pub name: String,
+  pub value: String,
+  /// Leave out, with `environment_id`, for a variable every project shares.
+  pub project_id: Option<String>,
+  /// An environment from `list_environments`, whose checks read this value
+  /// over the project's.
+  pub environment_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -550,6 +579,9 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ("wait_for_batch", Method::GET, "/api/v1/orgs/{org}/batches/{id}"),
   ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
   ("list_locations", Method::GET, "/api/v1/orgs/{org}/locations"),
+  ("list_environments", Method::GET, "/api/v1/orgs/{org}/environments"),
+  ("list_variables", Method::GET, "/api/v1/orgs/{org}/variables"),
+  ("set_variable", Method::POST, "/api/v1/orgs/{org}/variables"),
   ("deploy", Method::POST, "/api/v1/orgs/{org}/deploy"),
 ];
 
@@ -1045,6 +1077,18 @@ impl Mcp {
             ("version", p.version.map(Value::from)),
             ("name", p.name.clone().map(Value::from)),
             ("projectId", p.project_id.clone().map(Value::from)),
+            (
+              "environmentId",
+              p.environment_id
+                .clone()
+                .map(|id| if id.is_empty() { Value::Null } else { Value::from(id) }),
+            ),
+            (
+              "variables",
+              p.variables
+                .clone()
+                .map(|values| Value::Object(values.into_iter().map(|(k, v)| (k, Value::from(v))).collect())),
+            ),
             ("enabled", p.enabled.map(Value::from)),
             ("intervalSeconds", p.interval_seconds.map(Value::from)),
             ("timeoutMs", p.timeout_ms.map(Value::from)),
@@ -1167,6 +1211,7 @@ impl Mcp {
         }
         body["locationId"] = Value::from(p.location_id);
         body["projectId"] = p.project_id.map_or(Value::Null, Value::from);
+        body["environmentId"] = p.environment_id.map_or(Value::Null, Value::from);
         body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
         body["env"] = p
           .env
@@ -1324,6 +1369,77 @@ impl Mcp {
   }
 
   #[tool(
+    description = "Every project's environments (staging, production), with their ids and how many checks run in each.",
+    output_schema = output_items("Environment"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_environments(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let environments = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/environments"), None)
+          .await?;
+        Ok(items(environments))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Variables checks read as {{NAME}} or process.env.NAME, with their values, for the organization (projectId null), a project, or one of its environments (environmentId set). A check reads each name from its environment first, then its project, then the organization.",
+    output_schema = output_items("Variable"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_variables(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let variables = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/variables"), None)
+          .await?;
+        Ok(items(variables))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Set a variable, creating it when the scope has none of that name. Not for credentials: a variable is shown in clear everywhere; ask the user to add a secret in the web app instead.",
+    output_schema = output("Variable"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn set_variable(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<SetVariable>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let base = format!("/api/v1/orgs/{org}/variables");
+        let variables = self.call(&parts, Method::GET, &base, None).await?;
+        let holds = |variable: &Value, field: &str, wanted: Option<&str>| variable[field].as_str() == wanted;
+        let existing = variables.as_array().into_iter().flatten().find(|variable| {
+          variable["name"] == p.name.as_str()
+            && holds(variable, "environmentId", p.environment_id.as_deref())
+            && (p.environment_id.is_some() || holds(variable, "projectId", p.project_id.as_deref()))
+        });
+        if let Some(id) = existing.and_then(|variable| variable["id"].as_str()) {
+          let body = json!({ "value": p.value });
+          return self
+            .call(&parts, Method::PUT, &format!("{base}/{id}"), Some(body))
+            .await;
+        }
+        let body = json!({ "name": p.name, "value": p.value, "projectId": p.project_id,
+                           "environmentId": p.environment_id });
+        self.call(&parts, Method::POST, &base, Some(body)).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "Locations checks can run from, with their ids, slugs and how many runners are online.",
     output_schema = output_items("Location"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -1355,8 +1471,9 @@ impl Mcp {
       async {
         let org = self.org(&parts).await?;
         let checks: Vec<Value> = p.checks.into_iter().map(|check| check.0).collect();
-        let body =
-          json!({ "project": p.project, "checks": checks, "dryRun": p.dry_run, "confirmation": p.confirmation });
+        let body = json!({ "project": p.project, "environment": p.environment, "variables": p.variables,
+                           "environments": p.environments, "checks": checks, "dryRun": p.dry_run,
+                           "confirmation": p.confirmation });
         self
           .send(
             &parts,
@@ -1434,7 +1551,9 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Acknowledge or resolve \
   incidents with acknowledge_incident and resolve_incident. To write a check, take ids from list_projects and \
   list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
-  update_check. trigger_checks runs many checks at once and wait_for_batch returns when they settle. Tools that \
+  update_check. Checks read {{NAME}} and process.env.NAME from secrets and variables (list_variables, \
+  set_variable), each name from the check's environment (list_environments) first, then its project, then the \
+  organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. Tools that \
   start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \

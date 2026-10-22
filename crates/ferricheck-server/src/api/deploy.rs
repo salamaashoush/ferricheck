@@ -3,12 +3,17 @@
 //! creates, updates or (with `prune`) deletes key-managed checks so the
 //! project matches the declaration. Checks made in the web app have no key
 //! and are never touched, until an export hands them to code.
+//!
+//! A deploy manages the checks of one project and environment. The same
+//! declaration deployed with `environment = "staging"` and then
+//! `"production"` keeps one set of checks in each, reading each
+//! environment's variables from the declaration's overlay for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::State;
-use ferricheck_core::{CheckConfig, RunPolicy, Severity};
+use ferricheck_core::{CheckConfig, Role, RunPolicy, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -16,7 +21,8 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::check_edits::record_version;
-use crate::api::checks::{CheckFilter, CheckInput, FirstRun, Validated, fetch, store, validate};
+use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch, store, validate_with};
+use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
 use crate::auth::OrgAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -37,6 +43,9 @@ pub struct DeployCheck {
   pub name: String,
   #[serde(flatten)]
   pub config: CheckConfig,
+  /// The check's own variable values, over the environment's and project's.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub variables: BTreeMap<String, String>,
   #[serde(default = "yes")]
   pub enabled: bool,
   pub interval_seconds: u32,
@@ -65,11 +74,30 @@ const fn yes() -> bool {
   true
 }
 
+/// An environment's values in a declaration, over the project's.
+#[derive(Debug, Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct EnvironmentOverlay {
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub variables: BTreeMap<String, String>,
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployRequest {
   /// The project's slug.
   pub project: String,
+  /// The environment the declared checks run in, by name. The deploy
+  /// creates, updates and prunes only the project's checks in it.
+  #[serde(default)]
+  pub environment: Option<String>,
+  /// The project's variables. Each one listed is set; others are left as
+  /// they are.
+  #[serde(default)]
+  pub variables: BTreeMap<String, String>,
+  /// Environments by name, each with its variables over the project's.
+  /// Missing ones are created; none is deleted.
+  #[serde(default)]
+  pub environments: BTreeMap<String, EnvironmentOverlay>,
   pub checks: Vec<DeployCheck>,
   /// Report what would change without changing it.
   #[serde(default)]
@@ -89,6 +117,11 @@ pub struct DeployResult {
   pub updated: Vec<String>,
   pub unchanged: Vec<String>,
   pub deleted: Vec<String>,
+  /// Environments the deploy created.
+  pub environments: Vec<String>,
+  /// Variables it created or changed: `NAME` for the project's,
+  /// `environment/NAME` for an environment's.
+  pub variables: Vec<String>,
   pub dry_run: bool,
 }
 
@@ -141,6 +174,158 @@ async fn project_id(state: &AppState, access: &OrgAccess, slug: &str) -> ApiResu
   Ok(project)
 }
 
+/// The environments and variables a declaration sets, validated, with an id
+/// chosen for each environment it creates so its checks can name it before
+/// it exists.
+struct Configuration {
+  /// The environment the checks run in.
+  environment: Option<Uuid>,
+  /// Each declared environment: name, id, whether it is new, its variables.
+  environments: Vec<(String, Uuid, bool, BTreeMap<String, String>)>,
+  variables: BTreeMap<String, String>,
+}
+
+impl Configuration {
+  async fn read(state: &AppState, project: Uuid, request: &DeployRequest) -> ApiResult<Self> {
+    variables::validate_values("variables", &request.variables)?;
+    for (name, overlay) in &request.environments {
+      if !crate::api::environments::valid_name(name) {
+        return Err(ApiError::invalid(
+          format!("environments.{name}"),
+          "an environment name like staging: lowercase letters, digits, dashes and underscores",
+        ));
+      }
+      variables::validate_values(&format!("environments.{name}.variables"), &overlay.variables)?;
+    }
+    let existing: BTreeMap<String, Uuid> =
+      sqlx::query!("SELECT id, name FROM environments WHERE project_id = $1", project)
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .map(|row| (row.name, row.id))
+        .collect();
+    let environments: Vec<_> = request
+      .environments
+      .iter()
+      .map(|(name, overlay)| {
+        let (id, new) = existing
+          .get(name)
+          .map_or_else(|| (Uuid::now_v7(), true), |id| (*id, false));
+        (name.clone(), id, new, overlay.variables.clone())
+      })
+      .collect();
+    let environment = match &request.environment {
+      None => None,
+      Some(name) => Some(
+        environments
+          .iter()
+          .find(|(declared, ..)| declared == name)
+          .map(|(_, id, ..)| *id)
+          .or_else(|| existing.get(name).copied())
+          .ok_or_else(|| {
+            ApiError::invalid(
+              "environment",
+              format!(
+                "project `{}` has no environment `{name}`; declare it under [environments.{name}]",
+                request.project
+              ),
+            )
+          })?,
+      ),
+    };
+    Ok(Self {
+      environment,
+      environments,
+      variables: request.variables.clone(),
+    })
+  }
+
+  /// What the checks may name before the transaction that creates it.
+  fn declared(&self) -> Declared {
+    let mut names: BTreeSet<String> = self.variables.keys().cloned().collect();
+    let mut environment = None;
+    if let Some((_, id, new, values)) = self
+      .environments
+      .iter()
+      .find(|(_, id, ..)| Some(*id) == self.environment)
+    {
+      names.extend(values.keys().cloned());
+      environment = new.then_some(*id);
+    }
+    Declared {
+      variables: names,
+      environment,
+    }
+  }
+
+  /// Creates the new environments and sets the variables. Changing either
+  /// takes what changing them in the web app takes: a project admin, and
+  /// for a key the `secrets:write` scope.
+  async fn apply(
+    &self,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    access: &OrgAccess,
+    project: Uuid,
+    result: &mut DeployResult,
+  ) -> ApiResult<()> {
+    for (name, id, new, _) in &self.environments {
+      if *new {
+        sqlx::query!(
+          "INSERT INTO environments (id, org_id, project_id, name) VALUES ($1, $2, $3, $4)",
+          id,
+          access.org_id,
+          project,
+          name,
+        )
+        .execute(&mut **tx)
+        .await?;
+        audit::record(
+          &mut **tx,
+          access,
+          "environment.created",
+          name,
+          json!({ "projectId": project, "environmentId": id, "deploy": true }),
+        )
+        .await?;
+        result.environments.push(name.clone());
+      }
+    }
+    let project_scope = Scope {
+      project: Some(project),
+      environment: None,
+    };
+    for (name, value) in &self.variables {
+      if variables::set(tx, access, project_scope, name, value, json!({ "deploy": true }))
+        .await?
+        .is_some()
+      {
+        result.variables.push(name.clone());
+      }
+    }
+    for (environment, id, _, values) in &self.environments {
+      let scope = Scope {
+        project: Some(project),
+        environment: Some(*id),
+      };
+      for (name, value) in values {
+        if variables::set(tx, access, scope, name, value, json!({ "deploy": true }))
+          .await?
+          .is_some()
+        {
+          result.variables.push(format!("{environment}/{name}"));
+        }
+      }
+    }
+    if !result.environments.is_empty() || !result.variables.is_empty() {
+      access.require_in(project, Role::Admin, "project").map_err(|_| {
+        ApiError::Forbidden("this deploy changes variables or environments, which only a project admin can")
+      })?;
+      access.require_scope(crate::scopes::Scope::SecretsWrite)?;
+    }
+    Ok(())
+  }
+}
+
 struct Prepared {
   keys: BTreeSet<String>,
   existing: BTreeMap<String, Uuid>,
@@ -148,7 +333,13 @@ struct Prepared {
 }
 
 /// Validates the whole declaration before anything is written.
-async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployCheck>) -> ApiResult<Prepared> {
+async fn prepare(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  configuration: &Configuration,
+  checks: Vec<DeployCheck>,
+) -> ApiResult<Prepared> {
   let mut keys: BTreeSet<String> = BTreeSet::new();
   for check in &checks {
     if !valid_key(&check.key) {
@@ -167,8 +358,10 @@ async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployC
     .collect();
   let locations = location_ids(state, org, &slugs).await?;
   let existing: BTreeMap<String, Uuid> = sqlx::query!(
-    r#"SELECT key AS "key!", id FROM checks WHERE project_id = $1 AND key IS NOT NULL"#,
-    project
+    r#"SELECT key AS "key!", id FROM checks
+       WHERE project_id = $1 AND environment_id IS NOT DISTINCT FROM $2 AND key IS NOT NULL"#,
+    project,
+    configuration.environment,
   )
   .fetch_all(&state.db)
   .await?
@@ -176,13 +369,16 @@ async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployC
   .map(|row| (row.key, row.id))
   .collect();
 
+  let declared = configuration.declared();
   let mut validated = Vec::with_capacity(checks.len());
   for check in checks {
     let current = existing.get(&check.key).copied();
     let input = CheckInput {
       project_id: project,
+      environment_id: configuration.environment,
       name: check.name,
       config: check.config,
+      variables: check.variables,
       enabled: check.enabled,
       interval_seconds: check.interval_seconds,
       timeout_ms: check.timeout_ms,
@@ -200,7 +396,7 @@ async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployC
         .collect(),
       version: None,
     };
-    let valid = validate(state, org, input, current)
+    let valid = validate_with(state, org, input, current, &declared)
       .await
       .map_err(|error| ApiError::Unprocessable(format!("{}: {error}", check.key)))?;
     validated.push((check.key, current, valid));
@@ -246,48 +442,28 @@ async fn deploy(
 ) -> ApiResult<Json<DeployResult>> {
   let declared = json!({
     "project": request.project,
+    "environment": request.environment,
+    "variables": request.variables,
+    "environments": serde_json::to_value(&request.environments).map_err(anyhow::Error::from)?,
     "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
     "prune": request.prune,
   });
   let project = project_id(&state, &access, &request.project).await?;
+  let configuration = Configuration::read(&state, project, &request).await?;
 
   let Prepared {
     keys,
     existing,
     validated,
-  } = prepare(&state, access.org_id, project, request.checks).await?;
+  } = prepare(&state, access.org_id, project, &configuration, request.checks).await?;
 
   let mut result = DeployResult {
     dry_run: request.dry_run,
     ..DeployResult::default()
   };
   let mut tx = state.db.begin().await?;
-  let mut changed = Vec::new();
-  for (key, current, valid) in &validated {
-    let (id, did_change) = store(&mut tx, &access, *current, Some(key), valid, FirstRun::Spread)
-      .await
-      .map_err(|error| ApiError::Unprocessable(format!("{key}: {error}")))?;
-    match (current, did_change) {
-      (None, _) => result.created.push(key.clone()),
-      (Some(_), true) => result.updated.push(key.clone()),
-      (Some(_), false) => result.unchanged.push(key.clone()),
-    }
-    if did_change {
-      let delta = record_version(&mut tx, id, &access).await?;
-      let (action, data) = match current {
-        None => (
-          "check.created",
-          json!({ "name": valid.name, "key": key, "deploy": true }),
-        ),
-        Some(_) => (
-          "check.updated",
-          json!({ "name": valid.name, "key": key, "deploy": true, "changes": delta }),
-        ),
-      };
-      audit::record(&mut *tx, &access, action, id, data).await?;
-      changed.push(id);
-    }
-  }
+  configuration.apply(&mut tx, &access, project, &mut result).await?;
+  let changed = store_all(&mut tx, &access, &validated, &mut result).await?;
   let pruned = if request.prune {
     prune(&mut tx, &access, &existing, &keys, &mut result.deleted).await?
   } else {
@@ -328,7 +504,8 @@ async fn deploy(
     &access,
     "checks.deployed",
     &request.project,
-    json!({ "created": result.created, "updated": result.updated, "deleted": result.deleted }),
+    json!({ "environment": request.environment, "created": result.created, "updated": result.updated,
+            "deleted": result.deleted, "environments": result.environments, "variables": result.variables }),
   )
   .await?;
   tx.commit().await?;
@@ -342,6 +519,43 @@ async fn deploy(
     });
   }
   Ok(Json(result))
+}
+
+/// Stores each validated check, sorting its key into the result, and
+/// returns the ids of those that changed.
+async fn store_all(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &OrgAccess,
+  validated: &[(String, Option<Uuid>, Validated)],
+  result: &mut DeployResult,
+) -> ApiResult<Vec<Uuid>> {
+  let mut changed = Vec::new();
+  for (key, current, valid) in validated {
+    let (id, did_change) = store(tx, access, *current, Some(key), valid, FirstRun::Spread)
+      .await
+      .map_err(|error| ApiError::Unprocessable(format!("{key}: {error}")))?;
+    match (current, did_change) {
+      (None, _) => result.created.push(key.clone()),
+      (Some(_), true) => result.updated.push(key.clone()),
+      (Some(_), false) => result.unchanged.push(key.clone()),
+    }
+    if did_change {
+      let delta = record_version(tx, id, access).await?;
+      let (action, data) = match current {
+        None => (
+          "check.created",
+          json!({ "name": valid.name, "key": key, "deploy": true }),
+        ),
+        Some(_) => (
+          "check.updated",
+          json!({ "name": valid.name, "key": key, "deploy": true, "changes": delta }),
+        ),
+      };
+      audit::record(&mut **tx, access, action, id, data).await?;
+      changed.push(id);
+    }
+  }
+  Ok(changed)
 }
 
 /// Deletes the project's checks the declaration no longer names, with their
@@ -381,12 +595,22 @@ async fn prune(
 pub struct ExportRequest {
   /// The project's slug.
   pub project: String,
+  /// The checks of this environment, by name; without it, the checks that
+  /// run in none.
+  #[serde(default)]
+  pub environment: Option<String>,
 }
 
 /// What `deploy` takes, without its options.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Declaration {
   pub project: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub environment: Option<String>,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub variables: BTreeMap<String, String>,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub environments: BTreeMap<String, EnvironmentOverlay>,
   pub checks: Vec<DeployCheck>,
 }
 
@@ -415,10 +639,11 @@ fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
   key
 }
 
-/// A project's checks exactly as `deploy` takes them, so what was built in
-/// the web app can move into a repository. Exporting hands the project to
-/// code: a check without a key gets one derived from its name, and from then
-/// on a deploy that leaves it out deletes it.
+/// A project's checks in one environment exactly as `deploy` takes them,
+/// with the project's variables and every environment's, so what was built
+/// in the web app can move into a repository. Exporting hands those checks
+/// to code: a check without a key gets one derived from its name, and from
+/// then on a deploy that leaves it out deletes it.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/export", tag = "checks", params(("org" = String, Path)),
   request_body = ExportRequest, responses((status = 200, body = Declaration)))]
 async fn export(
@@ -427,10 +652,31 @@ async fn export(
   Json(request): Json<ExportRequest>,
 ) -> ApiResult<Json<Declaration>> {
   let project = project_id(&state, &access, &request.project).await?;
+  let environment = match &request.environment {
+    None => None,
+    Some(name) => Some(
+      sqlx::query_scalar!(
+        "SELECT id FROM environments WHERE project_id = $1 AND name = $2",
+        project,
+        name
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .ok_or_else(|| {
+        ApiError::invalid(
+          "environment",
+          format!("project `{}` has no environment `{name}`", request.project),
+        )
+      })?,
+    ),
+  };
+  let (variables, environments) = configuration_of(&state, project).await?;
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
-    "SELECT id, name, key FROM checks WHERE project_id = $1 ORDER BY name, id FOR UPDATE",
-    project
+    "SELECT id, name, key FROM checks WHERE project_id = $1 AND environment_id IS NOT DISTINCT FROM $2
+     ORDER BY name, id FOR UPDATE",
+    project,
+    environment,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -451,7 +697,7 @@ async fn export(
       &access,
       "checks.exported",
       &request.project,
-      json!({ "adopted": adopted }),
+      json!({ "environment": request.environment, "adopted": adopted }),
     )
     .await?;
   }
@@ -461,7 +707,11 @@ async fn export(
     project: Some(project),
     ..CheckFilter::default()
   };
-  let checks = fetch(&state, &access, None, &filter).await?;
+  let checks: Vec<_> = fetch(&state, &access, None, &filter)
+    .await?
+    .into_iter()
+    .filter(|check| check.environment_id == environment)
+    .collect();
   let ids: Vec<Uuid> = checks.iter().flat_map(|c| c.locations.iter().copied()).collect();
   let slugs: BTreeMap<Uuid, String> = sqlx::query!("SELECT id, slug FROM locations WHERE id = ANY($1)", &ids)
     .fetch_all(&state.db)
@@ -477,6 +727,7 @@ async fn export(
       key: check.deploy_key.unwrap_or_default(),
       name: check.name,
       config: check.config,
+      variables: check.variables,
       enabled: check.enabled,
       interval_seconds: number(check.interval_seconds),
       timeout_ms: Some(number(check.timeout_ms)),
@@ -492,8 +743,44 @@ async fn export(
     .collect();
   Ok(Json(Declaration {
     project: request.project,
+    environment: request.environment,
+    variables,
+    environments,
     checks,
   }))
+}
+
+/// The project's variables and every environment with its own, as a
+/// declaration writes them. Secrets stay out: their values are never read
+/// back.
+async fn configuration_of(
+  state: &AppState,
+  project: Uuid,
+) -> ApiResult<(BTreeMap<String, String>, BTreeMap<String, EnvironmentOverlay>)> {
+  let variables = sqlx::query!(
+    "SELECT name, value FROM variables WHERE project_id = $1 AND environment_id IS NULL",
+    project
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|row| (row.name, row.value))
+  .collect();
+  let mut environments: BTreeMap<String, EnvironmentOverlay> = BTreeMap::new();
+  for row in sqlx::query!(
+    r#"SELECT e.name AS "name!", v.name AS "variable?", v.value AS "value?" FROM environments e
+       LEFT JOIN variables v ON v.environment_id = e.id WHERE e.project_id = $1"#,
+    project
+  )
+  .fetch_all(&state.db)
+  .await?
+  {
+    let overlay = environments.entry(row.name).or_default();
+    if let (Some(name), Some(value)) = (row.variable, row.value) {
+      overlay.variables.insert(name, value);
+    }
+  }
+  Ok((variables, environments))
 }
 
 #[cfg(test)]

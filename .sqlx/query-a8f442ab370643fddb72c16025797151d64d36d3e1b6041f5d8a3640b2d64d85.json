@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name AS \"name!\" FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)\n           UNION SELECT name FROM variables WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a8f442ab370643fddb72c16025797151d64d36d3e1b6041f5d8a3640b2d64d85"
+}

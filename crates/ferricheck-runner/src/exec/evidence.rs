@@ -649,6 +649,7 @@ mod tests {
     Secrets::new(vec![EnvVar {
       name: "APP_PASSWORD".into(),
       value: "s3cr3t-value".into(),
+      secret: true,
     }])
   }
 

@@ -127,7 +127,7 @@ impl ProjectCache {
     if let Some(job) = id("jobId") {
       return job_project(state, job).await;
     }
-    None
+    id("projectId")
   }
 
   async fn cached(&mut self, id: Uuid, lookup: impl Future<Output = Option<Uuid>>) -> Option<Uuid> {

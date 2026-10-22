@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,\n              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until,\n              CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,\n              CASE WHEN c.muted_until > now() THEN c.mute_reason END AS mute_reason, c.ping_token, c.version,\n              c.key, c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h,\n              CASE WHEN w.runs > 0 THEN 100.0 * w.flaky / w.runs END::float8 AS flake_rate_7d\n       FROM checks c\n       LEFT JOIN users mu ON mu.id = c.muted_by_user\n       LEFT JOIN api_keys mk ON mk.id = c.muted_by_key\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')\n       ) w ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))\n       ORDER BY c.name, c.id",
+  "query": "SELECT c.id, c.project_id, c.environment_id, c.name, c.kind, c.config, c.variables, c.enabled,\n              c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,\n              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until,\n              CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,\n              CASE WHEN c.muted_until > now() THEN c.mute_reason END AS mute_reason, c.ping_token, c.version,\n              c.key, c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h,\n              CASE WHEN w.runs > 0 THEN 100.0 * w.flaky / w.runs END::float8 AS flake_rate_7d\n       FROM checks c\n       LEFT JOIN users mu ON mu.id = c.muted_by_user\n       LEFT JOIN api_keys mk ON mk.id = c.muted_by_key\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')\n       ) w ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))\n         AND ($8::uuid IS NULL OR c.environment_id = $8)\n       ORDER BY c.name, c.id",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "environment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "environment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "config",
         "type_info": "Jsonb",
         "origin": {
@@ -59,7 +70,18 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
+        "name": "variables",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "variables"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "enabled",
         "type_info": "Bool",
         "origin": {
@@ -70,7 +92,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "interval_seconds",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "timeout_ms",
         "type_info": "Int4",
         "origin": {
@@ -92,7 +114,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "retries",
         "type_info": "Int2",
         "origin": {
@@ -103,7 +125,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "degraded_ms",
         "type_info": "Int4",
         "origin": {
@@ -114,7 +136,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "failure_threshold",
         "type_info": "Int2",
         "origin": {
@@ -125,7 +147,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "recovery_threshold",
         "type_info": "Int2",
         "origin": {
@@ -136,7 +158,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "retry_delay_seconds",
         "type_info": "Int4",
         "origin": {
@@ -147,7 +169,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "retry_backoff",
         "type_info": "Text",
         "origin": {
@@ -158,7 +180,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 16,
         "name": "retry_elsewhere",
         "type_info": "Bool",
         "origin": {
@@ -169,7 +191,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 17,
         "name": "location_quorum",
         "type_info": "Int2",
         "origin": {
@@ -180,7 +202,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 18,
         "name": "run_strategy",
         "type_info": "Text",
         "origin": {
@@ -191,7 +213,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 19,
         "name": "severity",
         "type_info": "Text",
         "origin": {
@@ -202,7 +224,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 20,
         "name": "tags",
         "type_info": "TextArray",
         "origin": {
@@ -213,7 +235,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 21,
         "name": "muted_until",
         "type_info": "Timestamptz",
         "origin": {
@@ -224,19 +246,19 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 22,
         "name": "muted_by",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 21,
+        "ordinal": 23,
         "name": "mute_reason",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 24,
         "name": "ping_token",
         "type_info": "Text",
         "origin": {
@@ -247,7 +269,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 25,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -258,7 +280,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 26,
         "name": "key",
         "type_info": "Text",
         "origin": {
@@ -269,7 +291,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 27,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -280,7 +302,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 28,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -291,31 +313,31 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 29,
         "name": "locations!",
         "type_info": "UuidArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 28,
+        "ordinal": 30,
         "name": "states!",
         "type_info": "Jsonb",
         "origin": "Expression"
       },
       {
-        "ordinal": 29,
+        "ordinal": 31,
         "name": "open_incident",
         "type_info": "Uuid",
         "origin": "Expression"
       },
       {
-        "ordinal": 30,
+        "ordinal": 32,
         "name": "uptime_24h",
         "type_info": "Float8",
         "origin": "Expression"
       },
       {
-        "ordinal": 31,
+        "ordinal": 33,
         "name": "flake_rate_7d",
         "type_info": "Float8",
         "origin": "Expression"
@@ -329,11 +351,14 @@
         "Text",
         "Text",
         "Text",
-        "UuidArray"
+        "UuidArray",
+        "Uuid"
       ]
     },
     "nullable": [
       false,
+      false,
+      true,
       false,
       false,
       false,
@@ -367,5 +392,5 @@
       null
     ]
   },
-  "hash": "13efda8d9c564434e56c6d3a497f95647d2ce66c74a49d5508d1075642e46779"
+  "hash": "5011e802d81f5aebc74e53aff9ff8fe60a51ed31b6f3f6c887f9cccd22c9ddb9"
 }

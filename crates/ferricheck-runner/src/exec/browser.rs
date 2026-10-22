@@ -46,12 +46,19 @@ pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
 }
 
 /// The run's ferridriver config. The script's realm reads only its own
-/// directory, writes only its output, and sees exactly the secrets the job
-/// carries in `process.env`; ferridriver also redacts those from the trace,
-/// the report and the error context it writes. Written as JSON so values a
-/// check's owner typed (headers, a base URL) arrive escaped.
+/// directory, writes only its output, and sees exactly the secrets and
+/// variables the job carries in `process.env`; ferridriver also redacts the
+/// secrets from the trace, the report and the error context it writes.
+/// Written as JSON so values a check's owner typed (headers, a base URL)
+/// arrive escaped.
 fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, launch: &Launch) -> serde_json::Value {
   let names: Vec<&str> = secrets.vars().iter().map(|var| var.name.as_str()).collect();
+  let redacted: Vec<&str> = secrets
+    .vars()
+    .iter()
+    .filter(|var| var.secret)
+    .map(|var| var.name.as_str())
+    .collect();
   let mut browser = json!({
     "headless": true,
     "browser": config.browser.as_str(),
@@ -82,7 +89,7 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
       "allowEnv": names,
       "permissions": { "read": ["."], "write": ["./out"], "net": true, "sys": false },
     },
-    "secrets": { "env": names },
+    "secrets": { "env": redacted },
   });
   if launch.trace {
     settings["extensions"] = json!({ "paths": [format!("./{TRACE_EXTENSION}")] });
@@ -967,6 +974,7 @@ mod tests {
     let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
       name: "T".into(),
       value: "s3cr3t-value".into(),
+      secret: true,
     }]);
     let mut tests = Vec::new();
     collect(&report.suites[0], "", &secrets, &mut tests);
@@ -1051,6 +1059,7 @@ mod tests {
     let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
       name: "BASIC_PASSWORD".into(),
       value: "hunter2-long".into(),
+      secret: true,
     }]);
     let config = browser(&json!({
       "device": "iPhone 15",

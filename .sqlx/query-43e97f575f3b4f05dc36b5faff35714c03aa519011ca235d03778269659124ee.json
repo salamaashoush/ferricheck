@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM variables WHERE org_id = $1 AND name = $2\n           AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "43e97f575f3b4f05dc36b5faff35714c03aa519011ca235d03778269659124ee"
+}

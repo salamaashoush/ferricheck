@@ -290,7 +290,8 @@ async fn update(
       })?;
       let wanted: Vec<String> = tls.secret_names().into_iter().collect();
       let known = sqlx::query_scalar!(
-        "SELECT name FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)",
+        r#"SELECT name AS "name!" FROM secrets WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)
+           UNION SELECT name FROM variables WHERE org_id = $1 AND project_id IS NULL AND name = ANY($2)"#,
         access.org_id,
         &wanted,
       )
@@ -299,7 +300,7 @@ async fn update(
       if let Some(missing) = wanted.iter().find(|name| !known.contains(name)) {
         return Err(ApiError::invalid(
           "tls",
-          format!("{missing} is not an organization secret; add it under Secrets first"),
+          format!("{missing} is not an organization secret or variable; add it under Secrets first"),
         ));
       }
       Some(serde_json::to_value(&tls).map_err(anyhow::Error::from)?)

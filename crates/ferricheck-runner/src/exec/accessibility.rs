@@ -161,13 +161,17 @@ struct RawItem {
 
 pub async fn run(
   config: &AccessibilityConfig,
+  secrets: &Secrets,
   timeout: Duration,
   ctx: &Context,
   job: Uuid,
   capture: CaptureDirective,
 ) -> Outcome {
   let started = Instant::now();
-  if let Err(error) = allowed_target(&config.url, ctx).await {
+  // Only variables reach here: the control plane refuses secrets in a page
+  // audit's URL.
+  let url = secrets.render(&config.url);
+  if let Err(error) = allowed_target(&url, ctx).await {
     return Outcome::failed(0, error, RunDetail::default());
   }
   let dir = job_dir(ctx, job);
@@ -195,7 +199,7 @@ pub async fn run(
     "--json",
     "accessibility.js",
     "--",
-    &config.url,
+    &url,
     &options,
   ]);
   let finished = match run_child(child, timeout + Duration::from_secs(30), MAX_OUTPUT).await {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO secrets (org_id, project_id, name, ciphertext) VALUES ($1, $2, $3, $4)\n     RETURNING id, name, project_id, created_at, updated_at",
+  "query": "SELECT id, name, project_id, environment_id, created_at, updated_at FROM secrets\n     WHERE org_id = $1 AND ($2::uuid[] IS NULL OR project_id IS NULL OR project_id = ANY($2))\n     ORDER BY name, project_id NULLS FIRST, environment_id NULLS FIRST",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "environment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "secrets",
+            "name": "environment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -62,18 +73,17 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Bytea"
+        "UuidArray"
       ]
     },
     "nullable": [
       false,
       false,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "fc4779e8982a9bd3c4088492bda70619dfe63e3d7a6e1b8e70f2867abfabfd9a"
+  "hash": "c91b56eab1f9c64d72a5ec3448f036ed3aa9e2c2894ae3b9f831a2bc43470644"
 }

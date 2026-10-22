@@ -1,6 +1,7 @@
-//! Secrets arrive with the job. They are substituted into HTTP definitions
-//! as `{{NAME}}`, passed to browser checks as environment variables, and
-//! scrubbed from everything the runner reports back.
+//! Secrets and variables arrive with the job. Both are substituted into
+//! HTTP definitions as `{{NAME}}` and passed to browser checks as
+//! environment variables; only secrets are scrubbed from everything the
+//! runner reports back.
 
 use ferricheck_core::protocol::EnvVar;
 use ferridriver_trace::redact::Redactor;
@@ -14,7 +15,12 @@ pub struct Secrets {
 impl Secrets {
   #[must_use]
   pub fn new(vars: Vec<EnvVar>) -> Self {
-    let redactor = Redactor::new(vars.iter().map(|var| (var.name.clone(), var.value.clone())));
+    let redactor = Redactor::new(
+      vars
+        .iter()
+        .filter(|var| var.secret)
+        .map(|var| (var.name.clone(), var.value.clone())),
+    );
     Self { vars, redactor }
   }
 
@@ -30,7 +36,7 @@ impl Secrets {
     &self.vars
   }
 
-  /// Replaces `{{NAME}}` with the secret's value. Unknown names are left as
+  /// Replaces `{{NAME}}` with the secret's or variable's value. Unknown names are left as
   /// written, so a typo shows up in the request rather than as an empty string.
   #[must_use]
   pub fn render(&self, template: &str) -> String {
@@ -75,6 +81,7 @@ mod tests {
     Secrets::new(vec![EnvVar {
       name: "TOKEN".into(),
       value: "s3cr3t-value".into(),
+      secret: true,
     }])
   }
 
@@ -85,6 +92,28 @@ mod tests {
     assert_eq!(s.render("{{ TOKEN }}/{{OTHER}}"), "s3cr3t-value/{{OTHER}}");
     assert_eq!(s.render("open {{ brace"), "open {{ brace");
     assert_eq!(s.render("plain"), "plain");
+  }
+
+  #[test]
+  fn shows_variables_as_they_are() {
+    let s = Secrets::new(vec![
+      EnvVar {
+        name: "BASE_URL".into(),
+        value: "https://staging.example.com".into(),
+        secret: false,
+      },
+      EnvVar {
+        name: "TOKEN".into(),
+        value: "s3cr3t-value".into(),
+        secret: true,
+      },
+    ]);
+    let url = s.render("{{BASE_URL}}/me?t={{TOKEN}}");
+    assert_eq!(url, "https://staging.example.com/me?t=s3cr3t-value");
+    assert_eq!(
+      s.redact(&url),
+      "https://staging.example.com/me?t=<secret>TOKEN</secret>"
+    );
   }
 
   #[test]

@@ -174,6 +174,14 @@ pub async fn run_raw(
       .map_or_else(|| "nothing".to_owned(), |v| truncate(v, 200).to_owned());
     secrets.redact(&format!("Expected {}, got {got}", a.assertion))
   });
+  // What each assertion read, passing ones too, is shown on the run page.
+  let assertions = assertions
+    .into_iter()
+    .map(|mut result| {
+      result.actual = result.actual.map(|actual| secrets.redact(&actual));
+      result
+    })
+    .collect();
   let detail = RunDetail {
     assertions,
     timings: Some(last.timings.clone()),
@@ -888,14 +896,17 @@ mod tests {
       EnvVar {
         name: "CORP_CA".into(),
         value: pki.ca_pem.clone(),
+        secret: true,
       },
       EnvVar {
         name: "CLIENT_CERT".into(),
         value: pki.client_cert_pem.clone(),
+        secret: true,
       },
       EnvVar {
         name: "CLIENT_KEY".into(),
         value: pki.client_key_pem.clone(),
+        secret: true,
       },
     ])
   }
@@ -1003,6 +1014,7 @@ mod tests {
     let garbled = Secrets::new(vec![EnvVar {
       name: "CORP_CA".into(),
       value: "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----".into(),
+      secret: true,
     }]);
     let ca_only = TlsOptions {
       ca_bundle: Some("{{CORP_CA}}".into()),
