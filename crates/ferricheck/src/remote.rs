@@ -1,6 +1,8 @@
-//! The control plane as the CLI's commands reach it: a URL, an API key and
-//! the organization the key belongs to.
+//! The control plane as the CLI's commands reach it: a URL, a credential
+//! and the organization it belongs to. The credential is an API key, or in
+//! a CI job given none, the token the job's OIDC id token is exchanged for.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -12,14 +14,27 @@ pub struct Remote {
   /// The control plane's URL.
   #[arg(long, env = "FERRICHECK_URL", default_value = "http://localhost:8080")]
   url: url::Url,
-  /// An API key with the member role or above.
+  /// An API key with the member role or above. Without one, a job on
+  /// GitHub Actions, GitLab CI or Buildkite exchanges its OIDC id token for
+  /// a short-lived token under one of the project's trust policies.
   #[arg(long, env = "FERRICHECK_API_KEY", hide_env_values = true)]
-  api_key: String,
+  api_key: Option<String>,
   /// The organization's slug.
   #[arg(long, env = "FERRICHECK_ORG")]
   org: String,
+  /// The audience to ask the CI provider's id token for; the control
+  /// plane's URL when left out. It must be the trust policy's audience.
+  #[arg(long, env = "FERRICHECK_OIDC_AUDIENCE")]
+  oidc_audience: Option<String>,
+  /// The trust policy to exchange the id token under, when it matches more
+  /// than one.
+  #[arg(long, env = "FERRICHECK_TRUST_POLICY")]
+  trust_policy: Option<String>,
   #[arg(skip)]
   client: reqwest::Client,
+  /// The token an id token was exchanged for, shared by clones.
+  #[arg(skip)]
+  exchanged: Arc<tokio::sync::Mutex<Option<String>>>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -72,6 +87,63 @@ enum Payload<'a> {
 }
 
 impl Remote {
+  /// The bearer token: the API key, or a token exchanged for the CI job's
+  /// id token, exchanged once and again only when `fresh`.
+  async fn bearer(&self, fresh: bool) -> anyhow::Result<String> {
+    if let Some(key) = &self.api_key {
+      return Ok(key.clone());
+    }
+    let mut exchanged = self.exchanged.lock().await;
+    if let Some(token) = exchanged.as_ref().filter(|_| !fresh) {
+      return Ok(token.clone());
+    }
+    let token = self.exchange().await?;
+    *exchanged = Some(token.clone());
+    Ok(token)
+  }
+
+  async fn exchange(&self) -> anyhow::Result<String> {
+    let Some(source) = crate::oidc::detect(|name| std::env::var(name).ok()) else {
+      anyhow::bail!("no API key: set FERRICHECK_API_KEY, or run in a CI job that has an OIDC id token");
+    };
+    let audience = self
+      .oidc_audience
+      .clone()
+      .unwrap_or_else(|| self.url.as_str().trim_end_matches('/').to_owned());
+    let id_token = crate::oidc::id_token(&source, &self.client, &audience).await?;
+    let response = self
+      .client
+      .post(self.url.join("api/v1/auth/oidc/token")?)
+      .json(&serde_json::json!({
+        "organization": self.org,
+        "token": id_token,
+        "policy": self.trust_policy,
+      }))
+      .send()
+      .await
+      .context("reaching the control plane")?;
+    let status = response.status();
+    let answer: Value = response.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+      // Not an ApiFailure: a refused exchange must not read as the API
+      // refusing the exchanged token, which would exchange again.
+      anyhow::bail!(
+        "exchanging the id token from {} for a ferricheck token: {}",
+        source.provider(),
+        failure(status, &answer)
+      );
+    }
+    tracing::info!(
+      policy = answer["policy"].as_str().unwrap_or_default(),
+      project = answer["project"].as_str().unwrap_or_default(),
+      "exchanged the CI job's id token"
+    );
+    answer["token"]
+      .as_str()
+      .map(str::to_owned)
+      .context("the exchange answered without a token")
+  }
+
   /// Sends a request under `/api/v1/orgs/{org}/` and returns the answer, or
   /// fails with the API's own message.
   pub async fn send(&self, method: Method, path: &str, body: Option<&Value>) -> anyhow::Result<Value> {
@@ -104,16 +176,22 @@ impl Remote {
   /// A `GET` whose answer is text rather than JSON, such as JSON Lines.
   pub async fn text(&self, path: &str) -> anyhow::Result<String> {
     let url = self.url.join(&format!("api/v1/orgs/{}/{path}", self.org))?;
-    let response = self
-      .client
-      .get(url)
-      .bearer_auth(&self.api_key)
-      .send()
-      .await
-      .map_err(anyhow::Error::from)
-      .context("reaching the control plane")?;
-    let status = response.status();
-    let text = response.text().await.context("reading the answer")?;
+    let mut fresh = false;
+    let (status, text) = loop {
+      let response = self
+        .client
+        .get(url.clone())
+        .bearer_auth(self.bearer(fresh).await?)
+        .send()
+        .await
+        .map_err(anyhow::Error::from)
+        .context("reaching the control plane")?;
+      let status = response.status();
+      if self.reexchange(status, &mut fresh) {
+        continue;
+      }
+      break (status, response.text().await.context("reading the answer")?);
+    };
     if !status.is_success() {
       let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
       return Err(failure(status, &answer).into());
@@ -138,6 +216,16 @@ impl Remote {
     }
   }
 
+  /// An exchanged token the control plane no longer accepts (expired, or
+  /// its policy changed) is exchanged again, once.
+  fn reexchange(&self, status: StatusCode, fresh: &mut bool) -> bool {
+    if status == StatusCode::UNAUTHORIZED && self.api_key.is_none() && !*fresh {
+      *fresh = true;
+      return true;
+    }
+    false
+  }
+
   async fn attempt(
     &self,
     method: Method,
@@ -145,8 +233,29 @@ impl Remote {
     body: Option<Payload<'_>>,
     key: Option<&str>,
   ) -> anyhow::Result<Value> {
+    let mut fresh = false;
+    loop {
+      let outcome = self.attempt_once(method.clone(), path, body, key, fresh).await;
+      match &outcome {
+        Err(error)
+          if error
+            .downcast_ref::<ApiFailure>()
+            .is_some_and(|api| self.reexchange(api.status, &mut fresh)) => {},
+        _ => return outcome,
+      }
+    }
+  }
+
+  async fn attempt_once(
+    &self,
+    method: Method,
+    path: &str,
+    body: Option<Payload<'_>>,
+    key: Option<&str>,
+    fresh: bool,
+  ) -> anyhow::Result<Value> {
     let url = self.url.join(&format!("api/v1/orgs/{}/{path}", self.org))?;
-    let mut request = self.client.request(method, url).bearer_auth(&self.api_key);
+    let mut request = self.client.request(method, url).bearer_auth(self.bearer(fresh).await?);
     if let Some(key) = key {
       request = request.header("idempotency-key", key);
     }

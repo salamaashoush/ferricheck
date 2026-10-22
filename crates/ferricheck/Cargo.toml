@@ -32,6 +32,11 @@ tracing-opentelemetry = { workspace = true, optional = true }
 
 [dev-dependencies]
 axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+openidconnect.workspace = true
+# The stand-in CI provider's signing key, made fresh for each run.
+rsa = { workspace = true, features = ["getrandom"] }
 
 [features]
 # The control plane's own traces over OTLP, configured by the standard

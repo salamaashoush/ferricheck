@@ -46,6 +46,9 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
 
 - The CLI reads `FERRICHECK_URL`, `FERRICHECK_ORG` and `FERRICHECK_API_KEY` (an organization API key with the
   member role or above). The MCP server takes the same key as `Authorization: Bearer fck_...`.
+- In a CI job with no `FERRICHECK_API_KEY`, the CLI exchanges the job's OIDC id token (GitHub Actions with
+  `id-token: write`, a GitLab id token declared as `FERRICHECK_ID_TOKEN`, Buildkite's agent) for a short-lived
+  token under one of the project's trust policies.
 - `ferricheck openapi` prints the HTTP API's OpenAPI document, including the full check schema.
 
 ## Rules every command and tool follows

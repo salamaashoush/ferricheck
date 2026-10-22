@@ -3,6 +3,7 @@
 mod ci;
 mod deploy;
 mod files;
+mod oidc;
 mod output;
 mod remote;
 mod run;
