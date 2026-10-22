@@ -23,6 +23,7 @@ pub mod jobs;
 pub mod keys;
 pub mod locations;
 pub mod maintenance;
+pub mod mfa;
 pub mod oauth;
 pub mod observability;
 pub mod orgs;
@@ -31,7 +32,9 @@ pub mod projects;
 pub mod reports;
 pub mod runner;
 pub mod runs;
+pub mod scim;
 pub mod secrets;
+pub mod sso;
 pub mod stats;
 pub mod status_pages;
 pub mod trace_viewer;
@@ -69,7 +72,7 @@ use crate::state::AppState;
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "locations"),
-    (name = "api-keys"), (name = "status-pages"), (name = "drafts"), (name = "audit")
+    (name = "api-keys"), (name = "status-pages"), (name = "drafts"), (name = "audit"), (name = "sso"), (name = "scim")
   )
 )]
 struct ApiDoc;
@@ -96,7 +99,10 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::with_openapi(ApiDoc::openapi())
     .merge(auth::router())
+    .merge(mfa::router())
     .merge(oauth::router())
+    .merge(sso::router())
+    .merge(scim::tokens_router())
     .merge(orgs::router())
     .merge(projects::router())
     .merge(checks::router())
@@ -190,6 +196,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   // stays under the timeout by design (it waits at most 25 seconds).
   let bounded = Router::new()
     .merge(api)
+    .merge(scim::router().layer(DefaultBodyLimit::max(1024 * 1024)))
     .merge(runner::router())
     .merge(ping::router())
     .merge(trace_viewer::router())

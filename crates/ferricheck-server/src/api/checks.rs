@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind, RunPolicy, Severity};
+use ferricheck_core::{CheckConfig, CheckKind, Role, RunPolicy, Severity};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -137,7 +137,7 @@ struct CheckRow {
 /// locations, per-location state, open incident and last-day uptime.
 pub(crate) async fn fetch(
   state: &AppState,
-  org: Uuid,
+  access: &OrgAccess,
   id: Option<Uuid>,
   filter: &CheckFilter,
 ) -> ApiResult<Vec<Check>> {
@@ -174,13 +174,15 @@ pub(crate) async fn fetch(
          AND ($4::text IS NULL OR c.kind = $4)
          AND ($5::text IS NULL OR $5 = ANY(c.tags))
          AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')
+         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
        ORDER BY c.name, c.id"#,
-    org,
+    access.org_id,
     id,
     filter.project,
     filter.kind.map(CheckKind::as_str),
     filter.tag,
     filter.q,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -250,8 +252,24 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
   })
 }
 
-pub async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Check> {
-  fetch(state, org, Some(id), &CheckFilter::default())
+/// The project of a check in the caller's organization, once the caller is
+/// known to hold `role` in it.
+pub(crate) async fn check_project(state: &AppState, access: &OrgAccess, id: Uuid, role: Role) -> ApiResult<Uuid> {
+  let project = sqlx::query_scalar!(
+    "SELECT project_id FROM checks WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  access.require_in(project, role, "check")?;
+  Ok(project)
+}
+
+/// A check the caller can see.
+pub async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Check> {
+  fetch(state, access, Some(id), &CheckFilter::default())
     .await?
     .into_iter()
     .next()
@@ -265,7 +283,7 @@ async fn list(
   access: OrgAccess,
   Query(filter): Query<CheckFilter>,
 ) -> ApiResult<Json<Vec<Check>>> {
-  Ok(Json(fetch(&state, access.org_id, None, &filter).await?))
+  Ok(Json(fetch(&state, &access, None, &filter).await?))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
@@ -276,7 +294,7 @@ async fn get_check(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Check>> {
   let (_, id) = path;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -796,15 +814,20 @@ async fn update_fields(
 
 /// Inserts a check, or updates one in place. Returns its id and whether
 /// anything changed, so a deploy of an unchanged definition is a no-op that
-/// neither bumps the version nor reschedules.
+/// neither bumps the version nor reschedules. The caller must be able to
+/// change checks in the project the check moves to and, for an update, the
+/// one it is in, read under the row's lock so a concurrent move cannot slip
+/// past.
 pub(crate) async fn store(
   tx: &mut Transaction<'_, Postgres>,
-  org: Uuid,
+  access: &OrgAccess,
   existing: Option<Uuid>,
   key: Option<&str>,
   valid: &Validated,
   first_run: FirstRun,
 ) -> ApiResult<(Uuid, bool)> {
+  let org = access.org_id;
+  access.write_in(valid.project, "project")?;
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
     valid.project,
@@ -821,7 +844,7 @@ pub(crate) async fn store(
   };
 
   let previous = sqlx::query!(
-    r#"SELECT kind, enabled, version, run_strategy,
+    r#"SELECT kind, enabled, version, run_strategy, project_id,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations WHERE check_id = $1), '{}') AS "locations!"
        FROM checks WHERE id = $1 AND org_id = $2 FOR UPDATE"#,
     id,
@@ -830,6 +853,7 @@ pub(crate) async fn store(
   .fetch_optional(&mut **tx)
   .await?
   .ok_or(ApiError::NotFound("check"))?;
+  access.write_in(previous.project_id, "check")?;
   if let Some(expected) = valid.version
     && expected != previous.version
   {
@@ -888,10 +912,10 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
-  access.write()?;
+  access.write_in(input.project_id, "project")?;
   let valid = validate(&state, access.org_id, input, None).await?;
   let mut tx = state.db.begin().await?;
-  let (id, _) = store(&mut tx, access.org_id, None, None, &valid, FirstRun::Now).await?;
+  let (id, _) = store(&mut tx, &access, None, None, &valid, FirstRun::Now).await?;
   record_version(&mut tx, id, &access).await?;
   audit::record(
     &mut *tx,
@@ -903,7 +927,7 @@ async fn create(
   .await?;
   publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(load(&state, access.org_id, id).await?)))
+  Ok((StatusCode::CREATED, Json(load(&state, &access, id).await?)))
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
@@ -915,10 +939,11 @@ async fn update(
   Json(input): Json<CheckInput>,
 ) -> ApiResult<Json<Check>> {
   let (_, id) = path;
-  access.write()?;
+  check_project(&state, &access, id, Role::Member).await?;
+  access.write_in(input.project_id, "project")?;
   let valid = validate(&state, access.org_id, input, Some(id)).await?;
   let mut tx = state.db.begin().await?;
-  let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
+  let (_, changed) = store(&mut tx, &access, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
     let delta = record_version(&mut tx, id, &access).await?;
     audit::record(
@@ -932,7 +957,7 @@ async fn update(
     publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   }
   tx.commit().await?;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/checks/{id}", tag = "checks",
@@ -943,12 +968,14 @@ async fn delete(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  check_project(&state, &access, id, Role::Member).await?;
+  let writable = access.writable();
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
-    "DELETE FROM checks WHERE id = $1 AND org_id = $2 RETURNING name",
+    "DELETE FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3)) RETURNING name",
     id,
-    access.org_id
+    access.org_id,
+    writable.as_deref(),
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -995,13 +1022,15 @@ async fn run_now(
   body: Option<Json<RunNow>>,
 ) -> ApiResult<(StatusCode, Json<Queued>)> {
   let (_, id) = path;
-  access.write()?;
+  check_project(&state, &access, id, Role::Member).await?;
   let wanted = body.and_then(|Json(body)| body.locations);
+  let writable = access.writable();
   let mut tx = state.db.begin().await?;
   let kind = sqlx::query_scalar!(
-    "SELECT kind FROM checks WHERE id = $1 AND org_id = $2",
+    "SELECT kind FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
     id,
-    access.org_id
+    access.org_id,
+    writable.as_deref(),
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -1063,19 +1092,21 @@ async fn mute(
   Json(body): Json<Mute>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  check_project(&state, &access, id, Role::Member).await?;
+  let writable = access.writable();
   let mut tx = state.db.begin().await?;
   let reason = mute_reason(body.reason.as_deref())?;
   let muted = body.until.is_some();
   let updated = sqlx::query!(
     "UPDATE checks SET muted_until = $3, mute_reason = $4, muted_by_user = $5, muted_by_key = $6
-     WHERE id = $1 AND org_id = $2",
+     WHERE id = $1 AND org_id = $2 AND ($7::uuid[] IS NULL OR project_id = ANY($7))",
     id,
     access.org_id,
     body.until,
     reason.filter(|_| muted),
     access.actor.user_id().filter(|_| muted),
     access.actor.key_id().filter(|_| muted),
+    writable.as_deref(),
   )
   .execute(&mut *tx)
   .await?;
@@ -1170,7 +1201,12 @@ async fn test_config(
   access: OrgAccess,
   Json(mut body): Json<TestRequest>,
 ) -> ApiResult<(StatusCode, Json<crate::api::types::Created>)> {
-  access.write()?;
+  // Without a project the test sees only organization-wide secrets, which a
+  // caller limited to some projects is not trusted with outside them.
+  match body.project_id {
+    Some(project) => access.write_in(project, "project")?,
+    None => access.write()?,
+  }
   body.config.validate()?;
   validate_env(&body.env)?;
   check_references_with(&state, access.org_id, body.project_id, &body.config, &body.env).await?;

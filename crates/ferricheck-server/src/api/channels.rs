@@ -763,12 +763,16 @@ async fn deliveries(
      FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
      WHERE n.org_id = $1 AND n.id < $2 AND ($4::uuid IS NULL OR n.channel_id = $4)
        AND ($5::text IS NULL OR n.status = $5)
+       AND ($6::uuid[] IS NULL OR EXISTS (
+         SELECT 1 FROM incidents i JOIN checks ch ON ch.id = i.check_id
+         WHERE i.id = n.incident_id AND ch.project_id = ANY($6)))
      ORDER BY n.id DESC LIMIT $3"#,
     access.org_id,
     cursor.before(),
     limit + 1,
     filter.channel,
     filter.status,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;

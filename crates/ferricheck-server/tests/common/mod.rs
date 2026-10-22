@@ -48,6 +48,7 @@ pub fn config(database_url: String) -> ServerConfig {
     trust_proxy: false,
     auth_attempts: 20,
     allow_private_egress: true,
+    dns_resolver: None,
     role: Role::All,
   }
 }

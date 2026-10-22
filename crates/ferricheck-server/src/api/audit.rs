@@ -32,7 +32,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub struct Actor<'a> {
   pub user: Option<Uuid>,
   pub key: Option<Uuid>,
-  /// `session`, `api_key`, `mcp`, `password`, `github`, `google` or `system`.
+  /// `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`.
   pub method: &'static str,
   pub client: Option<&'a Client>,
 }
@@ -211,7 +211,7 @@ pub struct AuditEntry {
   pub actor_name: Option<String>,
   pub actor_email: Option<String>,
   pub actor_key: Option<String>,
-  /// `session`, `api_key`, `mcp`, `password`, `github`, `google` or `system`.
+  /// `session`, `api_key`, `mcp`, `password`, `github`, `google`, `sso`, `scim` or `system`.
   pub auth_method: String,
   /// The MCP client's name, for changes an agent made through `/mcp`.
   pub mcp_client: Option<String>,

@@ -44,6 +44,12 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM email_tokens WHERE expires_at < now() - interval '7 days'")
     .execute(&state.db)
     .await?;
+  sqlx::query!("DELETE FROM sso_logins WHERE expires_at < now() - interval '1 day'")
+    .execute(&state.db)
+    .await?;
+  sqlx::query!("DELETE FROM mfa_challenges WHERE expires_at < now()")
+    .execute(&state.db)
+    .await?;
   sqlx::query!("DELETE FROM notifications WHERE status <> 'pending' AND created_at < now() - interval '30 days'")
     .execute(&state.db)
     .await?;

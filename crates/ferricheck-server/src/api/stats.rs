@@ -176,9 +176,10 @@ async fn check_stats(
 ) -> ApiResult<Json<CheckStats>> {
   let (_, id) = path;
   let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND org_id = $2) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))) AS "e!""#,
     id,
-    access.org_id
+    access.org_id,
+    access.visible(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -266,10 +267,12 @@ async fn vitals(
     r#"SELECT r.id, r.started_at, r.location_id, r.status, r.detail->'webVitals' AS "vitals!"
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.check_id = $1 AND c.org_id = $2 AND r.id >= uuid_floor($3) AND r.detail ? 'webVitals'
+         AND ($4::uuid[] IS NULL OR c.project_id = ANY($4))
        ORDER BY r.id LIMIT 2000"#,
     id,
     access.org_id,
     since,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -332,7 +335,7 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
                 bool_or(s.status = 'degraded') AS degraded,
                 count(s.check_id) AS states
          FROM checks c LEFT JOIN check_state s ON s.check_id = c.id
-         WHERE c.org_id = $1 GROUP BY c.id
+         WHERE c.org_id = $1 AND ($2::uuid[] IS NULL OR c.project_id = ANY($2)) GROUP BY c.id
        )
        SELECT count(*) AS "total!",
               count(*) FILTER (WHERE NOT enabled) AS "paused!",
@@ -341,6 +344,7 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
               count(*) FILTER (WHERE enabled AND states = 0) AS "pending!"
        FROM per_check"#,
     access.org_id,
+    access.visible(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -353,8 +357,10 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
     pending: counts.pending,
   };
   let open_incidents = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM incidents WHERE org_id = $1 AND status <> 'resolved'"#,
-    access.org_id
+    r#"SELECT count(*) AS "n!" FROM incidents i WHERE i.org_id = $1 AND i.status <> 'resolved'
+         AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2)))"#,
+    access.org_id,
+    access.visible(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -364,8 +370,10 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
               histogram_sum(h.histogram) AS "histogram!"
        FROM check_stats_hourly h JOIN checks c ON c.id = h.check_id
        WHERE c.org_id = $1 AND h.hour >= date_trunc('hour', now() - interval '7 days')
+         AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))
        GROUP BY h.hour ORDER BY h.hour"#,
     access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -394,8 +402,12 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   }
   let recent_incidents = sqlx::query_as!(
     IncidentBrief,
-    "SELECT id, check_id, title, status, opened_at, resolved_at FROM incidents WHERE org_id = $1 ORDER BY id DESC LIMIT 8",
-    access.org_id
+    "SELECT i.id, i.check_id, i.title, i.status, i.opened_at, i.resolved_at FROM incidents i
+     WHERE i.org_id = $1
+       AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2)))
+     ORDER BY i.id DESC LIMIT 8",
+    access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;

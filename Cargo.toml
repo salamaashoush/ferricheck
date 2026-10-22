@@ -55,6 +55,7 @@ flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures = "0.3"
 hex = "0.4"
+data-encoding = "2"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
@@ -68,8 +69,12 @@ mimalloc = "0.1"
 parking_lot = "0.12"
 rustc-hash = "2"
 object_store = { version = "0.14", features = ["aws"] }
+# The HTTP client is ours (the egress-checked one), so its own reqwest stays out.
+openidconnect = { version = "4", default-features = false, features = ["accept-string-booleans"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rand = "0.10"
 regex = "1"
+rsa = "0.9"
 rmcp = { version = "3.2", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 schemars = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -77,6 +82,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "for
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_json_path = "0.7"
+sha1 = "0.11"
 sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "macros", "migrate", "uuid", "json", "chrono"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock", "std"] }

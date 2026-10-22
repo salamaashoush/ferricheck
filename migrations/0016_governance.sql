@@ -8,7 +8,7 @@ ALTER TABLE audit_log
   ADD COLUMN actor_email text,
   ADD COLUMN actor_key_name text,
   ADD COLUMN auth_method text NOT NULL DEFAULT 'system'
-    CHECK (auth_method IN ('session', 'api_key', 'mcp', 'password', 'github', 'google', 'system')),
+    CHECK (auth_method IN ('session', 'api_key', 'mcp', 'password', 'github', 'google', 'sso', 'scim', 'system')),
   ADD COLUMN mcp_client text,
   ADD COLUMN user_agent text;
 

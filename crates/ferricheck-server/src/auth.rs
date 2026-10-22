@@ -2,9 +2,12 @@
 //!
 //! A browser carries a session cookie; CI, the CLI and agents carry an API key
 //! as a bearer token. [`Auth`] resolves either to an [`Actor`]; [`OrgAccess`]
-//! additionally resolves the `{org}` path segment and the caller's role in it.
+//! additionally resolves the `{org}` path segment, the caller's role in it and
+//! the projects that role reaches, and refuses a key whose scopes do not cover
+//! the route. Every organization route takes an [`OrgAccess`], so this is
+//! where access is decided.
 
-use axum::extract::{FromRequestParts, RawPathParams};
+use axum::extract::{FromRequestParts, MatchedPath, RawPathParams};
 use axum::http::request::Parts;
 use axum::http::{Method, header};
 use axum_extra::extract::CookieJar;
@@ -15,10 +18,40 @@ use uuid::Uuid;
 use crate::crypto::hash_token;
 use crate::error::ApiError;
 use crate::limiter::{self, Quota};
+use crate::scopes::{Need, Scope, Scopes};
 use crate::state::AppState;
 
 pub const SESSION_COOKIE: &str = "fc_session";
 pub const API_KEY_PREFIX: &str = "fck";
+
+/// How a session was started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionMethod {
+  Password,
+  /// GitHub or Google.
+  OAuth,
+  /// An organization's own identity provider.
+  Sso,
+}
+
+impl SessionMethod {
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Password => "password",
+      Self::OAuth => "oauth",
+      Self::Sso => "sso",
+    }
+  }
+
+  fn parse(text: &str) -> Self {
+    match text {
+      "oauth" => Self::OAuth,
+      "sso" => Self::Sso,
+      _ => Self::Password,
+    }
+  }
+}
 
 #[derive(Debug, Clone)]
 pub enum Actor {
@@ -26,11 +59,21 @@ pub enum Actor {
     user_id: Uuid,
     session_id: Uuid,
     is_staff: bool,
+    method: SessionMethod,
+    /// For an SSO session: the organization whose provider signed it in.
+    sso_org: Option<Uuid>,
+    /// The account has a second factor enrolled.
+    mfa: bool,
   },
   ApiKey {
     key_id: Uuid,
     org_id: Uuid,
+    /// What handlers check: the key's role, capped at what its scopes
+    /// amount to.
     role: Role,
+    scopes: Scopes,
+    /// `None` for every project.
+    projects: Option<Vec<Uuid>>,
   },
 }
 
@@ -114,7 +157,7 @@ impl FromRequestParts<AppState> for Auth {
 /// starve the server.
 const SESSION_QUOTA: Quota = Quota::per_minute("user", 1200);
 
-fn bearer(parts: &Parts) -> Option<&str> {
+pub(crate) fn bearer(parts: &Parts) -> Option<&str> {
   parts
     .headers
     .get(header::AUTHORIZATION)?
@@ -145,7 +188,8 @@ fn check_origin(parts: &Parts, state: &AppState) -> Result<(), ApiError> {
 
 async fn session(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   let row = sqlx::query!(
-    r#"SELECT s.id, s.user_id, s.last_seen_at, u.is_staff
+    r#"SELECT s.id, s.user_id, s.last_seen_at, s.method, s.sso_org_id, u.is_staff,
+              u.totp_enabled_at IS NOT NULL AS "mfa!"
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > now()"#,
     hash_token(token),
@@ -159,6 +203,9 @@ async fn session(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
       user_id: row.user_id,
       session_id: row.id,
       is_staff: row.is_staff,
+      method: SessionMethod::parse(&row.method),
+      sso_org: row.sso_org_id,
+      mfa: row.mfa,
     },
     vec![(format!("user:{}", row.user_id), SESSION_QUOTA)],
   ))
@@ -187,7 +234,7 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
     return Err(ApiError::Unauthenticated);
   }
   let row = sqlx::query!(
-    r#"SELECT k.id, k.org_id, k.role, k.last_used_at, o.plan FROM api_keys k
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.project_ids, k.last_used_at, o.plan FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
        WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
     hash_token(token),
@@ -207,13 +254,29 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
         .await;
     });
   }
-  let role = row.role.parse()?;
+  let role: Role = row.role.parse()?;
+  let scopes = match row.scopes {
+    Some(names) => Scopes::of(
+      &names
+        .iter()
+        .map(|name| name.parse::<Scope>())
+        .collect::<Result<Vec<_>, _>>()?,
+    ),
+    None => Scopes::for_role(role),
+  };
+  let role = if scopes.role().at_least(role) {
+    role
+  } else {
+    scopes.role()
+  };
   let limits = crate::plans::limits(&row.plan);
   Ok((
     Actor::ApiKey {
       key_id: row.id,
       org_id: row.org_id,
       role,
+      scopes,
+      projects: row.project_ids,
     },
     vec![
       (
@@ -228,6 +291,15 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   ))
 }
 
+/// The projects a caller reaches.
+#[derive(Debug, Clone)]
+pub enum Projects {
+  /// Every project, with the organization role.
+  All,
+  /// Only these, each with its own role.
+  Only { ids: Vec<Uuid>, roles: Vec<Role> },
+}
+
 /// The caller's access to the organization named by the `{org}` path segment.
 #[derive(Debug, Clone)]
 pub struct OrgAccess {
@@ -236,24 +308,106 @@ pub struct OrgAccess {
   pub role: Role,
   pub actor: Actor,
   pub client: Client,
+  pub projects: Projects,
 }
 
 impl OrgAccess {
+  /// Limited to some projects: organization-wide settings are then read-only.
+  #[must_use]
+  pub const fn restricted(&self) -> bool {
+    matches!(self.projects, Projects::Only { .. })
+  }
+
+  /// An organization-wide action. A caller limited to some projects may
+  /// read organization-wide settings and change none of them.
   pub fn require(&self, role: Role) -> Result<(), ApiError> {
+    if self.restricted() && role != Role::Viewer {
+      return Err(ApiError::Forbidden(
+        "your access is limited to some projects, and this changes the whole organization",
+      ));
+    }
     if self.role.at_least(role) {
       Ok(())
     } else {
-      Err(ApiError::Forbidden(match role {
-        Role::Owner => "only an owner can do this",
-        Role::Admin => "only an admin can do this",
-        Role::Member | Role::Viewer => "viewers cannot make changes",
-      }))
+      Err(ApiError::Forbidden(denial(role)))
     }
   }
 
-  /// Writes need at least member.
+  /// Organization-wide writes need at least member.
   pub fn write(&self) -> Result<(), ApiError> {
     self.require(Role::Member)
+  }
+
+  /// For the few routes whose body decides what they do (a bulk action
+  /// that runs checks), the scope that action needs beyond the route's own.
+  pub fn require_scope(&self, scope: Scope) -> Result<(), ApiError> {
+    match &self.actor {
+      Actor::ApiKey { scopes, .. } if !scopes.allows(scope) => Err(ApiError::MissingScope(scope)),
+      _ => Ok(()),
+    }
+  }
+
+  /// The caller's role in `project`, if they reach it at all.
+  #[must_use]
+  pub fn project_role(&self, project: Uuid) -> Option<Role> {
+    match &self.projects {
+      Projects::All => Some(self.role),
+      Projects::Only { ids, roles } => ids
+        .iter()
+        .position(|id| *id == project)
+        .and_then(|at| roles.get(at).copied()),
+    }
+  }
+
+  /// An action inside one project. A project the caller does not reach is
+  /// reported as `missing` not being found, so its contents stay unknown.
+  pub fn require_in(&self, project: Uuid, role: Role, missing: &'static str) -> Result<(), ApiError> {
+    match self.project_role(project) {
+      None => Err(ApiError::NotFound(missing)),
+      Some(held) if held.at_least(role) => Ok(()),
+      Some(_) => Err(ApiError::Forbidden(denial(role))),
+    }
+  }
+
+  pub fn read_in(&self, project: Uuid, missing: &'static str) -> Result<(), ApiError> {
+    self.require_in(project, Role::Viewer, missing)
+  }
+
+  pub fn write_in(&self, project: Uuid, missing: &'static str) -> Result<(), ApiError> {
+    self.require_in(project, Role::Member, missing)
+  }
+
+  /// For queries: `($n::uuid[] IS NULL OR project_id = ANY($n))`.
+  #[must_use]
+  pub fn visible(&self) -> Option<&[Uuid]> {
+    match &self.projects {
+      Projects::All => None,
+      Projects::Only { ids, .. } => Some(ids),
+    }
+  }
+
+  /// The projects the caller may change, for queries as [`Self::visible`].
+  #[must_use]
+  pub fn writable(&self) -> Option<Vec<Uuid>> {
+    match &self.projects {
+      Projects::All => None,
+      Projects::Only { ids, roles } => Some(
+        ids
+          .iter()
+          .zip(roles)
+          .filter(|(_, role)| role.at_least(Role::Member))
+          .map(|(id, _)| *id)
+          .collect(),
+      ),
+    }
+  }
+}
+
+const fn denial(role: Role) -> &'static str {
+  match role {
+    Role::Owner => "only an owner can do this",
+    Role::Admin => "only an admin can do this",
+    Role::Member | Role::Viewer => "viewers cannot make changes",
   }
 }
 
@@ -270,11 +424,23 @@ impl FromRequestParts<AppState> for OrgAccess {
       .find(|(name, _)| *name == "org")
       .map(|(_, value)| value.to_owned())
       .ok_or_else(|| ApiError::BadRequest("missing organization".to_owned()))?;
-    let (org_id, role) = match &actor {
-      Actor::User { user_id, is_staff, .. } => {
+    let (org_id, role, projects) = match &actor {
+      Actor::User {
+        user_id,
+        is_staff,
+        method,
+        sso_org,
+        mfa,
+        ..
+      } => {
         let row = sqlx::query!(
-          r#"SELECT o.id, m.role AS "role?" FROM organizations o
-             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2
+          r#"SELECT o.id, o.require_mfa, m.role AS "role?", m.restricted AS "restricted?",
+                    coalesce((SELECT array_agg(mp.project_id ORDER BY mp.project_id) FROM member_projects mp
+                              WHERE mp.org_id = o.id AND mp.user_id = $2), '{}') AS "project_ids!",
+                    coalesce((SELECT array_agg(mp.role ORDER BY mp.project_id) FROM member_projects mp
+                              WHERE mp.org_id = o.id AND mp.user_id = $2), '{}') AS "project_roles!"
+             FROM organizations o
+             LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
              WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
           slug,
           user_id,
@@ -282,15 +448,38 @@ impl FromRequestParts<AppState> for OrgAccess {
         .fetch_optional(&state.db)
         .await?
         .ok_or(ApiError::NotFound("organization"))?;
-        let role = match row.role {
-          Some(role) => role.parse()?,
+        let (role, projects) = match row.role {
+          Some(role) if row.restricted == Some(true) => (
+            role.parse()?,
+            Projects::Only {
+              ids: row.project_ids,
+              roles: row
+                .project_roles
+                .iter()
+                .map(|role| role.parse())
+                .collect::<Result<_, _>>()?,
+            },
+          ),
+          Some(role) => (role.parse()?, Projects::All),
           // Staff can look, never touch.
-          None if *is_staff => Role::Viewer,
+          None if *is_staff => (Role::Viewer, Projects::All),
           None => return Err(ApiError::NotFound("organization")),
         };
-        (row.id, role)
+        // A session from this organization's own provider has passed
+        // whatever second factor the provider asks for.
+        let vouched = *method == SessionMethod::Sso && *sso_org == Some(row.id);
+        if row.require_mfa && !mfa && !vouched {
+          return Err(ApiError::MfaRequired);
+        }
+        (row.id, role, projects)
       },
-      Actor::ApiKey { org_id, role, .. } => {
+      Actor::ApiKey {
+        org_id,
+        role,
+        scopes,
+        projects,
+        ..
+      } => {
         let found = sqlx::query_scalar!(
           "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
           slug
@@ -299,7 +488,24 @@ impl FromRequestParts<AppState> for OrgAccess {
         .await?
         .filter(|id| id == org_id)
         .ok_or(ApiError::NotFound("organization"))?;
-        (found, *role)
+        let need = parts
+          .extensions
+          .get::<MatchedPath>()
+          .and_then(|template| crate::scopes::for_route(&parts.method, template.as_str()))
+          .unwrap_or(Need::Scope(Scope::Admin));
+        if let Need::Scope(scope) = need
+          && !scopes.allows(scope)
+        {
+          return Err(ApiError::MissingScope(scope));
+        }
+        let projects = match projects {
+          Some(ids) => Projects::Only {
+            ids: ids.clone(),
+            roles: vec![*role; ids.len()],
+          },
+          None => Projects::All,
+        };
+        (found, *role, projects)
       },
     };
     let client = Client::of(parts, state);
@@ -309,6 +515,7 @@ impl FromRequestParts<AppState> for OrgAccess {
       role,
       actor,
       client,
+      projects,
     })
   }
 }

@@ -64,10 +64,12 @@ async fn list(
   let rows = sqlx::query_as!(
     Draft,
     "SELECT id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at
-     FROM check_drafts WHERE org_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3",
+     FROM check_drafts WHERE org_id = $1 AND id < $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))
+     ORDER BY id DESC LIMIT $3",
     access.org_id,
     cursor.before(),
     limit + 1,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -85,9 +87,10 @@ async fn get_draft(
   let draft = sqlx::query_as!(
     Draft,
     "SELECT id, project_id, goal, url, status, script, error, attempts, transcript, created_at, updated_at
-     FROM check_drafts WHERE id = $1 AND org_id = $2",
+     FROM check_drafts WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
     id,
     access.org_id,
+    access.visible(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -115,7 +118,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<DraftInput>,
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
-  access.write()?;
+  access.write_in(input.project_id, "project")?;
   if state.ai.is_none() {
     return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
   }
@@ -187,19 +190,19 @@ async fn retry(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
   let (_, id) = path;
-  access.write()?;
-  if state.ai.is_none() {
-    return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
-  }
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
-    "SELECT status, url, transcript FROM check_drafts WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    "SELECT status, url, transcript, project_id FROM check_drafts WHERE id = $1 AND org_id = $2 FOR UPDATE",
     id,
     access.org_id,
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("draft"))?;
+  access.write_in(row.project_id, "draft")?;
+  if state.ai.is_none() {
+    return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
+  }
   if row.status != "failed" {
     return Err(ApiError::Conflict(format!(
       "only a failed draft can be retried; this one is {}",

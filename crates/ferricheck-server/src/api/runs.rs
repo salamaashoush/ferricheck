@@ -10,12 +10,14 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use ferricheck_core::Role;
 use ferricheck_core::compare::RunDiff;
 use ferricheck_core::detail::{NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::audit;
+use crate::api::checks::check_project;
 use crate::api::types::{Cursor, Page};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -94,6 +96,7 @@ async fn list_runs(
          AND ($3::text[] IS NULL OR r.status = ANY($3))
          AND ($4::uuid IS NULL OR r.location_id = $4)
          AND ($6::bool IS NULL OR r.flaky = $6)
+         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
        ORDER BY r.id DESC LIMIT $5"#,
     access.org_id,
     cursor.before(),
@@ -101,6 +104,7 @@ async fn list_runs(
     filter.location,
     limit + 1,
     filter.flaky,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -128,6 +132,7 @@ async fn check_runs(
          AND ($4::text[] IS NULL OR r.status = ANY($4))
          AND ($5::uuid IS NULL OR r.location_id = $5)
          AND ($7::bool IS NULL OR r.flaky = $7)
+         AND ($8::uuid[] IS NULL OR c.project_id = ANY($8))
        ORDER BY r.id DESC LIMIT $6"#,
     check,
     access.org_id,
@@ -136,6 +141,7 @@ async fn check_runs(
     filter.location,
     limit + 1,
     filter.flaky,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -189,10 +195,15 @@ async fn get_run(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Run>> {
   let (_, id) = path;
-  Ok(Json(load_run(&state, access.org_id, id).await?))
+  Ok(Json(load_run(&state, &access, id).await?))
 }
 
-async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
+async fn load_run(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Run> {
+  fetch_run(state, access.org_id, access.visible(), id).await
+}
+
+/// A run in `org`, in one of `projects` when given.
+async fn fetch_run(state: &AppState, org: Uuid, projects: Option<&[Uuid]>, id: Uuid) -> ApiResult<Run> {
   let row = sqlx::query!(
     r#"SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,
               r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
@@ -200,9 +211,10 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
               r.ferridriver_version, r.browser_name, r.browser_version, r.trace_id, r.span_id,
               (SELECT trace_url_template FROM org_observability WHERE org_id = r.org_id) AS trace_url_template
        FROM runs r JOIN checks c ON c.id = r.check_id
-       WHERE r.id = $1 AND r.org_id = $2"#,
+       WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))"#,
     id,
     org,
+    projects,
   )
   .fetch_optional(&state.db)
   .await?
@@ -249,13 +261,14 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
   })
 }
 
-async fn artifact_row(state: &AppState, org: Uuid, run: Uuid, name: &str) -> ApiResult<Artifact> {
+async fn artifact_row(state: &AppState, access: &OrgAccess, run: Uuid, name: &str) -> ApiResult<Artifact> {
   let value = sqlx::query_scalar!(
-    r#"SELECT a AS "a!" FROM runs r, jsonb_array_elements(r.artifacts) AS a
-       WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3"#,
+    r#"SELECT a AS "a!" FROM runs r JOIN checks c ON c.id = r.check_id, jsonb_array_elements(r.artifacts) AS a
+       WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3 AND ($4::uuid[] IS NULL OR c.project_id = ANY($4))"#,
     run,
-    org,
+    access.org_id,
     name,
+    access.visible(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -297,7 +310,7 @@ async fn artifact(
   headers: HeaderMap,
 ) -> ApiResult<Response> {
   let (_, id, name) = path;
-  let artifact = artifact_row(&state, access.org_id, id, &name).await?;
+  let artifact = artifact_row(&state, &access, id, &name).await?;
   serve_artifact(&state, artifact, &headers).await
 }
 
@@ -346,7 +359,7 @@ async fn artifact_entry(
   Path(path): Path<(String, Uuid, String, String)>,
 ) -> ApiResult<Response> {
   let (_, id, name, entry) = path;
-  let artifact = artifact_row(&state, access.org_id, id, &name).await?;
+  let artifact = artifact_row(&state, &access, id, &name).await?;
   serve_entry(&state, &artifact, &entry).await
 }
 
@@ -383,11 +396,11 @@ async fn network(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<NetworkLog>> {
   let (_, id) = path;
-  Ok(Json(read_network(&state, access.org_id, id).await?))
+  Ok(Json(read_network(&state, &access, id).await?))
 }
 
-async fn read_network(state: &AppState, org: Uuid, run: Uuid) -> ApiResult<NetworkLog> {
-  read_network_log(state, &artifact_row(state, org, run, NETWORK_LOG).await?).await
+async fn read_network(state: &AppState, access: &OrgAccess, run: Uuid) -> ApiResult<NetworkLog> {
+  read_network_log(state, &artifact_row(state, access, run, NETWORK_LOG).await?).await
 }
 
 /// A gzipped network log artifact, parsed.
@@ -455,7 +468,7 @@ async fn run_context(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<RunContext>> {
   let (_, id) = path;
-  let run = load_run(&state, access.org_id, id).await?;
+  let run = load_run(&state, &access, id).await?;
   let check = sqlx::query!(
     "SELECT version, interval_seconds FROM checks WHERE id = $1",
     run.summary.check_id
@@ -470,9 +483,9 @@ async fn run_context(
   let history = history(&state, place).await?;
   let (last_pass_version, diff) = match &history.last_pass {
     Some(pass) => {
-      let before = load_run(&state, access.org_id, pass.id).await?;
-      let network_now = read_network(&state, access.org_id, id).await.ok();
-      let network_before = read_network(&state, access.org_id, pass.id).await.ok();
+      let before = load_run(&state, &access, pass.id).await?;
+      let network_now = read_network(&state, &access, id).await.ok();
+      let network_before = read_network(&state, &access, pass.id).await.ok();
       let network = network_now
         .as_ref()
         .zip(network_before.as_ref())
@@ -652,8 +665,8 @@ async fn diagnose(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Diagnosis>> {
   let (_, id) = path;
-  access.write()?;
-  let run = load_run(&state, access.org_id, id).await?;
+  let run = load_run(&state, &access, id).await?;
+  check_project(&state, &access, run.summary.check_id, Role::Member).await?;
   if let Some(diagnosis) = run.diagnosis {
     return Ok(Json(diagnosis));
   }
@@ -704,7 +717,7 @@ pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid, by: Option<
     .ai
     .as_ref()
     .ok_or_else(|| ApiError::Unavailable("AI is not configured on this server".to_owned()))?;
-  let run = load_run(state, org, run_id).await?;
+  let run = fetch_run(state, org, None, run_id).await?;
   let check = sqlx::query!(
     "SELECT name, kind, config FROM checks WHERE id = $1",
     run.summary.check_id

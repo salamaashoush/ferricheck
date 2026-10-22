@@ -71,8 +71,13 @@ pub struct StatusPageDetail {
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<StatusPage>>> {
   let pages = sqlx::query_as!(
     StatusPage,
-    "SELECT id, slug, title, description, custom_domain, published, created_at FROM status_pages WHERE org_id = $1 ORDER BY title",
-    access.org_id
+    "SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at FROM status_pages p
+     WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR EXISTS (
+       SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
+       WHERE pc.page_id = p.id AND c.project_id = ANY($2)))
+     ORDER BY p.title",
+    access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -186,6 +191,27 @@ async fn create(
   Ok((StatusCode::CREATED, Json(page)))
 }
 
+/// A caller limited to some projects sees a page that shows at least one of
+/// their checks, and only those components on it.
+async fn visible_page(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<()> {
+  let visible = sqlx::query_scalar!(
+    r#"SELECT EXISTS (
+         SELECT 1 FROM status_pages p WHERE p.id = $1 AND p.org_id = $2 AND ($3::uuid[] IS NULL OR EXISTS (
+           SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
+           WHERE pc.page_id = p.id AND c.project_id = ANY($3)))) AS "e!""#,
+    id,
+    access.org_id,
+    access.visible(),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if visible {
+    Ok(())
+  } else {
+    Err(ApiError::NotFound("status page"))
+  }
+}
+
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = StatusPageDetail)))]
 async fn get_page(
@@ -194,6 +220,7 @@ async fn get_page(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<StatusPageDetail>> {
   let (_, id) = path;
+  visible_page(&state, &access, id).await?;
   let page = sqlx::query_as!(
     StatusPage,
     "SELECT id, slug, title, description, custom_domain, published, created_at FROM status_pages WHERE id = $1 AND org_id = $2",
@@ -205,8 +232,10 @@ async fn get_page(
   .ok_or(ApiError::NotFound("status page"))?;
   let components = sqlx::query_as!(
     Component,
-    "SELECT check_id, name, group_name FROM status_page_components WHERE page_id = $1 ORDER BY position",
-    id
+    "SELECT pc.check_id, pc.name, pc.group_name FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
+     WHERE pc.page_id = $1 AND ($2::uuid[] IS NULL OR c.project_id = ANY($2)) ORDER BY pc.position",
+    id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -389,6 +418,7 @@ async fn list_notices(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Vec<Notice>>> {
   let (_, id) = path;
+  visible_page(&state, &access, id).await?;
   let notices = sqlx::query_as!(
     Notice,
     "SELECT n.id, n.title, n.status, n.impact, n.body, n.created_at, n.updated_at, n.resolved_at

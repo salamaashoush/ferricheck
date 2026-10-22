@@ -13,9 +13,12 @@ pub mod limiter;
 pub mod mail;
 pub mod mcp;
 pub mod notify;
+pub mod oidc;
 pub mod plans;
+pub mod scopes;
 pub mod state;
 pub mod storage;
+pub mod totp;
 mod zip_index;
 
 use std::net::SocketAddr;

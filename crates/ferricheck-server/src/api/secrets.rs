@@ -39,12 +39,34 @@ pub struct Secret {
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Secret>>> {
   let secrets = sqlx::query_as!(
     Secret,
-    "SELECT id, name, project_id, created_at, updated_at FROM secrets WHERE org_id = $1 ORDER BY name",
-    access.org_id
+    "SELECT id, name, project_id, created_at, updated_at FROM secrets
+     WHERE org_id = $1 AND ($2::uuid[] IS NULL OR project_id IS NULL OR project_id = ANY($2)) ORDER BY name",
+    access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
   Ok(Json(secrets))
+}
+
+/// A project's own secrets are its admins' to manage; shared ones are the
+/// organization's.
+fn manage(access: &OrgAccess, project: Option<Uuid>) -> ApiResult<()> {
+  match project {
+    Some(project) => access.require_in(project, Role::Admin, "secret"),
+    None => access.require(Role::Admin),
+  }
+}
+
+async fn secret_project(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Option<Uuid>> {
+  sqlx::query_scalar!(
+    "SELECT project_id FROM secrets WHERE id = $1 AND org_id = $2",
+    id,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("secret"))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -63,7 +85,10 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<SecretInput>,
 ) -> ApiResult<(StatusCode, Json<Secret>)> {
-  access.require(Role::Admin)?;
+  manage(&access, input.project_id).map_err(|error| match error {
+    ApiError::NotFound(_) => ApiError::Unprocessable("unknown project".to_owned()),
+    other => other,
+  })?;
   if input.value.len() > 16 * 1024 {
     return Err(ApiError::Unprocessable("a secret is at most 16 KiB".to_owned()));
   }
@@ -119,17 +144,20 @@ async fn update(
   Json(input): Json<SecretValue>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  let project = secret_project(&state, &access, id).await?;
+  manage(&access, project)?;
   if input.value.len() > 16 * 1024 {
     return Err(ApiError::Unprocessable("a secret is at most 16 KiB".to_owned()));
   }
   let sealed = state.crypto.seal(input.value.as_bytes())?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
-    "UPDATE secrets SET ciphertext = $3, updated_at = now() WHERE id = $1 AND org_id = $2 RETURNING name",
+    "UPDATE secrets SET ciphertext = $3, updated_at = now()
+     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $4 RETURNING name",
     id,
     access.org_id,
-    sealed
+    sealed,
+    project,
   )
   .fetch_optional(&mut *tx)
   .await?
@@ -147,12 +175,14 @@ async fn delete(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  let project = secret_project(&state, &access, id).await?;
+  manage(&access, project)?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
-    "DELETE FROM secrets WHERE id = $1 AND org_id = $2 RETURNING name",
+    "DELETE FROM secrets WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3 RETURNING name",
     id,
-    access.org_id
+    access.org_id,
+    project,
   )
   .fetch_optional(&mut *tx)
   .await?

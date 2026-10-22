@@ -108,7 +108,12 @@ async fn create_batch(
   access: OrgAccess,
   Json(request): Json<BatchRequest>,
 ) -> ApiResult<(StatusCode, Json<Batch>)> {
-  access.write()?;
+  // A caller limited to some projects runs what they may change there and
+  // nothing else, whatever the tags match.
+  let writable = access.writable();
+  if writable.is_none() {
+    access.write()?;
+  }
   let tags = normalized_tags(&request.tags);
   if tags.is_empty() && request.checks.is_empty() && request.project.is_none() {
     return Err(ApiError::Unprocessable(
@@ -118,9 +123,10 @@ async fn create_batch(
   let project = match &request.project {
     Some(slug) => Some(
       sqlx::query_scalar!(
-        "SELECT id FROM projects WHERE org_id = $1 AND slug = $2",
+        "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND ($3::uuid[] IS NULL OR id = ANY($3))",
         access.org_id,
-        slug
+        slug,
+        writable.as_deref(),
       )
       .fetch_optional(&state.db)
       .await?
@@ -129,9 +135,10 @@ async fn create_batch(
     None => None,
   };
   let listed = sqlx::query!(
-    "SELECT id, kind FROM checks WHERE org_id = $1 AND id = ANY($2)",
+    "SELECT id, kind FROM checks WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
     access.org_id,
     &request.checks,
+    writable.as_deref(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -164,6 +171,7 @@ async fn create_batch(
          AND (c.id = ANY($7)
               OR (c.enabled AND (cardinality($8::text[]) > 0 OR cardinality($7) = 0) AND c.tags @> $8))
          AND (cardinality($9::uuid[]) = 0 OR cl.location_id = ANY($9))
+         AND ($10::uuid[] IS NULL OR c.project_id = ANY($10))
        RETURNING location_id"#,
     access.org_id,
     Trigger::Api.as_str(),
@@ -174,6 +182,7 @@ async fn create_batch(
     &request.checks,
     &tags,
     &locations,
+    writable.as_deref(),
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -196,7 +205,7 @@ async fn create_batch(
   )
   .await?;
   tx.commit().await?;
-  Ok((StatusCode::ACCEPTED, Json(load(&state, access.org_id, id).await?)))
+  Ok((StatusCode::ACCEPTED, Json(load(&state, &access, id).await?)))
 }
 
 /// The batch's verdict so far. With `waitSeconds` the answer waits until
@@ -214,7 +223,7 @@ async fn get_batch(
     &state,
     access.org_id,
     &wait,
-    || load(&state, access.org_id, id),
+    || load(&state, &access, id),
     |batch: &Batch| batch.pending == 0,
     |event, batch| {
       let pending: Vec<Uuid> = batch
@@ -230,7 +239,8 @@ async fn get_batch(
   Ok(Json(batch))
 }
 
-pub(crate) async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Batch> {
+/// The batch's runs in projects the caller can see.
+pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Batch> {
   let rows = sqlx::query!(
     r#"SELECT j.id, j.check_id AS "check_id!", c.name AS check_name, j.location_id, l.slug AS location,
               j.status, j.result->>'error' AS job_error,
@@ -243,10 +253,11 @@ pub(crate) async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Bat
          WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
          ORDER BY r.id LIMIT 1
        ) r ON true
-       WHERE j.batch_id = $1 AND j.org_id = $2
+       WHERE j.batch_id = $1 AND j.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
        ORDER BY c.name, l.slug, j.id"#,
     id,
-    org,
+    access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;

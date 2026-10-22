@@ -73,7 +73,7 @@ async fn get_job(
     &state,
     access.org_id,
     &wait,
-    || load(&state, access.org_id, id),
+    || load(&state, &access, id),
     JobView::settled,
     |event, _| wait::finishes(event, &[id]),
   )
@@ -81,14 +81,22 @@ async fn get_job(
   Ok(Json(view))
 }
 
-async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<JobView> {
+async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<JobView> {
+  // A job belongs to the project of its check, of the test that named one,
+  // or of its draft; a test that named none belongs to no project, and only
+  // a caller who reaches every project sees it.
   let row = sqlx::query!(
     r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
-       FROM jobs j WHERE j.id = $1 AND j.org_id = $2"#,
+       FROM jobs j
+       LEFT JOIN checks c ON c.id = j.check_id
+       LEFT JOIN check_drafts d ON d.id = j.draft_id
+       WHERE j.id = $1 AND j.org_id = $2
+         AND ($3::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($3))"#,
     id,
-    org,
+    access.org_id,
+    access.visible(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -133,16 +141,21 @@ async fn cancel(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  let writable = access.writable();
+  if writable.is_none() {
+    access.write()?;
+  }
   let mut tx = state.db.begin().await?;
   let cancelled = sqlx::query_scalar!(
     "UPDATE jobs SET status = 'cancelled', result = $3, payload = payload - $4::text
      WHERE id = $1 AND org_id = $2 AND status = 'queued' AND kind = 'trial' AND draft_id IS NULL
+       AND ($5::uuid[] IS NULL OR (payload->>'projectId')::uuid = ANY($5))
      RETURNING id",
     id,
     access.org_id,
     not_run("Cancelled before a runner picked it up."),
     crate::api::checks::TRIAL_ENV,
+    writable.as_deref(),
   )
   .fetch_optional(&mut *tx)
   .await?;
@@ -163,13 +176,19 @@ async fn cancel(
   Ok(StatusCode::NO_CONTENT)
 }
 
-async fn job_artifact(state: &AppState, org: Uuid, job: Uuid, name: &str) -> ApiResult<Artifact> {
+async fn job_artifact(state: &AppState, access: &OrgAccess, job: Uuid, name: &str) -> ApiResult<Artifact> {
   let value = sqlx::query_scalar!(
-    r#"SELECT a AS "a!" FROM jobs j, jsonb_array_elements(j.result->'artifacts') AS a
-       WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3"#,
+    r#"SELECT a AS "a!"
+       FROM jobs j
+       LEFT JOIN checks c ON c.id = j.check_id
+       LEFT JOIN check_drafts d ON d.id = j.draft_id
+       CROSS JOIN jsonb_array_elements(j.result->'artifacts') AS a
+       WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3
+         AND ($4::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($4))"#,
     job,
-    org,
+    access.org_id,
     name,
+    access.visible(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -186,7 +205,7 @@ async fn network(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<NetworkLog>> {
   let (_, id) = path;
-  let artifact = job_artifact(&state, access.org_id, id, NETWORK_LOG).await?;
+  let artifact = job_artifact(&state, &access, id, NETWORK_LOG).await?;
   Ok(Json(read_network_log(&state, &artifact).await?))
 }
 
@@ -201,7 +220,7 @@ async fn artifact(
   headers: HeaderMap,
 ) -> ApiResult<Response> {
   let (_, id, name) = path;
-  let artifact = job_artifact(&state, access.org_id, id, &name).await?;
+  let artifact = job_artifact(&state, &access, id, &name).await?;
   serve_artifact(&state, artifact, &headers).await
 }
 
@@ -215,6 +234,6 @@ async fn artifact_entry(
   Path(path): Path<(String, Uuid, String, String)>,
 ) -> ApiResult<Response> {
   let (_, id, name, entry) = path;
-  let artifact = job_artifact(&state, access.org_id, id, &name).await?;
+  let artifact = job_artifact(&state, &access, id, &name).await?;
   serve_entry(&state, &artifact, &entry).await
 }

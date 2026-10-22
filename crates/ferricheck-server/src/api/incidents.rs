@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Severity;
+use ferricheck_core::{Role, Severity};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -11,6 +11,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
+use crate::api::checks::check_project;
 use crate::api::types::{Cursor, Page, non_empty, required};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -93,6 +94,7 @@ async fn list(
          AND ($4::uuid IS NULL OR i.check_id = $4)
          AND ($5::text IS NULL OR i.severity = $5)
          AND ($6::uuid IS NULL OR i.assignee_id = $6)
+         AND ($8::uuid[] IS NULL OR c.project_id = ANY($8))
        ORDER BY i.id DESC LIMIT $7"#,
     access.org_id,
     cursor.before(),
@@ -101,6 +103,7 @@ async fn list(
     filter.severity.map(Severity::as_str),
     filter.assignee,
     limit + 1,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -129,7 +132,28 @@ pub struct IncidentDetail {
   pub events: Vec<IncidentEvent>,
 }
 
-async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<IncidentDetail> {
+/// Whether the caller holds `role` over the incident: in its check's
+/// project, or across the organization for one that names no check, which
+/// a caller limited to some projects does not see.
+async fn allowed(state: &AppState, access: &OrgAccess, id: Uuid, role: Role) -> ApiResult<()> {
+  let row = sqlx::query!(
+    r#"SELECT c.project_id AS "project_id?" FROM incidents i LEFT JOIN checks c ON c.id = i.check_id
+       WHERE i.id = $1 AND i.org_id = $2"#,
+    id,
+    access.org_id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("incident"))?;
+  match row.project_id {
+    Some(project) => access.require_in(project, role, "incident"),
+    None if access.restricted() => Err(ApiError::NotFound("incident")),
+    None => access.require(role),
+  }
+}
+
+/// An incident the caller can see, with its timeline.
+async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<IncidentDetail> {
   let incident = sqlx::query_as!(
     Incident,
     // Pinned non-null: with enough users the planner turns the outer joins
@@ -143,9 +167,10 @@ async fn load(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<IncidentDetail
        LEFT JOIN checks c ON c.id = i.check_id
        LEFT JOIN users ack ON ack.id = i.acknowledged_by
        LEFT JOIN users assignee ON assignee.id = i.assignee_id
-       WHERE i.id = $1 AND i.org_id = $2"#,
+       WHERE i.id = $1 AND i.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))"#,
     id,
-    org,
+    access.org_id,
+    access.visible(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -170,7 +195,7 @@ async fn get_incident(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 /// The assignee's name, once they are known to belong to the organization.
@@ -207,7 +232,17 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<IncidentInput>,
 ) -> ApiResult<(StatusCode, Json<IncidentDetail>)> {
-  access.write()?;
+  match input.check_id {
+    Some(check) => {
+      check_project(&state, &access, check, Role::Member)
+        .await
+        .map_err(|error| match error {
+          ApiError::NotFound(_) => ApiError::invalid("checkId", "unknown check"),
+          other => other,
+        })?;
+    },
+    None => access.write()?,
+  }
   let title = required("title", &input.title, 200)?;
   let note = input.note.as_deref().map(str::trim).unwrap_or_default();
   if note.chars().count() > 5000 {
@@ -284,7 +319,7 @@ async fn create(
   )
   .await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(load(&state, access.org_id, id).await?)))
+  Ok((StatusCode::CREATED, Json(load(&state, &access, id).await?)))
 }
 
 /// An assignee in a patch: absent keeps it, `null` unassigns.
@@ -324,7 +359,7 @@ async fn update(
   Json(change): Json<IncidentUpdate>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  access.write()?;
+  allowed(&state, &access, id, Role::Member).await?;
   let title = change
     .title
     .as_deref()
@@ -361,7 +396,7 @@ async fn update(
   }
   if events.is_empty() {
     tx.rollback().await?;
-    return Ok(Json(load(&state, access.org_id, id).await?));
+    return Ok(Json(load(&state, &access, id).await?));
   }
   sqlx::query!(
     "UPDATE incidents SET title = coalesce($2, title), severity = coalesce($3, severity), assignee_id = $4 WHERE id = $1",
@@ -393,7 +428,7 @@ async fn update(
   )
   .await?;
   tx.commit().await?;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 /// Tells everyone (and `PagerDuty`) that someone is on it, and stops the
@@ -406,7 +441,7 @@ async fn acknowledge(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  access.write()?;
+  allowed(&state, &access, id, Role::Member).await?;
   let mut tx = state.db.begin().await?;
   let check = sqlx::query_scalar!(
     r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $3
@@ -437,7 +472,7 @@ async fn acknowledge(
   )
   .await?;
   tx.commit().await?;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
@@ -458,7 +493,7 @@ async fn resolve(
   body: Option<Json<ResolveRequest>>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  access.write()?;
+  allowed(&state, &access, id, Role::Member).await?;
   let note = body
     .and_then(|Json(body)| body.note)
     .map(|note| note.trim().to_owned())
@@ -508,7 +543,7 @@ async fn resolve(
   )
   .await?;
   tx.commit().await?;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -526,7 +561,7 @@ async fn comment(
   Json(body): Json<CommentRequest>,
 ) -> ApiResult<(StatusCode, Json<IncidentEvent>)> {
   let (_, id) = path;
-  access.write()?;
+  allowed(&state, &access, id, Role::Member).await?;
   let text = non_empty("comment", &body.body, 5000)?;
   let mut tx = state.db.begin().await?;
   let exists = sqlx::query_scalar!(

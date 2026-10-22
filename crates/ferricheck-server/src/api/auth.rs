@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum_extra::TypedHeader;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -13,9 +14,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit::{self, Scope};
+use crate::api::mfa;
 use crate::api::orgs::{OrgSummary, create_org};
 use crate::api::types::non_empty;
-use crate::auth::{Auth, Client, ClientIp, SESSION_COOKIE};
+use crate::auth::{Auth, Client, ClientIp, SESSION_COOKIE, SessionMethod};
 use crate::config::SESSION_TTL;
 use crate::crypto::{burn_password_check, hash_password, hash_token, new_token, verify_password};
 use crate::error::{ApiError, ApiResult};
@@ -50,10 +52,14 @@ pub struct WhoAmI {
   /// For an API key: the organization it belongs to.
   pub org: Option<String>,
   pub role: Option<String>,
+  /// For an API key: every scope it holds.
+  pub scopes: Option<Vec<crate::scopes::Scope>>,
+  /// For an API key limited to some projects: their ids.
+  pub project_ids: Option<Vec<Uuid>>,
 }
 
 /// Who the credentials belong to; lets a tool holding only an API key find
-/// its organization.
+/// its organization and what it may do there.
 #[utoipa::path(get, path = "/api/v1/whoami", tag = "auth", responses((status = 200, body = WhoAmI)))]
 async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<WhoAmI>> {
   Ok(Json(match auth.0 {
@@ -61,8 +67,16 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       kind: "user",
       org: None,
       role: None,
+      scopes: None,
+      project_ids: None,
     },
-    crate::auth::Actor::ApiKey { org_id, role, .. } => {
+    crate::auth::Actor::ApiKey {
+      org_id,
+      role,
+      scopes,
+      projects,
+      ..
+    } => {
       let slug = sqlx::query_scalar!("SELECT slug FROM organizations WHERE id = $1", org_id)
         .fetch_one(&state.db)
         .await?;
@@ -70,6 +84,8 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
         kind: "api_key",
         org: Some(slug),
         role: Some(role.as_str().to_owned()),
+        scopes: Some(scopes.list()),
+        project_ids: projects,
       }
     },
   }))
@@ -123,7 +139,7 @@ pub struct LoginRequest {
   pub password: String,
 }
 
-fn session_cookie(state: &AppState, token: String) -> Cookie<'static> {
+pub(crate) fn session_cookie(state: &AppState, token: String) -> Cookie<'static> {
   Cookie::build((SESSION_COOKIE, token))
     .http_only(true)
     .secure(state.config.cookie_secure())
@@ -195,16 +211,20 @@ pub(crate) async fn start_session(
   user_id: Uuid,
   user_agent: Option<String>,
   ip: ClientIp,
+  method: SessionMethod,
+  sso_org: Option<Uuid>,
 ) -> ApiResult<String> {
   let token = new_token("fcs");
   sqlx::query!(
-    r#"INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at)
-       VALUES ($1, $2, $3, $4::text::inet, now() + make_interval(secs => $5))"#,
+    r#"INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at, method, sso_org_id)
+       VALUES ($1, $2, $3, $4::text::inet, now() + make_interval(secs => $5), $6, $7)"#,
     user_id,
     hash_token(&token),
     user_agent,
     ip.0.map(|ip| ip.to_string()),
     SESSION_TTL.as_secs_f64(),
+    method.as_str(),
+    sso_org,
   )
   .execute(&state.db)
   .await?;
@@ -229,6 +249,7 @@ async fn signup(
   let name = non_empty("name", &body.name, 100)?;
   let email = normalize_email(&body.email)?;
   check_password(&body.password)?;
+  crate::api::sso::refuse_if_sso_required(&state, None, &email).await?;
 
   let invitation = match &body.invitation {
     Some(token) => Some(
@@ -314,21 +335,35 @@ async fn signup(
     user_id,
     agent.map(|TypedHeader(a)| a.to_string()),
     ClientIp(client.ip),
+    SessionMethod::Password,
+    None,
   )
   .await?;
   let me = load_me(&state, user_id).await?;
   Ok((StatusCode::CREATED, jar.add(session_cookie(&state, token)), Json(me)))
 }
 
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MfaChallenge {
+  /// The password was right; answer `POST /api/v1/auth/mfa` with a code to
+  /// finish signing in.
+  pub mfa_required: bool,
+}
+
+/// Signs in, or, for an account with a second factor, leaves a challenge
+/// to answer and starts no session yet.
 #[utoipa::path(post, path = "/api/v1/auth/login", tag = "auth", request_body = LoginRequest,
-  responses((status = 200, body = Me), (status = 401, description = "Wrong email or password")))]
+  responses((status = 200, body = Me), (status = 202, body = MfaChallenge),
+    (status = 401, description = "Wrong email or password"),
+    (status = 403, description = "The address must sign in with SSO")))]
 async fn login(
   State(state): State<AppState>,
   client: Client,
   agent: Option<TypedHeader<UserAgent>>,
   jar: CookieJar,
   Json(body): Json<LoginRequest>,
-) -> ApiResult<(CookieJar, Json<Me>)> {
+) -> ApiResult<Response> {
   let email = body.email.trim().to_lowercase();
   let key = format!("login:{:?}:{email}", client.ip);
   attempt(&state, &key, "too many attempts, try again in a few minutes").await?;
@@ -371,6 +406,18 @@ async fn login(
     return Err(ApiError::Unauthenticated);
   };
   limiter::forget(&state.db, &key).await?;
+  crate::api::sso::refuse_if_sso_required(&state, Some(user_id), &email).await?;
+  if mfa::enrolled(&state, user_id).await? {
+    let challenge = mfa::challenge(&state, user_id, SessionMethod::Password, "/").await?;
+    return Ok(
+      (
+        StatusCode::ACCEPTED,
+        jar.add(challenge),
+        Json(MfaChallenge { mfa_required: true }),
+      )
+        .into_response(),
+    );
+  }
   audit::write(
     &state.db,
     Scope::MemberOrgs(user_id),
@@ -385,12 +432,17 @@ async fn login(
     user_id,
     agent.map(|TypedHeader(a)| a.to_string()),
     ClientIp(client.ip),
+    SessionMethod::Password,
+    None,
   )
   .await?;
-  Ok((
-    jar.add(session_cookie(&state, token)),
-    Json(load_me(&state, user_id).await?),
-  ))
+  Ok(
+    (
+      jar.add(session_cookie(&state, token)),
+      Json(load_me(&state, user_id).await?),
+    )
+      .into_response(),
+  )
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204)))]
@@ -436,7 +488,7 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   let organizations = sqlx::query_as!(
     OrgSummary,
     r#"SELECT o.id, o.slug, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
-       WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL ORDER BY o.name"#,
+       WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL AND m.suspended_at IS NULL ORDER BY o.name"#,
     user_id,
   )
   .fetch_all(&state.db)

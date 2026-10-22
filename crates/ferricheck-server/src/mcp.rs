@@ -36,6 +36,7 @@ use tokio::time::Instant;
 use tower::ServiceExt;
 
 use crate::api::wait::MAX_WAIT_SECONDS;
+use crate::scopes::{Need, Scope, Scopes};
 
 #[derive(Clone)]
 pub struct Mcp {
@@ -515,6 +516,53 @@ fn items(value: Value) -> Value {
   Value::Object(object)
 }
 
+/// The API route each tool calls (the one needing the most, for a tool
+/// that calls several), so `tools/list` can leave out what the key's scopes
+/// would refuse. The scope comes from the API's own route table.
+const TOOL_ROUTES: &[(&str, Method, &str)] = &[
+  ("list_checks", Method::GET, "/api/v1/orgs/{org}/checks"),
+  ("get_check", Method::GET, "/api/v1/orgs/{org}/checks/{id}"),
+  ("run_check", Method::POST, "/api/v1/orgs/{org}/checks/{id}/run"),
+  ("get_run", Method::GET, "/api/v1/orgs/{org}/runs/{id}"),
+  ("diagnose_run", Method::POST, "/api/v1/orgs/{org}/runs/{id}/diagnose"),
+  ("list_incidents", Method::GET, "/api/v1/orgs/{org}/incidents"),
+  ("get_incident", Method::GET, "/api/v1/orgs/{org}/incidents/{id}"),
+  (
+    "acknowledge_incident",
+    Method::POST,
+    "/api/v1/orgs/{org}/incidents/{id}/acknowledge",
+  ),
+  (
+    "resolve_incident",
+    Method::POST,
+    "/api/v1/orgs/{org}/incidents/{id}/resolve",
+  ),
+  ("create_check", Method::POST, "/api/v1/orgs/{org}/checks"),
+  ("update_check", Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
+  ("pause_check", Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
+  ("resume_check", Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
+  ("mute_check", Method::POST, "/api/v1/orgs/{org}/checks/{id}/mute"),
+  ("test_check", Method::POST, "/api/v1/orgs/{org}/checks/test"),
+  ("get_job", Method::GET, "/api/v1/orgs/{org}/jobs/{id}"),
+  ("trigger_checks", Method::POST, "/api/v1/orgs/{org}/batches"),
+  ("get_batch", Method::GET, "/api/v1/orgs/{org}/batches/{id}"),
+  ("list_projects", Method::GET, "/api/v1/orgs/{org}/projects"),
+  ("list_locations", Method::GET, "/api/v1/orgs/{org}/locations"),
+  ("deploy", Method::POST, "/api/v1/orgs/{org}/deploy"),
+];
+
+/// Whether a key holding `scopes` may call the tool.
+fn tool_allowed(name: &str, scopes: Scopes) -> bool {
+  TOOL_ROUTES
+    .iter()
+    .find(|(tool, _, _)| *tool == name)
+    .and_then(|(_, method, path)| crate::scopes::for_route(method, path))
+    .is_some_and(|need| match need {
+      Need::Nothing => true,
+      Need::Scope(scope) => scopes.allows(scope),
+    })
+}
+
 impl Mcp {
   async fn send(
     &self,
@@ -589,6 +637,13 @@ impl Mcp {
     body: Option<Value>,
   ) -> Result<Value, Failure> {
     self.send(parts, method, path, body, None).await
+  }
+
+  /// The scopes of the API key the request carries.
+  async fn scopes(&self, parts: &http::request::Parts) -> Option<Scopes> {
+    let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await.ok()?;
+    let scopes: Vec<Scope> = serde_json::from_value(who["scopes"].clone()).ok()?;
+    Some(Scopes::of(&scopes))
   }
 
   /// The organization an API key belongs to.
@@ -1347,14 +1402,23 @@ impl ServerHandler for Mcp {
     })
   }
 
-  fn list_tools(
+  /// Only the tools the key's scopes let it call; without a key, none.
+  async fn list_tools(
     &self,
     _request: Option<rmcp::model::PaginatedRequestParams>,
-    _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-  ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, ErrorData>> + Send {
-    std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(
-      self.tool_router.list_all(),
-    )))
+    context: rmcp::service::RequestContext<rmcp::RoleServer>,
+  ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+    let scopes = match context.extensions.get::<http::request::Parts>() {
+      Some(parts) => self.scopes(parts).await,
+      None => None,
+    };
+    let tools = self
+      .tool_router
+      .list_all()
+      .into_iter()
+      .filter(|tool| scopes.is_some_and(|scopes| tool_allowed(&tool.name, scopes)))
+      .collect();
+    Ok(rmcp::model::ListToolsResult::with_all_items(tools))
   }
 
   fn get_info(&self) -> ServerConfig {
@@ -1372,7 +1436,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
-  fetch with the same API key. Authenticate with an organization API key as a bearer token.";
+  fetch with the same API key. Authenticate with an organization API key as a bearer token; only the tools its \
+  scopes allow are listed.";
 
 /// Every tool as an agent lists it.
 #[must_use]
@@ -1416,7 +1481,7 @@ pub fn service(
 mod tests {
   use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
 
-  use super::for_version;
+  use super::{Mcp, Scope, Scopes, for_version, tool_allowed};
 
   #[test]
   fn older_clients_get_no_resource_links() {
@@ -1445,5 +1510,31 @@ mod tests {
       assert_eq!(output["type"], "object", "{}", tool.name);
       assert!(tool.annotations.is_some(), "{} has no annotations", tool.name);
     }
+  }
+
+
+  /// A tool missing from the table would be hidden from every key.
+  #[test]
+  fn every_tool_has_a_route() {
+    for tool in Mcp::tool_router().list_all() {
+      assert!(
+        tool_allowed(&tool.name, Scopes::EVERYTHING),
+        "{} has no route",
+        tool.name
+      );
+    }
+  }
+
+  #[test]
+  fn scopes_decide_which_tools_show() {
+    let triage = Scopes::of(&[Scope::IncidentsWrite]);
+    assert!(tool_allowed("acknowledge_incident", triage));
+    assert!(tool_allowed("list_incidents", triage));
+    assert!(!tool_allowed("list_checks", triage));
+    assert!(!tool_allowed("deploy", triage));
+    let runner = Scopes::of(&[Scope::RunsTrigger]);
+    assert!(tool_allowed("run_check", runner));
+    assert!(tool_allowed("trigger_checks", runner));
+    assert!(!tool_allowed("create_check", runner));
   }
 }

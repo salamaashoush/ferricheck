@@ -125,11 +125,20 @@ pub(crate) async fn location_ids(
   Ok(found)
 }
 
-async fn project_id(state: &AppState, org: Uuid, slug: &str) -> ApiResult<Uuid> {
-  sqlx::query_scalar!("SELECT id FROM projects WHERE org_id = $1 AND slug = $2", org, slug)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| ApiError::Unprocessable(format!("no project `{slug}`")))
+/// A project the caller may change checks in, by slug. One they cannot see
+/// is reported as missing.
+async fn project_id(state: &AppState, access: &OrgAccess, slug: &str) -> ApiResult<Uuid> {
+  let project = sqlx::query_scalar!(
+    "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND ($3::uuid[] IS NULL OR id = ANY($3))",
+    access.org_id,
+    slug,
+    access.visible(),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or_else(|| ApiError::Unprocessable(format!("no project `{slug}`")))?;
+  access.write_in(project, "project")?;
+  Ok(project)
 }
 
 struct Prepared {
@@ -235,13 +244,12 @@ async fn deploy(
   access: OrgAccess,
   Json(request): Json<DeployRequest>,
 ) -> ApiResult<Json<DeployResult>> {
-  access.write()?;
   let declared = json!({
     "project": request.project,
     "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
     "prune": request.prune,
   });
-  let project = project_id(&state, access.org_id, &request.project).await?;
+  let project = project_id(&state, &access, &request.project).await?;
 
   let Prepared {
     keys,
@@ -256,7 +264,7 @@ async fn deploy(
   let mut tx = state.db.begin().await?;
   let mut changed = Vec::new();
   for (key, current, valid) in &validated {
-    let (id, did_change) = store(&mut tx, access.org_id, *current, Some(key), valid, FirstRun::Spread)
+    let (id, did_change) = store(&mut tx, &access, *current, Some(key), valid, FirstRun::Spread)
       .await
       .map_err(|error| ApiError::Unprocessable(format!("{key}: {error}")))?;
     match (current, did_change) {
@@ -418,8 +426,7 @@ async fn export(
   access: OrgAccess,
   Json(request): Json<ExportRequest>,
 ) -> ApiResult<Json<Declaration>> {
-  access.write()?;
-  let project = project_id(&state, access.org_id, &request.project).await?;
+  let project = project_id(&state, &access, &request.project).await?;
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
     "SELECT id, name, key FROM checks WHERE project_id = $1 ORDER BY name, id FOR UPDATE",
@@ -454,7 +461,7 @@ async fn export(
     project: Some(project),
     ..CheckFilter::default()
   };
-  let checks = fetch(&state, access.org_id, None, &filter).await?;
+  let checks = fetch(&state, &access, None, &filter).await?;
   let ids: Vec<Uuid> = checks.iter().flat_map(|c| c.locations.iter().copied()).collect();
   let slugs: BTreeMap<Uuid, String> = sqlx::query!("SELECT id, slug FROM locations WHERE id = ANY($1)", &ids)
     .fetch_all(&state.db)

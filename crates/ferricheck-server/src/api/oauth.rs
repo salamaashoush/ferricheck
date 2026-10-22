@@ -20,9 +20,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::api::audit::{self, Scope};
-use crate::api::auth::{person, start_session};
-use crate::auth::{Client, ClientIp, SESSION_COOKIE};
-use crate::config::{SESSION_TTL, Signup};
+use crate::api::auth::{person, session_cookie, start_session};
+use crate::api::mfa;
+use crate::auth::{Client, ClientIp, SessionMethod};
+use crate::config::Signup;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -134,7 +135,7 @@ fn random() -> String {
 }
 
 /// A relative path in the web app, never another site.
-fn safe_redirect(path: Option<&str>) -> String {
+pub(crate) fn safe_redirect(path: Option<&str>) -> String {
   match path {
     Some(path) if path.starts_with('/') && !path.starts_with("//") && !path.contains('\\') => path.to_owned(),
     _ => "/".to_owned(),
@@ -212,19 +213,20 @@ async fn callback(
   // The state is single-use whatever happened.
   let jar = jar.remove(Cookie::build(STATE_COOKIE).path("/api/v1/auth/oauth"));
   match result {
-    Ok((token, redirect)) => {
-      let session = Cookie::build((SESSION_COOKIE, token))
-        .http_only(true)
-        .secure(state.config.cookie_secure())
-        .same_site(SameSite::Lax)
-        .path("/")
-        .max_age(time::Duration::seconds(
-          i64::try_from(SESSION_TTL.as_secs()).unwrap_or(i64::MAX),
-        ))
-        .build();
+    Ok(Signed::In { session, redirect }) => (
+      jar.add(session_cookie(&state, session)),
+      [(LOCATION, state.config.link(&redirect))],
+      StatusCode::SEE_OTHER,
+    )
+      .into_response(),
+    Ok(Signed::OwesFactor { challenge, redirect }) => {
+      let target = format!(
+        "/login/mfa?redirect={}",
+        url::form_urlencoded::byte_serialize(redirect.as_bytes()).collect::<String>()
+      );
       (
-        jar.add(session),
-        [(LOCATION, state.config.link(&redirect))],
+        jar.add(challenge),
+        [(LOCATION, state.config.link(&target))],
         StatusCode::SEE_OTHER,
       )
         .into_response()
@@ -246,13 +248,25 @@ async fn callback(
   }
 }
 
+enum Signed {
+  In {
+    session: String,
+    redirect: String,
+  },
+  /// The account has a second factor still to give.
+  OwesFactor {
+    challenge: Cookie<'static>,
+    redirect: String,
+  },
+}
+
 async fn finish(
   state: &AppState,
   provider: &str,
   query: &CallbackQuery,
   jar: &CookieJar,
   client: &Client,
-) -> ApiResult<(String, String)> {
+) -> ApiResult<Signed> {
   let provider = Provider::parse(provider)?;
   if let Some(error) = &query.error {
     return Err(ApiError::BadRequest(format!("the provider declined: {error}")));
@@ -280,7 +294,25 @@ async fn finish(
     .as_deref()
     .ok_or_else(|| ApiError::BadRequest("the provider sent no code".to_owned()))?;
   let identity = identify(state, provider, code, &pending.verifier).await?;
+  // Before an account is made or linked for an address that may only come
+  // in through its organization's provider; again after, for an identity
+  // already linked to an account under another address.
+  let holder = sqlx::query_scalar!("SELECT id FROM users WHERE email = $1", identity.email)
+    .fetch_optional(&state.db)
+    .await?;
+  crate::api::sso::refuse_if_sso_required(state, holder, &identity.email).await?;
   let user = account_for(state, provider, &identity, client).await?;
+  let email = sqlx::query_scalar!(r#"SELECT email::text AS "email!" FROM users WHERE id = $1"#, user)
+    .fetch_one(&state.db)
+    .await?;
+  crate::api::sso::refuse_if_sso_required(state, Some(user), &email).await?;
+  if mfa::enrolled(state, user).await? {
+    let challenge = mfa::challenge(state, user, SessionMethod::OAuth, &pending.redirect).await?;
+    return Ok(Signed::OwesFactor {
+      challenge,
+      redirect: pending.redirect,
+    });
+  }
   audit::write(
     &state.db,
     Scope::MemberOrgs(user),
@@ -290,8 +322,19 @@ async fn finish(
     serde_json::json!({ "email": identity.email, "provider": provider.as_str() }),
   )
   .await?;
-  let token = start_session(state, user, client.user_agent.clone(), ClientIp(client.ip)).await?;
-  Ok((token, pending.redirect))
+  let session = start_session(
+    state,
+    user,
+    client.user_agent.clone(),
+    ClientIp(client.ip),
+    SessionMethod::OAuth,
+    None,
+  )
+  .await?;
+  Ok(Signed::In {
+    session,
+    redirect: pending.redirect,
+  })
 }
 
 async fn identify(state: &AppState, provider: Provider, code: &str, verifier: &str) -> ApiResult<Identity> {

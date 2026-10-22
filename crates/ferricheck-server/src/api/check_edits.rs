@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, RunStrategy, Severity};
+use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, Role, RunStrategy, Severity};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -15,11 +15,12 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::api::checks::{Check, CheckInput, FirstRun, load, store, sync_schedules, validate};
+use crate::api::checks::{Check, CheckInput, FirstRun, check_project, load, store, sync_schedules, validate};
 use crate::api::{audit, confirm};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::{publish, wake_location};
+use crate::scopes::Scope;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -138,9 +139,10 @@ async fn patch(
   Json(change): Json<CheckPatch>,
 ) -> ApiResult<Json<Check>> {
   let (_, id) = path;
-  access.write()?;
-  let mut input = input_of(load(&state, access.org_id, id).await?);
+  check_project(&state, &access, id, Role::Member).await?;
+  let mut input = input_of(load(&state, &access, id).await?);
   if let Some(project) = change.project_id {
+    access.write_in(project, "project")?;
     input.project_id = project;
   }
   if let Some(name) = change.name {
@@ -199,7 +201,7 @@ async fn patch(
   input.version = change.version;
   let valid = validate(&state, access.org_id, input, Some(id)).await?;
   let mut tx = state.db.begin().await?;
-  let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
+  let (_, changed) = store(&mut tx, &access, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
     let delta = record_version(&mut tx, id, &access).await?;
     audit::record(
@@ -213,7 +215,7 @@ async fn patch(
     publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   }
   tx.commit().await?;
-  Ok(Json(load(&state, access.org_id, id).await?))
+  Ok(Json(load(&state, &access, id).await?))
 }
 
 /// A paused copy of the check, to change without touching the original.
@@ -225,20 +227,20 @@ async fn duplicate(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
   let (_, id) = path;
-  access.write()?;
-  let original = load(&state, access.org_id, id).await?;
+  check_project(&state, &access, id, Role::Member).await?;
+  let original = load(&state, &access, id).await?;
   let mut input = input_of(original);
   input.name = format!("{} (copy)", input.name.chars().take(113).collect::<String>());
   input.enabled = false;
   input.version = None;
   let valid = validate(&state, access.org_id, input, None).await?;
   let mut tx = state.db.begin().await?;
-  let (copy, _) = store(&mut tx, access.org_id, None, None, &valid, FirstRun::Now).await?;
+  let (copy, _) = store(&mut tx, &access, None, None, &valid, FirstRun::Now).await?;
   record_version(&mut tx, copy, &access).await?;
   audit::record(&mut *tx, &access, "check.created", copy, json!({ "duplicateOf": id })).await?;
   publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": copy })).await?;
   tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(load(&state, access.org_id, copy).await?)))
+  Ok((StatusCode::CREATED, Json(load(&state, &access, copy).await?)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -297,7 +299,9 @@ async fn bulk(
   access: OrgAccess,
   Json(request): Json<BulkRequest>,
 ) -> ApiResult<Json<BulkResult>> {
-  access.write()?;
+  if request.action == BulkAction::Run {
+    access.require_scope(Scope::RunsTrigger)?;
+  }
   let ids: Vec<Uuid> = request
     .ids
     .iter()
@@ -320,19 +324,10 @@ async fn bulk(
   if tags.iter().any(|t| t.len() > 40) {
     return Err(ApiError::invalid("tags", "tags are at most 40 characters"));
   }
-  let owned = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM checks WHERE id = ANY($1) AND org_id = $2"#,
-    &ids,
-    access.org_id,
-  )
-  .fetch_one(&state.db)
-  .await?;
-  if usize::try_from(owned).unwrap_or(0) != ids.len() {
-    return Err(ApiError::NotFound("check"));
-  }
+  let mut tx = state.db.begin().await?;
+  lock_writable(&mut tx, &access, &ids).await?;
   confirm_bulk(&state, &access, &request, &ids, &tags).await?;
 
-  let mut tx = state.db.begin().await?;
   let mut jobs = Vec::new();
   let changed: Vec<Uuid> = match request.action {
     BulkAction::Pause | BulkAction::Resume => {
@@ -448,6 +443,25 @@ async fn confirm_bulk(
 }
 
 type Tx<'a> = Transaction<'a, Postgres>;
+
+/// Locks the checks, so none moves to a project the caller cannot change
+/// before the action lands, once they are all the caller's to change.
+async fn lock_writable(tx: &mut Tx<'_>, access: &OrgAccess, ids: &[Uuid]) -> ApiResult<()> {
+  let projects = sqlx::query_scalar!(
+    "SELECT project_id FROM checks WHERE id = ANY($1) AND org_id = $2 FOR UPDATE",
+    ids,
+    access.org_id,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if projects.len() != ids.len() {
+    return Err(ApiError::NotFound("check"));
+  }
+  for project in projects {
+    access.write_in(project, "check")?;
+  }
+  Ok(())
+}
 
 async fn set_enabled(tx: &mut Tx<'_>, org: Uuid, ids: &[Uuid], enabled: bool) -> sqlx::Result<Vec<Uuid>> {
   sqlx::query_scalar!(
@@ -597,15 +611,16 @@ async fn versions(
        JOIN checks c ON c.id = v.check_id
        LEFT JOIN users u ON u.id = v.actor_user
        LEFT JOIN api_keys k ON k.id = v.actor_key
-       WHERE v.check_id = $1 AND c.org_id = $2
+       WHERE v.check_id = $1 AND c.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
        ORDER BY v.version DESC LIMIT 100"#,
     id,
     access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
   if rows.is_empty() {
-    load(&state, access.org_id, id).await?;
+    load(&state, &access, id).await?;
   }
   Ok(Json(rows))
 }

@@ -41,8 +41,9 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
               (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
               (SELECT count(*) FROM incidents i JOIN checks c ON c.id = i.check_id
                WHERE c.project_id = p.id AND i.status <> 'resolved') AS "failing!"
-       FROM projects p WHERE p.org_id = $1 ORDER BY p.name"#,
+       FROM projects p WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR p.id = ANY($2)) ORDER BY p.name"#,
     access.org_id,
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -101,7 +102,7 @@ async fn update(
   Json(body): Json<ProjectInput>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require_in(id, Role::Admin, "project")?;
   let name = non_empty("name", &body.name, 80)?;
   let slug = body.slug.as_deref().map(slugify);
   let mut tx = state.db.begin().await?;

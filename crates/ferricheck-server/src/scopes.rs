@@ -1,0 +1,335 @@
+//! What an API key may do, as permission scopes, and which scope each route
+//! needs. The route table is the only place that decides it: [`OrgAccess`]
+//! looks the matched route up for every API-key request, and the MCP server
+//! uses the same table to hide tools a key could not call.
+//!
+//! [`OrgAccess`]: crate::auth::OrgAccess
+
+use axum::http::Method;
+use ferricheck_core::Role;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+pub enum Scope {
+  /// Projects, checks, runs, stats, reports, jobs, drafts, locations and
+  /// secret names.
+  #[serde(rename = "checks:read")]
+  ChecksRead,
+  /// Create, change and delete checks; deploy; drafts; test unsaved
+  /// definitions.
+  #[serde(rename = "checks:write")]
+  ChecksWrite,
+  /// Run checks now, alone or in batches, and cancel their jobs.
+  #[serde(rename = "runs:trigger")]
+  RunsTrigger,
+  #[serde(rename = "incidents:read")]
+  IncidentsRead,
+  /// Open, acknowledge, resolve and comment on incidents; diagnose runs.
+  #[serde(rename = "incidents:write")]
+  IncidentsWrite,
+  /// Channels, alert routes, escalation policies, maintenance windows and
+  /// sent notifications.
+  #[serde(rename = "alerting:read")]
+  AlertingRead,
+  #[serde(rename = "alerting:write")]
+  AlertingWrite,
+  #[serde(rename = "status_pages:read")]
+  StatusPagesRead,
+  #[serde(rename = "status_pages:write")]
+  StatusPagesWrite,
+  #[serde(rename = "secrets:write")]
+  SecretsWrite,
+  /// Everything, including members, keys, single sign-on, locations, audit
+  /// and billing.
+  #[serde(rename = "admin")]
+  Admin,
+}
+
+impl Scope {
+  pub const ALL: [Self; 11] = [
+    Self::ChecksRead,
+    Self::ChecksWrite,
+    Self::RunsTrigger,
+    Self::IncidentsRead,
+    Self::IncidentsWrite,
+    Self::AlertingRead,
+    Self::AlertingWrite,
+    Self::StatusPagesRead,
+    Self::StatusPagesWrite,
+    Self::SecretsWrite,
+    Self::Admin,
+  ];
+
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::ChecksRead => "checks:read",
+      Self::ChecksWrite => "checks:write",
+      Self::RunsTrigger => "runs:trigger",
+      Self::IncidentsRead => "incidents:read",
+      Self::IncidentsWrite => "incidents:write",
+      Self::AlertingRead => "alerting:read",
+      Self::AlertingWrite => "alerting:write",
+      Self::StatusPagesRead => "status_pages:read",
+      Self::StatusPagesWrite => "status_pages:write",
+      Self::SecretsWrite => "secrets:write",
+      Self::Admin => "admin",
+    }
+  }
+
+  const fn bit(self) -> u16 {
+    1 << self as u16
+  }
+
+  /// The scopes holding this one grants as well: writing a resource means
+  /// reading it, and triggering a run means seeing the check.
+  const fn implied(self) -> u16 {
+    let also = match self {
+      Self::ChecksWrite | Self::RunsTrigger => Self::ChecksRead.bit(),
+      Self::IncidentsWrite => Self::IncidentsRead.bit(),
+      Self::AlertingWrite => Self::AlertingRead.bit(),
+      Self::StatusPagesWrite => Self::StatusPagesRead.bit(),
+      Self::Admin => u16::MAX,
+      _ => 0,
+    };
+    self.bit() | also
+  }
+
+  const fn writes(self) -> bool {
+    matches!(
+      self,
+      Self::ChecksWrite
+        | Self::RunsTrigger
+        | Self::IncidentsWrite
+        | Self::AlertingWrite
+        | Self::StatusPagesWrite
+        | Self::SecretsWrite
+    )
+  }
+}
+
+impl std::str::FromStr for Scope {
+  type Err = ferricheck_core::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    Self::ALL
+      .into_iter()
+      .find(|scope| scope.as_str() == s)
+      .ok_or_else(|| ferricheck_core::model::UnknownVariant {
+        kind: "Scope",
+        value: s.to_owned(),
+      })
+  }
+}
+
+impl std::fmt::Display for Scope {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.as_str())
+  }
+}
+
+/// A set of scopes with their implications folded in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Scopes(u16);
+
+impl Scopes {
+  pub const EVERYTHING: Self = Self(u16::MAX);
+
+  #[must_use]
+  pub fn of(scopes: &[Scope]) -> Self {
+    Self(scopes.iter().fold(0, |bits, scope| bits | scope.implied()))
+  }
+
+  /// What a person or a key holding `role` and no explicit scopes may do.
+  #[must_use]
+  pub fn for_role(role: Role) -> Self {
+    match role {
+      Role::Owner | Role::Admin => Self::EVERYTHING,
+      Role::Member => Self::of(&[
+        Scope::ChecksWrite,
+        Scope::RunsTrigger,
+        Scope::IncidentsWrite,
+        Scope::AlertingWrite,
+        Scope::StatusPagesWrite,
+        Scope::SecretsWrite,
+      ]),
+      Role::Viewer => Self::of(&[
+        Scope::ChecksRead,
+        Scope::IncidentsRead,
+        Scope::AlertingRead,
+        Scope::StatusPagesRead,
+      ]),
+    }
+  }
+
+  #[must_use]
+  pub const fn allows(self, scope: Scope) -> bool {
+    self.0 & scope.bit() != 0
+  }
+
+  #[must_use]
+  pub fn contains(self, other: Self) -> bool {
+    self.0 & other.0 == other.0
+  }
+
+  /// The role handlers check for a key holding these scopes. Channels,
+  /// secrets and status page layout are admin work for a person, so a key
+  /// allowed to write them acts as an admin; the route table still keeps it
+  /// to the routes its scopes open. Otherwise member with any scope that
+  /// changes something, else viewer.
+  #[must_use]
+  pub fn role(self) -> Role {
+    if [
+      Scope::Admin,
+      Scope::AlertingWrite,
+      Scope::StatusPagesWrite,
+      Scope::SecretsWrite,
+    ]
+    .into_iter()
+    .any(|scope| self.allows(scope))
+    {
+      Role::Admin
+    } else if Scope::ALL.into_iter().any(|scope| scope.writes() && self.allows(scope)) {
+      Role::Member
+    } else {
+      Role::Viewer
+    }
+  }
+
+  /// Each scope held, implications included, in [`Scope::ALL`] order.
+  #[must_use]
+  pub fn list(self) -> Vec<Scope> {
+    Scope::ALL.into_iter().filter(|scope| self.allows(*scope)).collect()
+  }
+}
+
+/// What a route needs beyond a valid credential for its organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+  /// Any key of the organization: the organization's own name and plan.
+  Nothing,
+  Scope(Scope),
+}
+
+/// The scope a route under `/api/v1/orgs/{org}` needs, by method and the
+/// route's path template. `None` for a route this table does not know, which
+/// callers treat as needing `admin`, so a new route is closed to scoped keys
+/// until it is given a scope here.
+#[must_use]
+pub fn for_route(method: &Method, template: &str) -> Option<Need> {
+  use Scope::{
+    Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
+    SecretsWrite, StatusPagesRead, StatusPagesWrite,
+  };
+  let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
+  let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+  let read = *method == Method::GET || *method == Method::HEAD;
+  let pick = |reading: Scope, writing: Scope| Need::Scope(if read { reading } else { writing });
+  let need = match segments.as_slice() {
+    [] if read => Need::Nothing,
+    ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
+    ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
+    // Export also marks the project's checks as managed by deploy.
+    ["checks" | "drafts", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
+    ["overview" | "usage" | "runs" | "events"] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
+      Need::Scope(ChecksRead)
+    },
+    ["projects" | "locations" | "runners", ..] => pick(ChecksRead, Admin),
+    ["secrets", ..] => pick(ChecksRead, SecretsWrite),
+    ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
+    ["channels" | "alert-routes" | "escalation-policies" | "maintenance", ..] | ["notifications"] => {
+      pick(AlertingRead, AlertingWrite)
+    },
+    ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),
+    []
+    | [
+      "members" | "invitations" | "api-keys" | "billing" | "sso" | "domains" | "group-roles" | "scim-tokens",
+      ..,
+    ]
+    | ["audit"] => Need::Scope(Admin),
+    _ => return None,
+  };
+  Some(need)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn names_round_trip() {
+    for scope in Scope::ALL {
+      assert_eq!(scope.as_str().parse::<Scope>().unwrap(), scope);
+      assert_eq!(serde_json::to_value(scope).unwrap(), scope.as_str());
+    }
+    assert!("checks:delete".parse::<Scope>().is_err());
+  }
+
+  #[test]
+  fn writing_implies_reading_and_admin_implies_all() {
+    let write = Scopes::of(&[Scope::ChecksWrite]);
+    assert!(write.allows(Scope::ChecksRead));
+    assert!(!write.allows(Scope::IncidentsRead));
+    assert!(Scopes::of(&[Scope::Admin]).contains(Scopes::for_role(Role::Member)));
+    assert!(!Scopes::of(&[Scope::IncidentsRead]).allows(Scope::IncidentsWrite));
+  }
+
+  #[test]
+  fn roles_map_to_scopes_and_back() {
+    for role in [Role::Admin, Role::Viewer] {
+      assert_eq!(Scopes::for_role(role).role(), role);
+    }
+    assert!(Scopes::for_role(Role::Member).contains(Scopes::for_role(Role::Viewer)));
+    assert!(!Scopes::for_role(Role::Member).allows(Scope::Admin));
+    assert_eq!(Scopes::of(&[Scope::RunsTrigger]).role(), Role::Member);
+    assert_eq!(
+      Scopes::of(&[Scope::ChecksWrite, Scope::IncidentsWrite]).role(),
+      Role::Member
+    );
+    assert_eq!(Scopes::of(&[Scope::SecretsWrite]).role(), Role::Admin);
+    assert_eq!(Scopes::of(&[Scope::ChecksRead]).role(), Role::Viewer);
+  }
+
+  #[test]
+  fn routes_need_the_expected_scope() {
+    let need = |method: Method, path: &str| for_route(&method, path);
+    assert_eq!(need(Method::GET, "/api/v1/orgs/{org}"), Some(Need::Nothing));
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/checks/{id}/run"),
+      Some(Need::Scope(Scope::RunsTrigger))
+    );
+    assert_eq!(
+      need(Method::PUT, "/api/v1/orgs/{org}/checks/{id}"),
+      Some(Need::Scope(Scope::ChecksWrite))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/runs/{id}/network"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    assert_eq!(
+      need(Method::POST, "/api/v1/orgs/{org}/incidents/{id}/acknowledge"),
+      Some(Need::Scope(Scope::IncidentsWrite))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/api-keys"),
+      Some(Need::Scope(Scope::Admin))
+    );
+    assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
+  }
+
+  /// Every organization route in the API has a scope; one missing would be
+  /// closed to every key short of admin.
+  #[test]
+  fn every_organization_route_has_a_scope() {
+    let doc = serde_json::to_value(crate::api::openapi()).unwrap();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+      if !path.starts_with("/api/v1/orgs/{org}") {
+        continue;
+      }
+      for method in item.as_object().unwrap().keys() {
+        let method: Method = method.to_uppercase().parse().unwrap();
+        assert!(for_route(&method, path).is_some(), "{method} {path} has no scope");
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::{non_empty, slugify};
-use crate::auth::{Auth, Client, OrgAccess};
+use crate::auth::{Actor, Auth, Client, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::mail::Mail;
@@ -24,6 +24,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(get_org, update_org, delete_org))
     .routes(routes!(list_members))
     .routes(routes!(update_member, remove_member))
+    .routes(routes!(set_member_projects))
     .routes(routes!(list_invitations, invite))
     .routes(routes!(revoke_invitation))
 }
@@ -143,6 +144,11 @@ pub struct Organization {
   pub name: String,
   pub plan: String,
   pub role: String,
+  /// The caller reaches only some projects.
+  pub restricted: bool,
+  /// Members without a second factor are refused, except in sessions from
+  /// the organization's own identity provider.
+  pub require_mfa: bool,
   pub created_at: DateTime<Utc>,
 }
 
@@ -150,7 +156,7 @@ pub struct Organization {
   responses((status = 200, body = Organization)))]
 async fn get_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Organization>> {
   let row = sqlx::query!(
-    "SELECT id, slug, name, plan, created_at FROM organizations WHERE id = $1",
+    "SELECT id, slug, name, plan, require_mfa, created_at FROM organizations WHERE id = $1",
     access.org_id
   )
   .fetch_one(&state.db)
@@ -161,14 +167,18 @@ async fn get_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<
     name: row.name,
     plan: row.plan,
     role: access.role.as_str().to_owned(),
+    restricted: access.restricted(),
+    require_mfa: row.require_mfa,
     created_at: row.created_at,
   }))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateOrg {
   pub name: Option<String>,
   pub slug: Option<String>,
+  pub require_mfa: Option<bool>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}", tag = "organizations", params(("org" = String, Path)),
@@ -190,6 +200,13 @@ async fn update_org(
       "pick a slug of at least 3 letters or digits".to_owned(),
     ));
   }
+  // Whoever turns the policy on must already meet it, or they lock
+  // themselves out with it.
+  if body.require_mfa == Some(true) && matches!(access.actor, Actor::User { mfa: false, .. }) {
+    return Err(ApiError::Unprocessable(
+      "turn on two-factor authentication for your own account first".to_owned(),
+    ));
+  }
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
     "SELECT name, slug FROM organizations WHERE id = $1 FOR UPDATE",
@@ -198,11 +215,13 @@ async fn update_org(
   .fetch_one(&mut *tx)
   .await?;
   let row = sqlx::query!(
-    "UPDATE organizations SET name = coalesce($2, name), slug = coalesce($3, slug) WHERE id = $1
-     RETURNING id, slug, name, plan, created_at",
+    "UPDATE organizations SET name = coalesce($2, name), slug = coalesce($3, slug), require_mfa = coalesce($4, require_mfa)
+     WHERE id = $1
+     RETURNING id, slug, name, plan, require_mfa, created_at",
     access.org_id,
     name,
     slug,
+    body.require_mfa,
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -215,7 +234,7 @@ async fn update_org(
     &access,
     "organization.updated",
     &row.slug,
-    json!({ "name": row.name, "changes": changes }),
+    json!({ "name": row.name, "changes": changes, "requireMfa": body.require_mfa }),
   )
   .await?;
   tx.commit().await?;
@@ -225,6 +244,8 @@ async fn update_org(
     name: row.name,
     plan: row.plan,
     role: access.role.as_str().to_owned(),
+    restricted: access.restricted(),
+    require_mfa: row.require_mfa,
     created_at: row.created_at,
   }))
 }
@@ -304,22 +325,159 @@ pub struct Member {
   pub name: String,
   pub email: String,
   pub role: String,
+  /// Reaches only the projects listed in `projects`.
+  pub restricted: bool,
+  pub projects: Vec<ProjectRole>,
+  /// Deactivated by the identity provider: still listed, no access.
+  pub suspended: bool,
+  /// Has a second factor enrolled.
+  pub mfa_enabled: bool,
   pub joined_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRole {
+  pub project_id: Uuid,
+  pub role: Role,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/members", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Member>)))]
 async fn list_members(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Member>>> {
-  let members = sqlx::query_as!(
-    Member,
-    r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.created_at AS joined_at
+  let rows = sqlx::query!(
+    r#"SELECT u.id AS user_id, u.name, u.email::text AS "email!", m.role, m.restricted, m.suspended_at IS NOT NULL AS "suspended!",
+              u.totp_enabled_at IS NOT NULL AS "mfa!", m.created_at AS joined_at,
+              coalesce((SELECT jsonb_agg(jsonb_build_object('projectId', mp.project_id, 'role', mp.role) ORDER BY mp.project_id)
+                        FROM member_projects mp WHERE mp.org_id = m.org_id AND mp.user_id = m.user_id), '[]') AS "projects!"
        FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.org_id = $1 ORDER BY m.created_at"#,
     access.org_id,
   )
   .fetch_all(&state.db)
   .await?;
+  let members = rows
+    .into_iter()
+    .map(|row| {
+      Ok(Member {
+        user_id: row.user_id,
+        name: row.name,
+        email: row.email,
+        role: row.role,
+        restricted: row.restricted,
+        projects: serde_json::from_value(row.projects).map_err(anyhow::Error::from)?,
+        suspended: row.suspended,
+        mfa_enabled: row.mfa,
+        joined_at: row.joined_at,
+      })
+    })
+    .collect::<ApiResult<_>>()?;
   Ok(Json(members))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct MemberProjects {
+  /// The projects the member reaches and their role in each; `null` lifts
+  /// the restriction, so the member reaches every project with their
+  /// organization role.
+  pub projects: Option<Vec<ProjectRole>>,
+}
+
+/// Limits a member or viewer to some projects, or lifts the limit. Admins
+/// and owners always reach every project.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/members/{user}/projects", tag = "organizations",
+  params(("org" = String, Path), ("user" = Uuid, Path)), request_body = MemberProjects, responses((status = 204)))]
+async fn set_member_projects(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(body): Json<MemberProjects>,
+) -> ApiResult<StatusCode> {
+  let (_, user) = path;
+  access.require(Role::Admin)?;
+  let mut tx = state.db.begin().await?;
+  let role: Role = sqlx::query_scalar!(
+    "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 FOR UPDATE",
+    access.org_id,
+    user
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("member"))?
+  .parse()?;
+  set_projects(&mut tx, access.org_id, user, role, body.projects.as_deref()).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "member.projects_changed",
+    user,
+    json!({ "projects": body.projects }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// Replaces a membership's project restriction inside `tx`; `None` lifts it.
+pub(crate) async fn set_projects(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  user: Uuid,
+  role: Role,
+  projects: Option<&[ProjectRole]>,
+) -> ApiResult<()> {
+  if let Some(projects) = projects {
+    if role.at_least(Role::Admin) {
+      return Err(ApiError::Unprocessable(
+        "admins and owners reach every project; make them a member first".to_owned(),
+      ));
+    }
+    if projects.iter().any(|p| p.role == Role::Owner) {
+      return Err(ApiError::invalid("projects", "a project role is admin at most"));
+    }
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.project_id).collect();
+    let unique: std::collections::BTreeSet<Uuid> = ids.iter().copied().collect();
+    if unique.len() != ids.len() {
+      return Err(ApiError::invalid("projects", "each project once"));
+    }
+    let found = sqlx::query_scalar!(
+      r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1 AND id = ANY($2)"#,
+      org,
+      &ids
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if usize::try_from(found).unwrap_or(0) != ids.len() {
+      return Err(ApiError::invalid("projects", "unknown project"));
+    }
+  }
+  sqlx::query!(
+    "DELETE FROM member_projects WHERE org_id = $1 AND user_id = $2",
+    org,
+    user
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE memberships SET restricted = $3 WHERE org_id = $1 AND user_id = $2",
+    org,
+    user,
+    projects.is_some()
+  )
+  .execute(&mut **tx)
+  .await?;
+  for project in projects.unwrap_or_default() {
+    sqlx::query!(
+      "INSERT INTO member_projects (org_id, user_id, project_id, role) VALUES ($1, $2, $3, $4)",
+      org,
+      user,
+      project.project_id,
+      project.role.as_str()
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
+  Ok(())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -355,6 +513,9 @@ async fn update_member(
   if current == Role::Owner && body.role != Role::Owner {
     ensure_another_owner(&mut tx, access.org_id, user).await?;
   }
+  if body.role.at_least(Role::Admin) {
+    set_projects(&mut tx, access.org_id, user, body.role, None).await?;
+  }
   sqlx::query!(
     "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
     access.org_id,
@@ -375,9 +536,29 @@ async fn update_member(
   Ok(StatusCode::NO_CONTENT)
 }
 
-async fn ensure_another_owner(tx: &mut Transaction<'_, Postgres>, org: Uuid, leaving: Uuid) -> ApiResult<()> {
+/// Ends a membership, with the person's place in the organization's
+/// provisioned groups.
+pub(crate) async fn leave(tx: &mut Transaction<'_, Postgres>, org: Uuid, user: Uuid) -> sqlx::Result<()> {
+  sqlx::query!(
+    "DELETE FROM scim_group_members gm USING scim_groups g WHERE g.id = gm.group_id AND g.org_id = $1 AND gm.user_id = $2",
+    org,
+    user
+  )
+  .execute(&mut **tx)
+  .await?;
+  sqlx::query!("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2", org, user)
+    .execute(&mut **tx)
+    .await?;
+  Ok(())
+}
+
+pub(crate) async fn ensure_another_owner(
+  tx: &mut Transaction<'_, Postgres>,
+  org: Uuid,
+  leaving: Uuid,
+) -> ApiResult<()> {
   let others = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2"#,
+    r#"SELECT count(*) AS "n!" FROM memberships WHERE org_id = $1 AND role = 'owner' AND user_id <> $2 AND suspended_at IS NULL"#,
     org,
     leaving
   )
@@ -419,13 +600,7 @@ async fn remove_member(
     }
     ensure_another_owner(&mut tx, access.org_id, user).await?;
   }
-  sqlx::query!(
-    "DELETE FROM memberships WHERE org_id = $1 AND user_id = $2",
-    access.org_id,
-    user
-  )
-  .execute(&mut *tx)
-  .await?;
+  leave(&mut tx, access.org_id, user).await?;
   audit::record(&mut *tx, &access, "member.removed", user, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)

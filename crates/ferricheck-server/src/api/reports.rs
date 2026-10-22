@@ -241,7 +241,7 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
   (count > 0).then(|| sum / f64::from(count))
 }
 
-async fn build(state: &AppState, org: Uuid, query: &SlaQuery) -> ApiResult<(SlaReport, String)> {
+async fn build(state: &AppState, access: &OrgAccess, query: &SlaQuery) -> ApiResult<(SlaReport, String)> {
   let target = query.target.unwrap_or(DEFAULT_TARGET);
   if !(0.0..=100.0).contains(&target) || target.is_nan() {
     return Err(ApiError::invalid("target", "a target is a percentage"));
@@ -259,13 +259,15 @@ async fn build(state: &AppState, org: Uuid, query: &SlaQuery) -> ApiResult<(SlaR
        JOIN projects p ON p.id = c.project_id
        LEFT JOIN check_stats_hourly h ON h.check_id = c.id AND h.hour > $2::timestamptz - interval '1 hour' AND h.hour < $3
        WHERE c.org_id = $1 AND ($4::uuid IS NULL OR c.project_id = $4) AND ($5::text IS NULL OR $5 = ANY(c.tags))
+         AND ($6::uuid[] IS NULL OR c.project_id = ANY($6))
        GROUP BY c.id, p.name
        ORDER BY c.name, c.id"#,
-    org,
+    access.org_id,
     range.from,
     range.to,
     query.project,
     query.tag.as_deref().map(|tag| tag.trim().to_lowercase()),
+    access.visible(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -343,7 +345,7 @@ async fn sla(
   access: OrgAccess,
   Query(query): Query<SlaQuery>,
 ) -> ApiResult<Json<SlaReport>> {
-  Ok(Json(build(&state, access.org_id, &query).await?.0))
+  Ok(Json(build(&state, &access, &query).await?.0))
 }
 
 /// The same report as CSV: one row per check, then one per tag, then the
@@ -356,7 +358,7 @@ async fn sla_csv(
   access: OrgAccess,
   Query(query): Query<SlaQuery>,
 ) -> ApiResult<impl IntoResponse> {
-  let (report, label) = build(&state, access.org_id, &query).await?;
+  let (report, label) = build(&state, &access, &query).await?;
   Ok((
     [
       (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),

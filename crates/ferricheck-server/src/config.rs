@@ -98,6 +98,12 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_ALLOW_PRIVATE_EGRESS", default_value_t = false)]
   pub allow_private_egress: bool,
 
+  /// The nameserver (`address` or `address:port`) asked for the TXT records
+  /// that prove an organization owns an email domain. The system resolver
+  /// when unset.
+  #[arg(long, env = "FERRICHECK_DNS_RESOLVER")]
+  pub dns_resolver: Option<String>,
+
   /// `all` serves the API and runs the scheduler, notifier and maintenance
   /// loops; `api` only serves, for replicas that scale with traffic alone.
   #[arg(long, env = "FERRICHECK_ROLE", value_enum, default_value_t = Role::All)]
