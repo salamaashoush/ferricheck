@@ -203,6 +203,27 @@ pub struct DnsAnswer {
   pub records: Vec<DnsRecord>,
 }
 
+/// What a TCP check wrote and read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TcpExchange {
+  /// The address connected to.
+  pub address: String,
+  pub sent_bytes: u32,
+  /// Whether the runner read a response; it does only when an assertion
+  /// needs one.
+  pub read: bool,
+  /// The first bytes received, as text with control bytes written as
+  /// escapes (`\r\n`, `\x00`).
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub received: String,
+  pub received_bytes: u32,
+  /// The server closed the connection, rather than going quiet.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub closed: bool,
+}
+
 /// One request of a multistep check.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

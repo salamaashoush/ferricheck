@@ -47,12 +47,129 @@ pub struct HttpConfig {
   pub assertions: Vec<Assertion>,
 }
 
+/// Opens a TCP connection, optionally writes a payload, and judges what the
+/// server sends back and how long it all took. Opening the connection is
+/// the check; assertions add to it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TcpConfig {
   pub host: String,
   pub port: u16,
+  /// Written once connected: `PING\r\n`. `{{NAME}}` fills in a secret, and
+  /// `\r`, `\n`, `\t`, `\0`, `\\` and `\xHH` stand for those bytes.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub send: Option<String>,
+  /// An assertion on the response makes the runner read what the server
+  /// sends, until it closes the connection or goes quiet.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub assertions: Vec<Assertion>,
+}
+
+pub const MAX_TCP_PAYLOAD_BYTES: usize = 16 * 1024;
+
+impl TcpConfig {
+  /// Whether any assertion reads what the server sent.
+  #[must_use]
+  pub fn reads_response(&self) -> bool {
+    self
+      .assertions
+      .iter()
+      .any(|a| matches!(a.source, Source::Response | Source::ResponseBytes))
+  }
+
+  /// The bytes to write, escapes decoded and each `{{NAME}}` replaced by
+  /// what `fill` gives for it, or left as written when it gives nothing. A
+  /// filled-in value is sent as it is, never unescaped.
+  pub fn payload(&self, fill: impl Fn(&str) -> Option<String>) -> Result<Vec<u8>, String> {
+    let Some(template) = &self.send else {
+      return Ok(Vec::new());
+    };
+    let mut bytes = Vec::with_capacity(template.len());
+    let mut rest = template.as_str();
+    while let Some(start) = rest.find("{{") {
+      unescape(&rest[..start], &mut bytes)?;
+      let after = &rest[start + 2..];
+      let Some(end) = after.find("}}") else {
+        unescape(&rest[start..], &mut bytes)?;
+        rest = "";
+        break;
+      };
+      match fill(after[..end].trim()) {
+        Some(value) => bytes.extend_from_slice(value.as_bytes()),
+        None => bytes.extend_from_slice(&rest.as_bytes()[start..start + 2 + end + 2]),
+      }
+      rest = &after[end + 2..];
+    }
+    unescape(rest, &mut bytes)?;
+    Ok(bytes)
+  }
+}
+
+impl TcpConfig {
+  fn validate(&mut self) -> Result<(), ConfigError> {
+    self.host = self.host.trim().to_owned();
+    if self.host.is_empty() {
+      return Err(ConfigError::EmptyHost);
+    }
+    if self.host.contains(char::is_whitespace) || self.host.contains('/') {
+      return Err(ConfigError::Invalid {
+        field: "config.host".to_owned(),
+        message: "the host is a name or an address, such as db.example.com, without a scheme or path".to_owned(),
+      });
+    }
+    if self.port == 0 {
+      return Err(ConfigError::Invalid {
+        field: "config.port".to_owned(),
+        message: "the port is between 1 and 65535".to_owned(),
+      });
+    }
+    if self.send.as_deref().is_some_and(str::is_empty) {
+      self.send = None;
+    }
+    let payload = self
+      .payload(|_| Some(String::new()))
+      .map_err(|message| ConfigError::Invalid {
+        field: "config.send".to_owned(),
+        message,
+      })?;
+    if payload.len() > MAX_TCP_PAYLOAD_BYTES {
+      return Err(ConfigError::Invalid {
+        field: "config.send".to_owned(),
+        message: format!("the payload is larger than {MAX_TCP_PAYLOAD_BYTES} bytes"),
+      });
+    }
+    check_assertions(&self.assertions, TCP_SOURCES, "config.assertions")
+  }
+}
+
+/// Appends `text` with its backslash escapes decoded.
+fn unescape(text: &str, out: &mut Vec<u8>) -> Result<(), String> {
+  let mut chars = text.chars();
+  while let Some(c) = chars.next() {
+    if c != '\\' {
+      let mut buf = [0; 4];
+      out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+      continue;
+    }
+    match chars.next() {
+      Some('r') => out.push(b'\r'),
+      Some('n') => out.push(b'\n'),
+      Some('t') => out.push(b'\t'),
+      Some('0') => out.push(0),
+      Some('\\') => out.push(b'\\'),
+      Some('x') => {
+        let hex: String = chars.by_ref().take(2).collect();
+        if hex.len() != 2 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+          return Err(format!("`\\x{hex}` is not a byte; write two hex digits, as \\x0d"));
+        }
+        out.push(u8::from_str_radix(&hex, 16).map_err(|e| e.to_string())?);
+      },
+      Some(other) => return Err(format!("`\\{other}` is not an escape; write \\\\ for a backslash")),
+      None => return Err("the payload ends in a lone backslash; write \\\\ for one".to_owned()),
+    }
+  }
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -482,6 +599,12 @@ const HTTP_SOURCES: &[Source] = &[
   Source::CertExpiryDays,
 ];
 const DNS_SOURCES: &[Source] = &[Source::Records, Source::RecordCount, Source::ResponseTime];
+const TCP_SOURCES: &[Source] = &[
+  Source::Response,
+  Source::ResponseBytes,
+  Source::ConnectTime,
+  Source::ResponseTime,
+];
 const SSL_SOURCES: &[Source] = &[
   Source::CertExpiryDays,
   Source::CertIssuer,
@@ -692,11 +815,7 @@ impl CheckConfig {
           }
         }
       },
-      Self::Tcp(config) => {
-        if config.host.trim().is_empty() {
-          return Err(ConfigError::EmptyHost);
-        }
-      },
+      Self::Tcp(config) => config.validate()?,
       Self::Browser(config) => {
         if config.script.trim().is_empty() {
           return Err(ConfigError::EmptyScript);
@@ -908,6 +1027,9 @@ mod tests {
           "extract": [{ "name": "TOKEN", "source": "json_body", "property": "$.token" }] },
         { "name": "Profile", "url": "https://example.com/me", "headers": [{ "name": "Authorization", "value": "Bearer {{TOKEN}}" }] }
       ] } }),
+      serde_json::json!({ "kind": "tcp", "config": { "host": " redis.example.com ", "port": 6379, "send": "PING\\r\\n",
+        "assertions": [{ "source": "response", "comparison": "contains", "target": "+PONG" },
+                       { "source": "connect_time", "comparison": "less_than", "target": "200" }] } }),
     ];
     for case in ok {
       let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
@@ -937,6 +1059,19 @@ mod tests {
         "config.steps",
       ),
       (
+        serde_json::json!({ "kind": "tcp", "config": { "host": "example.com", "port": 25, "send": "HELO \\q" } }),
+        "config.send",
+      ),
+      (
+        serde_json::json!({ "kind": "tcp", "config": { "host": "tcp://example.com", "port": 25 } }),
+        "config.host",
+      ),
+      (
+        serde_json::json!({ "kind": "tcp", "config": { "host": "example.com", "port": 25,
+        "assertions": [{ "source": "status_code", "comparison": "equals", "target": "200" }] } }),
+        "config.assertions.0",
+      ),
+      (
         serde_json::json!({ "kind": "multistep", "config": { "steps": [{ "name": "x", "url": "ftp://example.com" }] } }),
         "config.steps.0.url",
       ),
@@ -950,6 +1085,35 @@ mod tests {
       let mut config: CheckConfig = serde_json::from_value(case.clone()).unwrap();
       assert_eq!(config.validate().unwrap_err().field().as_deref(), Some(field), "{case}");
     }
+  }
+
+  #[test]
+  fn decodes_tcp_payloads() {
+    let config = TcpConfig {
+      host: "example.com".to_owned(),
+      port: 6379,
+      send: Some("AUTH {{PASS}}\\r\\n\\x00{{UNKNOWN}}\\\\".to_owned()),
+      assertions: Vec::new(),
+    };
+    let secret = |name: &str| (name == "PASS").then(|| "a\\rb".to_owned());
+    assert_eq!(
+      config.payload(secret).unwrap(),
+      b"AUTH a\\rb\r\n\x00{{UNKNOWN}}\\".to_vec(),
+      "a secret's own backslashes are sent as they are"
+    );
+    assert!(!config.reads_response());
+    let unterminated = TcpConfig {
+      send: Some("x {{OPEN\\n".to_owned()),
+      ..config
+    };
+    assert_eq!(unterminated.payload(|_| None).unwrap(), b"x {{OPEN\n".to_vec());
+  }
+
+  #[test]
+  fn tcp_checks_written_before_payloads_read_the_same() {
+    let old = serde_json::json!({ "host": "db.example.com", "port": 5432 });
+    let config = CheckConfig::from_parts(CheckKind::Tcp, old.clone()).unwrap();
+    assert_eq!(config.body(), old, "no new keys, so saved definitions do not change");
   }
 
   #[test]

@@ -23,6 +23,12 @@ pub enum Source {
   CertNames,
   /// SSL: the negotiated protocol, such as `TLS 1.3`.
   TlsProtocol,
+  /// TCP: what the server sent, as text.
+  Response,
+  /// TCP: what the server sent, as lowercase hex: `2b504f4e470d0a`.
+  ResponseBytes,
+  /// TCP: milliseconds to open the connection, after the name resolved.
+  ConnectTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +105,9 @@ impl std::fmt::Display for Source {
       Self::CertSubject => "certificate subject",
       Self::CertNames => "certificate names",
       Self::TlsProtocol => "TLS protocol",
+      Self::Response => "response",
+      Self::ResponseBytes => "response bytes",
+      Self::ConnectTime => "connect time",
     })
   }
 }
@@ -209,7 +218,10 @@ impl Observed<'_> {
       | Source::CertIssuer
       | Source::CertSubject
       | Source::CertNames
-      | Source::TlsProtocol => None,
+      | Source::TlsProtocol
+      | Source::Response
+      | Source::ResponseBytes
+      | Source::ConnectTime => None,
     }
   }
 }
