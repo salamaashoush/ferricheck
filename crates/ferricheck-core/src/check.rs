@@ -197,6 +197,22 @@ impl BrowserName {
       Self::Webkit => "webkit",
     }
   }
+
+  pub const ALL: [Self; 3] = [Self::Chromium, Self::Firefox, Self::Webkit];
+}
+
+impl std::str::FromStr for BrowserName {
+  type Err = crate::model::UnknownVariant;
+
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    Self::ALL
+      .into_iter()
+      .find(|name| name.as_str() == s)
+      .ok_or_else(|| crate::model::UnknownVariant {
+        kind: "BrowserName",
+        value: s.to_owned(),
+      })
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

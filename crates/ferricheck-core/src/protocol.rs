@@ -1,16 +1,38 @@
-//! The runner protocol. A runner authenticates with its bearer token and
-//! only ever calls out:
+//! The runner protocol. A runner only ever calls out, with two kinds of
+//! credential: its own bearer token, which can only claim work and send
+//! heartbeats, and a token per job, minted when the job is offered, which
+//! can only act on that job.
+//!
+//! With the runner token:
 //!
 //! - `POST /runner/v1/claim` with [`ClaimRequest`], long-polling for
-//!   [`ClaimResponse`]. The same call renews the leases of the jobs it lists
-//!   as in flight, so it doubles as the runner's heartbeat.
-//! - `PUT /runner/v1/jobs/{job}/artifacts/{name}` with the artifact bytes,
-//!   answered with [`Artifact`].
+//!   [`ClaimResponse`]. The runner advertises its [`Capabilities`] and gets
+//!   [`Offer`]s for jobs it can run and has a free slot for.
+//! - `POST /runner/v1/heartbeat` with [`HeartbeatRequest`], long-polling for
+//!   [`HeartbeatResponse`]. It renews the leases of the jobs the runner is
+//!   running and answers early with any it must stop.
+//!
+//! With an offer's job token:
+//!
+//! - `POST /runner/v1/jobs/{job}/ack` when the runner starts the job,
+//!   answered with the [`Job`] to run. An offer not acknowledged within a
+//!   few seconds goes back to the queue; `POST /runner/v1/jobs/{job}/release`
+//!   hands one back at once.
+//! - `POST /runner/v1/jobs/{job}/artifacts` with [`ArtifactUpload`],
+//!   answered with an [`UploadTarget`]: a presigned URL to put the file to,
+//!   or none, and then `PUT /runner/v1/jobs/{job}/artifacts/{name}` streams
+//!   it through the control plane.
+//! - `PUT /runner/v1/jobs/{job}/progress` with [`LiveStep`]s.
 //! - `POST /runner/v1/jobs/{job}/report` with [`RunReport`].
 //! - For a [`Task::Record`] job, a WebSocket at
 //!   `/runner/v1/recordings/{job}/socket` while it runs, and
 //!   `POST /runner/v1/recordings/{job}/finish` with
 //!   [`crate::recording::RecordingOutcome`] at the end, instead of a report.
+//!
+//! A runner of the first protocol advertises nothing, gets [`Job`]s leased
+//! at once in [`ClaimResponse::jobs`], renews them by listing them in its
+//! next claim, and uses its own token for the job routes. The control plane
+//! still serves it, so runners can be upgraded after the control plane.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,10 +42,33 @@ use crate::assertion::AssertionResult;
 use crate::capture::CaptureDirective;
 use crate::check::{BrowserName, CheckConfig};
 use crate::detail::{ConsoleEntry, Counts, HeartbeatMiss, HttpExchange, PageError, Ping, Step, Verdict};
-use crate::model::{ErrorCause, JobKind, RunStatus};
+use crate::model::{ErrorCause, Isolation, JobKind, Resource, RunStatus};
 use crate::trace::TraceContext;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2: capabilities, offers and job tokens, heartbeats. A request or answer
+/// without a version is the first protocol.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+const fn first_protocol() -> u32 {
+  1
+}
+
+/// The most labels a runner carries.
+pub const MAX_LABELS: usize = 32;
+const MAX_LABEL_LEN: usize = 64;
+
+/// An operator's label for a runner (`gpu`, `region:eu`, `network:corp`):
+/// lowercase letters and digits, and `:`, `.`, `_`, `-` or `/` after the
+/// first character.
+#[must_use]
+pub fn valid_label(label: &str) -> bool {
+  let mut chars = label.chars();
+  label.len() <= MAX_LABEL_LEN
+    && chars
+      .next()
+      .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '.' | '_' | '-' | '/'))
+}
 
 /// Whether a runner reporting `runner` is older than the control plane at
 /// `current`, comparing `major.minor.patch`. A version either side cannot
@@ -59,6 +104,175 @@ pub struct ClaimRequest {
   /// The browsers ferridriver could launch, with the versions they reported.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub browsers: Vec<BrowserBuild>,
+  #[serde(default = "first_protocol")]
+  pub protocol: u32,
+  /// Absent from a runner of the first protocol, which takes any job.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub capabilities: Option<Capabilities>,
+}
+
+/// What a runner can do and has room for, sent with every claim and
+/// heartbeat; the control plane keeps the latest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+  /// The kinds of job it runs.
+  pub kinds: Vec<JobKind>,
+  /// The browsers that launched when asked, with their versions.
+  #[serde(default)]
+  pub browsers: Vec<BrowserBuild>,
+  /// Whether every browser has been asked yet; until then one missing from
+  /// `browsers` may still turn up.
+  #[serde(default)]
+  pub browsers_probed: bool,
+  /// What `ferridriver --version` printed, once the runner has asked.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ferridriver: Option<String>,
+  /// `linux`, `macos`, `windows`.
+  pub os: String,
+  /// `x86_64`, `aarch64`.
+  pub arch: String,
+  pub slots: ResourceSlots,
+  /// What the runner's operator says about it (`gpu`, `region:eu`).
+  #[serde(default)]
+  pub labels: Vec<String>,
+  #[serde(default)]
+  pub isolation: Isolation,
+}
+
+impl Capabilities {
+  /// Jobs needing `resource` the runner can start now: a browser job needs
+  /// a CPU slot as well.
+  #[must_use]
+  pub fn free(&self, resource: Resource) -> u32 {
+    match resource {
+      Resource::Cpu => self.slots.cpu.free,
+      Resource::Browser => self.slots.browser.free.min(self.slots.cpu.free),
+    }
+  }
+}
+
+/// Slots per resource. Every job takes a CPU slot; a browser job takes a
+/// browser slot too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceSlots {
+  pub cpu: Slot,
+  pub browser: Slot,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Slot {
+  pub total: u32,
+  pub free: u32,
+}
+
+/// What a job needs from the runner that takes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Requirements {
+  pub kind: JobKind,
+  pub resource: Resource,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub browser: Option<BrowserName>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub labels: Vec<String>,
+  #[serde(default)]
+  pub isolation: Isolation,
+}
+
+/// A job handed to a runner, which it acknowledges with `token` when it
+/// starts it.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Offer {
+  pub id: Uuid,
+  /// The job's own credential, good for its routes while it is offered or
+  /// leased and for nothing else.
+  pub token: String,
+  pub requirements: Requirements,
+}
+
+impl std::fmt::Debug for Offer {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("Offer")
+      .field("id", &self.id)
+      .field("token", &"<redacted>")
+      .field("requirements", &self.requirements)
+      .finish()
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeartbeatRequest {
+  pub version: String,
+  /// The jobs it is running, whose leases this renews.
+  #[serde(default)]
+  pub running: Vec<Uuid>,
+  pub capabilities: Capabilities,
+  /// How long the control plane may hold the request open when no job has
+  /// to stop.
+  pub wait_ms: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeartbeatResponse {
+  /// Jobs to stop: cancelled, deleted, or no longer leased to this runner.
+  #[serde(default)]
+  pub cancelled: Vec<Uuid>,
+  /// How long the renewed leases last.
+  pub lease_ms: u32,
+}
+
+/// A file the runner is about to upload for a job.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactUpload {
+  pub name: String,
+  pub content_type: String,
+  pub size: u64,
+}
+
+/// Where an artifact goes: to `presigned` when the store takes uploads
+/// directly, otherwise streamed to the job's artifact route.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct UploadTarget {
+  pub artifact: Artifact,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub presigned: Option<PresignedUpload>,
+}
+
+/// A `PUT` the store accepts without other credentials, sent with exactly
+/// these headers.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PresignedUpload {
+  pub url: String,
+  pub headers: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for PresignedUpload {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    // The query string is the credential.
+    let target = self.url.split('?').next().unwrap_or_default();
+    f.debug_struct("PresignedUpload")
+      .field("url", &target)
+      .finish_non_exhaustive()
+  }
 }
 
 /// A browser and the version it reported when launched.
@@ -82,6 +296,13 @@ pub struct ClaimResponse {
   /// Jobs due at the runner's location that no runner has taken yet.
   #[serde(default)]
   pub queued: u32,
+  /// For a runner that advertised capabilities: jobs to acknowledge before
+  /// running them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub offers: Vec<Offer>,
+  /// A control plane of the first protocol sends none.
+  #[serde(default = "first_protocol")]
+  pub protocol: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,7 +311,13 @@ pub struct ClaimResponse {
 pub struct Job {
   pub id: Uuid,
   pub kind: JobKind,
+  /// Which of the check's own attempts this is: 0, then 1 for its first
+  /// retry. Work the platform had to hand out again keeps its attempt.
   pub attempt: u16,
+  /// How many times the platform has handed this work to a runner that
+  /// started it, this time included.
+  #[serde(default)]
+  pub delivery: u16,
   pub task: Task,
   /// The secrets and variables the check references, secrets decrypted
   /// for this job only.
@@ -500,6 +727,7 @@ mod tests {
       id: Uuid::nil(),
       kind: JobKind::Run,
       attempt: 0,
+      delivery: 1,
       task: Task::Check {
         spec: Box::new(CheckSpec {
           check_id: None,
@@ -537,6 +765,47 @@ mod tests {
     assert!(old.secret, "a control plane that predates variables sends only secrets");
     let variable: EnvVar = serde_json::from_str(r#"{ "name": "BASE_URL", "value": "x", "secret": false }"#).unwrap();
     assert!(!variable.secret);
+  }
+
+  #[test]
+  fn labels_are_plain_words() {
+    for label in ["gpu", "region:eu", "network:corp", "os/linux-6.1", "a"] {
+      assert!(valid_label(label), "{label}");
+    }
+    for label in ["", "GPU", ":eu", "has space", "\u{e9}t\u{e9}", &"x".repeat(65)] {
+      assert!(!valid_label(label), "{label}");
+    }
+  }
+
+  #[test]
+  fn first_protocol_messages_still_read() {
+    let claim: ClaimRequest = serde_json::from_str(r#"{ "capacity": 4, "waitMs": 0, "version": "0.1.0" }"#).unwrap();
+    assert_eq!(claim.protocol, 1);
+    assert!(claim.capabilities.is_none());
+    let answer: ClaimResponse = serde_json::from_str(r#"{ "jobs": [] }"#).unwrap();
+    assert_eq!(answer.protocol, 1);
+    assert!(answer.offers.is_empty());
+  }
+
+  #[test]
+  fn offer_tokens_stay_out_of_logs() {
+    let offer = Offer {
+      id: Uuid::nil(),
+      token: "fcj_s3cr3t".into(),
+      requirements: Requirements {
+        kind: JobKind::Run,
+        resource: Resource::Cpu,
+        browser: None,
+        labels: Vec::new(),
+        isolation: Isolation::Process,
+      },
+    };
+    assert!(!format!("{offer:?}").contains("s3cr3t"));
+    let upload = PresignedUpload {
+      url: "https://bucket.example.com/key?X-Amz-Signature=s3cr3t".into(),
+      headers: Vec::new(),
+    };
+    assert!(!format!("{upload:?}").contains("s3cr3t"));
   }
 
   #[test]

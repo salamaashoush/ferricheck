@@ -114,6 +114,20 @@ text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolv
 
 text_enum!(JobKind { Run = "run", Trial = "trial", Explore = "explore", Recording = "recording" });
 
+text_enum!(
+  /// The slot a job holds on its runner while it runs. Every job holds a
+  /// CPU slot; a browser job holds a browser slot as well.
+  Resource { Cpu = "cpu", Browser = "browser" }
+);
+
+text_enum!(
+  /// How a runner separates jobs: as processes on a machine its owner
+  /// trusts, or each in a fresh sandbox. A sandbox runner can take work
+  /// that asks only for processes, never the other way round.
+  #[derive(Default)]
+  Isolation { #[default] Process = "process", Sandbox = "sandbox" }
+);
+
 text_enum!(ChannelKind {
   Email = "email",
   Slack = "slack",
