@@ -27,7 +27,7 @@ import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { RunsTable } from "#/components/app/runs-table";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
+import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -39,7 +39,7 @@ const WINDOWS = ["24h", "7d", "30d", "90d"] as const;
 export const Route = createFileRoute("/_app/$org/checks/$checkId/")({
   validateSearch: z.object({
     window: z.enum(WINDOWS).default("24h"),
-    runs: z.enum(["all", "failures"]).default("all"),
+    runs: z.enum(["all", "failures", "flaky"]).default("all"),
   }),
   loaderDeps: ({ search }) => ({ window: search.window }),
   loader: async ({ context, params, deps }) => {
@@ -240,7 +240,7 @@ function CheckDetail() {
   const stats = useQuery(checkStatsQuery(org, checkId, window));
   const history = useQuery(checkStatsQuery(org, checkId, "90d"));
   const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });
-  const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter === "failures" ? "failures" : undefined));
+  const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter));
   const { runNow } = useCheckActions(org, check);
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
@@ -311,6 +311,7 @@ function CheckDetail() {
           )}
           {muted && (
             <InlineAlert tone="warn" title={`Alerts muted until ${when(check.mutedUntil)}`}>
+              {check.muteReason ? `${check.muteReason}${check.mutedBy ? `, ${check.mutedBy}` : ""}. ` : ""}
               The check keeps running; nobody is notified.
             </InlineAlert>
           )}
@@ -350,6 +351,12 @@ function CheckDetail() {
               label: "Runs",
               value: total ? count(total.runs) : "—",
               sub: total ? `${count(total.degraded)} degraded` : undefined,
+            },
+            {
+              label: "Flaky",
+              value: percent(total?.flakeRate),
+              tone: total?.flakeRate != null && total.flakeRate >= FLAKY_PERCENT ? "warn" : undefined,
+              sub: total ? `${count(total.flaky)} passed only on a retry` : undefined,
             },
           ]}
         />
@@ -460,6 +467,7 @@ function CheckDetail() {
             items={[
               { value: "all", label: "All" },
               { value: "failures", label: "Failures" },
+              { value: "flaky", label: "Flaky" },
             ]}
           />
         }
@@ -479,13 +487,17 @@ function CheckDetail() {
           empty={
             <EmptyState
               icon={Activity}
-              title={runFilter === "failures" ? "No failed runs" : "No runs yet"}
+              title={
+                runFilter === "failures" ? "No failed runs" : runFilter === "flaky" ? "No flaky runs" : "No runs yet"
+              }
               description={
                 runFilter === "failures"
                   ? "Every run in the history passed."
-                  : check.kind === "heartbeat"
-                    ? "A run is recorded each time the job pings, or misses its deadline."
-                    : "The first run starts within one interval, or now with Run now."
+                  : runFilter === "flaky"
+                    ? "No run has needed a retry to pass."
+                    : check.kind === "heartbeat"
+                      ? "A run is recorded each time the job pings, or misses its deadline."
+                      : "The first run starts within one interval, or now with Run now."
               }
             />
           }

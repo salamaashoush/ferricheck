@@ -21,18 +21,10 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-
-const MUTES = [
-  { label: "1 hour", hours: 1 },
-  { label: "4 hours", hours: 4 },
-  { label: "1 day", hours: 24 },
-  { label: "1 week", hours: 168 },
-];
+import { MuteDialog } from "#/components/app/mute-dialog";
+import type { Mute } from "#/components/app/mute-dialog";
 
 export function useCheckActions(org: string, check: Check) {
   const params = { path: { org, id: check.id } };
@@ -49,7 +41,7 @@ export function useCheckActions(org: string, check: Check) {
     invalidates,
   });
   const mute = useAction(
-    (until: string | null) => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/mute", { params, body: { until } })),
+    (body: Mute | { until: null }) => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/mute", { params, body })),
     { success: "Alert settings saved", invalidates },
   );
   const remove = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/checks/{id}", { params })), {
@@ -63,6 +55,7 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
   const navigate = useNavigate();
   const { runNow, toggle, mute, remove, duplicate } = useCheckActions(org, check);
   const [confirm, setConfirm] = useState(false);
+  const [muting, setMuting] = useState(false);
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   return (
     <>
@@ -96,33 +89,28 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
           <DropdownMenuItem onSelect={() => toggle.mutate(undefined)}>
             {check.enabled ? <Pause /> : <Play />} {check.enabled ? "Pause" : "Resume"}
           </DropdownMenuItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <BellOff /> {muted ? "Muted" : "Mute alerts"}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {MUTES.map((option) => (
-                <DropdownMenuItem
-                  key={option.hours}
-                  onSelect={() => mute.mutate(new Date(Date.now() + option.hours * 3_600_000).toISOString())}
-                >
-                  {option.label}
-                </DropdownMenuItem>
-              ))}
-              {muted && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => mute.mutate(null)}>Unmute</DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+          {muted ? (
+            <DropdownMenuItem onSelect={() => mute.mutate({ until: null })}>
+              <BellOff /> Unmute alerts
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={() => setMuting(true)}>
+              <BellOff /> Mute alerts…
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => setConfirm(true)}>
             <Trash2 /> Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <MuteDialog
+        open={muting}
+        onOpenChange={setMuting}
+        subject={check.name}
+        busy={mute.isPending}
+        onMute={(body) => mute.mutate(body, { onSuccess: () => setMuting(false) })}
+      />
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>

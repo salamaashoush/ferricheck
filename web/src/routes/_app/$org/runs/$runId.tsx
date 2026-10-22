@@ -131,6 +131,7 @@ function RunDetail() {
     run.trigger.charAt(0).toUpperCase() + run.trigger.slice(1),
     run.attempt > 0 && `attempt ${run.attempt + 1}`,
     run.inMaintenance && "during maintenance",
+    run.flaky && "flaky: passed only after a failed attempt",
   ]
     .filter(Boolean)
     .join(", ");

@@ -1844,6 +1844,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4109,6 +4118,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4914,7 +4932,8 @@
         "required": [
           "runs",
           "failures",
-          "degraded"
+          "degraded",
+          "flaky"
         ],
         "properties": {
           "runs": {
@@ -4929,6 +4948,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "flaky": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs that passed only on a retry after a failed attempt."
+          },
           "uptime": {
             "type": [
               "number",
@@ -4936,6 +4960,14 @@
             ],
             "format": "double",
             "description": "Percent of runs that did not fail; `null` with no runs."
+          },
+          "flakeRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent of runs that were flaky; `null` with no runs."
           },
           "avgMs": {
             "type": [
@@ -5586,6 +5618,13 @@
             ],
             "format": "date-time",
             "description": "`mute`: when the mute ends."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`mute`: why, shown on each check while it is muted."
           }
         }
       },
@@ -6221,6 +6260,20 @@
                 ],
                 "format": "date-time"
               },
+              "mutedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Who muted the check, by name, while it is muted."
+              },
+              "muteReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it was muted, as whoever muted it said."
+              },
               "locations": {
                 "type": "array",
                 "items": {
@@ -6258,6 +6311,14 @@
                   "null"
                 ],
                 "format": "double"
+              },
+              "flakeRate7d": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "Percent of the last 7 days' runs that passed only on a retry."
               },
               "version": {
                 "type": "integer",
@@ -8869,6 +8930,13 @@
             ],
             "format": "date-time",
             "description": "`null` unmutes."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, shown on the check while it is muted: a known flaky dependency,\na migration, who is fixing it."
           }
         }
       },
@@ -9710,7 +9778,8 @@
                 "attempt",
                 "startedAt",
                 "durationMs",
-                "inMaintenance"
+                "inMaintenance",
+                "flaky"
               ],
               "properties": {
                 "id": {
@@ -9764,6 +9833,10 @@
                 },
                 "inMaintenance": {
                   "type": "boolean"
+                },
+                "flaky": {
+                  "type": "boolean",
+                  "description": "Passed only on a retry after a failed attempt."
                 }
               }
             }
@@ -10885,7 +10958,8 @@
           "attempt",
           "startedAt",
           "durationMs",
-          "inMaintenance"
+          "inMaintenance",
+          "flaky"
         ],
         "properties": {
           "id": {
@@ -10939,6 +11013,10 @@
           },
           "inMaintenance": {
             "type": "boolean"
+          },
+          "flaky": {
+            "type": "boolean",
+            "description": "Passed only on a retry after a failed attempt."
           }
         }
       },

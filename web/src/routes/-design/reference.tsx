@@ -61,6 +61,7 @@ const series: Schemas["Point"][] = (() => {
       runs: 60,
       failures,
       degraded,
+      flaky: 0,
       uptime: ((60 - failures) / 60) * 100,
       p50Ms: p50,
       p95Ms: Math.round(p50 * 1.9 + r() * 60 + spike),

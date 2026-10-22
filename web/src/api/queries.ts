@@ -96,26 +96,33 @@ export const vitalsQuery = (org: string, id: string, window: Window) =>
       load(api.GET("/api/v1/orgs/{org}/checks/{id}/vitals", { params: { path: { org, id }, query: { window } } })),
   });
 
-export const checkRunsQuery = (org: string, id: string, status?: string) =>
+/** Which runs a history shows: every one, the failures, or the passes that needed a retry. */
+export type RunFilter = "all" | "failures" | "flaky";
+
+function runFilterQuery(filter: RunFilter) {
+  return { status: filter === "failures" ? "failures" : undefined, flaky: filter === "flaky" || undefined };
+}
+
+export const checkRunsQuery = (org: string, id: string, filter: RunFilter = "all") =>
   infiniteQueryOptions({
-    queryKey: [...keys.check(org, id), "runs", status ?? "all"],
+    queryKey: [...keys.check(org, id), "runs", filter],
     queryFn: ({ pageParam }) =>
       load(
         api.GET("/api/v1/orgs/{org}/checks/{id}/runs", {
-          params: { path: { org, id }, query: { before: pageParam, limit: 50, status } },
+          params: { path: { org, id }, query: { before: pageParam, limit: 50, ...runFilterQuery(filter) } },
         }),
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
-export const orgRunsQuery = (org: string, status?: string) =>
+export const orgRunsQuery = (org: string, filter: RunFilter = "all") =>
   infiniteQueryOptions({
-    queryKey: [...keys.runs(org), status ?? "all"],
+    queryKey: [...keys.runs(org), filter],
     queryFn: ({ pageParam }) =>
       load(
         api.GET("/api/v1/orgs/{org}/runs", {
-          params: { path: { org }, query: { before: pageParam, limit: 50, status } },
+          params: { path: { org }, query: { before: pageParam, limit: 50, ...runFilterQuery(filter) } },
         }),
       ),
     initialPageParam: undefined as string | undefined,

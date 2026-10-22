@@ -2,6 +2,7 @@ import { Gauge, Globe, Heart, ListOrdered, MonitorPlay, Network, ShieldCheck, Wa
 import type { LucideIcon } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import { cn } from "cn";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 
 /** The five status tones; every status string in the product maps to one. */
 export type Tone = "ok" | "warn" | "bad" | "info" | "neutral";
@@ -112,6 +113,23 @@ export function StatusBadge({ status, label, className }: { status: string; labe
       <StatusDot tone={tone} />
       {label ?? statusLabel(status)}
     </span>
+  );
+}
+
+/** A check is marked flaky when this share of its last week's runs passed only on a retry. */
+export const FLAKY_PERCENT = 5;
+
+/** Marks a run, or a check, that passes only when retried; `why` says which. */
+export function FlakyMark({ why, className }: { why: string; className?: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className={cn("rounded-sm border border-warn/40 px-1 type-meta", TEXT.warn, className)}>
+          Flaky
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{why}</TooltipContent>
+    </Tooltip>
   );
 }
 

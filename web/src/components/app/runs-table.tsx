@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { RunSummary } from "#/api/queries";
-import { DataTable, LoadMore, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { StatusBadge, runStatus } from "#/components/app/status";
+import { FlakyMark, StatusBadge, runStatus } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { ms } from "#/lib/format";
 
@@ -37,7 +37,17 @@ export function RunsTable({
   pages?: { hasMore: boolean; loading: boolean; onLoad: () => void };
 }) {
   const columns: Column<RunSummary>[] = [
-    { id: "status", header: "Status", width: "w-28", cell: (run) => <StatusBadge status={runStatus(run)} /> },
+    {
+      id: "status",
+      header: "Status",
+      width: "w-36",
+      cell: (run) => (
+        <span className="inline-flex items-center gap-2">
+          <StatusBadge status={runStatus(run)} />
+          {run.flaky && <FlakyMark why="Passed only on a retry after a failed attempt" className={aboveRowLink} />}
+        </span>
+      ),
+    },
     ...(showCheck
       ? [
           {

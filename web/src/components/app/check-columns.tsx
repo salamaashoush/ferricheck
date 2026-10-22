@@ -4,7 +4,7 @@ import type { Check } from "#/api/queries";
 import { CheckMenu } from "#/components/app/check-actions";
 import { aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
+import { FLAKY_PERCENT, FlakyMark, KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { Timestamp } from "#/components/app/time";
 import { interval, ms, percent, when } from "#/lib/format";
@@ -86,8 +86,17 @@ export function checkColumns({
                 <TooltipTrigger asChild>
                   <BellOff className={`size-3.5 shrink-0 text-faint ${aboveRowLink}`} aria-label="Alerts muted" />
                 </TooltipTrigger>
-                <TooltipContent>Alerts muted until {when(check.mutedUntil)}</TooltipContent>
+                <TooltipContent>
+                  Alerts muted until {when(check.mutedUntil)}
+                  {check.muteReason && `: ${check.muteReason}`}
+                </TooltipContent>
               </Tooltip>
+            )}
+            {(check.flakeRate7d ?? 0) >= FLAKY_PERCENT && (
+              <FlakyMark
+                why={`${percent(check.flakeRate7d ?? 0)} of the last week's runs passed only on a retry`}
+                className={aboveRowLink}
+              />
             )}
             {check.tags.length > 0 && (
               <span className="hidden gap-1 sm:flex">

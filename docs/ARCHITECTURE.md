@@ -108,6 +108,13 @@ shown as not judged, retried at once from another location when one is up,
 and never advances a streak, opens or holds an incident, or reaches the
 uptime rollups.
 
+A run that passes where the attempt it retries failed is `flaky`: the check
+passes, but only because it was given a second chance. The hourly rollup
+counts flaky runs, so a check and the whole org report a flake rate, and a
+check above 5% over a week is marked flaky in the list. A mute can carry a
+reason and records who set it, so a check quarantined for flakiness has an
+owner on its page until the mute ends.
+
 Every save records the definition in `check_versions`, so an edit can be
 compared and restored. A test of an unsaved definition is a `trial` job: its
 report and artifacts live on the job, it keeps its trace whatever the

@@ -10,19 +10,31 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { SegmentedControl, Toolbar } from "#/components/app/toolbar";
 
 export const Route = createFileRoute("/_app/$org/runs/")({
-  validateSearch: z.object({ status: z.enum(["all", "failures"]).default("failures") }),
+  validateSearch: z.object({ status: z.enum(["all", "failures", "flaky"]).default("failures") }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(locationsQuery(params.org)),
   head: () => ({ meta: [{ title: "Runs · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Runs,
 });
 
+const EMPTY = {
+  failures: {
+    title: "No failed runs",
+    description: "Nothing has failed in the retained history. Switch to All to see every run.",
+  },
+  flaky: {
+    title: "No flaky runs",
+    description: "No check has needed a retry to pass in the retained history.",
+  },
+  all: { title: "No runs yet", description: "Runs appear here as soon as a check runs." },
+};
+
 function Runs() {
   const { org } = Route.useParams();
   const { status } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const runs = useInfiniteQuery(orgRunsQuery(org, status === "failures" ? "failures" : undefined));
+  const runs = useInfiniteQuery(orgRunsQuery(org, status));
   return (
     <Page>
       <PageHeader title="Runs" description="Every result from every check, newest first." />
@@ -33,6 +45,7 @@ function Runs() {
           onChange={(value) => navigate({ search: { status: value }, replace: true })}
           items={[
             { value: "failures", label: "Failures", tone: "bad" },
+            { value: "flaky", label: "Flaky", tone: "warn" },
             { value: "all", label: "All" },
           ]}
         />
@@ -50,17 +63,7 @@ function Runs() {
           loading: runs.isFetchingNextPage,
           onLoad: () => void runs.fetchNextPage(),
         }}
-        empty={
-          <EmptyState
-            icon={Activity}
-            title={status === "failures" ? "No failed runs" : "No runs yet"}
-            description={
-              status === "failures"
-                ? "Nothing has failed in the retained history. Switch to All to see every run."
-                : "Runs appear here as soon as a check runs."
-            }
-          />
-        }
+        empty={<EmptyState icon={Activity} title={EMPTY[status].title} description={EMPTY[status].description} />}
       />
     </Page>
   );

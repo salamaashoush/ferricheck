@@ -1636,10 +1636,20 @@ export interface components {
             /** Format: int64 */
             degraded: number;
             /**
+             * Format: int64
+             * @description Runs that passed only on a retry after a failed attempt.
+             */
+            flaky: number;
+            /**
              * Format: double
              * @description Percent of runs that did not fail; `null` with no runs.
              */
             uptime?: number | null;
+            /**
+             * Format: double
+             * @description Percent of runs that were flaky; `null` with no runs.
+             */
+            flakeRate?: number | null;
             /** Format: double */
             avgMs?: number | null;
             /** Format: double */
@@ -1840,6 +1850,8 @@ export interface components {
              * @description `mute`: when the mute ends.
              */
             until?: string | null;
+            /** @description `mute`: why, shown on each check while it is muted. */
+            reason?: string | null;
         };
         BulkResult: {
             /** @description The checks the action changed; ones it would not change are left out. */
@@ -2006,6 +2018,10 @@ export interface components {
             tags: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
+            /** @description Who muted the check, by name, while it is muted. */
+            mutedBy?: string | null;
+            /** @description Why it was muted, as whoever muted it said. */
+            muteReason?: string | null;
             locations: string[];
             /** @description Heartbeat checks: where the monitored job reports in. */
             pingUrl?: string | null;
@@ -2019,6 +2035,11 @@ export interface components {
             openIncident?: string | null;
             /** Format: double */
             uptime24h?: number | null;
+            /**
+             * Format: double
+             * @description Percent of the last 7 days' runs that passed only on a retry.
+             */
+            flakeRate7d?: number | null;
             /** Format: int32 */
             version: number;
             /**
@@ -2825,6 +2846,11 @@ export interface components {
              * @description `null` unmutes.
              */
             until?: string | null;
+            /**
+             * @description Why, shown on the check while it is muted: a known flaky dependency,
+             *     a migration, who is fixing it.
+             */
+            reason?: string | null;
         };
         /**
          * @description The network a browser check's page is throttled to: a preset, or added
@@ -3097,6 +3123,8 @@ export interface components {
                  */
                 errorCause?: string | null;
                 inMaintenance: boolean;
+                /** @description Passed only on a retry after a failed attempt. */
+                flaky: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -3454,6 +3482,8 @@ export interface components {
              */
             errorCause?: string | null;
             inMaintenance: boolean;
+            /** @description Passed only on a retry after a failed attempt. */
+            flaky: boolean;
         };
         Runner: {
             /** Format: uuid */
@@ -5147,6 +5177,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
             };
             header?: never;
             path: {
@@ -6447,6 +6479,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
             };
             header?: never;
             path: {

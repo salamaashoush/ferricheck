@@ -22,16 +22,10 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Input } from "#/components/ui/input";
+import { MuteDialog } from "#/components/app/mute-dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 
 type Action = Schemas["BulkAction"];
-
-const MUTES = [
-  { label: "1 hour", hours: 1 },
-  { label: "4 hours", hours: 4 },
-  { label: "1 day", hours: 24 },
-  { label: "1 week", hours: 168 },
-];
 
 function plural(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -40,9 +34,10 @@ function plural(n: number, noun: string) {
 /** Actions on the selected checks, shown while any are selected. */
 export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]; onClear: () => void }) {
   const [confirm, setConfirm] = useState(false);
+  const [muting, setMuting] = useState(false);
   const [tag, setTag] = useState("");
   const run = useAction(
-    (body: { action: Action; tags?: string[]; until?: string }) =>
+    (body: { action: Action; tags?: string[]; until?: string; reason?: string | null }) =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/checks/bulk", { params: { path: { org } }, body: { ids, tags: [], ...body } }),
       ),
@@ -56,7 +51,7 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
       invalidates: [keys.checks(org)],
     },
   );
-  const act = (body: { action: Action; tags?: string[]; until?: string }, then?: () => void) =>
+  const act = (body: { action: Action; tags?: string[]; until?: string; reason?: string | null }, then?: () => void) =>
     run.mutate(body, { onSuccess: then });
   const busy = run.isPending;
   return (
@@ -82,16 +77,7 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          {MUTES.map((option) => (
-            <DropdownMenuItem
-              key={option.hours}
-              onSelect={() =>
-                act({ action: "mute", until: new Date(Date.now() + option.hours * 3_600_000).toISOString() })
-              }
-            >
-              For {option.label}
-            </DropdownMenuItem>
-          ))}
+          <DropdownMenuItem onSelect={() => setMuting(true)}>Mute…</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => act({ action: "unmute" })}>Unmute</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -149,6 +135,13 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
       <Button size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
         <X /> Clear
       </Button>
+      <MuteDialog
+        open={muting}
+        onOpenChange={setMuting}
+        subject={plural(ids.length, "check")}
+        busy={busy}
+        onMute={(mute) => act({ action: "mute", ...mute }, () => setMuting(false))}
+      />
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
