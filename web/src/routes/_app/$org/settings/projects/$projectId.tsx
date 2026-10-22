@@ -4,13 +4,22 @@ import { useState } from "react";
 import { Layers, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { environmentsQuery, keys, orgQuery, projectsQuery, secretsQuery, variablesQuery } from "#/api/queries";
+import {
+  environmentsQuery,
+  keys,
+  orgQuery,
+  projectsQuery,
+  secretsQuery,
+  trustPoliciesQuery,
+  variablesQuery,
+} from "#/api/queries";
 import { ValuesTable, atScope } from "#/components/app/config-values";
 import { Confirm } from "#/components/app/confirm";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormSection } from "#/components/app/form";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { TrustPolicies } from "#/components/app/trust-policies";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -24,6 +33,7 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId")(
       context.queryClient.ensureQueryData(variablesQuery(params.org)),
       context.queryClient.ensureQueryData(secretsQuery(params.org)),
       context.queryClient.ensureQueryData(environmentsQuery(params.org)),
+      context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
     ]);
     const project = projects.find((p) => p.id === params.projectId);
     if (!project) throw notFound();
@@ -156,6 +166,8 @@ function ProjectSettings() {
           />
         ))
       )}
+
+      <TrustPolicies org={org} projectId={projectId} environments={environments} admin={admin} />
     </Narrow>
   );
 }

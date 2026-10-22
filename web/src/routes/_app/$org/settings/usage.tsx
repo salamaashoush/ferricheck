@@ -6,17 +6,23 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { usageQuery } from "#/api/queries";
+import { meteredUsageQuery, usageQuery } from "#/api/queries";
 import { ChartLegend, UsageChart, usageLegend } from "#/components/app/charts";
 import { FormSection } from "#/components/app/form";
 import { Narrow, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { StatStrip } from "#/components/app/stat";
 import { statusLabel } from "#/components/app/status";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
 import { count, interval } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/settings/usage")({
   validateSearch: z.object({ billing: z.enum(["success"]).optional() }),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(usageQuery(params.org)),
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(usageQuery(params.org)),
+      context.queryClient.ensureQueryData(meteredUsageQuery(params.org)),
+    ]),
   staticData: { crumb: "Usage" },
   head: () => ({ meta: [{ title: "Usage · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -98,6 +104,94 @@ function Billing({ org, usage }: { org: string; usage: Schemas["Usage"] }) {
   );
 }
 
+/** Worker time, to the minute: what ferricheck's pools bill by. */
+function workerTime(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 120) return `${count(minutes)} min`;
+  return `${count(Math.round(minutes / 6) / 10)} h`;
+}
+
+const KINDS: Record<string, string> = {
+  run: "Check runs",
+  trial: "Tests",
+  explore: "Drafts",
+  session: "Browser sessions",
+  suite: "Suite units",
+};
+
+function Metered({ org }: { org: string }) {
+  const { data: metered } = useSuspenseQuery(meteredUsageQuery(org));
+  const publicKinds = metered.byKind.filter((usage) => usage.public);
+  const own = metered.pools.filter((pool) => !pool.public);
+  return (
+    <Section
+      id="metered"
+      title="Metered this month"
+      description={`From ${metered.from} to ${metered.to}. Work on ferricheck's locations is billed by worker time; work the platform lost and ran again is never billed.`}
+    >
+      <StatStrip
+        items={[
+          { label: "Worker time on ferricheck", value: workerTime(metered.publicWorkerSeconds) },
+          { label: "Jobs on ferricheck", value: count(metered.publicJobs) },
+          { label: "Runs", value: count(metered.runs) },
+          { label: "Test results", value: count(metered.testResults) },
+        ]}
+      />
+      <div className="mt-4 flex flex-col gap-4 rounded-lg border bg-card p-4">
+        <Meter label="Browser sessions at once (peak)" used={metered.peakSessions} limit={metered.maxSessions} />
+        <p className="text-muted-foreground">
+          {count(metered.openSessions)} open now. {count(metered.platformJobs)}{" "}
+          {metered.platformJobs === 1 ? "job" : "jobs"} the platform lost or could not run, not billed.
+        </p>
+      </div>
+      {publicKinds.length > 0 && (
+        <Table aria-label="Worker time by kind" className="mt-4">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Work</TableHead>
+              <TableHead>Browser</TableHead>
+              <TableHead className="text-right">Jobs</TableHead>
+              <TableHead className="text-right">Worker time</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {publicKinds.map((usage) => (
+              <TableRow key={`${usage.kind}-${usage.browser}`}>
+                <TableCell>{KINDS[usage.kind] ?? usage.kind}</TableCell>
+                <TableCell>{usage.browser || "None"}</TableCell>
+                <TableCell className="text-right tabular-nums">{count(usage.jobs)}</TableCell>
+                <TableCell className="text-right tabular-nums">{workerTime(usage.workerSeconds)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {own.length > 0 && (
+        <Table aria-label="Your locations" className="mt-4">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Your location</TableHead>
+              <TableHead className="text-right">Jobs</TableHead>
+              <TableHead className="text-right">Peak at once</TableHead>
+              <TableHead className="text-right">Average at once</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {own.map((pool) => (
+              <TableRow key={pool.locationId}>
+                <TableCell>{pool.name ?? "Deleted location"}</TableCell>
+                <TableCell className="text-right tabular-nums">{count(pool.jobs)}</TableCell>
+                <TableCell className="text-right tabular-nums">{count(pool.peakSlots)}</TableCell>
+                <TableCell className="text-right tabular-nums">{pool.averageSlots.toFixed(2)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Section>
+  );
+}
+
 function Usage() {
   const { org } = Route.useParams();
   const { data: usage } = useSuspenseQuery(usageQuery(org));
@@ -126,6 +220,7 @@ function Usage() {
           <UsageChart days={usage.days} />
         </Panel>
       </Section>
+      <Metered org={org} />
     </Narrow>
   );
 }

@@ -383,6 +383,23 @@ export const usageQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/usage", { params: { path: { org } } })),
   });
 
+export const meteredUsageQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "usage", "metered"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/usage/metered", { params: { path: { org } } })),
+  });
+
+export const trustPoliciesQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "trust-policies", project],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{id}/trust-policies", {
+          params: { path: { org, id: project } },
+        }),
+      ),
+  });
+
 export const statusPagesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "status-pages"],

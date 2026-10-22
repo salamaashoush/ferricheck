@@ -69,12 +69,15 @@ const ACTIONS: { value: string; label: string }[] = [
   { value: "draft.*", label: "AI drafts" },
   { value: "run.*", label: "AI diagnoses" },
   { value: "billing.*", label: "Billing" },
+  { value: "trust_policy.*", label: "CI trust policies" },
+  { value: "oidc.*", label: "CI token exchanges" },
   { value: "audit.*", label: "Audit exports" },
 ];
 
 const METHODS: Record<string, string> = {
   session: "web",
   api_key: "API key",
+  oidc: "CI token",
   mcp: "MCP",
   password: "password",
   github: "GitHub",
