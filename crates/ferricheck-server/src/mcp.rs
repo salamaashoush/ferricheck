@@ -104,6 +104,33 @@ fn retarget(value: &mut Value, prefix: &str, found: &mut Vec<String>) {
   }
 }
 
+/// The top-level properties an API schema accepts, following `$ref` and
+/// the `allOf`/`oneOf` a flattened field becomes. `schema` is a schema or
+/// the name of one.
+fn property_names(schema: &Value, names: &mut std::collections::BTreeSet<String>) {
+  let resolved = match schema {
+    Value::String(name) => API_SCHEMAS.get(name),
+    Value::Object(map) => match map.get("$ref").and_then(Value::as_str) {
+      Some(target) => target
+        .strip_prefix("#/components/schemas/")
+        .and_then(|name| API_SCHEMAS.get(name)),
+      None => Some(schema),
+    },
+    _ => None,
+  };
+  let Some(schema) = resolved else {
+    return;
+  };
+  if let Some(properties) = schema["properties"].as_object() {
+    names.extend(properties.keys().cloned());
+  }
+  for combinator in ["allOf", "oneOf", "anyOf"] {
+    for part in schema[combinator].as_array().into_iter().flatten() {
+      property_names(part, names);
+    }
+  }
+}
+
 /// A JSON value passed to the API as it is, described by the API's schema.
 macro_rules! api_value {
   ($name:ident = $schema:literal) => {
@@ -186,6 +213,8 @@ pub struct UpdateCheck {
   pub retry_backoff: Option<String>,
   /// Retry a failed attempt from another of the check's locations.
   pub retry_elsewhere: Option<bool>,
+  /// `critical`, `major` or `minor`: the severity of incidents it opens.
+  pub severity: Option<String>,
   /// Locations that must be failing before an incident opens.
   pub location_quorum: Option<u8>,
   /// `parallel` or `round_robin`.
@@ -303,29 +332,19 @@ impl Mcp {
     let org = self.org(parts).await?;
     let path = format!("/api/v1/orgs/{org}/checks/{id}");
     let check = self.call(parts, Method::GET, &path, None).await?;
+    // Every field the API takes, read from its own schema: a hand-kept
+    // list fell behind each new setting, and a field left out of a PUT is
+    // reset to its default.
     let mut input = json!({});
-    for field in [
-      "projectId",
-      "name",
-      "kind",
-      "config",
-      "enabled",
-      "intervalSeconds",
-      "timeoutMs",
-      "retries",
-      "degradedMs",
-      "failureThreshold",
-      "recoveryThreshold",
-      "retryDelaySeconds",
-      "retryBackoff",
-      "retryElsewhere",
-      "locationQuorum",
-      "runStrategy",
-      "tags",
-      "locations",
-      "version",
-    ] {
-      input[field] = check[field].clone();
+    let mut fields = std::collections::BTreeSet::new();
+    property_names(&Value::String("CheckInput".into()), &mut fields);
+    if fields.is_empty() {
+      return Err(failure("the API schema has no CheckInput"));
+    }
+    for field in fields {
+      if let Some(value) = check.get(&field) {
+        input[field] = value.clone();
+      }
     }
     change(&mut input);
     self.call(parts, Method::PUT, &path, Some(input)).await
@@ -581,6 +600,7 @@ impl Mcp {
           ("retryDelaySeconds", p.retry_delay_seconds.map(Value::from)),
           ("retryBackoff", p.retry_backoff.clone().map(Value::from)),
           ("retryElsewhere", p.retry_elsewhere.map(Value::from)),
+          ("severity", p.severity.clone().map(Value::from)),
           ("locationQuorum", p.location_quorum.map(Value::from)),
           ("runStrategy", p.run_strategy.clone().map(Value::from)),
           ("tags", p.tags.clone().map(Value::from)),

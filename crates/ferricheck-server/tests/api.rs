@@ -1187,7 +1187,8 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     .call(
       "create_check",
       json!({ "check": { "projectId": project, "name": "Home", "kind": "http", "intervalSeconds": 300,
-              "locations": [location], "tags": ["smoke"], "config": { "url": "https://example.com/", "method": "HEAD" } } }),
+              "locations": [location], "tags": ["smoke"], "config": { "url": "https://example.com/", "method": "HEAD" },
+              "severity": "critical", "retryElsewhere": true, "retryDelaySeconds": 30, "retries": 2 } }),
     )
     .await
     .unwrap();
@@ -1204,6 +1205,9 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   assert_eq!(updated["config"]["method"], "HEAD", "config keys merge");
   assert_eq!(updated["tags"], json!(["smoke"]));
   assert_eq!(updated["version"], 2);
+  for field in ["severity", "retryElsewhere", "retryDelaySeconds", "retries"] {
+    assert_eq!(updated[field], check[field], "an update keeps {field}");
+  }
   let stale = agent
     .call("update_check", json!({ "id": id, "version": 1, "name": "Stale" }))
     .await
