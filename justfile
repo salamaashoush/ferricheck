@@ -27,8 +27,11 @@ migrate:
 prepare:
   cargo sqlx prepare --workspace -- --all-targets
 
+# Written to a temporary file first: a redirect truncates the document
+# before a failed build has printed anything.
 openapi:
-  cargo run -q -p ferricheck -- openapi > web/src/api/openapi.json
+  cargo run -q -p ferricheck -- openapi > web/src/api/openapi.json.tmp
+  mv web/src/api/openapi.json.tmp web/src/api/openapi.json
 
 check:
   cargo clippy --workspace --all-targets -- -D warnings
