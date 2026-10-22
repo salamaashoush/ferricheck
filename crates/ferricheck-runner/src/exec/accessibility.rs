@@ -1,0 +1,505 @@
+//! Accessibility checks: `ferridriver run` loads the page in Chromium, runs
+//! axe-core inside it (`page.checkAccessibility()`) and, when asked,
+//! Lighthouse's page-quality audits (`page.checkPageQuality()`), and prints
+//! what they found as JSON; the check's limits are judged here.
+//!
+//! axe-core is not part of ferridriver's binary but a download beside the
+//! browsers (`ferridriver install axe`). A runner without it cannot judge
+//! the page at all, so that is a platform error, retried elsewhere, never a
+//! failure of the check.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use ferricheck_core::accessibility::{
+  AccessibilityAudit, AccessibilityConfig, AccessibilityNode, AccessibilityReview, AccessibilityViolation, Impact,
+  ImpactCounts, MAX_ITEMS_PER_AUDIT, MAX_NODES_PER_RULE, MAX_RULES, MAX_SNIPPET_CHARS, MAX_SUMMARY_CHARS,
+  PageQualityAudit, PageQualityItem, PageQualityResult, QualityCategory, clip, sort_violations,
+};
+use ferricheck_core::capture::{CaptureDirective, Keep};
+use ferricheck_core::protocol::{ArtifactKind, RunDetail};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::exec::browser::{allowed_target, command, first_lines, job_dir, run_child};
+use crate::exec::http::elapsed_ms;
+use crate::exec::{Context, LocalFile, Outcome};
+use crate::secrets::Secrets;
+
+/// axe-core's full verdicts, passes included, for a large page.
+const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+/// Tags kept per violation; axe-core lists a dozen standards per rule.
+const MAX_TAGS: usize = 12;
+/// How ferridriver says the engine is missing (`accessibility.rs`,
+/// `load_axe_source`).
+const AXE_MISSING: &str = "axe-core is not installed";
+
+const SCRIPT: &str = r"
+const [url, raw] = args;
+const options = JSON.parse(raw);
+let use = {};
+if (options.device) {
+  const { devices } = await import('ferridriver');
+  const { defaultBrowserType, ...descriptor } = devices[options.device] ?? {};
+  use = descriptor;
+}
+if (options.viewport) use = { ...use, viewport: options.viewport };
+const browser = await chromium().launch({ headless: true });
+const context = await browser.newContext(use);
+if (options.trace) await context.tracing.start({ screenshots: true, snapshots: true });
+const page = await context.newPage();
+let response;
+try {
+  response = await page.goto(url, { waitUntil: 'load', timeout: options.timeout });
+} catch (error) {
+  await browser.close();
+  return { loadError: String(error && error.message ? error.message : error) };
+}
+// Content rendered after load is part of what people use.
+await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+const accessibility = await page.checkAccessibility({ tags: options.tags });
+const quality = options.quality ? await page.checkPageQuality() : null;
+const landed = page.url();
+await page.screenshot({ path: 'screenshot.jpeg', type: 'jpeg', quality: 70 }).catch(() => {});
+if (options.trace) await context.tracing.stop({ path: 'trace.zip' });
+await browser.close();
+return { status: response ? response.status() : 0, url: landed, accessibility, quality };
+";
+
+#[derive(Deserialize)]
+struct RunOutput {
+  status: String,
+  #[serde(default)]
+  value: Option<Loaded>,
+  #[serde(default)]
+  error: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Loaded {
+  #[serde(default)]
+  load_error: Option<String>,
+  #[serde(default)]
+  status: u16,
+  #[serde(default)]
+  url: String,
+  #[serde(default)]
+  accessibility: Option<RawReport>,
+  #[serde(default)]
+  quality: Option<RawQuality>,
+}
+
+/// `AccessibilityReport` in ferridriver's `index.d.ts`.
+#[derive(Deserialize, Default)]
+struct RawReport {
+  #[serde(default)]
+  violations: Vec<RawRule>,
+  #[serde(default)]
+  incomplete: Vec<RawRule>,
+  #[serde(default)]
+  engine: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRule {
+  id: String,
+  #[serde(default)]
+  impact: Option<String>,
+  #[serde(default)]
+  help: String,
+  #[serde(default)]
+  help_url: String,
+  #[serde(default)]
+  tags: Vec<String>,
+  #[serde(default)]
+  nodes: Vec<RawNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawNode {
+  #[serde(default)]
+  target: Vec<String>,
+  #[serde(default)]
+  html: String,
+  #[serde(default)]
+  failure_summary: String,
+}
+
+/// `PageQualityReport` in ferridriver's `index.d.ts`.
+#[derive(Deserialize)]
+struct RawQuality {
+  #[serde(default)]
+  audits: Vec<RawAudit>,
+}
+
+#[derive(Deserialize)]
+struct RawAudit {
+  id: String,
+  category: String,
+  #[serde(default)]
+  title: String,
+  passed: bool,
+  #[serde(default)]
+  explanation: Option<String>,
+  #[serde(default)]
+  items: Vec<RawItem>,
+}
+
+#[derive(Deserialize)]
+struct RawItem {
+  #[serde(default)]
+  selector: String,
+  #[serde(default)]
+  snippet: String,
+  #[serde(default)]
+  detail: String,
+}
+
+pub async fn run(
+  config: &AccessibilityConfig,
+  timeout: Duration,
+  ctx: &Context,
+  job: Uuid,
+  capture: CaptureDirective,
+) -> Outcome {
+  let started = Instant::now();
+  if let Err(error) = allowed_target(&config.url, ctx).await {
+    return Outcome::failed(0, error, RunDetail::default());
+  }
+  let dir = job_dir(ctx, job);
+  if let Err(error) = async {
+    tokio::fs::create_dir_all(&dir).await?;
+    tokio::fs::write(dir.join("accessibility.js"), SCRIPT).await
+  }
+  .await
+  {
+    return Outcome::platform_error(0, format!("could not prepare the run: {error}"));
+  }
+  let options = json!({
+    "device": config.device,
+    "viewport": config.viewport,
+    "tags": config.tags,
+    "quality": config.page_quality.is_some(),
+    "trace": capture.trace != Keep::Never,
+    "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+  })
+  .to_string();
+  let mut child = command(ctx, &dir, &Secrets::default());
+  child.args([
+    "run",
+    "--no-inherit",
+    "--json",
+    "accessibility.js",
+    "--",
+    &config.url,
+    &options,
+  ]);
+  let finished = match run_child(child, timeout + Duration::from_secs(30), MAX_OUTPUT).await {
+    Ok(finished) => finished,
+    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
+  };
+  let duration = elapsed_ms(started);
+  let loaded = match read_output(&finished.stdout, &finished.stderr) {
+    Ok(loaded) => loaded,
+    Err(unjudged) => return unjudged.outcome(duration),
+  };
+  if let Some(error) = loaded.load_error {
+    return Outcome::failed(
+      duration,
+      format!("could not load the page: {error}"),
+      RunDetail::default(),
+    );
+  }
+  let audit = audit(
+    config,
+    loaded.accessibility.unwrap_or_default(),
+    loaded.quality,
+    loaded.url,
+  );
+  let judged = if loaded.status >= 400 {
+    Some(format!("the page answered {}", loaded.status))
+  } else {
+    config.judge(&audit)
+  };
+  let detail = RunDetail {
+    accessibility: Some(audit),
+    ..RunDetail::default()
+  };
+  let mut outcome = match judged {
+    Some(error) => Outcome::failed(duration, error, detail),
+    None => Outcome::passed(duration, detail),
+  };
+  outcome.files = evidence(&dir, capture, outcome.status.is_failure()).await;
+  outcome
+}
+
+/// Why a run has nothing to judge.
+#[derive(Debug)]
+enum Unjudged {
+  /// The runner could not audit: ferridriver crashed, axe-core is missing.
+  Platform(String),
+  /// The page broke the audit.
+  Failed(String),
+}
+
+impl Unjudged {
+  fn outcome(self, duration_ms: u32) -> Outcome {
+    match self {
+      Self::Platform(error) => Outcome::platform_error(duration_ms, error),
+      Self::Failed(error) => Outcome::failed(duration_ms, error, RunDetail::default()),
+    }
+  }
+}
+
+/// What ferridriver printed, or why there is nothing to judge.
+fn read_output(stdout: &str, stderr: &str) -> Result<Loaded, Unjudged> {
+  match serde_json::from_str::<RunOutput>(stdout) {
+    Ok(RunOutput {
+      status,
+      value: Some(loaded),
+      ..
+    }) if status == "ok" => Ok(loaded),
+    Ok(output) => {
+      let message = output.error["message"]
+        .as_str()
+        .map_or_else(|| output.error.to_string(), str::to_owned);
+      if message.contains(AXE_MISSING) {
+        return Err(Unjudged::Platform(format!(
+          "this runner cannot audit accessibility until `ferridriver install axe` runs on it: {message}"
+        )));
+      }
+      Err(Unjudged::Failed(format!(
+        "the accessibility audit did not run: {message}"
+      )))
+    },
+    Err(_) => Err(Unjudged::Platform(format!(
+      "ferridriver run failed:\n{}",
+      first_lines(stderr, 20)
+    ))),
+  }
+}
+
+fn audit(
+  config: &AccessibilityConfig,
+  report: RawReport,
+  quality: Option<RawQuality>,
+  url: String,
+) -> AccessibilityAudit {
+  let ignored = |id: &str| config.ignore_rules.iter().any(|rule| rule == id);
+  let mut skipped = Vec::new();
+  let mut violations: Vec<AccessibilityViolation> = Vec::new();
+  for rule in report.violations {
+    if ignored(&rule.id) {
+      skipped.push(rule.id);
+    } else if violations.len() < MAX_RULES {
+      violations.push(violation(rule));
+    }
+  }
+  sort_violations(&mut violations);
+  let needs_review = report
+    .incomplete
+    .into_iter()
+    .filter(|rule| !ignored(&rule.id))
+    .take(MAX_RULES)
+    .map(|rule| AccessibilityReview {
+      impact: rule.impact.as_deref().and_then(Impact::parse),
+      node_count: count(rule.nodes.len()),
+      id: rule.id,
+      help: rule.help,
+      help_url: rule.help_url,
+    })
+    .collect();
+  AccessibilityAudit {
+    engine: report.engine,
+    url,
+    tags: config.tags.clone(),
+    counts: ImpactCounts::of(&violations),
+    violations,
+    ignored: skipped,
+    needs_review,
+    page_quality: quality
+      .map(|quality| PageQualityResult::scored(quality.audits.into_iter().map(page_audit).collect())),
+  }
+}
+
+fn count(len: usize) -> u32 {
+  u32::try_from(len).unwrap_or(u32::MAX)
+}
+
+fn violation(rule: RawRule) -> AccessibilityViolation {
+  AccessibilityViolation {
+    impact: rule.impact.as_deref().and_then(Impact::parse),
+    node_count: count(rule.nodes.len()),
+    nodes: rule
+      .nodes
+      .into_iter()
+      .take(MAX_NODES_PER_RULE)
+      .map(|node| AccessibilityNode {
+        target: node
+          .target
+          .iter()
+          .map(|selector| clip(selector, MAX_SNIPPET_CHARS))
+          .collect(),
+        html: clip(&node.html, MAX_SNIPPET_CHARS),
+        failure_summary: clip(&node.failure_summary, MAX_SUMMARY_CHARS),
+      })
+      .collect(),
+    tags: rule
+      .tags
+      .into_iter()
+      .filter(|tag| !tag.starts_with("cat."))
+      .take(MAX_TAGS)
+      .collect(),
+    id: rule.id,
+    help: rule.help,
+    help_url: rule.help_url,
+  }
+}
+
+fn page_audit(audit: RawAudit) -> PageQualityAudit {
+  PageQualityAudit {
+    category: if audit.category == "seo" {
+      QualityCategory::Seo
+    } else {
+      QualityCategory::BestPractices
+    },
+    item_count: count(audit.items.len()),
+    items: audit
+      .items
+      .into_iter()
+      .take(MAX_ITEMS_PER_AUDIT)
+      .map(|item| PageQualityItem {
+        selector: clip(&item.selector, MAX_SNIPPET_CHARS),
+        snippet: clip(&item.snippet, MAX_SNIPPET_CHARS),
+        detail: clip(&item.detail, MAX_SNIPPET_CHARS),
+      })
+      .collect(),
+    id: audit.id,
+    title: audit.title,
+    passed: audit.passed,
+    explanation: audit.explanation.filter(|text| !text.is_empty()),
+  }
+}
+
+/// The trace when the directive keeps it; otherwise, for a failure, the
+/// screenshot, as a browser check keeps its last frame.
+async fn evidence(dir: &Path, capture: CaptureDirective, failed: bool) -> Vec<LocalFile> {
+  let trace = dir.join("trace.zip");
+  if capture.trace.keeps(failed) && tokio::fs::try_exists(&trace).await.unwrap_or(false) {
+    return vec![LocalFile {
+      name: "trace.zip".to_owned(),
+      path: trace,
+      content_type: "application/zip",
+      kind: ArtifactKind::Trace,
+    }];
+  }
+  let screenshot = dir.join("screenshot.jpeg");
+  if failed && tokio::fs::try_exists(&screenshot).await.unwrap_or(false) {
+    return vec![LocalFile {
+      name: "screenshot.jpeg".to_owned(),
+      path: screenshot,
+      content_type: "image/jpeg",
+      kind: ArtifactKind::Screenshot,
+    }];
+  }
+  Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use ferricheck_core::{CheckConfig, ErrorCause, RunStatus};
+
+  fn config(value: &serde_json::Value) -> AccessibilityConfig {
+    let mut config: CheckConfig = serde_json::from_value(json!({ "kind": "accessibility", "config": value })).unwrap();
+    config.validate().unwrap();
+    let CheckConfig::Accessibility(config) = config else {
+      unreachable!()
+    };
+    config
+  }
+
+  fn unjudged(stdout: &str, stderr: &str) -> Outcome {
+    match read_output(stdout, stderr) {
+      Ok(_) => panic!("nothing to judge"),
+      Err(unjudged) => unjudged.outcome(0),
+    }
+  }
+
+  #[test]
+  fn a_missing_engine_is_the_runners_problem_not_the_pages() {
+    let stdout = json!({
+      "status": "error",
+      "error": { "kind": "runtime", "name": "FerriError",
+        "message": "unsupported operation: axe-core is not installed (No such file or directory (os error 2)). Run `ferridriver install axe` to fetch it into /cache/axe-core-4.12.1/axe.min.js" },
+    })
+    .to_string();
+    let outcome = unjudged(&stdout, "");
+    assert_eq!(outcome.status, RunStatus::Error);
+    assert_eq!(outcome.cause, Some(ErrorCause::Platform));
+    assert!(outcome.error.unwrap().contains("ferridriver install axe"));
+
+    let outcome = unjudged("", "thread 'main' panicked");
+    assert_eq!(outcome.cause, Some(ErrorCause::Platform));
+
+    let broken = json!({ "status": "error", "error": { "message": "axe-core failed: boom" } }).to_string();
+    let outcome = unjudged(&broken, "");
+    assert_eq!(outcome.status, RunStatus::Failed);
+  }
+
+  #[test]
+  fn keeps_the_findings_bounded_ignored_rules_apart_and_worst_first() {
+    let config = config(&json!({ "url": "https://example.com/", "ignoreRules": ["region"], "pageQuality": {} }));
+    let output = json!({
+      "status": "ok",
+      "value": {
+        "status": 200,
+        "url": "https://example.com/",
+        "accessibility": {
+          "engine": "axe-core/4.12.1",
+          "violations": [
+            { "id": "color-contrast", "impact": "serious", "help": "Contrast", "helpUrl": "https://dequeuniversity.com/rules/axe/4.12/color-contrast",
+              "tags": ["cat.color", "wcag2aa", "wcag143"],
+              "nodes": (0..30).map(|i| json!({ "target": [format!("p:nth-child({i})")], "html": "<p>".repeat(300), "failureSummary": "Fix any of the following" })).collect::<Vec<_>>() },
+            { "id": "region", "impact": "moderate", "help": "Landmarks", "helpUrl": "", "tags": [], "nodes": [{ "target": ["p"], "html": "<p>" }] },
+            { "id": "image-alt", "impact": "critical", "help": "Images must have alternate text", "helpUrl": "", "tags": ["wcag2a"],
+              "nodes": [{ "target": ["img"], "html": "<img src=\"x.png\">", "failureSummary": "Element has no alt attribute" }] }
+          ],
+          "incomplete": [{ "id": "video-caption", "impact": "critical", "help": "Captions", "helpUrl": "", "nodes": [{ "target": ["video"] }] }],
+          "passes": [], "inapplicable": []
+        },
+        "quality": { "audits": [
+          { "id": "meta-description", "category": "seo", "title": "Document does not have a meta description", "passed": false, "explanation": null, "items": [] },
+          { "id": "canonical", "category": "seo", "title": "Document has a valid rel=canonical", "passed": true, "items": [] },
+          { "id": "doctype", "category": "best-practices", "title": "Page has the HTML doctype", "passed": true, "items": [] }
+        ] }
+      }
+    })
+    .to_string();
+    let loaded = read_output(&output, "").unwrap();
+    let found = audit(&config, loaded.accessibility.unwrap(), loaded.quality, loaded.url);
+    let ids: Vec<&str> = found.violations.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, ["image-alt", "color-contrast"]);
+    assert_eq!(found.ignored, ["region"]);
+    assert_eq!(
+      (found.counts.critical, found.counts.serious, found.counts.moderate),
+      (1, 1, 0)
+    );
+    let contrast = &found.violations[1];
+    assert_eq!(contrast.node_count, 30);
+    assert_eq!(contrast.nodes.len(), MAX_NODES_PER_RULE);
+    assert!(contrast.nodes[0].html.chars().count() <= MAX_SNIPPET_CHARS + 1);
+    assert_eq!(contrast.tags, ["wcag2aa", "wcag143"]);
+    assert_eq!(found.needs_review[0].id, "video-caption");
+    let quality = found.page_quality.as_ref().unwrap();
+    assert_eq!((quality.seo, quality.best_practices), (Some(50), Some(100)));
+    assert_eq!(
+      config.judge(&found).unwrap(),
+      "1 critical violation, over the limit of 0; 1 serious violation, over the limit of 0"
+    );
+  }
+}

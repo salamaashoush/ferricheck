@@ -255,6 +255,7 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
     "LANG",
     "XDG_CACHE_HOME",
     "PLAYWRIGHT_BROWSERS_PATH",
+    "FERRIDRIVER_BROWSERS_PATH",
     "DISPLAY",
     // A script's own requests go where the runner's do.
     "HTTPS_PROXY",

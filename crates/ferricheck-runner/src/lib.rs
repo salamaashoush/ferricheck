@@ -297,7 +297,7 @@ fn browser_of(task: &Task) -> Option<BrowserName> {
   match task {
     Task::Check { spec } => match &spec.config {
       CheckConfig::Browser(config) => Some(config.browser),
-      CheckConfig::Performance(_) => Some(BrowserName::Chromium),
+      CheckConfig::Performance(_) | CheckConfig::Accessibility(_) => Some(BrowserName::Chromium),
       _ => None,
     },
     Task::Explore { browser, .. } => Some(*browser),

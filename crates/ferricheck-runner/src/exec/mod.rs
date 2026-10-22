@@ -1,5 +1,6 @@
 //! Executors: one per kind of check, plus exploration for the AI author.
 
+pub mod accessibility;
 pub mod browser;
 pub mod dns;
 pub mod evidence;
@@ -142,6 +143,7 @@ pub async fn execute(
           browser::run(config, secrets, timeout, ctx, job, extras).await
         },
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
+        CheckConfig::Accessibility(config) => accessibility::run(config, timeout, ctx, job, capture).await,
         CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
         CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,
         CheckConfig::Multistep(config) => multistep::run(config, secrets, timeout, ctx, trace).await,

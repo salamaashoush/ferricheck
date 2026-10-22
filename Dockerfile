@@ -29,10 +29,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && useradd --create-home --uid 10001 ferricheck
 COPY --from=build /ferricheck /usr/local/bin/ferricheck
 COPY --from=build /tools/bin/ferridriver /usr/local/bin/ferridriver
-# Browsers and their system libraries, for runners. Installed as root (the
+# Browsers and their system libraries, for runners, and axe-core, the
+# engine accessibility checks run in the page. Installed as root (the
 # libraries come from apt) into a cache the unprivileged user can read.
 ENV XDG_CACHE_HOME=/opt/cache
-RUN apt-get update && ferridriver install --with-deps chromium && chmod -R a+rX /opt/cache && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && ferridriver install --with-deps chromium axe && chmod -R a+rX /opt/cache && rm -rf /var/lib/apt/lists/*
 USER ferricheck
 ENV FERRICHECK_BIND=0.0.0.0:8080 FERRICHECK_STORAGE=file:///home/ferricheck/artifacts
 EXPOSE 8080
