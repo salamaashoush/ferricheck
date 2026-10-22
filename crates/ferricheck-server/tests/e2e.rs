@@ -159,6 +159,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -413,6 +414,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -633,6 +635,7 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -718,6 +721,7 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -818,6 +822,7 @@ async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, conn
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -998,6 +1003,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -1065,6 +1071,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -1178,6 +1185,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -1649,6 +1657,7 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -1789,6 +1798,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -2059,6 +2069,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -2245,6 +2256,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -2346,6 +2358,7 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
         listen: None,
         labels: vec!["region:eu".to_owned()],
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -2612,6 +2625,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -2834,6 +2848,7 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -3044,6 +3059,7 @@ async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolO
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -3162,6 +3178,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -3481,6 +3498,468 @@ async fn tunnel_throughput_and_latency(_: PgPoolOptions, connect: PgConnectOptio
     drop(egress);
     shutdown.cancel();
     agent.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A sandboxed runner of the job image `FERRICHECK_SANDBOX_IMAGE` (built
+/// from `Dockerfile.sandbox`), through `FERRICHECK_SANDBOX` (`docker`
+/// unless told), killing a job `grace` seconds past its own limit.
+fn sandboxed(grace: u64) -> ferricheck_runner::sandbox::SandboxConfig {
+  use ferricheck_runner::sandbox::RuntimeKind;
+  let runtime = match std::env::var("FERRICHECK_SANDBOX").as_deref() {
+    Ok("podman") => RuntimeKind::Podman,
+    _ => RuntimeKind::Docker,
+  };
+  ferricheck_runner::sandbox::SandboxConfig {
+    runtime: Some(runtime),
+    image: Some(
+      std::env::var("FERRICHECK_SANDBOX_IMAGE")
+        .expect("the sandbox tests need FERRICHECK_SANDBOX_IMAGE, the job image Dockerfile.sandbox builds"),
+    ),
+    grace_secs: grace,
+    ..ferricheck_runner::sandbox::SandboxConfig::default()
+  }
+}
+
+/// A work directory the container runtime can share into a job's sandbox:
+/// under the workspace's ignored `data`, which a runtime in a VM (Colima,
+/// Docker Desktop) shares where the system's temporary directory may not
+/// be. Not under `target`, whose files ferridriver never takes for tests.
+fn sandbox_work_dir() -> std::path::PathBuf {
+  std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    .join("../../data/sandbox-tests")
+    .join(uuid::Uuid::now_v7().to_string())
+}
+
+/// A public pool and a sandboxed runner in it, the first account being
+/// staff.
+async fn sandboxed_pool(
+  app: &TestApp,
+  cookie: &str,
+  org: &str,
+  plane: SocketAddr,
+  allow_private_targets: bool,
+  grace: u64,
+  shutdown: &CancellationToken,
+) -> (String, tokio::task::JoinHandle<anyhow::Result<()>>) {
+  let public = app
+    .post(
+      &format!("/api/v1/orgs/{org}/locations"),
+      cookie,
+      json!({ "name": format!("Sandboxed {}", uuid::Uuid::now_v7().simple()), "public": true }),
+    )
+    .await;
+  assert_eq!(public.status, StatusCode::CREATED, "{}", public.body);
+  assert_eq!(public.body["isolation"], "sandbox");
+  let location = public.body["id"].as_str().unwrap().to_owned();
+  let runner = app
+    .post(
+      &format!("/api/v1/orgs/{org}/locations/{location}/runners"),
+      cookie,
+      json!({ "name": "sandbox-1" }),
+    )
+    .await;
+  assert_eq!(runner.status, StatusCode::CREATED, "{}", runner.body);
+  let work_dir = sandbox_work_dir();
+  let config = RunnerConfig {
+    url: format!("http://{plane}").parse().unwrap(),
+    token: runner.body["token"].as_str().unwrap().to_owned(),
+    concurrency: 4,
+    browsers: 2,
+    ferridriver: ferridriver(),
+    work_dir: Some(work_dir.clone()),
+    allow_private_targets,
+    ca_file: None,
+    listen: None,
+    labels: Vec::new(),
+    egress_proxy: false,
+    sandbox: sandboxed(grace),
+  };
+  let shutdown = shutdown.clone();
+  let runner = tokio::spawn(async move {
+    let ran = ferricheck_runner::run(config, shutdown).await;
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    ran
+  });
+  (location, runner)
+}
+
+/// The latest run of a check, waited for as long as a sandbox may take.
+async fn sandboxed_run(app: &TestApp, org: &str, check: &str, cookie: &str) -> Value {
+  let url = format!("/api/v1/orgs/{org}/checks/{check}/runs");
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+  loop {
+    if let Some(run) = app.get(&url, cookie).await.body["items"]
+      .as_array()
+      .and_then(|items| items.first().cloned())
+    {
+      return run;
+    }
+    assert!(tokio::time::Instant::now() < deadline, "no run of {check}");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  }
+}
+
+/// Every container, running or not, the runtime still has for `job`.
+async fn containers_of(job: uuid::Uuid) -> Vec<String> {
+  let program = std::env::var("FERRICHECK_SANDBOX").unwrap_or_else(|_| "docker".to_owned());
+  let output = tokio::process::Command::new(program)
+    .args([
+      "ps",
+      "--all",
+      "--quiet",
+      "--filter",
+      &format!("label=ferricheck.job={job}"),
+    ])
+    .output()
+    .await
+    .expect("asking the container runtime");
+  assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+  String::from_utf8_lossy(&output.stdout)
+    .split_whitespace()
+    .map(str::to_owned)
+    .collect()
+}
+
+/// Waits for the job's container to be removed.
+async fn container_gone(app: &TestApp, run: &str) {
+  let job: uuid::Uuid = sqlx::query_scalar("SELECT job_id FROM runs WHERE id = $1::uuid")
+    .bind(run)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+  loop {
+    let left = containers_of(job).await;
+    if left.is_empty() {
+      return;
+    }
+    assert!(tokio::time::Instant::now() < deadline, "job {job} left {left:?}");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  }
+}
+
+/// This machine's address on its main network: private in any office, lab
+/// or CI runner, and never loopback.
+fn lan_address() -> std::net::IpAddr {
+  let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+  socket.connect("192.0.2.1:9").unwrap();
+  socket.local_addr().unwrap().ip()
+}
+
+/// A page served on every interface, counting its visits.
+async fn site_everywhere(name: &'static str) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+  let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  let counted = visits.clone();
+  let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+  let port = listener.local_addr().unwrap().port();
+  let router = Router::new().route(
+    "/",
+    get(move || {
+      let counted = counted.clone();
+      async move {
+        counted.fetch_add(1, Ordering::SeqCst);
+        axum::response::Html(format!("<!doctype html><h1 id=\"where\">served by {name}</h1>"))
+      }
+    }),
+  );
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (port, visits)
+}
+
+/// A browser check on a public pool runs in a container of its own: its
+/// page reaches the site through the job's proxy, its secret arrives and
+/// its trace comes back through the runner, and a browser the script
+/// launches itself with no proxy reaches nothing, neither the machine's
+/// loopback nor its private address. The container is gone afterwards.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_run_in_a_sandbox_their_proxy_alone_leads_out_of(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+    let (lan_port, lan_visits) = site_everywhere("the lab").await;
+    let lan = SocketAddr::new(lan_address(), lan_port);
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    // Keeping every run's trace is a paid capture.
+    sqlx::query!("UPDATE organizations SET plan = 'team' WHERE slug = $1", org)
+      .execute(&pool)
+      .await
+      .unwrap();
+    let project = app.project(&cookie, &org).await;
+    let secret = app
+      .post(
+        &format!("/api/v1/orgs/{org}/secrets"),
+        &cookie,
+        json!({ "name": "API_TOKEN", "value": API_TOKEN }),
+      )
+      .await;
+    assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+    let shutdown = CancellationToken::new();
+    // The proxy may reach this machine's loopback, so the page has a site
+    // to load; whether anything else is reachable is the sandbox's doing.
+    let (location, runner) = sandboxed_pool(&app, &cookie, &org, plane, true, 60, &shutdown).await;
+
+    let script = format!(
+      r"import {{ test, expect, chromium }} from '@ferridriver/test';
+test('leaves only through its proxy', async ({{ page }}) => {{
+  expect(process.env.API_TOKEN).toBe('{API_TOKEN}');
+  await page.goto('http://{site}/');
+  await expect(page.locator('#where')).toHaveText('served by the office');
+  const own = await chromium().launch({{ headless: true, args: ['--no-proxy-server'] }});
+  const raw = await own.newPage();
+  for (const target of ['http://{site}/', 'http://{lan}/']) {{
+    let reached = '';
+    try {{
+      await raw.goto(target, {{ timeout: 5000 }});
+      reached = (await raw.textContent('body')) ?? '';
+    }} catch (error) {{
+      console.log('not reached: ' + target);
+    }}
+    expect(reached).not.toContain('served by');
+  }}
+  await own.close();
+}});
+"
+    );
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Sandboxed", "kind": "browser",
+                "config": { "script": script, "capture": { "trace": "always" } },
+                "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let run = sandboxed_run(&app, &org, created.body["id"].as_str().unwrap(), &cookie).await;
+    assert_eq!(run["status"], "passed", "{run}");
+    let id = run["id"].as_str().unwrap();
+    let detail = app.get(&format!("/api/v1/orgs/{org}/runs/{id}"), &cookie).await;
+    let console = detail.body["detail"]["console"].to_string();
+    assert!(console.contains(&format!("not reached: http://{site}/")), "{console}");
+    assert!(console.contains(&format!("not reached: http://{lan}/")), "{console}");
+    assert!(
+      detail.body["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|artifact| artifact["kind"] == "trace"),
+      "{}",
+      detail.body
+    );
+    assert_eq!(visits.load(Ordering::SeqCst), 1, "only the proxied page arrived");
+    assert_eq!(
+      lan_visits.load(Ordering::SeqCst),
+      0,
+      "the private address was never reached"
+    );
+    container_gone(&app, id).await;
+
+    let runners = app
+      .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), &cookie)
+      .await;
+    assert_eq!(
+      runners.body[0]["capabilities"]["isolation"], "sandbox",
+      "{}",
+      runners.body
+    );
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// On a sandboxed runner that may not reach private addresses, the job's
+/// proxy refuses the machine's own loopback; and a job still running past
+/// its limit and the grace after it has its container killed, long before
+/// the runner's own limit on ferridriver would have ended it.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sandboxed_jobs_are_refused_private_hosts_and_killed_at_their_deadline(
+  _: PgPoolOptions,
+  connect: PgConnectOptions,
+) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let (location, runner) = sandboxed_pool(&app, &cookie, &org, plane, false, 2, &shutdown).await;
+    let checks = format!("/api/v1/orgs/{org}/checks");
+    let create = |name: &str, script: String, timeout_ms: u32| {
+      app.post(
+        &checks,
+        &cookie,
+        json!({ "projectId": project, "name": name, "kind": "browser", "config": { "script": script },
+                "timeoutMs": timeout_ms, "intervalSeconds": 3600, "locations": [location] }),
+      )
+    };
+
+    let refused = create(
+      "The office",
+      format!(
+        r"import {{ test, expect }} from '@ferridriver/test';
+test('opens the office', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await expect(page.locator('#where')).toHaveText('served by the office', {{ timeout: 3000 }});
+}});
+"
+      ),
+      20_000,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::CREATED, "{}", refused.body);
+    let run = sandboxed_run(&app, &org, refused.body["id"].as_str().unwrap(), &cookie).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(visits.load(Ordering::SeqCst), 0, "nothing reached the office");
+    container_gone(&app, run["id"].as_str().unwrap()).await;
+
+    let started = tokio::time::Instant::now();
+    let endless = create(
+      "Endless",
+      r"import { test } from '@ferridriver/test';
+test('never ends', async () => {
+  test.setTimeout(0);
+  await new Promise(() => {});
+});
+"
+      .to_owned(),
+      5_000,
+    )
+    .await;
+    assert_eq!(endless.status, StatusCode::CREATED, "{}", endless.body);
+    let run = sandboxed_run(&app, &org, endless.body["id"].as_str().unwrap(), &cookie).await;
+    let took = started.elapsed();
+    assert_eq!(run["status"], "error", "{run}");
+    assert_eq!(run["errorCause"], "platform", "{run}");
+    assert!(run["error"].as_str().unwrap().contains("ended by a signal"), "{run}");
+    assert!(
+      took < Duration::from_secs(30),
+      "killed at its deadline, not at the runner's limit of 35 s: {took:?}"
+    );
+    container_gone(&app, run["id"].as_str().unwrap()).await;
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Sessions on a public pool run in a sandbox: a CDP client drives the
+/// browser in it, an MCP client's tools work through it, and a live view
+/// opens its page, each reaching the site only through the job's proxy
+/// and the runner forwarding into the container. No container outlives
+/// its session.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn sessions_run_in_a_sandbox(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let (location, runner) = sandboxed_pool(&app, &cookie, &org, plane, true, 60, &shutdown).await;
+    let sessions = format!("/api/v1/orgs/{org}/sessions");
+    let open = |kind: &str, url: Option<String>| {
+      app.post(
+        &sessions,
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "kind": kind, "url": url }),
+      )
+    };
+
+    let created = open("cdp", None).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let cdp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+    let session = settled(&app, &org, &id, &cookie).await;
+    assert_eq!(session["status"], "active", "{session}");
+    let drive = "const browser = await chromium().connectOverCDP(args[0]);
+const context = await browser.newContext();
+const page = await context.newPage();
+await page.goto(args[1]);
+const text = await page.textContent('#where');
+await context.close();
+return text;";
+    let report = script(drive, &[&cdp, &format!("http://{site}/")]).await;
+    assert!(report.contains("served by the office"), "{report}");
+    app.post(&format!("{sessions}/{id}/end"), &cookie, json!({})).await;
+    ended(&app, &org, &id, &cookie).await;
+
+    let created = open("mcp", None).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let mcp_id = created.body["id"].as_str().unwrap().to_owned();
+    let mcp = on_replica(created.body["connect"]["url"].as_str().unwrap(), plane);
+    let session = settled(&app, &org, &mcp_id, &cookie).await;
+    assert_eq!(session["status"], "active", "{session}");
+    let (mcp_session, _) = mcp_call(
+      &mcp,
+      None,
+      json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": { "name": "e2e", "version": "1" } } }),
+    )
+    .await;
+    let mcp_session = mcp_session.expect("the MCP server names its session");
+    mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    let before = visits.load(Ordering::SeqCst);
+    let (_, navigated) = mcp_call(
+      &mcp,
+      Some(&mcp_session),
+      json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+              "params": { "name": "navigate", "arguments": { "url": format!("http://{site}/") } } }),
+    )
+    .await;
+    assert!(navigated["result"]["isError"] != true, "{navigated}");
+    assert!(visits.load(Ordering::SeqCst) > before, "the MCP client's page loaded");
+    app.post(&format!("{sessions}/{mcp_id}/end"), &cookie, json!({})).await;
+    ended(&app, &org, &mcp_id, &cookie).await;
+
+    let before = visits.load(Ordering::SeqCst);
+    let created = open("ferridriver", Some(format!("http://{site}/"))).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let live_id = created.body["id"].as_str().unwrap().to_owned();
+    let session = settled(&app, &org, &live_id, &cookie).await;
+    assert_eq!(session["status"], "active", "{session}");
+    eventually("the live view's page", || async {
+      (visits.load(Ordering::SeqCst) > before).then_some(Value::Null)
+    })
+    .await;
+    app.post(&format!("{sessions}/{live_id}/end"), &cookie, json!({})).await;
+    ended(&app, &org, &live_id, &cookie).await;
+
+    let jobs: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE kind = 'session'")
+      .fetch_all(&pool)
+      .await
+      .unwrap();
+    assert_eq!(jobs.len(), 3);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    for job in jobs {
+      while !containers_of(job).await.is_empty() {
+        assert!(
+          tokio::time::Instant::now() < deadline,
+          "session {job} left its container"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+      }
+    }
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
   })
   .await;
 }

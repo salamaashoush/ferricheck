@@ -303,6 +303,7 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
         listen: None,
         labels: Vec::new(),
         egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -591,6 +592,7 @@ async fn suites_reach_a_local_app_through_an_ephemeral_tunnel(_: PgPoolOptions, 
         listen: None,
         labels: Vec::new(),
         egress_proxy: true,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
       },
       shutdown.clone(),
     ));
@@ -667,6 +669,212 @@ test('reaches the app on the laptop', async ({{ page }}) => {{
     let _ = tokio::time::timeout(Duration::from_secs(30), worker).await;
     state.shutdown.cancel();
     std::fs::remove_dir_all(&scratch).ok();
+  })
+  .await;
+}
+
+/// A sandboxed runner's config: the job image `FERRICHECK_SANDBOX_IMAGE`
+/// (built from `Dockerfile.sandbox`), made through `FERRICHECK_SANDBOX`
+/// (`docker` unless told).
+fn sandboxed() -> ferricheck_runner::sandbox::SandboxConfig {
+  use ferricheck_runner::sandbox::RuntimeKind;
+  let runtime = match std::env::var("FERRICHECK_SANDBOX").as_deref() {
+    Ok("podman") => RuntimeKind::Podman,
+    _ => RuntimeKind::Docker,
+  };
+  ferricheck_runner::sandbox::SandboxConfig {
+    runtime: Some(runtime),
+    image: Some(
+      std::env::var("FERRICHECK_SANDBOX_IMAGE")
+        .expect("the sandbox tests need FERRICHECK_SANDBOX_IMAGE, the job image Dockerfile.sandbox builds"),
+    ),
+    ..ferricheck_runner::sandbox::SandboxConfig::default()
+  }
+}
+
+/// A suite on a public pool runs each unit in a sandbox: the unit's tests
+/// read their secret, reach the app on this machine through the run's
+/// ephemeral tunnel (the sandbox's only way out being the job's proxy),
+/// report through the runner, and leave no container behind.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn suite_units_run_in_a_sandbox_on_a_public_pool(_: PgPoolOptions, connect: PgConnectOptions) {
+  system(connect, |pool| async move {
+    let scratch = std::env::temp_dir().join(format!("ferricheck-run-sandbox-{}", uuid::Uuid::now_v7()));
+    // Shared into the units' sandboxes, so somewhere a runtime in a VM sees,
+    // and not under `target`, whose files ferridriver never takes for tests.
+    let work_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../data/sandbox-tests")
+      .join(uuid::Uuid::now_v7().to_string());
+    let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+    ferricheck_server::engine::spawn_hub(&state);
+    ferricheck_server::engine::spawn_all(&state);
+    let router = ferricheck_server::api::router(state.clone(), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .unwrap();
+    });
+    let base = format!("http://{address}");
+    let api = |path: &str| format!("{base}/api/v1{path}");
+    let http = reqwest::Client::new();
+    let signup = http
+      .post(api("/auth/signup"))
+      .header("origin", ORIGIN)
+      .json(&json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                     "organization": "Acme" }))
+      .send()
+      .await
+      .unwrap();
+    let cookie = signup.headers()["set-cookie"]
+      .to_str()
+      .unwrap()
+      .split(';')
+      .next()
+      .unwrap()
+      .to_owned();
+    let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let post = |path: &str, body: Value| as_owner(&http, reqwest::Method::POST, api(path), &cookie, Some(body));
+    let location = post(
+      &format!("/orgs/{org}/locations"),
+      json!({ "name": "Shared grid", "public": true }),
+    )
+    .await;
+    assert_eq!(location["isolation"], "sandbox", "{location}");
+    let location = location["id"].as_str().unwrap().to_owned();
+    let runner = post(&format!("/orgs/{org}/locations/{location}/runners"), json!({ "name": "grid-1" })).await;
+    let key = post(&format!("/orgs/{org}/api-keys"), json!({ "name": "ci", "scopes": ["suites:run"] })).await;
+    post(
+      &format!("/orgs/{org}/secrets"),
+      json!({ "name": "GREETING", "value": "hello-secret-value" }),
+    )
+    .await;
+    let shutdown = CancellationToken::new();
+    let worker = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: base.parse().unwrap(),
+        token: runner["token"].as_str().unwrap().to_owned(),
+        concurrency: 4,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: Some(work_dir.clone()),
+        allow_private_targets: false,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: sandboxed(),
+      },
+      shutdown.clone(),
+    ));
+
+    let (app, visits) = local_app().await;
+    let suite = scratch.join("app");
+    write(
+      &suite,
+      "ferridriver.toml",
+      &format!(
+        "[test]\ntestDir = \"tests\"\nbaseUrl = \"http://localhost:{port}\"\n\n[[test.webServer]]\ncommand = \"exit 1\"\nurl = \"http://localhost:{port}\"\nreuseExistingServer = true\n",
+        port = app.port()
+      ),
+    );
+    write(
+      &suite,
+      "tests/app.spec.ts",
+      &format!(
+        "import {{ test, expect }} from '@ferridriver/test';
+test('reaches the app on the laptop', async ({{ page }}) => {{
+  await page.goto('http://localhost:{port}/');
+  await expect(page.locator('#where')).toHaveText('served by the laptop');
+}});
+
+test('reads its secret', async () => {{
+  console.log('greeting is ' + process.env.GREETING);
+  expect(process.env.GREETING).toBe('hello-secret-value');
+}});
+",
+        port = app.port()
+      ),
+    );
+    let cli = Cli {
+      url: base.clone(),
+      org: org.clone(),
+      key: key["token"].as_str().unwrap().to_owned(),
+    };
+    let ran = cli
+      .run(
+        &suite,
+        &[
+          "--location",
+          "shared-grid",
+          "--tunnel",
+          "--env",
+          "GREETING",
+          "--unit-seconds",
+          "1",
+          "--timeout",
+          "180",
+        ],
+      )
+      .await;
+    assert_eq!(ran.code, 0, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(ran.stdout.contains("passed: 2 tests: 2 passed"), "{}", ran.stdout);
+    assert!(visits.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the page came from the laptop");
+
+    let id = run_id(&ran);
+    let run = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/suite-runs/{id}")), &cookie, None).await;
+    let units = run["units"].as_array().unwrap();
+    assert_eq!(units.len(), 2, "{run}");
+    let mut events = String::new();
+    for unit in units {
+      let lines = http
+        .get(api(&format!(
+          "/orgs/{org}/suite-runs/{id}/units/{}/events",
+          unit["id"].as_str().unwrap()
+        )))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+      events.push_str(&lines);
+    }
+    assert!(!events.contains("hello-secret-value"), "the secret left the sandbox: {events}");
+    assert!(events.contains("greeting is <secret>GREETING</secret>"), "{events}");
+
+    let jobs: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE kind = 'suite'")
+      .fetch_all(&pool)
+      .await
+      .unwrap();
+    assert_eq!(jobs.len(), 2);
+    let program = std::env::var("FERRICHECK_SANDBOX").unwrap_or_else(|_| "docker".to_owned());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    for job in jobs {
+      loop {
+        let output = tokio::process::Command::new(&program)
+          .args(["ps", "--all", "--quiet", "--filter", &format!("label=ferricheck.job={job}")])
+          .output()
+          .await
+          .unwrap();
+        if output.stdout.trim_ascii().is_empty() {
+          break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "unit {job} left its container");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+      }
+    }
+
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(30), worker).await;
+    state.shutdown.cancel();
+    std::fs::remove_dir_all(&scratch).ok();
+    std::fs::remove_dir_all(&work_dir).ok();
   })
   .await;
 }
