@@ -450,6 +450,7 @@ async fn deploy(
   });
   let project = project_id(&state, &access, &request.project).await?;
   let configuration = Configuration::read(&state, project, &request).await?;
+  access.release_environment(configuration.environment)?;
 
   let Prepared {
     keys,

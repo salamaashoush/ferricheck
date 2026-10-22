@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::crypto::hash_token;
 use crate::error::ApiError;
+use crate::federation::{CiProvider, Condition};
 use crate::limiter::{self, Quota};
 use crate::scopes::{Need, Scope, Scopes};
 use crate::state::AppState;
@@ -77,6 +78,8 @@ pub enum Actor {
     scopes: Scopes,
     /// `None` for every project.
     projects: Option<Vec<Uuid>>,
+    /// Set for a token a CI job exchanged its OIDC id token for.
+    federation: Option<Box<Federation>>,
   },
   /// An MCP client a person authorized over OAuth. It acts as that person
   /// in the one organization they picked, with the scopes they granted cut
@@ -130,10 +133,24 @@ impl Actor {
     match self {
       Self::User { .. } => "session",
       Self::ApiKey { .. } if via_mcp => "mcp",
+      Self::ApiKey {
+        federation: Some(_), ..
+      } => "oidc",
       Self::ApiKey { .. } => "api_key",
       Self::Agent { .. } => "mcp",
     }
   }
+}
+
+/// What an exchanged CI token is bound to: the trust policy that admitted
+/// it, as the policy stands now, and the claims its id token carried.
+#[derive(Debug, Clone)]
+pub struct Federation {
+  pub policy: Uuid,
+  pub provider: CiProvider,
+  /// The environments whose secrets and variables the token may release.
+  pub environments: Vec<Uuid>,
+  pub claims: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -305,8 +322,13 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
     return Err(ApiError::Unauthenticated);
   }
   let row = sqlx::query!(
-    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.project_ids, k.last_used_at, o.plan FROM api_keys k
+    r#"SELECT k.id, k.org_id, k.role, k.scopes, k.project_ids, k.last_used_at, o.plan, k.oidc_claims,
+              p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
+              p.scopes AS "policy_scopes?", p.environment_ids AS "policy_environments?",
+              p.conditions AS "policy_conditions?"
+       FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled
        WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
     hash_token(token),
   )
@@ -325,14 +347,31 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
         .await;
     });
   }
+  let limits = crate::plans::limits(&row.plan);
+  let buckets = vec![
+    (
+      format!("key:{}", row.id),
+      Quota::per_minute("key", limits.key_requests_per_minute),
+    ),
+    (
+      format!("org:{}", row.org_id),
+      Quota::per_minute("org", limits.org_requests_per_minute),
+    ),
+  ];
+  if let Some(claims) = row.oidc_claims {
+    let policy = FederatedPolicy {
+      id: row.policy_id,
+      provider: row.provider,
+      project: row.policy_project,
+      scopes: row.policy_scopes,
+      environments: row.policy_environments,
+      conditions: row.policy_conditions,
+    };
+    return Ok((federated(row.id, row.org_id, claims, policy)?, buckets));
+  }
   let role: Role = row.role.parse()?;
   let scopes = match row.scopes {
-    Some(names) => Scopes::of(
-      &names
-        .iter()
-        .map(|name| name.parse::<Scope>())
-        .collect::<Result<Vec<_>, _>>()?,
-    ),
+    Some(names) => Scopes::of(&parse_scopes(&names)?),
     None => Scopes::for_role(role),
   };
   let role = if scopes.role().at_least(role) {
@@ -340,7 +379,6 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   } else {
     scopes.role()
   };
-  let limits = crate::plans::limits(&row.plan);
   Ok((
     Actor::ApiKey {
       key_id: row.id,
@@ -348,18 +386,69 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
       role,
       scopes,
       projects: row.project_ids,
+      federation: None,
     },
-    vec![
-      (
-        format!("key:{}", row.id),
-        Quota::per_minute("key", limits.key_requests_per_minute),
-      ),
-      (
-        format!("org:{}", row.org_id),
-        Quota::per_minute("org", limits.org_requests_per_minute),
-      ),
-    ],
+    buckets,
   ))
+}
+
+fn parse_scopes(names: &[String]) -> Result<Vec<Scope>, ApiError> {
+  Ok(
+    names
+      .iter()
+      .map(|name| name.parse::<Scope>())
+      .collect::<Result<_, _>>()?,
+  )
+}
+
+/// The trust policy behind an exchanged token, each field absent when the
+/// policy is gone or switched off.
+struct FederatedPolicy {
+  id: Option<Uuid>,
+  provider: Option<String>,
+  project: Option<Uuid>,
+  scopes: Option<Vec<String>>,
+  environments: Option<Vec<Uuid>>,
+  conditions: Option<serde_json::Value>,
+}
+
+/// An exchanged token acts with what its trust policy grants now, not what
+/// it granted at the exchange, and only while the claims it was issued for
+/// still meet the policy's conditions: narrowing or switching off a policy
+/// takes effect on the next request.
+fn federated(key: Uuid, org: Uuid, claims: serde_json::Value, policy: FederatedPolicy) -> Result<Actor, ApiError> {
+  let (Some(id), Some(provider), Some(project), Some(scopes), Some(environments), Some(conditions)) = (
+    policy.id,
+    policy.provider,
+    policy.project,
+    policy.scopes,
+    policy.environments,
+    policy.conditions,
+  ) else {
+    return Err(ApiError::Unauthenticated);
+  };
+  let conditions: Vec<Condition> = serde_json::from_value(conditions).map_err(anyhow::Error::from)?;
+  let serde_json::Value::Object(claims) = claims else {
+    return Err(ApiError::Unauthenticated);
+  };
+  if crate::federation::unmet(&conditions, &claims).is_some() {
+    return Err(ApiError::Unauthenticated);
+  }
+  let provider = CiProvider::parse(&provider).ok_or(ApiError::Unauthenticated)?;
+  let scopes = Scopes::of(&parse_scopes(&scopes)?);
+  Ok(Actor::ApiKey {
+    key_id: key,
+    org_id: org,
+    role: scopes.role(),
+    scopes,
+    projects: Some(vec![project]),
+    federation: Some(Box::new(Federation {
+      policy: id,
+      provider,
+      environments,
+      claims,
+    })),
+  })
 }
 
 /// An MCP client's OAuth access token: live, issued for this server's MCP
@@ -509,6 +598,24 @@ impl OrgAccess {
       Actor::ApiKey { scopes, .. } | Actor::Agent { scopes, .. } if !scopes.allows(scope) => {
         Err(ApiError::MissingScope(scope))
       },
+      _ => Ok(()),
+    }
+  }
+
+  /// Whether the caller may have `environment`'s secrets and variables
+  /// released into work it starts. Every caller may, except an exchanged CI
+  /// token whose trust policy does not name the environment.
+  pub fn release_environment(&self, environment: Option<Uuid>) -> Result<(), ApiError> {
+    match (&self.actor, environment) {
+      (
+        Actor::ApiKey {
+          federation: Some(federation),
+          ..
+        },
+        Some(environment),
+      ) if !federation.environments.contains(&environment) => Err(ApiError::Forbidden(
+        "this CI token's trust policy does not release that environment's secrets and variables",
+      )),
       _ => Ok(()),
     }
   }

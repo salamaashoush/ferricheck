@@ -164,6 +164,7 @@ async fn patch(
     Patch::Clear => input.environment_id = None,
     Patch::Set(environment) => input.environment_id = Some(environment),
   }
+  access.release_environment(input.environment_id)?;
   if let Some(name) = change.name {
     input.name = name;
   }

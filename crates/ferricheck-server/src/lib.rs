@@ -9,6 +9,7 @@ pub mod egress;
 pub mod engine;
 pub mod error;
 pub mod events;
+pub mod federation;
 pub mod limiter;
 pub mod mail;
 pub mod mcp;

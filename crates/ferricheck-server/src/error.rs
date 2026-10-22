@@ -11,6 +11,12 @@ pub enum ApiError {
   Unauthenticated,
   #[error("{0}")]
   Forbidden(&'static str),
+  /// A credential presented for exchange that was refused, with why.
+  #[error("{0}")]
+  InvalidToken(String),
+  /// Authenticated, and refused by a policy that says why in its own words.
+  #[error("{0}")]
+  Denied(String),
   #[error("this API key lacks the `{0}` scope")]
   MissingScope(crate::scopes::Scope),
   #[error("this organization requires two-factor authentication; turn it on in your account's security settings")]
@@ -100,7 +106,8 @@ impl ApiError {
     match self {
       Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
       Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
-      Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::Forbidden(_) | Self::Denied(_) => (StatusCode::FORBIDDEN, "forbidden"),
+      Self::InvalidToken(_) => (StatusCode::UNAUTHORIZED, "invalid_token"),
       Self::MissingScope(_) => (StatusCode::FORBIDDEN, "insufficient_scope"),
       Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
       Self::SsoRequired => (StatusCode::FORBIDDEN, "sso_required"),

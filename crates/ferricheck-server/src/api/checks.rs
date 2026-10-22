@@ -1032,6 +1032,7 @@ async fn create(
   Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
   access.write_in(input.project_id, "project")?;
+  access.release_environment(input.environment_id)?;
   let valid = validate(&state, access.org_id, input, None).await?;
   let mut tx = state.db.begin().await?;
   let (id, _) = store(&mut tx, &access, None, None, &valid, FirstRun::Now).await?;
@@ -1060,6 +1061,7 @@ async fn update(
   let (_, id) = path;
   check_project(&state, &access, id, Role::Member).await?;
   access.write_in(input.project_id, "project")?;
+  access.release_environment(input.environment_id)?;
   let valid = validate(&state, access.org_id, input, Some(id)).await?;
   let mut tx = state.db.begin().await?;
   let (_, changed) = store(&mut tx, &access, Some(id), None, &valid, FirstRun::Now).await?;
@@ -1345,6 +1347,7 @@ async fn test_config(
       .ok_or_else(|| ApiError::invalid("environmentId", "name the project the environment belongs to"))?;
     environment_in(&state, access.org_id, project, environment).await?;
   }
+  access.release_environment(body.environment_id)?;
   let scope = References {
     project: body.project_id,
     environment: body.environment_id,

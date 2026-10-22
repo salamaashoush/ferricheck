@@ -15,7 +15,7 @@ use ferricheck_core::suite::{
   EventAck, EventBatch, ForwardedEvent, ListedTest, SuiteTask, UnitOutcome, UnitTest, exit,
 };
 use ferricheck_core::{BrowserName, ErrorCause, SuiteMode};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -248,12 +248,42 @@ pub struct UnitValues {
 
 /// What the worker that acknowledged `unit` runs, marking the unit started.
 /// A unit of a run that stopped in between is not run.
+/// A run started with an exchanged CI token has its secrets and variables
+/// released by the claims the token carried, under its trust policy as the
+/// policy stands when each unit starts: one since narrowed, switched off or
+/// deleted releases nothing, and the unit is not run.
+async fn released(conn: &mut PgConnection, run: Uuid, environment: Option<Uuid>, claims: Value) -> anyhow::Result<()> {
+  let policy = sqlx::query!(
+    "SELECT p.name, p.conditions, p.environment_ids FROM suite_runs r
+     JOIN trust_policies p ON p.id = r.trust_policy_id AND p.enabled WHERE r.id = $1",
+    run
+  )
+  .fetch_optional(&mut *conn)
+  .await?
+  .ok_or_else(|| anyhow::anyhow!("the trust policy that started this run was deleted or switched off"))?;
+  let conditions: Vec<crate::federation::Condition> = serde_json::from_value(policy.conditions)?;
+  let Value::Object(claims) = claims else {
+    anyhow::bail!("the run's CI claims are unreadable");
+  };
+  if crate::federation::unmet(&conditions, &claims).is_some() {
+    anyhow::bail!(
+      "trust policy `{}` no longer admits the CI job that started this run",
+      policy.name
+    );
+  }
+  if environment.is_some_and(|environment| !policy.environment_ids.contains(&environment)) {
+    anyhow::bail!("trust policy `{}` does not release this run's environment", policy.name);
+  }
+  Ok(())
+}
+
 pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow::Result<(SuiteTask, UnitValues)> {
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
     r#"SELECT u.suite_run_id, u.delivery, u.tests, u.timeout_ms, u.status, r.mode, r.manifest, r.workdir, r.config,
               r.workers,
-              r.retries, r.browser, r.project_id, r.environment_id, r.env_names, r.status AS run_status, r.org_id
+              r.retries, r.browser, r.project_id, r.environment_id, r.env_names, r.status AS run_status, r.org_id,
+              r.oidc_claims
        FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id
        WHERE u.id = $1 FOR UPDATE OF u"#,
     unit,
@@ -263,6 +293,9 @@ pub async fn task(state: &AppState, unit: Uuid, runner: Option<Uuid>) -> anyhow:
   .ok_or_else(|| anyhow::anyhow!("the unit no longer exists"))?;
   if row.run_status != "running" || !matches!(row.status.as_str(), "queued" | "running") {
     anyhow::bail!("the suite run has stopped");
+  }
+  if let Some(claims) = row.oidc_claims {
+    released(&mut tx, row.suite_run_id, row.environment_id, claims).await?;
   }
   let tests = sqlx::query!(
     r#"SELECT t.stable_id, t.config_project, t.file, t.title_path, t.repeat_index
@@ -576,6 +609,14 @@ pub async fn finish(state: &AppState, job: UnitJob, outcome: &UnitOutcome) -> Ap
       }
     }
   }
+  sqlx::query!(
+    "UPDATE jobs SET platform_error = EXISTS (SELECT 1 FROM suite_units WHERE id = $2 AND cause = 'platform')
+     WHERE id = $1",
+    job.job,
+    job.unit,
+  )
+  .execute(&mut *tx)
+  .await?;
   settle(&mut tx, job.run).await?;
   tx.commit().await?;
   Ok(())
@@ -821,7 +862,7 @@ async fn settle(conn: &mut PgConnection, run: Uuid) -> sqlx::Result<()> {
 pub async fn reap(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let lost = sqlx::query!(
-    r#"UPDATE jobs SET status = 'done', lease_until = NULL
+    r#"UPDATE jobs SET status = 'done', lease_until = NULL, platform_error = true
        WHERE id IN (
          SELECT id FROM jobs WHERE kind = 'suite' AND status = 'leased' AND lease_until < now()
          FOR UPDATE SKIP LOCKED

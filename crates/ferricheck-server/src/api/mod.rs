@@ -40,12 +40,15 @@ pub mod runs;
 pub mod scim;
 pub mod secrets;
 pub mod sessions;
+pub mod signals;
 pub mod sso;
 pub mod stats;
 pub mod status_pages;
 pub mod suites;
 pub mod trace_viewer;
+pub mod trust_policies;
 pub mod types;
+pub mod usage;
 pub mod variables;
 pub mod wait;
 
@@ -132,6 +135,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(mfa::router())
     .merge(oauth::router())
     .merge(sso::router())
+    .merge(trust_policies::router())
     .merge(scim::tokens_router())
     .merge(orgs::router())
     .merge(projects::router())
@@ -144,6 +148,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(suites::router())
     .merge(jobs::router())
     .merge(stats::router())
+    .merge(usage::router())
     .merge(reports::router())
     .merge(incidents::router())
     .merge(channels::router())
@@ -153,6 +158,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(variables::router())
     .merge(environments::router())
     .merge(locations::router())
+    .merge(signals::router())
     .merge(observability::router())
     .merge(keys::router())
     .merge(agents::router())

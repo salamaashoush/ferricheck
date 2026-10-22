@@ -72,7 +72,7 @@ type SsoIdToken = IdToken<ExtraClaims, CoreGenderClaim, CoreJweContentEncryption
 
 /// Asymmetric signatures only: an HMAC signed with the client secret would
 /// let anyone holding the secret mint identities.
-const ALLOWED_ALGORITHMS: [CoreJwsSigningAlgorithm; 10] = [
+pub(crate) const ALLOWED_ALGORITHMS: [CoreJwsSigningAlgorithm; 10] = [
   CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
   CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha384,
   CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha512,
@@ -265,7 +265,7 @@ impl Provider {
   }
 }
 
-fn error_chain(error: &dyn std::error::Error) -> String {
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
   let mut text = error.to_string();
   let mut source = error.source();
   while let Some(cause) = source {

@@ -93,7 +93,7 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   let keys = sqlx::query_as!(
     KeyRow,
     "SELECT id, name, prefix, role, scopes, project_ids, created_at, last_used_at, expires_at FROM api_keys
-     WHERE org_id = $1 AND revoked_at IS NULL ORDER BY id DESC",
+     WHERE org_id = $1 AND revoked_at IS NULL AND oidc_claims IS NULL ORDER BY id DESC",
     access.org_id
   )
   .fetch_all(&state.db)

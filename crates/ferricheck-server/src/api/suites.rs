@@ -545,6 +545,31 @@ fn actor_ids(actor: &Actor) -> (Option<Uuid>, Option<Uuid>) {
   (actor.user_id(), actor.key_id())
 }
 
+/// A run started with an exchanged CI token records where it came from as
+/// the provider signed it, not as the request says.
+fn verified_ci(actor: &Actor, mut ci: SuiteCi) -> SuiteCi {
+  let Actor::ApiKey {
+    federation: Some(federation),
+    ..
+  } = actor
+  else {
+    return ci;
+  };
+  let summary = federation.provider.summary(&federation.claims);
+  let claim = |name: &str| crate::federation::claim_text(&federation.claims, name);
+  ci.provider = Some(federation.provider.as_str().to_owned());
+  ci.repository = summary.repository.or(ci.repository);
+  if let Some(git_ref) = summary.git_ref {
+    ci.branch = Some(
+      git_ref
+        .strip_prefix("refs/heads/")
+        .map_or_else(|| git_ref.clone(), str::to_owned),
+    );
+  }
+  ci.commit = claim("sha").or_else(|| claim("build_commit")).or(ci.commit);
+  ci
+}
+
 fn ci_of(given: SuiteCi) -> ApiResult<SuiteCi> {
   Ok(SuiteCi {
     provider: optional_text("ci.provider", given.provider, 40)?,
@@ -593,6 +618,7 @@ async fn new_run(
     ),
     None => None,
   };
+  access.release_environment(environment)?;
   check_env(state, access.org_id, project, environment, &settings.env).await?;
   let location = location_for(state, access.org_id, settings.location.as_deref()).await?;
   let known = sqlx::query_scalar!(
@@ -652,13 +678,21 @@ async fn queue_run(
   run: &NewRun,
 ) -> ApiResult<Option<(Uuid, usize)>> {
   let (created_by, api_key) = actor_ids(&access.actor);
+  let (trust_policy, claims) = match &access.actor {
+    Actor::ApiKey {
+      federation: Some(federation),
+      ..
+    } => (Some(federation.policy), Some(Value::Object(federation.claims.clone()))),
+    _ => (None, None),
+  };
   let (settings, ci) = (&run.settings, &run.ci);
   let id = sqlx::query_scalar!(
     "INSERT INTO suite_runs (org_id, project_id, environment_id, location_id, mode, manifest, listing, workdir, source,
                              ci_provider, repository, branch, commit_sha, build_id, build_attempt, build_url, labels,
-                             browser, max_failures, retries, workers, env_names, total, created_by, api_key_id, config)
+                             browser, max_failures, retries, workers, env_names, total, created_by, api_key_id, config,
+                             trust_policy_id, oidc_claims)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-             $24, $25, $26)
+             $24, $25, $26, $27, $28)
      ON CONFLICT (org_id, project_id, build_id, build_attempt) WHERE build_id IS NOT NULL DO NOTHING
      RETURNING id",
     access.org_id,
@@ -687,6 +721,8 @@ async fn queue_run(
     created_by,
     api_key,
     settings.config,
+    trust_policy,
+    claims,
   )
   .fetch_optional(&mut *conn)
   .await?;
@@ -739,7 +775,7 @@ async fn create_suite_run(
   may_ship(&access)?;
   let (project, _) = project_by(&state, &access, &request.project).await?;
   access.write_in(project, "project")?;
-  let ci = ci_of(std::mem::take(&mut request.ci))?;
+  let ci = verified_ci(&access.actor, ci_of(std::mem::take(&mut request.ci))?);
   let attempt = ci.attempt.unwrap_or(1);
   if let Some(build) = &ci.build_id
     && let Some(existing) = existing_build(&state, access.org_id, project, build, attempt).await?
