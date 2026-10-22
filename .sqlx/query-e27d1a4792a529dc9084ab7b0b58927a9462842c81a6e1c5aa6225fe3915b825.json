@@ -1,0 +1,185 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "retries",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retries"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "degraded_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "degraded_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "failure_threshold",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "failure_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "recovery_threshold",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "recovery_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "retry_delay_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_delay_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "retry_backoff",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_backoff"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "retry_elsewhere",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_elsewhere"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "location_quorum",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "location_quorum"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "muted_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "muted_until"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "severity",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e27d1a4792a529dc9084ab7b0b58927a9462842c81a6e1c5aa6225fe3915b825"
+}
