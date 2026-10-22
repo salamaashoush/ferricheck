@@ -25,6 +25,20 @@
 //! A browser check's `scriptFile` is read relative to the declaration and
 //! sent as `script`. `ferricheck export` writes this file from a project, and
 //! `ferricheck test` runs it without deploying.
+//!
+//! One declaration can monitor several environments of the project. Its
+//! `[variables]` are the project's, each `[environments.NAME.variables]`
+//! overrides them for that environment, and `deploy --environment staging`
+//! (or `environment = "staging"` in the file) deploys the checks to run in
+//! staging, beside and apart from the same checks in production:
+//!
+//! ```toml
+//! [variables]
+//! BASE_URL = "https://example.com"
+//!
+//! [environments.staging.variables]
+//! BASE_URL = "https://staging.example.com"
+//! ```
 
 use std::path::{Path, PathBuf};
 
@@ -52,6 +66,10 @@ pub struct DeployArgs {
   /// changes nothing, prints what it would delete and exits with code 2.
   #[arg(long, short = 'y')]
   yes: bool,
+  /// The environment of the project the checks run in, over the file's
+  /// `environment`. A deploy changes only the checks in that environment.
+  #[arg(long, value_name = "NAME")]
+  environment: Option<String>,
   #[command(flatten)]
   idempotency: Idempotency,
 }
@@ -59,7 +77,35 @@ pub struct DeployArgs {
 /// A declaration with its script files read.
 pub struct Declaration {
   pub project: String,
+  /// The environment its checks run in, unless a flag says otherwise.
+  pub environment: Option<String>,
+  /// The project's variables, by name.
+  pub variables: Option<Value>,
+  /// Each environment's overlay: `{ "staging": { "variables": { ... } } }`.
+  pub environments: Option<Value>,
   pub checks: Vec<Declared>,
+}
+
+impl Declaration {
+  /// The variables a check in `environment` reads from the file: the
+  /// project's, then the environment's over them.
+  pub fn variables_for(&self, environment: Option<&str>) -> serde_json::Map<String, Value> {
+    let mut values = self
+      .variables
+      .as_ref()
+      .and_then(Value::as_object)
+      .cloned()
+      .unwrap_or_default();
+    if let Some(overlay) = environment.and_then(|name| {
+      self
+        .environments
+        .as_ref()
+        .and_then(|environments| environments[name]["variables"].as_object())
+    }) {
+      values.extend(overlay.clone());
+    }
+    values
+  }
 }
 
 pub struct Declared {
@@ -98,8 +144,15 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
     .and_then(Value::as_str)
     .unwrap_or("default")
     .to_owned();
+  let environment = match declaration.get("environment") {
+    None => None,
+    Some(name) => Some(name.as_str().context("environment must be a name")?.to_owned()),
+  };
   Ok(Declaration {
     project,
+    environment,
+    variables: declaration.get("variables").cloned(),
+    environments: declaration.get("environments").cloned(),
     checks: resolved,
   })
 }
@@ -108,11 +161,24 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
 pub fn load(file: &Path) -> anyhow::Result<Value> {
   let declaration = read(file)?;
   let checks: Vec<Value> = declaration.checks.into_iter().map(|declared| declared.check).collect();
-  Ok(serde_json::json!({ "project": declaration.project, "checks": checks }))
+  let mut body = serde_json::json!({ "project": declaration.project, "checks": checks });
+  for (key, value) in [
+    ("environment", declaration.environment.map(Value::String)),
+    ("variables", declaration.variables),
+    ("environments", declaration.environments),
+  ] {
+    if let Some(value) = value {
+      body[key] = value;
+    }
+  }
+  Ok(body)
 }
 
 pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   let mut body = load(&args.file)?;
+  if let Some(environment) = &args.environment {
+    body["environment"] = Value::String(environment.clone());
+  }
   body["dryRun"] = Value::Bool(args.dry_run);
   body["prune"] = Value::Bool(!args.no_prune);
   // One key for the plan and its confirmation: the token is not part of
@@ -139,6 +205,12 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
       .map(str::to_owned)
       .collect()
   };
+  for name in list("environments") {
+    out.line(format!("+ environment {name}"));
+  }
+  for name in list("variables") {
+    out.line(format!("~ variable {name}"));
+  }
   for (field, mark) in [("created", '+'), ("updated", '~'), ("deleted", '-'), ("unchanged", '=')] {
     for key in list(field) {
       out.line(format!("{mark} {key}"));
@@ -218,6 +290,10 @@ pub struct ExportArgs {
   /// The project's slug.
   #[arg(long, default_value = "default")]
   project: String,
+  /// The checks of this environment of the project; without it, the checks
+  /// that run in none.
+  #[arg(long, value_name = "NAME")]
+  environment: Option<String>,
   #[command(flatten)]
   remote: Remote,
 }
@@ -225,7 +301,7 @@ pub struct ExportArgs {
 /// Prints the project's checks as a declaration. The control plane gives
 /// every check a key on the way out, so deploying the file changes nothing.
 pub async fn export(args: ExportArgs, out: Output) -> anyhow::Result<Value> {
-  let body = serde_json::json!({ "project": args.project });
+  let body = serde_json::json!({ "project": args.project, "environment": args.environment });
   let declaration = args.remote.send(Method::POST, "export", Some(&body)).await?;
   if out.human() {
     print!("{}", to_toml(&declaration)?);
@@ -266,6 +342,11 @@ pub fn to_toml(declaration: &Value) -> anyhow::Result<String> {
     .collect();
   let mut file = toml::Table::new();
   file.insert("project".to_owned(), toml::Value::String(project.to_owned()));
+  for key in ["environment", "variables", "environments"] {
+    if let Some(value) = declaration.get(key).and_then(toml_value) {
+      file.insert(key.to_owned(), value);
+    }
+  }
   file.insert("check".to_owned(), toml::Value::Array(checks));
   Ok(toml::to_string(&file)?)
 }
@@ -341,6 +422,9 @@ config = { scriptFile = "checks/signup.test.ts" }
   fn exports_read_back_as_they_were() {
     let declaration = serde_json::json!({
       "project": "web",
+      "environment": "staging",
+      "variables": { "BASE_URL": "https://example.com", "TEAM": "web" },
+      "environments": { "staging": { "variables": { "BASE_URL": "https://staging.example.com" } }, "eu": {} },
       "checks": [
         { "key": "signup", "name": "Sign-up \"journey\"", "kind": "browser", "enabled": false, "intervalSeconds": 600,
           "timeoutMs": 60000, "retries": 1, "failureThreshold": 2, "recoveryThreshold": 1, "tags": ["smoke"],
@@ -349,6 +433,7 @@ config = { scriptFile = "checks/signup.test.ts" }
                       "capture": { "trace": "on_failure", "video": "never" }, "context": { "locale": "de-DE" } } },
         { "key": "api", "name": "API", "kind": "http", "enabled": true, "intervalSeconds": 60, "timeoutMs": 10000,
           "retries": 0, "degradedMs": 800, "failureThreshold": 1, "recoveryThreshold": 1, "tags": [], "locations": ["office", "eu"],
+          "variables": { "API_PATH": "/v2" },
           "config": { "url": "https://example.com/{{API_TOKEN}}", "method": "POST", "body": "{\"a\":1.5}",
                       "headers": [{ "name": "X-Acme", "value": "1" }],
                       "assertions": [{ "source": "status_code", "comparison": "equals", "target": "200" }] } },

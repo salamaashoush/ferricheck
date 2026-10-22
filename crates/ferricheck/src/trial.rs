@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::deploy::{Declared, read};
+use crate::deploy::{Declaration, Declared, read};
 use crate::output::{Failure, Output};
 use crate::remote::{Idempotency, Remote};
 use crate::trigger::{LONG_POLL_SECONDS, MIN_POLL};
@@ -35,10 +35,16 @@ pub struct TestArgs {
   /// for more.
   #[arg(long = "location", value_name = "SLUG")]
   locations: Vec<String>,
-  /// A value for `{{KEY}}` in this run only, over any secret of that name.
-  /// `KEY` alone takes the value from the environment variable `KEY`.
+  /// A value for `{{KEY}}` in this run only, over any secret or variable of
+  /// that name, redacted like a secret. `KEY` alone takes the value from the
+  /// environment variable `KEY`.
   #[arg(long = "env", value_name = "KEY=VALUE", value_parser = env_pair)]
   env: Vec<(String, String)>,
+  /// Run as checks in this environment of the project would, over the
+  /// file's `environment`: with its secrets and variables, and the file's
+  /// variables for it over both.
+  #[arg(long, value_name = "NAME")]
+  environment: Option<String>,
   /// How results are printed; `--output json` replaces it with the result
   /// document.
   #[arg(long, value_enum, default_value_t = Reporter::Human)]
@@ -123,7 +129,7 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
     bail!("no check in {} matches", args.file.display());
   }
   let started = Instant::now();
-  let mut tests = queue(&args, out, &declaration.project, &selected).await?;
+  let mut tests = queue(&args, out, &declaration, &selected).await?;
   wait(&args, out, &mut tests).await?;
 
   let elapsed = started.elapsed();
@@ -171,8 +177,21 @@ fn show(args: &TestArgs, out: Output, test: &Test) {
 
 /// Queues a test of each selected check at each of its locations, or at
 /// `--location`. A check the control plane refuses becomes an error result.
-async fn queue(args: &TestArgs, out: Output, project: &str, selected: &[&Declared]) -> anyhow::Result<Vec<Test>> {
-  let project = project_id(&args.remote, project).await?;
+/// The file's variables count over the control plane's, as they will once
+/// the file is deployed.
+async fn queue(
+  args: &TestArgs,
+  out: Output,
+  declaration: &Declaration,
+  selected: &[&Declared],
+) -> anyhow::Result<Vec<Test>> {
+  let project = project_id(&args.remote, &declaration.project).await?;
+  let environment = args.environment.as_deref().or(declaration.environment.as_deref());
+  let environment_id = match environment {
+    Some(name) => environment_id(&args.remote, &project, name, declaration).await?,
+    None => Value::Null,
+  };
+  let from_file = declaration.variables_for(environment);
   let locations = location_ids(&args.remote).await?;
   let invocation = args.idempotency.key();
   let env: Vec<Value> = args
@@ -210,11 +229,17 @@ async fn queue(args: &TestArgs, out: Output, project: &str, selected: &[&Declare
           "heartbeat checks are tested by pinging them".to_owned(),
         ));
       } else {
+        let mut variables = from_file.clone();
+        if let Some(own) = check["variables"].as_object() {
+          variables.extend(own.clone());
+        }
         let body = json!({
           "kind": check["kind"],
           "config": check["config"],
           "locationId": location,
           "projectId": project,
+          "environmentId": environment_id,
+          "variables": variables,
           "timeoutMs": check["timeoutMs"],
           "env": env,
         });
@@ -343,6 +368,36 @@ async fn project_id(remote: &Remote, slug: &str) -> anyhow::Result<Value> {
     .find(|project| project["slug"] == slug)
     .map(|project| project["id"].clone())
     .with_context(|| format!("there is no project `{slug}`"))
+}
+
+/// The id of the project's environment `name`. One the file declares but
+/// the control plane does not have yet has none: its checks run with the
+/// file's values for it alone.
+async fn environment_id(
+  remote: &Remote,
+  project: &Value,
+  name: &str,
+  declaration: &Declaration,
+) -> anyhow::Result<Value> {
+  let environments = remote.send(Method::GET, "environments", None).await?;
+  let found = environments
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|environment| environment["projectId"] == *project && environment["name"] == name)
+    .map(|environment| environment["id"].clone());
+  let declared = declaration
+    .environments
+    .as_ref()
+    .is_some_and(|environments| environments.get(name).is_some());
+  match found {
+    Some(id) => Ok(id),
+    None if declared => Ok(Value::Null),
+    None => bail!(
+      "project `{}` has no environment `{name}`; declare it under [environments.{name}]",
+      declaration.project
+    ),
+  }
 }
 
 /// Location ids by slug; the organization's own location shadows a public
