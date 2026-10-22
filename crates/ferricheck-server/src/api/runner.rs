@@ -261,59 +261,62 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
   for row in rows {
     match build_job(state, &row, &location_tls).await {
       Ok(job) => jobs.push(job),
-      Err(error) => {
-        // A job that cannot be described cannot run; record why instead of
-        // handing a runner something broken. It is the platform's failure,
-        // never the check's.
-        tracing::error!(job = %row.id, %error, "unrunnable job");
-        let report = RunReport {
-          status: ferricheck_core::RunStatus::Error,
-          started_at: chrono::Utc::now(),
-          duration_ms: 0,
-          error: Some(format!("the job could not be prepared: {error:#}")),
-          cause: Some(ErrorCause::Platform),
-          detail: ferricheck_core::protocol::RunDetail::default(),
-          artifacts: Vec::new(),
-          trace: None,
-          browser: None,
-        };
-        match (row.kind.parse::<JobKind>(), row.check_id) {
-          (Ok(JobKind::Run), Some(check_id)) => {
-            record_run(
-              state,
-              RunInput {
-                org_id: row.org_id,
-                check_id,
-                location_id: runner.location,
-                runner_id: Some(runner.runner),
-                job_id: Some(row.id),
-                trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
-                attempt: u16::try_from(row.attempt).unwrap_or(0),
-                retry_of: row.retry_of,
-                judged_location_id: row.judged_location_id,
-                report,
-              },
-            )
-            .await?;
-          },
-          _ => {
-            sqlx::query!(
-              "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text WHERE id = $1",
-              row.id,
-              serde_json::to_value(&report).map_err(anyhow::Error::from)?,
-              TRIAL_ENV,
-            )
-            .execute(&state.db)
-            .await?;
-          },
-        }
-      },
+      Err(error) => unrunnable(state, &runner, &row, &error).await?,
     }
   }
   if !jobs.is_empty() {
     metrics::counter!("ferricheck_jobs_claimed_total").increment(jobs.len() as u64);
   }
   Ok(jobs)
+}
+
+/// A job that cannot be described cannot run; record why instead of handing
+/// a runner something broken. It is the platform's failure, never the
+/// check's.
+async fn unrunnable(state: &AppState, runner: &RunnerAuth, row: &Claimed, error: &anyhow::Error) -> ApiResult<()> {
+  tracing::error!(job = %row.id, %error, "unrunnable job");
+  let report = RunReport {
+    status: ferricheck_core::RunStatus::Error,
+    started_at: chrono::Utc::now(),
+    duration_ms: 0,
+    error: Some(format!("the job could not be prepared: {error:#}")),
+    cause: Some(ErrorCause::Platform),
+    detail: ferricheck_core::protocol::RunDetail::default(),
+    artifacts: Vec::new(),
+    trace: None,
+    browser: None,
+  };
+  match (row.kind.parse::<JobKind>(), row.check_id) {
+    (Ok(JobKind::Run), Some(check_id)) => {
+      record_run(
+        state,
+        RunInput {
+          org_id: row.org_id,
+          check_id,
+          location_id: runner.location,
+          runner_id: Some(runner.runner),
+          job_id: Some(row.id),
+          trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
+          attempt: u16::try_from(row.attempt).unwrap_or(0),
+          retry_of: row.retry_of,
+          judged_location_id: row.judged_location_id,
+          report,
+        },
+      )
+      .await?;
+    },
+    _ => {
+      sqlx::query!(
+        "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text WHERE id = $1",
+        row.id,
+        serde_json::to_value(&report).map_err(anyhow::Error::from)?,
+        TRIAL_ENV,
+      )
+      .execute(&state.db)
+      .await?;
+    },
+  }
+  Ok(())
 }
 
 /// Fresh ids for one job's requests: the trace, and the span that stands
@@ -401,7 +404,24 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
   };
   let env = secrets_for(state, row.org_id, project, &task, overrides).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
-  let capture = match &task {
+  let capture = capture_for(kind, &task, row, attempt);
+  Ok(Job {
+    id: row.id,
+    kind,
+    attempt,
+    task,
+    env,
+    lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
+    capture,
+    trace,
+  })
+}
+
+/// What the run keeps: everything for someone authoring the check, else
+/// the check's policy, and either way no more than the organization's data
+/// controls allow.
+fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> CaptureDirective {
+  let capture = match task {
     // Someone is authoring this check and wants to see every step, pass or fail.
     Task::Check { spec } if kind == JobKind::Trial => spec.config.capture().map(|policy| CaptureDirective {
       trace: Keep::Always,
@@ -431,20 +451,12 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     allowed(row.trace_capture.as_deref()),
     allowed(row.video_capture.as_deref()),
   );
-  let capture = capture.map(|directive| CaptureDirective {
-    trace: trace_allowed.clamp(directive.trace),
-    video: video_allowed.clamp(directive.video),
-  });
-  Ok(Job {
-    id: row.id,
-    kind,
-    attempt,
-    task,
-    env,
-    lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
-    capture: capture.unwrap_or_default(),
-    trace,
-  })
+  capture
+    .map(|directive| CaptureDirective {
+      trace: trace_allowed.clamp(directive.trace),
+      video: video_allowed.clamp(directive.video),
+    })
+    .unwrap_or_default()
 }
 
 /// Only the secrets the definition mentions by name: a runner never holds

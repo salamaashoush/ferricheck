@@ -280,29 +280,11 @@ async fn deploy(
       changed.push(id);
     }
   }
-  let mut pruned = Vec::new();
-  if request.prune {
-    for (key, id) in &existing {
-      if !keys.contains(key) {
-        result.deleted.push(key.clone());
-        pruned.push(*id);
-        audit::record(
-          &mut *tx,
-          &access,
-          "check.deleted",
-          id,
-          json!({ "key": key, "deploy": true }),
-        )
-        .await?;
-      }
-    }
-    sqlx::query!("DELETE FROM runs WHERE check_id = ANY($1)", &pruned)
-      .execute(&mut *tx)
-      .await?;
-    sqlx::query!("DELETE FROM checks WHERE id = ANY($1)", &pruned)
-      .execute(&mut *tx)
-      .await?;
-  }
+  let pruned = if request.prune {
+    prune(&mut tx, &access, &existing, &keys, &mut result.deleted).await?
+  } else {
+    Vec::new()
+  };
 
   within_plan(&mut tx, access.org_id).await?;
 
@@ -352,6 +334,39 @@ async fn deploy(
     });
   }
   Ok(Json(result))
+}
+
+/// Deletes the project's checks the declaration no longer names, with their
+/// runs, adding each key to `deleted`.
+async fn prune(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  access: &OrgAccess,
+  existing: &BTreeMap<String, Uuid>,
+  keys: &BTreeSet<String>,
+  deleted: &mut Vec<String>,
+) -> ApiResult<Vec<Uuid>> {
+  let mut pruned = Vec::new();
+  for (key, id) in existing {
+    if !keys.contains(key) {
+      deleted.push(key.clone());
+      pruned.push(*id);
+      audit::record(
+        &mut **tx,
+        access,
+        "check.deleted",
+        id,
+        json!({ "key": key, "deploy": true }),
+      )
+      .await?;
+    }
+  }
+  sqlx::query!("DELETE FROM runs WHERE check_id = ANY($1)", &pruned)
+    .execute(&mut **tx)
+    .await?;
+  sqlx::query!("DELETE FROM checks WHERE id = ANY($1)", &pruned)
+    .execute(&mut **tx)
+    .await?;
+  Ok(pruned)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

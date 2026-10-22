@@ -73,6 +73,19 @@ struct CheckFacts {
   artifact_retention_days: Option<i32>,
 }
 
+impl CheckFacts {
+  /// How long heavy artifacts live: the plan's limit, or the organization's
+  /// shorter one.
+  fn artifact_days(&self) -> u32 {
+    crate::plans::limits(&self.plan)
+      .narrowed(&crate::plans::DataControls {
+        artifact_retention_days: self.artifact_retention_days.and_then(|days| u32::try_from(days).ok()),
+        ..crate::plans::DataControls::default()
+      })
+      .artifact_days
+  }
+}
+
 pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result<Outcome> {
   let mut tx = state.db.begin().await?;
   let Some(check) = sqlx::query_as!(
@@ -116,13 +129,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
 
   let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
-  let artifact_days = crate::plans::limits(&check.plan)
-    .narrowed(&crate::plans::DataControls {
-      artifact_retention_days: check.artifact_retention_days.and_then(|days| u32::try_from(days).ok()),
-      ..crate::plans::DataControls::default()
-    })
-    .artifact_days;
-  expire_artifacts(&mut tx, &mut input.report.artifacts, artifact_days).await?;
+  expire_artifacts(&mut tx, &mut input.report.artifacts, check.artifact_days()).await?;
   let flaky = passed_after_failing(&mut tx, &input, status).await?;
   let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
   if matches!(check.kind.as_str(), "browser" | "performance") {

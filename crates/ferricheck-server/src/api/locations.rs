@@ -260,7 +260,6 @@ pub struct LocationPatch {
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(changes): Json<LocationPatch>,
 ) -> ApiResult<Json<Location>> {
@@ -324,7 +323,6 @@ async fn update(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "location.updated",
     id,
     json!({

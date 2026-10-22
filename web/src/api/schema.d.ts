@@ -505,6 +505,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * The batch's verdict so far. With `waitSeconds` the answer waits until
+         *     every run has settled.
+         */
         get: operations["runs_get_batch"];
         put?: never;
         post?: never;
@@ -646,7 +650,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** One action over many checks, in one transaction: all of them or none. */
+        /**
+         * One action over many checks, in one transaction: all of them or none.
+         *     With an API key, `delete` and a `pause` of more than ten checks first
+         *     answer 428 with the checks they would change and a confirmation token.
+         */
         post: operations["checks_bulk"];
         delete?: never;
         options?: never;
@@ -857,6 +865,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Syncs the project to the declaration. With an API key, a deploy that
+         *     would delete checks first answers 428 with the plan and a confirmation
+         *     token, and changes nothing.
+         */
         post: operations["checks_deploy"];
         delete?: never;
         options?: never;
@@ -1106,6 +1119,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * A job's state. With `waitSeconds` the answer waits until the job is done
+         *     or cancelled, so a client waiting on a test need not poll.
+         */
         get: operations["jobs_get_job"];
         put?: never;
         post?: never;
@@ -1216,7 +1233,7 @@ export interface paths {
         delete: operations["locations_delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["locations_update"];
         trace?: never;
     };
     "/api/v1/orgs/{org}/locations/{id}/runners": {
@@ -1354,6 +1371,22 @@ export interface paths {
          *     `webhook-id`, so a receiver that deduplicates sees one message.
          */
         post: operations["alerting_replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/observability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["organizations_get_settings"];
+        put: operations["organizations_put_settings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1754,10 +1787,20 @@ export interface components {
             /** Format: int64 */
             degraded: number;
             /**
+             * Format: int64
+             * @description Runs that passed only on a retry after a failed attempt.
+             */
+            flaky: number;
+            /**
              * Format: double
              * @description Percent of runs that did not fail; `null` with no runs.
              */
             uptime?: number | null;
+            /**
+             * Format: double
+             * @description Percent of runs that were flaky; `null` with no runs.
+             */
+            flakeRate?: number | null;
             /** Format: double */
             avgMs?: number | null;
             /** Format: double */
@@ -1910,12 +1953,24 @@ export interface components {
             durationMs?: number | null;
             error?: string | null;
         };
+        /** @description A browser and the version it reported when launched. */
+        BrowserBuild: {
+            name: components["schemas"]["BrowserName"];
+            version: string;
+        };
         BrowserConfig: {
             /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
             script: string;
             browser?: components["schemas"]["BrowserName"];
             capture?: components["schemas"]["CapturePolicy"];
             context?: components["schemas"]["BrowserContext"];
+            /** @description A private CA the browser trusts and a client certificate it presents. */
+            tls?: components["schemas"]["TlsOptions"];
+            /**
+             * @description Hosts whose requests carry the run's `traceparent`; `*.example.com`
+             *     covers subdomains. Third-party hosts never receive it.
+             */
+            traceHosts?: string[];
         };
         /**
          * @description The browser context a browser check's page opens in: Playwright's `use`
@@ -1943,6 +1998,12 @@ export interface components {
             extraHeaders?: components["schemas"]["Header"][];
             httpCredentials?: components["schemas"]["Credentials"] | null;
             ignoreHttpsErrors?: boolean;
+            network?: components["schemas"]["Network"] | null;
+            /**
+             * Format: int32
+             * @description How many times slower the page's CPU runs, from 2 to 20. Chromium only.
+             */
+            cpuSlowdown?: number | null;
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -1966,6 +2027,13 @@ export interface components {
              * @description `mute`: when the mute ends.
              */
             until?: string | null;
+            /** @description `mute`: why, shown on each check while it is muted. */
+            reason?: string | null;
+            /**
+             * @description The token from a `confirmation_required` answer. With an API key,
+             *     `delete`, and `pause` of more than ten checks, need it.
+             */
+            confirmation?: string | null;
         };
         BulkResult: {
             /** @description The checks the action changed; ones it would not change are left out. */
@@ -2223,6 +2291,10 @@ export interface components {
             tags: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
+            /** @description Who muted the check, by name, while it is muted. */
+            mutedBy?: string | null;
+            /** @description Why it was muted, as whoever muted it said. */
+            muteReason?: string | null;
             locations: string[];
             /** @description Heartbeat checks: where the monitored job reports in. */
             pingUrl?: string | null;
@@ -2236,6 +2308,11 @@ export interface components {
             openIncident?: string | null;
             /** Format: double */
             uptime24h?: number | null;
+            /**
+             * Format: double
+             * @description Percent of the last 7 days' runs that passed only on a retry.
+             */
+            flakeRate7d?: number | null;
             /** Format: int32 */
             version: number;
             /**
@@ -2400,6 +2477,14 @@ export interface components {
             name: string;
             groupName?: string;
         };
+        Confirmation: {
+            /** @description Sent back as the request's `confirmation` field. */
+            token: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description What the request would change, in the shape of its normal result. */
+            plan: Record<string, never>;
+        };
         ConsoleEntry: {
             /** Format: int32 */
             atMs?: number | null;
@@ -2551,6 +2636,11 @@ export interface components {
             dryRun?: boolean;
             /** @description Delete key-managed checks the declaration no longer lists. */
             prune?: boolean;
+            /**
+             * @description The token from a `confirmation_required` answer. A deploy made with an
+             *     API key that would delete checks needs it.
+             */
+            confirmation?: string | null;
         };
         DeployResult: {
             created: string[];
@@ -2649,6 +2739,9 @@ export interface components {
             name: string;
             value: string;
         };
+        ErrorBody: {
+            error: components["schemas"]["ErrorDetail"];
+        };
         /**
          * @description Why a run ended in `error`. The check's own definition (a script with
          *     no tests, one that does not compile) counts against it like a failure;
@@ -2658,6 +2751,14 @@ export interface components {
          * @enum {string}
          */
         ErrorCause: "check" | "platform";
+        ErrorDetail: {
+            /** @description Stable machine-readable code. */
+            code: string;
+            message: string;
+            /** @description The input field at fault, as a dotted path (`config.assertions.2`). */
+            field?: string | null;
+            confirmation?: components["schemas"]["Confirmation"] | null;
+        };
         EscalationPolicy: {
             /** Format: uuid */
             id: string;
@@ -2678,6 +2779,15 @@ export interface components {
              */
             delayMinutes: number;
             channelIds: string[];
+        };
+        Export: {
+            /** @description `pending`, `sent` or `failed`. */
+            status: string;
+            /** Format: int32 */
+            attempts: number;
+            lastError?: string | null;
+            /** Format: date-time */
+            createdAt: string;
         };
         ExportRequest: {
             /** @description The project's slug. */
@@ -2792,6 +2902,11 @@ export interface components {
             followRedirects?: boolean;
             verifyTls?: boolean;
             assertions?: components["schemas"]["Assertion"][];
+            /**
+             * @description A private CA to trust and a client certificate to present. In a
+             *     multistep check, a step's own options win over the check's.
+             */
+            tls?: components["schemas"]["TlsOptions"];
         };
         HttpDiff: {
             /** Format: int32 */
@@ -3062,9 +3177,49 @@ export interface components {
             runnersOnline: number;
             /**
              * Format: int64
+             * @description Runners not revoked, online or not.
+             */
+            runnersTotal: number;
+            /**
+             * Format: int64
              * @description Jobs waiting for a runner right now.
              */
             queued: number;
+            /**
+             * Format: int64
+             * @description Jobs the online runners run at once, and how many they are running.
+             */
+            slots: number;
+            /** Format: int64 */
+            inFlight: number;
+            /**
+             * Format: date-time
+             * @description When a runner here last called in.
+             */
+            lastSeenAt?: string | null;
+            /** @description The ferricheck versions the online runners run, oldest first. */
+            versions: string[];
+            /**
+             * Format: int64
+             * @description Online runners older than the control plane.
+             */
+            outdatedRunners: number;
+            /**
+             * @description Private locations: the CA bundle and client certificate checks here
+             *     use when they set none of their own.
+             */
+            tls: components["schemas"]["TlsOptions"];
+            /**
+             * Format: int32
+             * @description Private locations: minutes without a runner online before admins are
+             *     told; absent when they are not.
+             */
+            offlineAlertMinutes?: number | null;
+            /**
+             * Format: date-time
+             * @description Since when the location has been reported offline.
+             */
+            offlineSince?: string | null;
         };
         LocationInput: {
             name: string;
@@ -3072,6 +3227,17 @@ export interface components {
             region?: string;
             /** @description Staff only: a location every organization can use. */
             public?: boolean;
+        };
+        LocationPatch: {
+            name?: string | null;
+            region?: string | null;
+            tls?: components["schemas"]["TlsOptions"] | null;
+            /**
+             * Format: int32
+             * @description Private locations: minutes without a runner online before admins are
+             *     told, 2 to 1440; `null` turns the alert off.
+             */
+            offlineAlertMinutes?: number | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
@@ -3105,6 +3271,8 @@ export interface components {
          */
         MultistepConfig: {
             steps: components["schemas"]["ApiStep"][];
+            /** @description Applies to every step that sets none of its own. */
+            tls?: components["schemas"]["TlsOptions"];
         };
         Mute: {
             /**
@@ -3112,6 +3280,27 @@ export interface components {
              * @description `null` unmutes.
              */
             until?: string | null;
+            /**
+             * @description Why, shown on the check while it is muted: a known flaky dependency,
+             *     a migration, who is fixing it.
+             */
+            reason?: string | null;
+        };
+        /**
+         * @description The network a browser check's page is throttled to: a preset, or added
+         *     latency and bandwidth caps.
+         */
+        Network: {
+            preset?: components["schemas"]["NetworkPreset"] | null;
+            /** Format: int32 */
+            latencyMs?: number | null;
+            /**
+             * Format: int32
+             * @description Kilobits per second.
+             */
+            downloadKbps?: number | null;
+            /** Format: int32 */
+            uploadKbps?: number | null;
         };
         /** @description One request a browser made. */
         NetworkEntry: {
@@ -3154,6 +3343,12 @@ export interface components {
             /** @description The film strip, for a run whose trace was kept. */
             frames?: components["schemas"]["Frame"][];
         };
+        /**
+         * @description The throttling presets Chrome's developer tools offer, with their
+         *     numbers, so a slow run here is one a developer can reproduce there.
+         * @enum {string}
+         */
+        NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
         Notice: {
             /** Format: uuid */
             id: string;
@@ -3175,6 +3370,34 @@ export interface components {
             status: string;
             impact: string;
             body?: string;
+        };
+        ObservabilityInput: {
+            tracePropagation: boolean;
+            traceState?: string | null;
+            traceUrlTemplate?: string | null;
+            otlp?: components["schemas"]["OtlpInput"] | null;
+            platformAlertChannelIds?: string[];
+        };
+        ObservabilitySettings: {
+            /**
+             * @description HTTP and multistep checks send a W3C `traceparent` with every request,
+             *     with a fresh trace id per run.
+             */
+            tracePropagation: boolean;
+            /** @description Sent as `tracestate` beside it. */
+            traceState?: string | null;
+            /**
+             * @description The run page links a run's trace here, `{traceId}` replaced:
+             *     `https://tracing.example.com/trace/{traceId}`.
+             */
+            traceUrlTemplate?: string | null;
+            otlp?: components["schemas"]["OtlpSettings"] | null;
+            /**
+             * @description Channels told when a private location loses its runners or a runner
+             *     is outdated; with none, the organization's owners and admins are
+             *     emailed.
+             */
+            platformAlertChannelIds: string[];
         };
         OrgRow: {
             /** Format: uuid */
@@ -3209,6 +3432,23 @@ export interface components {
             role: string;
             /** Format: date-time */
             createdAt: string;
+        };
+        OtlpInput: {
+            endpoint: string;
+            /** @description Replaces the stored headers; omit it to keep them. */
+            headers?: {
+                [key: string]: string;
+            } | null;
+        };
+        OtlpSettings: {
+            /**
+             * @description An OTLP/HTTP endpoint: a base URL, to which `/v1/traces` is added, or
+             *     the full traces URL.
+             */
+            endpoint: string;
+            /** @description The headers sent with each export; their values are write-only. */
+            headerNames: string[];
+            lastExport?: components["schemas"]["Export"] | null;
         };
         Overview: {
             checks: components["schemas"]["StatusCounts"];
@@ -3397,6 +3637,8 @@ export interface components {
                  */
                 errorCause?: string | null;
                 inMaintenance: boolean;
+                /** @description Passed only on a retry after a failed attempt. */
+                flaky: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -3610,6 +3852,12 @@ export interface components {
             detail: components["schemas"]["RunDetail"];
             artifacts: components["schemas"]["Artifact"][];
             diagnosis?: components["schemas"]["Diagnosis"] | null;
+            /**
+             * @description What ran it. Absent parts were not known: runs from before this was
+             *     recorded, and runs no runner took part in.
+             */
+            provenance: components["schemas"]["RunProvenance"];
+            trace?: components["schemas"]["RunTrace"] | null;
         };
         /**
          * @description Where this run sits: what came before it at its location, what else ran
@@ -3713,6 +3961,15 @@ export interface components {
             locationQuorum?: number;
             runStrategy?: components["schemas"]["RunStrategy"];
         };
+        RunProvenance: {
+            /** Format: uuid */
+            runnerId?: string | null;
+            runnerName?: string | null;
+            runnerVersion?: string | null;
+            ferridriverVersion?: string | null;
+            browserName?: string | null;
+            browserVersion?: string | null;
+        };
         RunRef: {
             /** Format: uuid */
             id: string;
@@ -3739,6 +3996,8 @@ export interface components {
             cause?: components["schemas"]["ErrorCause"] | null;
             detail?: components["schemas"]["RunDetail"];
             artifacts?: components["schemas"]["Artifact"][];
+            trace?: components["schemas"]["TraceContext"] | null;
+            browser?: components["schemas"]["BrowserBuild"] | null;
         };
         /** @enum {string} */
         RunStatus: "passed" | "degraded" | "failed" | "error";
@@ -3771,14 +4030,38 @@ export interface components {
              */
             errorCause?: string | null;
             inMaintenance: boolean;
+            /** @description Passed only on a retry after a failed attempt. */
+            flaky: boolean;
+        };
+        RunTrace: {
+            traceId: string;
+            spanId: string;
+            /** @description The organization's tracing backend, when it set a link template. */
+            url?: string | null;
         };
         Runner: {
             /** Format: uuid */
             id: string;
             name: string;
             version?: string | null;
-            /** Format: int32 */
+            /** @description Older than the control plane. */
+            outdated: boolean;
+            /** @description What `ferridriver --version` printed on the runner. */
+            ferridriverVersion?: string | null;
+            /** @description The browsers ferridriver can launch there, with their versions. */
+            browsers: components["schemas"]["BrowserBuild"][];
+            /**
+             * Format: int32
+             * @description Jobs it would take now.
+             */
             capacity: number;
+            /**
+             * Format: int32
+             * @description Jobs it runs at once, and how many it was running when it last called in.
+             */
+            slots: number;
+            /** Format: int32 */
+            inFlight: number;
             online: boolean;
             /** Format: date-time */
             lastSeenAt?: string | null;
@@ -3881,6 +4164,11 @@ export interface components {
             serverName?: string | null;
             /** @description Defaults to two weeks' warning before expiry. */
             assertions?: components["schemas"]["Assertion"][];
+            /**
+             * @description A private CA the certificate is verified against, and a client
+             *     certificate for servers that ask for one.
+             */
+            tls?: components["schemas"]["TlsOptions"];
         };
         StatusCounts: {
             /** Format: int64 */
@@ -4050,8 +4338,37 @@ export interface components {
             /** Format: date-time */
             validTo: string;
         };
+        /**
+         * @description Each field is PEM text or, usually, a secret reference such as
+         *     `{{CORP_CA}}`, so the material reaches a runner only inside the job that
+         *     uses it. The private key must be a secret reference.
+         */
+        TlsOptions: {
+            /** @description Certificates trusted in addition to the public roots. */
+            caBundle?: string | null;
+            /**
+             * @description The certificate chain presented when the server asks for a client
+             *     certificate, leaf first.
+             */
+            clientCert?: string | null;
+            /** @description The client certificate's private key, as `{{SECRET_NAME}}`. */
+            clientKey?: string | null;
+        };
         TokenRequest: {
             token: string;
+        };
+        /**
+         * @description The trace a run's requests belong to. The control plane picks fresh ids
+         *     for every job; `span_id` stands for the run itself, so the target's own
+         *     spans become its children.
+         */
+        TraceContext: {
+            /** @description 32 lowercase hex digits. */
+            traceId: string;
+            /** @description 16 lowercase hex digits. */
+            spanId: string;
+            /** @description Sent as `tracestate` when set. */
+            state?: string | null;
         };
         TypesFile: {
             /**
@@ -5008,7 +5325,10 @@ export interface operations {
     runs_create_batch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5032,7 +5352,13 @@ export interface operations {
     };
     runs_get_batch: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -5293,7 +5619,10 @@ export interface operations {
     checks_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5338,12 +5667,24 @@ export interface operations {
                     "application/json": components["schemas"]["BulkResult"];
                 };
             };
+            /** @description The action needs confirming; resend it with `confirmation` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     checks_test_config: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5508,7 +5849,10 @@ export interface operations {
     checks_run_now: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
                 id: string;
@@ -5539,6 +5883,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
             };
             header?: never;
             path: {
@@ -5701,7 +6047,10 @@ export interface operations {
     checks_deploy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5719,6 +6068,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployResult"];
+                };
+            };
+            /** @description The deploy deletes checks; resend it with `confirmation` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -5750,7 +6108,10 @@ export interface operations {
     drafts_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -5995,7 +6356,10 @@ export interface operations {
     incidents_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
             };
@@ -6207,7 +6571,13 @@ export interface operations {
     };
     jobs_get_job: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
             header?: never;
             path: {
                 org: string;
@@ -6393,6 +6763,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    locations_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
             };
         };
     };
@@ -6719,6 +7115,52 @@ export interface operations {
             };
         };
     };
+    organizations_get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservabilitySettings"];
+                };
+            };
+        };
+    };
+    organizations_put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObservabilityInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservabilitySettings"];
+                };
+            };
+        };
+    };
     checks_overview: {
         parameters: {
             query?: never;
@@ -6932,6 +7374,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
             };
             header?: never;
             path: {

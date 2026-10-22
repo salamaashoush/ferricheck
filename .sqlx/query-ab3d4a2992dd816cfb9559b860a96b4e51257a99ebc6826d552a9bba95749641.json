@@ -1,0 +1,257 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH picked AS (\n         SELECT id FROM jobs\n         WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()\n           AND ($4::uuid IS NULL OR org_id = $4)\n         ORDER BY scheduled_at\n         LIMIT $2\n         FOR UPDATE SKIP LOCKED\n       ),\n       leased AS (\n         UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),\n                           lease_until = now() + make_interval(secs => $5)\n         FROM picked WHERE j.id = picked.id\n         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,\n                   j.payload\n       )\n       SELECT l.id AS \"id!\", l.org_id AS \"org_id!\", l.check_id, l.kind AS \"kind!\", l.attempt AS \"attempt!\",\n              l.trigger AS \"trigger!\", l.retry_of, l.judged_location_id, l.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture\n       FROM leased l JOIN organizations o ON o.id = l.org_id\n       LEFT JOIN checks c ON c.id = l.check_id\n       LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1\n       LEFT JOIN org_observability ob ON ob.org_id = l.org_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempt!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "trigger!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "trigger"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "retry_of",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "retry_of"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "judged_location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "judged_location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "check_kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "config?",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "timeout_ms?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "timeout_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "degraded_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "degraded_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "project_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "kept_failures?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "capture_state",
+            "name": "kept_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "since_kept_failure",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "since_baseline",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "trace_propagation!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "trace_state?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_observability",
+            "name": "trace_state"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "trace_capture",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "trace_capture"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "video_capture",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "video_capture"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Uuid",
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null,
+      null,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "ab3d4a2992dd816cfb9559b860a96b4e51257a99ebc6826d552a9bba95749641"
+}

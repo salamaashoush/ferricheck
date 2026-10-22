@@ -1,6 +1,18 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
-import { Activity, BarChart3, Bell, Database, KeyRound, Lock, MapPin, ScrollText, Settings, User, Users } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  Bell,
+  Database,
+  KeyRound,
+  Lock,
+  MapPin,
+  ScrollText,
+  Settings,
+  User,
+  Users,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";

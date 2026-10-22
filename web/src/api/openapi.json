@@ -1091,6 +1091,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
           }
         ],
         "requestBody": {
@@ -1121,6 +1131,7 @@
         "tags": [
           "runs"
         ],
+        "summary": "The batch's verdict so far. With `waitSeconds` the answer waits until\nevery run has settled.",
         "operationId": "runs_get_batch",
         "parameters": [
           {
@@ -1138,6 +1149,17 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -1565,6 +1587,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
           }
         ],
         "requestBody": {
@@ -1595,7 +1627,7 @@
         "tags": [
           "checks"
         ],
-        "summary": "One action over many checks, in one transaction: all of them or none.",
+        "summary": "One action over many checks, in one transaction: all of them or none.\nWith an API key, `delete` and a `pause` of more than ten checks first\nanswer 428 with the checks they would change and a confirmation token.",
         "operationId": "checks_bulk",
         "parameters": [
           {
@@ -1626,6 +1658,16 @@
                 }
               }
             }
+          },
+          "428": {
+            "description": "The action needs confirming; resend it with `confirmation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1644,6 +1686,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
             }
           }
         ],
@@ -1932,6 +1984,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
           }
         ],
         "requestBody": {
@@ -2016,6 +2078,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2274,6 +2345,7 @@
         "tags": [
           "checks"
         ],
+        "summary": "Syncs the project to the declaration. With an API key, a deploy that\nwould delete checks first answers 428 with the plan and a confirmation\ntoken, and changes nothing.",
         "operationId": "checks_deploy",
         "parameters": [
           {
@@ -2282,6 +2354,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
             }
           }
         ],
@@ -2301,6 +2383,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeployResult"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "The deploy deletes checks; resend it with `confirmation`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2367,6 +2459,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
             }
           }
         ],
@@ -2792,6 +2894,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
           }
         ],
         "requestBody": {
@@ -3142,6 +3254,7 @@
         "tags": [
           "jobs"
         ],
+        "summary": "A job's state. With `waitSeconds` the answer waits until the job is done\nor cancelled, so a client waiting on a test need not poll.",
         "operationId": "jobs_get_job",
         "parameters": [
           {
@@ -3159,6 +3272,17 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -3442,6 +3566,52 @@
         ],
         "responses": {
           "204": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Location"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3998,6 +4168,72 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/observability": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "operationId": "organizations_get_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilitySettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "organizations"
+        ],
+        "operationId": "organizations_put_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObservabilityInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilitySettings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/overview": {
       "get": {
         "tags": [
@@ -4436,6 +4672,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -5242,7 +5487,8 @@
         "required": [
           "runs",
           "failures",
-          "degraded"
+          "degraded",
+          "flaky"
         ],
         "properties": {
           "runs": {
@@ -5257,6 +5503,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "flaky": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs that passed only on a retry after a failed attempt."
+          },
           "uptime": {
             "type": [
               "number",
@@ -5264,6 +5515,14 @@
             ],
             "format": "double",
             "description": "Percent of runs that did not fail; `null` with no runs."
+          },
+          "flakeRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent of runs that were flaky; `null` with no runs."
           },
           "avgMs": {
             "type": [
@@ -5750,6 +6009,22 @@
           }
         }
       },
+      "BrowserBuild": {
+        "type": "object",
+        "description": "A browser and the version it reported when launched.",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/BrowserName"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "BrowserConfig": {
         "type": "object",
         "required": [
@@ -5768,6 +6043,17 @@
           },
           "context": {
             "$ref": "#/components/schemas/BrowserContext"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsOptions",
+            "description": "A private CA the browser trusts and a client certificate it presents."
+          },
+          "traceHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hosts whose requests carry the run's `traceparent`; `*.example.com`\ncovers subdomains. Third-party hosts never receive it."
           }
         }
       },
@@ -5855,6 +6141,26 @@
           },
           "ignoreHttpsErrors": {
             "type": "boolean"
+          },
+          "network": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Network",
+                "description": "Chromium only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuSlowdown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many times slower the page's CPU runs, from 2 to 20. Chromium only.",
+            "minimum": 0
           }
         }
       },
@@ -5927,6 +6233,20 @@
             ],
             "format": "date-time",
             "description": "`mute`: when the mute ends."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`mute`: why, shown on each check while it is muted."
+          },
+          "confirmation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The token from a `confirmation_required` answer. With an API key,\n`delete`, and `pause` of more than ten checks, need it."
           }
         }
       },
@@ -6935,6 +7255,20 @@
                 ],
                 "format": "date-time"
               },
+              "mutedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Who muted the check, by name, while it is muted."
+              },
+              "muteReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it was muted, as whoever muted it said."
+              },
               "locations": {
                 "type": "array",
                 "items": {
@@ -6972,6 +7306,14 @@
                   "null"
                 ],
                 "format": "double"
+              },
+              "flakeRate7d": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "Percent of the last 7 days' runs that passed only on a retry."
               },
               "version": {
                 "type": "integer",
@@ -7597,6 +7939,28 @@
           }
         }
       },
+      "Confirmation": {
+        "type": "object",
+        "required": [
+          "token",
+          "expiresAt",
+          "plan"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Sent back as the request's `confirmation` field."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "plan": {
+            "type": "object",
+            "description": "What the request would change, in the shape of its normal result."
+          }
+        }
+      },
       "ConsoleEntry": {
         "type": "object",
         "required": [
@@ -8039,6 +8403,13 @@
           "prune": {
             "type": "boolean",
             "description": "Delete key-managed checks the declaration no longer lists."
+          },
+          "confirmation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The token from a `confirmation_required` answer. A deploy made with an\nAPI key that would delete checks needs it."
           }
         }
       },
@@ -8341,6 +8712,17 @@
           }
         }
       },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
       "ErrorCause": {
         "type": "string",
         "description": "Why a run ended in `error`. The check's own definition (a script with\nno tests, one that does not compile) counts against it like a failure;\nthe platform (a runner lost, a job that could not be prepared,\nferridriver unable to start) says nothing about the target, so it is\nretried elsewhere and kept out of incidents and uptime.",
@@ -8348,6 +8730,40 @@
           "check",
           "platform"
         ]
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable code."
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The input field at fault, as a dotted path (`config.assertions.2`)."
+          },
+          "confirmation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Confirmation",
+                "description": "`confirmation_required`: what the change would do, and the token that\nlets the same request go ahead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "EscalationPolicy": {
         "type": "object",
@@ -8415,6 +8831,34 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "Export": {
+        "type": "object",
+        "required": [
+          "status",
+          "attempts",
+          "createdAt"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`pending`, `sent` or `failed`."
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -8711,6 +9155,10 @@
             "items": {
               "$ref": "#/components/schemas/Assertion"
             }
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsOptions",
+            "description": "A private CA to trust and a client certificate to present. In a\nmultistep check, a step's own options win over the check's."
           }
         }
       },
@@ -9546,7 +9994,13 @@
           "region",
           "private",
           "runnersOnline",
-          "queued"
+          "runnersTotal",
+          "queued",
+          "slots",
+          "inFlight",
+          "versions",
+          "outdatedRunners",
+          "tls"
         ],
         "properties": {
           "id": {
@@ -9570,10 +10024,64 @@
             "format": "int64",
             "description": "Runners seen in the last two minutes."
           },
+          "runnersTotal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runners not revoked, online or not."
+          },
           "queued": {
             "type": "integer",
             "format": "int64",
             "description": "Jobs waiting for a runner right now."
+          },
+          "slots": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jobs the online runners run at once, and how many they are running."
+          },
+          "inFlight": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a runner here last called in."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ferricheck versions the online runners run, oldest first."
+          },
+          "outdatedRunners": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Online runners older than the control plane."
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsOptions",
+            "description": "Private locations: the CA bundle and client certificate checks here\nuse when they set none of their own."
+          },
+          "offlineAlertMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Private locations: minutes without a runner online before admins are\ntold; absent when they are not."
+          },
+          "offlineSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the location has been reported offline."
           }
         }
       },
@@ -9598,6 +10106,42 @@
           "public": {
             "type": "boolean",
             "description": "Staff only: a location every organization can use."
+          }
+        }
+      },
+      "LocationPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tls": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TlsOptions",
+                "description": "Private locations: what checks here use when they set no TLS options\nof their own. Each field is usually a secret reference."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offlineAlertMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Private locations: minutes without a runner online before admins are\ntold, 2 to 1440; `null` turns the alert off."
           }
         }
       },
@@ -9707,6 +10251,10 @@
             "items": {
               "$ref": "#/components/schemas/ApiStep"
             }
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsOptions",
+            "description": "Applies to every step that sets none of its own."
           }
         }
       },
@@ -9720,6 +10268,54 @@
             ],
             "format": "date-time",
             "description": "`null` unmutes."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, shown on the check while it is muted: a known flaky dependency,\na migration, who is fixing it."
+          }
+        }
+      },
+      "Network": {
+        "type": "object",
+        "description": "The network a browser check's page is throttled to: a preset, or added\nlatency and bandwidth caps.",
+        "properties": {
+          "preset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NetworkPreset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latencyMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "downloadKbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Kilobits per second.",
+            "minimum": 0
+          },
+          "uploadKbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -9854,6 +10450,15 @@
           }
         }
       },
+      "NetworkPreset": {
+        "type": "string",
+        "description": "The throttling presets Chrome's developer tools offer, with their\nnumbers, so a slow run here is one a developer can reproduce there.",
+        "enum": [
+          "slow-3g",
+          "slow-4g",
+          "fast-4g"
+        ]
+      },
       "Notice": {
         "type": "object",
         "required": [
@@ -9920,6 +10525,93 @@
           },
           "body": {
             "type": "string"
+          }
+        }
+      },
+      "ObservabilityInput": {
+        "type": "object",
+        "required": [
+          "tracePropagation"
+        ],
+        "properties": {
+          "tracePropagation": {
+            "type": "boolean"
+          },
+          "traceState": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "traceUrlTemplate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "otlp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OtlpInput",
+                "description": "`null` stops exporting runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "platformAlertChannelIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "ObservabilitySettings": {
+        "type": "object",
+        "required": [
+          "tracePropagation",
+          "platformAlertChannelIds"
+        ],
+        "properties": {
+          "tracePropagation": {
+            "type": "boolean",
+            "description": "HTTP and multistep checks send a W3C `traceparent` with every request,\nwith a fresh trace id per run."
+          },
+          "traceState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sent as `tracestate` beside it."
+          },
+          "traceUrlTemplate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run page links a run's trace here, `{traceId}` replaced:\n`https://tracing.example.com/trace/{traceId}`."
+          },
+          "otlp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OtlpSettings",
+                "description": "Absent when runs are not exported."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "platformAlertChannelIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Channels told when a private location loses its runners or a runner\nis outdated; with none, the organization's owners and admins are\nemailed."
           }
         }
       },
@@ -10031,6 +10723,61 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "OtlpInput": {
+        "type": "object",
+        "required": [
+          "endpoint"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Replaces the stored headers; omit it to keep them.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OtlpSettings": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "headerNames"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "An OTLP/HTTP endpoint: a base URL, to which `/v1/traces` is added, or\nthe full traces URL."
+          },
+          "headerNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The headers sent with each export; their values are write-only."
+          },
+          "lastExport": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Export",
+                "description": "The latest span sent or being retried."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -10583,7 +11330,8 @@
                 "attempt",
                 "startedAt",
                 "durationMs",
-                "inMaintenance"
+                "inMaintenance",
+                "flaky"
               ],
               "properties": {
                 "id": {
@@ -10637,6 +11385,10 @@
                 },
                 "inMaintenance": {
                   "type": "boolean"
+                },
+                "flaky": {
+                  "type": "boolean",
+                  "description": "Passed only on a retry after a failed attempt."
                 }
               }
             }
@@ -11260,7 +12012,8 @@
             "required": [
               "checkKind",
               "detail",
-              "artifacts"
+              "artifacts",
+              "provenance"
             ],
             "properties": {
               "checkKind": {
@@ -11294,6 +12047,21 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/Diagnosis"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "provenance": {
+                "$ref": "#/components/schemas/RunProvenance",
+                "description": "What ran it. Absent parts were not known: runs from before this was\nrecorded, and runs no runner took part in."
+              },
+              "trace": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunTrace",
+                    "description": "The trace the run's requests carried."
                   },
                   {
                     "type": "null"
@@ -11665,6 +12433,48 @@
           }
         }
       },
+      "RunProvenance": {
+        "type": "object",
+        "properties": {
+          "runnerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "runnerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runnerVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ferridriverVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "browserName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "browserVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RunRef": {
         "type": "object",
         "required": [
@@ -11761,6 +12571,28 @@
             "items": {
               "$ref": "#/components/schemas/Artifact"
             }
+          },
+          "trace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceContext",
+                "description": "The trace context the run's requests carried, when any did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "browser": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BrowserBuild",
+                "description": "The browser that ran the check, for the kinds that use one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11792,7 +12624,8 @@
           "attempt",
           "startedAt",
           "durationMs",
-          "inMaintenance"
+          "inMaintenance",
+          "flaky"
         ],
         "properties": {
           "id": {
@@ -11846,6 +12679,32 @@
           },
           "inMaintenance": {
             "type": "boolean"
+          },
+          "flaky": {
+            "type": "boolean",
+            "description": "Passed only on a retry after a failed attempt."
+          }
+        }
+      },
+      "RunTrace": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "spanId"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The organization's tracing backend, when it set a link template."
           }
         }
       },
@@ -11854,7 +12713,11 @@
         "required": [
           "id",
           "name",
+          "outdated",
+          "browsers",
           "capacity",
+          "slots",
+          "inFlight",
           "online",
           "createdAt"
         ],
@@ -11872,7 +12735,35 @@
               "null"
             ]
           },
+          "outdated": {
+            "type": "boolean",
+            "description": "Older than the control plane."
+          },
+          "ferridriverVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What `ferridriver --version` printed on the runner."
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserBuild"
+            },
+            "description": "The browsers ferridriver can launch there, with their versions."
+          },
           "capacity": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jobs it would take now."
+          },
+          "slots": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jobs it runs at once, and how many it was running when it last called in."
+          },
+          "inFlight": {
             "type": "integer",
             "format": "int32"
           },
@@ -12185,6 +13076,10 @@
               "$ref": "#/components/schemas/Assertion"
             },
             "description": "Defaults to two weeks' warning before expiry."
+          },
+          "tls": {
+            "$ref": "#/components/schemas/TlsOptions",
+            "description": "A private CA the certificate is verified against, and a client\ncertificate for servers that ask for one."
           }
         }
       },
@@ -12720,6 +13615,33 @@
           }
         }
       },
+      "TlsOptions": {
+        "type": "object",
+        "description": "Each field is PEM text or, usually, a secret reference such as\n`{{CORP_CA}}`, so the material reaches a runner only inside the job that\nuses it. The private key must be a secret reference.",
+        "properties": {
+          "caBundle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Certificates trusted in addition to the public roots."
+          },
+          "clientCert": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The certificate chain presented when the server asks for a client\ncertificate, leaf first."
+          },
+          "clientKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client certificate's private key, as `{{SECRET_NAME}}`."
+          }
+        }
+      },
       "TokenRequest": {
         "type": "object",
         "required": [
@@ -12728,6 +13650,31 @@
         "properties": {
           "token": {
             "type": "string"
+          }
+        }
+      },
+      "TraceContext": {
+        "type": "object",
+        "description": "The trace a run's requests belong to. The control plane picks fresh ids\nfor every job; `span_id` stands for the run itself, so the target's own\nspans become its children.",
+        "required": [
+          "traceId",
+          "spanId"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "description": "32 lowercase hex digits."
+          },
+          "spanId": {
+            "type": "string",
+            "description": "16 lowercase hex digits."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sent as `tracestate` when set."
           }
         }
       },

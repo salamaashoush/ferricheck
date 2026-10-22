@@ -16,7 +16,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
@@ -212,7 +212,6 @@ fn valid_headers(headers: &BTreeMap<String, String>) -> Result<(), ApiError> {
 async fn put_settings(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<ObservabilityInput>,
 ) -> ApiResult<Json<ObservabilitySettings>> {
   access.require(Role::Admin)?;
@@ -293,7 +292,6 @@ async fn put_settings(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "observability.updated",
     &access.slug,
     json!({
