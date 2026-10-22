@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::crypto::hash_token;
 use crate::error::ApiError;
+use crate::limiter::{self, Quota};
 use crate::state::AppState;
 
 pub const SESSION_COOKIE: &str = "fc_session";
@@ -49,6 +50,16 @@ impl Actor {
       Self::User { .. } => None,
     }
   }
+
+  /// How the audit log names the way this actor reached the API.
+  #[must_use]
+  pub const fn auth_method(&self, via_mcp: bool) -> &'static str {
+    match self {
+      Self::User { .. } => "session",
+      Self::ApiKey { .. } if via_mcp => "mcp",
+      Self::ApiKey { .. } => "api_key",
+    }
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -71,7 +82,7 @@ impl FromRequestParts<AppState> for Auth {
     if let Some(cached) = parts.extensions.get::<Self>() {
       return Ok(cached.clone());
     }
-    let actor = if let Some(token) = bearer(parts) {
+    let (actor, buckets) = if let Some(token) = bearer(parts) {
       api_key(state, token).await?
     } else {
       let jar = CookieJar::from_headers(&parts.headers);
@@ -83,11 +94,25 @@ impl FromRequestParts<AppState> for Auth {
       check_origin(parts, state)?;
       session(state, &token).await?
     };
+    let decision = limiter::take(&state.db, &buckets).await?;
+    let allowed = decision.allowed;
+    let retry_after = decision.retry_after;
+    if let Some(slot) = parts.extensions.get::<limiter::Slot>() {
+      slot.fill(decision);
+    }
+    if !allowed {
+      return Err(ApiError::RateLimited(retry_after));
+    }
     let auth = Self(actor);
     parts.extensions.insert(auth.clone());
     Ok(auth)
   }
 }
+
+/// A person in the browser is held to a budget of their own, generous
+/// enough for the web app, so a script riding a session cookie cannot
+/// starve the server.
+const SESSION_QUOTA: Quota = Quota::per_minute("user", 1200);
 
 fn bearer(parts: &Parts) -> Option<&str> {
   parts
@@ -118,7 +143,7 @@ fn check_origin(parts: &Parts, state: &AppState) -> Result<(), ApiError> {
   }
 }
 
-async fn session(state: &AppState, token: &str) -> Result<Actor, ApiError> {
+async fn session(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   let row = sqlx::query!(
     r#"SELECT s.id, s.user_id, s.last_seen_at, u.is_staff
        FROM sessions s JOIN users u ON u.id = s.user_id
@@ -129,11 +154,14 @@ async fn session(state: &AppState, token: &str) -> Result<Actor, ApiError> {
   .await?
   .ok_or(ApiError::Unauthenticated)?;
   touch_session(state, row.id, row.last_seen_at);
-  Ok(Actor::User {
-    user_id: row.user_id,
-    session_id: row.id,
-    is_staff: row.is_staff,
-  })
+  Ok((
+    Actor::User {
+      user_id: row.user_id,
+      session_id: row.id,
+      is_staff: row.is_staff,
+    },
+    vec![(format!("user:{}", row.user_id), SESSION_QUOTA)],
+  ))
 }
 
 /// Records activity at most every five minutes, off the request path.
@@ -152,13 +180,16 @@ fn touch_session(state: &AppState, id: Uuid, last_seen: DateTime<Utc>) {
   });
 }
 
-async fn api_key(state: &AppState, token: &str) -> Result<Actor, ApiError> {
+/// A key is held to its own budget and to its organization's, which all of
+/// the organization's keys share; both come from the plan.
+async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Quota)>), ApiError> {
   if !token.starts_with(API_KEY_PREFIX) {
     return Err(ApiError::Unauthenticated);
   }
   let row = sqlx::query!(
-    r#"SELECT id, org_id, role, last_used_at FROM api_keys
-       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())"#,
+    r#"SELECT k.id, k.org_id, k.role, k.last_used_at, o.plan FROM api_keys k
+       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"#,
     hash_token(token),
   )
   .fetch_optional(&state.db)
@@ -177,11 +208,24 @@ async fn api_key(state: &AppState, token: &str) -> Result<Actor, ApiError> {
     });
   }
   let role = row.role.parse()?;
-  Ok(Actor::ApiKey {
-    key_id: row.id,
-    org_id: row.org_id,
-    role,
-  })
+  let limits = crate::plans::limits(&row.plan);
+  Ok((
+    Actor::ApiKey {
+      key_id: row.id,
+      org_id: row.org_id,
+      role,
+    },
+    vec![
+      (
+        format!("key:{}", row.id),
+        Quota::per_minute("key", limits.key_requests_per_minute),
+      ),
+      (
+        format!("org:{}", row.org_id),
+        Quota::per_minute("org", limits.org_requests_per_minute),
+      ),
+    ],
+  ))
 }
 
 /// The caller's access to the organization named by the `{org}` path segment.
@@ -191,6 +235,7 @@ pub struct OrgAccess {
   pub slug: String,
   pub role: Role,
   pub actor: Actor,
+  pub client: Client,
 }
 
 impl OrgAccess {
@@ -230,7 +275,7 @@ impl FromRequestParts<AppState> for OrgAccess {
         let row = sqlx::query!(
           r#"SELECT o.id, m.role AS "role?" FROM organizations o
              LEFT JOIN memberships m ON m.org_id = o.id AND m.user_id = $2
-             WHERE o.slug = $1"#,
+             WHERE o.slug = $1 AND o.deletion_requested_at IS NULL"#,
           slug,
           user_id,
         )
@@ -246,20 +291,65 @@ impl FromRequestParts<AppState> for OrgAccess {
         (row.id, role)
       },
       Actor::ApiKey { org_id, role, .. } => {
-        let found = sqlx::query_scalar!("SELECT id FROM organizations WHERE slug = $1", slug)
-          .fetch_optional(&state.db)
-          .await?
-          .filter(|id| id == org_id)
-          .ok_or(ApiError::NotFound("organization"))?;
+        let found = sqlx::query_scalar!(
+          "SELECT id FROM organizations WHERE slug = $1 AND deletion_requested_at IS NULL",
+          slug
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .filter(|id| id == org_id)
+        .ok_or(ApiError::NotFound("organization"))?;
         (found, *role)
       },
     };
+    let client = Client::of(parts, state);
     Ok(Self {
       org_id,
       slug,
       role,
       actor,
+      client,
     })
+  }
+}
+
+/// The MCP client a request was forwarded for, set by the `/mcp` endpoint
+/// on the in-process request. An extension, never a header, so no caller
+/// can claim one.
+#[derive(Debug, Clone)]
+pub struct McpClient(pub String);
+
+/// Where a request came from, as the audit log records it.
+#[derive(Debug, Clone, Default)]
+pub struct Client {
+  pub ip: Option<std::net::IpAddr>,
+  pub user_agent: Option<String>,
+  pub mcp: Option<String>,
+}
+
+impl Client {
+  #[must_use]
+  pub fn of(parts: &Parts, state: &AppState) -> Self {
+    Self {
+      ip: client_ip(parts, state),
+      user_agent: parts
+        .headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(|agent| agent.chars().take(300).collect()),
+      mcp: parts.extensions.get::<McpClient>().map(|client| client.0.clone()),
+    }
+  }
+}
+
+impl FromRequestParts<AppState> for Client {
+  type Rejection = std::convert::Infallible;
+
+  fn from_request_parts(
+    parts: &mut Parts,
+    state: &AppState,
+  ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+    std::future::ready(Ok(Self::of(parts, state)))
   }
 }
 
@@ -274,26 +364,30 @@ impl FromRequestParts<AppState> for ClientIp {
     parts: &mut Parts,
     state: &AppState,
   ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
-    let forwarded = state
-      .config
-      .trust_proxy
-      .then(|| {
-        parts
-          .headers
-          .get("x-forwarded-for")?
-          .to_str()
-          .ok()?
-          .split(',')
-          .next()?
-          .trim()
-          .parse()
-          .ok()
-      })
-      .flatten();
-    let peer = parts
-      .extensions
-      .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-      .map(|info| info.0.ip());
-    std::future::ready(Ok(Self(forwarded.or(peer))))
+    std::future::ready(Ok(Self(client_ip(parts, state))))
   }
+}
+
+fn client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpAddr> {
+  let forwarded = state
+    .config
+    .trust_proxy
+    .then(|| {
+      parts
+        .headers
+        .get("x-forwarded-for")?
+        .to_str()
+        .ok()?
+        .split(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+    })
+    .flatten();
+  let peer = parts
+    .extensions
+    .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+    .map(|info| info.0.ip());
+  forwarded.or(peer)
 }

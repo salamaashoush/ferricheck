@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::api::audit;
 use crate::api::checks::normalize_tags;
 use crate::api::types::required;
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -170,7 +170,6 @@ async fn check_window(state: &AppState, org: Uuid, input: &WindowInput) -> ApiRe
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<WindowInput>,
 ) -> ApiResult<(StatusCode, Json<Window>)> {
   access.write()?;
@@ -196,7 +195,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "maintenance.created",
     window.id,
     json!({ "name": window.name }),
@@ -211,7 +209,6 @@ async fn create(
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<WindowInput>,
 ) -> ApiResult<Json<Window>> {
@@ -242,7 +239,6 @@ async fn update(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "maintenance.updated",
     window.id,
     json!({ "name": window.name }),
@@ -257,7 +253,6 @@ async fn update(
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -271,7 +266,7 @@ async fn delete(
   .execute(&mut *tx)
   .await?;
   if deleted.rows_affected() > 0 {
-    audit::record(&mut *tx, &access, ip, "maintenance.deleted", id, json!({})).await?;
+    audit::record(&mut *tx, &access, "maintenance.deleted", id, json!({})).await?;
   }
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)

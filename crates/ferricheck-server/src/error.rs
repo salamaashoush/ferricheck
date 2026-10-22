@@ -24,6 +24,9 @@ pub enum ApiError {
   Gone(String),
   #[error("{0}")]
   TooMany(&'static str),
+  /// Over a rate limit; retry after this many seconds.
+  #[error("rate limit exceeded, retry in {0} s")]
+  RateLimited(u64),
   #[error("{0}")]
   Unavailable(String),
   /// A destructive or wide change made with an API key: nothing was done,
@@ -86,7 +89,7 @@ impl ApiError {
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
       Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
-      Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+      Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
       Self::ConfirmationRequired { .. } => (StatusCode::PRECONDITION_REQUIRED, "confirmation_required"),
       Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
@@ -104,12 +107,16 @@ impl IntoResponse for ApiError {
       },
       other => other.to_string(),
     };
+    let retry_after = match &self {
+      Self::RateLimited(seconds) => Some(*seconds),
+      _ => None,
+    };
     let (field, confirmation) = match self {
       Self::Invalid { field, .. } => (Some(field), None),
       Self::ConfirmationRequired { confirmation, .. } => (None, Some(confirmation)),
       _ => (None, None),
     };
-    (
+    let mut response = (
       status,
       Json(ErrorBody {
         error: ErrorDetail {
@@ -120,7 +127,13 @@ impl IntoResponse for ApiError {
         },
       }),
     )
-      .into_response()
+      .into_response();
+    if let Some(seconds) = retry_after {
+      response
+        .headers_mut()
+        .insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from(seconds));
+    }
+    response
   }
 }
 

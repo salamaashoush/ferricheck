@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::api::check_edits::record_version;
 use crate::api::checks::{CheckFilter, CheckInput, FirstRun, Validated, fetch, store, validate};
 use crate::api::{audit, confirm};
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::publish;
@@ -233,7 +233,6 @@ async fn within_plan(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) 
 async fn deploy(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(request): Json<DeployRequest>,
 ) -> ApiResult<Json<DeployResult>> {
   access.write()?;
@@ -266,7 +265,18 @@ async fn deploy(
       (Some(_), false) => result.unchanged.push(key.clone()),
     }
     if did_change {
-      record_version(&mut tx, id, &access).await?;
+      let delta = record_version(&mut tx, id, &access).await?;
+      let (action, data) = match current {
+        None => (
+          "check.created",
+          json!({ "name": valid.name, "key": key, "deploy": true }),
+        ),
+        Some(_) => (
+          "check.updated",
+          json!({ "name": valid.name, "key": key, "deploy": true, "changes": delta }),
+        ),
+      };
+      audit::record(&mut *tx, &access, action, id, data).await?;
       changed.push(id);
     }
   }
@@ -276,6 +286,14 @@ async fn deploy(
       if !keys.contains(key) {
         result.deleted.push(key.clone());
         pruned.push(*id);
+        audit::record(
+          &mut *tx,
+          &access,
+          "check.deleted",
+          id,
+          json!({ "key": key, "deploy": true }),
+        )
+        .await?;
       }
     }
     sqlx::query!("DELETE FROM runs WHERE check_id = ANY($1)", &pruned)
@@ -318,7 +336,6 @@ async fn deploy(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "checks.deployed",
     &request.project,
     json!({ "created": result.created, "updated": result.updated, "deleted": result.deleted }),
@@ -384,7 +401,6 @@ fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
 async fn export(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(request): Json<ExportRequest>,
 ) -> ApiResult<Json<Declaration>> {
   access.write()?;
@@ -411,7 +427,6 @@ async fn export(
     audit::record(
       &mut *tx,
       &access,
-      ip,
       "checks.exported",
       &request.project,
       json!({ "adopted": adopted }),

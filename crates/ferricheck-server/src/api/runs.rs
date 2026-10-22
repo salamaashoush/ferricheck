@@ -15,6 +15,7 @@ use ferricheck_core::detail::{NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 
 use crate::ai::{Diagnosis, DiagnosisInput};
+use crate::api::audit;
 use crate::api::types::{Cursor, Page};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -656,7 +657,7 @@ async fn diagnose(
   if let Some(diagnosis) = run.diagnosis {
     return Ok(Json(diagnosis));
   }
-  let diagnosis = diagnose_run(&state, access.org_id, id).await?;
+  let diagnosis = diagnose_run(&state, access.org_id, id, Some(&access)).await?;
   Ok(Json(diagnosis))
 }
 
@@ -697,7 +698,8 @@ async fn failure_frame(state: &AppState, run: &Run) -> Option<Vec<u8>> {
     .map(|b| b.to_vec())
 }
 
-pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid) -> ApiResult<Diagnosis> {
+/// `by` is who asked; `None` when ferricheck diagnosed a failure on its own.
+pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid, by: Option<&OrgAccess>) -> ApiResult<Diagnosis> {
   let ai = state
     .ai
     .as_ref()
@@ -761,6 +763,15 @@ pub async fn diagnose_run(state: &AppState, org: Uuid, run_id: Uuid) -> ApiResul
     org,
     "run.diagnosed",
     json!({ "runId": run_id, "checkId": run.summary.check_id }),
+  )
+  .await?;
+  audit::write(
+    &mut *tx,
+    audit::Scope::Org(org),
+    by.map_or(audit::Actor::SYSTEM, audit::Actor::from),
+    "run.diagnosed",
+    run_id,
+    json!({ "checkId": run.summary.check_id, "category": diagnosis.category }),
   )
   .await?;
   tx.commit().await?;

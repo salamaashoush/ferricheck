@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::required;
-use crate::auth::{API_KEY_PREFIX, ClientIp, OrgAccess};
+use crate::auth::{API_KEY_PREFIX, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -70,7 +70,6 @@ pub struct KeyCreated {
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<KeyInput>,
 ) -> ApiResult<(StatusCode, Json<KeyCreated>)> {
   access.require(Role::Admin)?;
@@ -106,7 +105,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "api_key.created",
     key.id,
     json!({ "name": key.name, "role": key.role }),
@@ -121,7 +119,6 @@ async fn create(
 async fn revoke(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -137,7 +134,7 @@ async fn revoke(
   if revoked.rows_affected() == 0 {
     return Err(ApiError::NotFound("API key"));
   }
-  audit::record(&mut *tx, &access, ip, "api_key.revoked", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "api_key.revoked", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

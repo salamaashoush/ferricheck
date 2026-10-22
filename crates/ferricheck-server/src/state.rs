@@ -6,7 +6,6 @@ use crate::ai::Ai;
 use crate::config::ServerConfig;
 use crate::crypto::Crypto;
 use crate::events::EventHub;
-use crate::limiter::Limiter;
 use crate::mail::Mailer;
 use crate::storage::Storage;
 
@@ -24,8 +23,6 @@ pub struct Inner {
   /// For customer-supplied URLs: refuses private addresses.
   pub egress: reqwest::Client,
   pub ai: Option<Ai>,
-  /// Login, signup and password-reset attempts per address.
-  pub auth_limiter: Limiter,
   pub status_cache: crate::api::status_pages::StatusCache,
   /// Cancelled on shutdown, so long-lived streams end and the server can drain.
   pub shutdown: tokio_util::sync::CancellationToken,
@@ -41,7 +38,6 @@ impl std::ops::Deref for AppState {
 impl AppState {
   pub fn new(db: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
     let crypto = Crypto::from_base64(&config.secret_key)?;
-    let auth_limiter = Limiter::new(config.auth_attempts, std::time::Duration::from_mins(15));
     let storage = Storage::from_url(&config.storage)?;
     let mailer = Mailer::new(config.smtp_url.as_deref(), &config.mail_from)?;
     let http = reqwest::Client::builder()
@@ -63,7 +59,6 @@ impl AppState {
       http,
       egress,
       ai,
-      auth_limiter,
       status_cache: parking_lot::Mutex::default(),
       shutdown: tokio_util::sync::CancellationToken::new(),
     })))

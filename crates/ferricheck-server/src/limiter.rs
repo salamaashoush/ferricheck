@@ -1,47 +1,201 @@
-//! A fixed-window counter per key, for login and other abuse-prone routes.
-//! Per replica: a determined attacker gets N attempts per replica, which is
-//! still a hard cap, and needs no shared store.
+//! Request budgets every replica shares, kept in Postgres as GCRA (the
+//! generic cell rate algorithm). A key stores one theoretical arrival time:
+//! each request pushes it a quota interval (window / limit) further, and a
+//! request that would push it more than a window past the clock is refused.
+//! That is a sliding window with no bucket edges to burst across, in one
+//! row per key and one round trip per request (`rate_limit_take`).
+//!
+//! Responses carry `RateLimit-Policy` and `RateLimit`
+//! (draft-ietf-httpapi-ratelimit-headers), and `Retry-After` on 429.
 
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
-use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use axum::extract::Request;
+use axum::http::{HeaderMap, HeaderValue};
+use axum::middleware::Next;
+use axum::response::Response;
+use sqlx::PgPool;
 
-#[derive(Debug)]
-pub struct Limiter {
-  window: Duration,
-  max: u32,
-  hits: Mutex<FxHashMap<String, (Instant, u32)>>,
+/// A budget: `limit` requests in any `window`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quota {
+  /// The policy's name in the response headers.
+  pub name: &'static str,
+  pub limit: u32,
+  pub window: Duration,
 }
 
-impl Limiter {
+impl Quota {
   #[must_use]
-  pub fn new(max: u32, window: Duration) -> Self {
+  pub const fn per_minute(name: &'static str, limit: u32) -> Self {
     Self {
-      window,
-      max,
-      hits: Mutex::default(),
+      name,
+      limit,
+      window: Duration::from_mins(1),
     }
   }
 
-  /// Counts a hit; `false` once the key is over its budget for the window.
-  pub fn allow(&self, key: &str) -> bool {
-    let now = Instant::now();
-    let mut hits = self.hits.lock();
-    if hits.len() > 50_000 {
-      hits.retain(|_, (start, _)| now.duration_since(*start) < self.window);
+  fn interval(self) -> f64 {
+    self.window.as_secs_f64() / f64::from(self.limit.max(1))
+  }
+}
+
+/// Where one quota stands after a request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+  pub quota: Quota,
+  pub remaining: u32,
+  /// Seconds until the whole quota is available again or, once it is
+  /// spent, until the next request is let through: a client that waits `t`
+  /// is never refused for this quota.
+  pub reset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+  pub allowed: bool,
+  pub standings: Vec<Standing>,
+  /// Seconds until a refused request would be let through.
+  pub retry_after: u64,
+}
+
+/// Takes one request from every bucket, or from none when any is spent.
+/// Buckets are `(key, quota)`; the key names who is counted.
+pub async fn take(db: &PgPool, buckets: &[(String, Quota)]) -> sqlx::Result<Decision> {
+  let mut sorted: Vec<&(String, Quota)> = buckets.iter().collect();
+  sorted.sort_by(|a, b| a.0.cmp(&b.0));
+  let keys: Vec<String> = sorted.iter().map(|(key, _)| key.clone()).collect();
+  let intervals: Vec<f64> = sorted.iter().map(|(_, quota)| quota.interval()).collect();
+  let windows: Vec<f64> = sorted.iter().map(|(_, quota)| quota.window.as_secs_f64()).collect();
+  let rows = sqlx::query!(
+    r#"SELECT key AS "key!", allowed AS "allowed!", ahead AS "ahead!" FROM rate_limit_take($1, $2, $3)"#,
+    &keys,
+    &intervals,
+    &windows,
+  )
+  .fetch_all(db)
+  .await?;
+  let mut decision = Decision {
+    allowed: rows.iter().all(|row| row.allowed),
+    standings: Vec::with_capacity(rows.len()),
+    retry_after: 0,
+  };
+  // Reported in the caller's order, which is the order headers list them.
+  for (key, quota) in buckets {
+    let Some(row) = rows.iter().find(|row| &row.key == key) else {
+      continue;
+    };
+    let window = quota.window.as_secs_f64();
+    let ahead = row.ahead.clamp(0.0, window);
+    let remaining = whole((window - ahead) / quota.interval());
+    let next = seconds(row.ahead + quota.interval() - window).max(1);
+    if !row.allowed {
+      decision.retry_after = decision.retry_after.max(next);
     }
-    let entry = hits.entry(key.to_owned()).or_insert((now, 0));
-    if now.duration_since(entry.0) >= self.window {
-      *entry = (now, 0);
-    }
-    entry.1 += 1;
-    entry.1 <= self.max
+    decision.standings.push(Standing {
+      quota: *quota,
+      remaining,
+      reset: if remaining == 0 { next } else { seconds(ahead) },
+    });
+  }
+  Ok(decision)
+}
+
+/// Forgets a key's history: a successful sign-in clears its failures.
+pub async fn forget(db: &PgPool, key: &str) -> sqlx::Result<()> {
+  sqlx::query!("DELETE FROM rate_limits WHERE key = $1", key)
+    .execute(db)
+    .await?;
+  Ok(())
+}
+
+/// Drops keys whose budget has been whole for a while; they hold nothing a
+/// fresh row would not.
+pub async fn sweep(db: &PgPool) -> sqlx::Result<u64> {
+  Ok(
+    // Rows a request holds are skipped, so the sweep never waits on one.
+    sqlx::query!(
+      "DELETE FROM rate_limits WHERE key IN (
+         SELECT key FROM rate_limits WHERE tat < now() - interval '1 hour' FOR UPDATE SKIP LOCKED
+       )"
+    )
+    .execute(db)
+    .await?
+    .rows_affected(),
+  )
+}
+
+fn whole(value: f64) -> u32 {
+  Duration::try_from_secs_f64(value.max(0.0)).map_or(u32::MAX, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
+}
+
+fn seconds(value: f64) -> u64 {
+  Duration::try_from_secs_f64(value.max(0.0)).map_or(u64::MAX, |d| d.as_secs() + u64::from(d.subsec_nanos() > 0))
+}
+
+impl Decision {
+  /// `RateLimit-Policy` and `RateLimit`, one list member per quota.
+  #[must_use]
+  pub fn header_values(&self) -> (String, String) {
+    let policy = self
+      .standings
+      .iter()
+      .map(|s| {
+        format!(
+          "\"{}\";q={};w={}",
+          s.quota.name,
+          s.quota.limit,
+          s.quota.window.as_secs()
+        )
+      })
+      .collect::<Vec<_>>()
+      .join(", ");
+    let current = self
+      .standings
+      .iter()
+      .map(|s| format!("\"{}\";r={};t={}", s.quota.name, s.remaining, s.reset))
+      .collect::<Vec<_>>()
+      .join(", ");
+    (policy, current)
   }
 
-  pub fn reset(&self, key: &str) {
-    self.hits.lock().remove(key);
+  pub fn write_headers(&self, headers: &mut HeaderMap) {
+    if self.standings.is_empty() {
+      return;
+    }
+    let (policy, current) = self.header_values();
+    if let (Ok(policy), Ok(current)) = (HeaderValue::from_str(&policy), HeaderValue::from_str(&current)) {
+      headers.insert("ratelimit-policy", policy);
+      headers.insert("ratelimit", current);
+    }
+    if !self.allowed {
+      headers.insert(axum::http::header::RETRY_AFTER, HeaderValue::from(self.retry_after));
+    }
   }
+}
+
+/// Where the request's authentication leaves its rate-limit decision, for
+/// [`headers`] to put on whatever response the handler makes.
+#[derive(Debug, Clone, Default)]
+pub struct Slot(Arc<OnceLock<Decision>>);
+
+impl Slot {
+  pub fn fill(&self, decision: Decision) {
+    let _ = self.0.set(decision);
+  }
+}
+
+/// Middleware: gives the request a [`Slot`] and copies the decision into
+/// the response's headers.
+pub async fn headers(mut request: Request, next: Next) -> Response {
+  let slot = Slot::default();
+  request.extensions_mut().insert(slot.clone());
+  let mut response = next.run(request).await;
+  if let Some(decision) = slot.0.get() {
+    decision.write_headers(response.headers_mut());
+  }
+  response
 }
 
 #[cfg(test)]
@@ -49,13 +203,28 @@ mod tests {
   use super::*;
 
   #[test]
-  fn caps_each_key() {
-    let limiter = Limiter::new(2, Duration::from_secs(60));
-    assert!(limiter.allow("a"));
-    assert!(limiter.allow("a"));
-    assert!(!limiter.allow("a"));
-    assert!(limiter.allow("b"));
-    limiter.reset("a");
-    assert!(limiter.allow("a"));
+  fn headers_follow_the_draft() {
+    let decision = Decision {
+      allowed: false,
+      standings: vec![
+        Standing {
+          quota: Quota::per_minute("key", 600),
+          remaining: 0,
+          reset: 60,
+        },
+        Standing {
+          quota: Quota::per_minute("org", 1200),
+          remaining: 17,
+          reset: 59,
+        },
+      ],
+      retry_after: 1,
+    };
+    let (policy, current) = decision.header_values();
+    assert_eq!(policy, r#""key";q=600;w=60, "org";q=1200;w=60"#);
+    assert_eq!(current, r#""key";r=0;t=60, "org";r=17;t=59"#);
+    let mut headers = HeaderMap::new();
+    decision.write_headers(&mut headers);
+    assert_eq!(headers["retry-after"], "1");
   }
 }

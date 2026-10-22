@@ -56,6 +56,34 @@ pub struct Created {
   pub id: Uuid,
 }
 
+/// A JSON Lines download, sent as the rows are read so it never sits in
+/// memory whole.
+pub fn json_lines<S>(filename: &str, lines: S) -> axum::response::Response
+where
+  S: futures::Stream<Item = Result<String, sqlx::Error>> + Send + 'static,
+{
+  use axum::http::header;
+  use axum::response::IntoResponse as _;
+  use futures::StreamExt as _;
+  let body = lines.map(|line| {
+    line.map(|mut line| {
+      line.push('\n');
+      bytes::Bytes::from(line)
+    })
+  });
+  (
+    [
+      (header::CONTENT_TYPE, "application/x-ndjson".to_owned()),
+      (
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename=\"{filename}\""),
+      ),
+    ],
+    axum::body::Body::from_stream(Box::pin(body)),
+  )
+    .into_response()
+}
+
 pub fn non_empty(field: &'static str, value: &str, max: usize) -> Result<String, ApiError> {
   let value = value.trim();
   if value.is_empty() {

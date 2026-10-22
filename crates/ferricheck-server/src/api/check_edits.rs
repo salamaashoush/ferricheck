@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::api::checks::{Check, CheckInput, FirstRun, load, store, sync_schedules, validate};
 use crate::api::{audit, confirm};
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::{publish, wake_location};
 use crate::state::AppState;
@@ -30,24 +30,35 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(versions))
 }
 
-/// Keeps the check's definition as it now stands under its version number.
+/// Keeps the check's definition as it now stands under its version number,
+/// and returns what changed since the version before it, for the audit log.
 /// Callers run it in the transaction that saved the change.
 pub(crate) async fn record_version(
   tx: &mut Transaction<'_, Postgres>,
   check: Uuid,
   access: &OrgAccess,
-) -> sqlx::Result<()> {
-  sqlx::query!(
-    "INSERT INTO check_versions (check_id, version, definition, actor_user, actor_key)
-     SELECT c.id, c.version, check_definition(c), $2, $3 FROM checks c WHERE c.id = $1
-     ON CONFLICT (check_id, version) DO NOTHING",
+) -> sqlx::Result<serde_json::Value> {
+  let row = sqlx::query!(
+    r#"WITH saved AS (
+         INSERT INTO check_versions (check_id, version, definition, actor_user, actor_key)
+         SELECT c.id, c.version, check_definition(c), $2, $3 FROM checks c WHERE c.id = $1
+         ON CONFLICT (check_id, version) DO NOTHING
+         RETURNING definition
+       )
+       SELECT (SELECT definition FROM saved) AS after,
+              (SELECT v.definition FROM check_versions v JOIN checks c ON c.id = v.check_id
+               WHERE v.check_id = $1 AND v.version < c.version ORDER BY v.version DESC LIMIT 1) AS before"#,
     check,
     access.actor.user_id(),
     access.actor.key_id(),
   )
-  .execute(&mut **tx)
+  .fetch_one(&mut **tx)
   .await?;
-  Ok(())
+  let empty = serde_json::Value::Object(serde_json::Map::new());
+  Ok(audit::diff(
+    row.before.as_ref().unwrap_or(&empty),
+    row.after.as_ref().unwrap_or(&empty),
+  ))
 }
 
 fn input_of(check: Check) -> CheckInput {
@@ -123,7 +134,6 @@ pub struct CheckPatch {
 async fn patch(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(change): Json<CheckPatch>,
 ) -> ApiResult<Json<Check>> {
@@ -191,8 +201,15 @@ async fn patch(
   let mut tx = state.db.begin().await?;
   let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
-    record_version(&mut tx, id, &access).await?;
-    audit::record(&mut *tx, &access, ip, "check.updated", id, json!({ "patch": true })).await?;
+    let delta = record_version(&mut tx, id, &access).await?;
+    audit::record(
+      &mut *tx,
+      &access,
+      "check.updated",
+      id,
+      json!({ "name": valid.name, "patch": true, "changes": delta }),
+    )
+    .await?;
     publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
   }
   tx.commit().await?;
@@ -205,7 +222,6 @@ async fn patch(
 async fn duplicate(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
   let (_, id) = path;
@@ -219,15 +235,7 @@ async fn duplicate(
   let mut tx = state.db.begin().await?;
   let (copy, _) = store(&mut tx, access.org_id, None, None, &valid, FirstRun::Now).await?;
   record_version(&mut tx, copy, &access).await?;
-  audit::record(
-    &mut *tx,
-    &access,
-    ip,
-    "check.created",
-    copy,
-    json!({ "duplicateOf": id }),
-  )
-  .await?;
+  audit::record(&mut *tx, &access, "check.created", copy, json!({ "duplicateOf": id })).await?;
   publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": copy })).await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(load(&state, access.org_id, copy).await?)))
@@ -287,7 +295,6 @@ pub const PAUSE_WITHOUT_CONFIRMATION: usize = 10;
 async fn bulk(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(request): Json<BulkRequest>,
 ) -> ApiResult<Json<BulkResult>> {
   access.write()?;
@@ -347,7 +354,7 @@ async fn bulk(
       checks
     },
     BulkAction::Delete => {
-      let removed = delete_checks(&mut tx, &access, ip, &ids).await?;
+      let removed = delete_checks(&mut tx, &access, &ids).await?;
       tx.commit().await?;
       let storage = state.storage.clone();
       let org = access.org_id;
@@ -369,18 +376,19 @@ async fn bulk(
     BulkAction::Pause | BulkAction::Resume | BulkAction::AddTags | BulkAction::RemoveTags
   );
   for &check in &changed {
-    if edits_definition {
+    let delta = if edits_definition {
       sync_schedules(&mut tx, check, FirstRun::Spread).await?;
-      record_version(&mut tx, check, &access).await?;
-    }
+      Some(record_version(&mut tx, check, &access).await?)
+    } else {
+      None
+    };
     if request.action != BulkAction::Run {
       audit::record(
         &mut *tx,
         &access,
-        ip,
         "check.updated",
         check,
-        json!({ "bulk": request.action, "tags": tags, "until": request.until }),
+        json!({ "bulk": request.action, "tags": tags, "until": request.until, "changes": delta }),
       )
       .await?;
       publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": check })).await?;
@@ -531,7 +539,7 @@ async fn queue_runs(tx: &mut Tx<'_>, access: &OrgAccess, ids: &[Uuid]) -> sqlx::
   ))
 }
 
-async fn delete_checks(tx: &mut Tx<'_>, access: &OrgAccess, ip: ClientIp, ids: &[Uuid]) -> ApiResult<Vec<Uuid>> {
+async fn delete_checks(tx: &mut Tx<'_>, access: &OrgAccess, ids: &[Uuid]) -> ApiResult<Vec<Uuid>> {
   let deleted = sqlx::query!(
     "DELETE FROM checks WHERE id = ANY($1) AND org_id = $2 RETURNING id, name",
     ids,
@@ -546,7 +554,6 @@ async fn delete_checks(tx: &mut Tx<'_>, access: &OrgAccess, ip: ClientIp, ids: &
     audit::record(
       &mut **tx,
       access,
-      ip,
       "check.deleted",
       check.id,
       json!({ "name": check.name }),

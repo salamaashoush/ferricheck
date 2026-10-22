@@ -538,6 +538,21 @@ impl Mcp {
         HeaderValue::from_str(key).map_err(|_| Failure::new("invalid", "idempotency_key must be printable ASCII"))?;
       request = request.header(crate::api::idempotency::HEADER, value);
     }
+    if let Some(client) = parts.extensions.get::<crate::auth::McpClient>() {
+      request = request.extension(client.clone());
+    }
+    for name in [header::USER_AGENT, header::HeaderName::from_static("x-forwarded-for")] {
+      if let Some(value) = parts.headers.get(&name) {
+        request = request.header(name, value.clone());
+      }
+    }
+    // The caller's address, for the audit log.
+    if let Some(peer) = parts
+      .extensions
+      .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+    {
+      request = request.extension(*peer);
+    }
     let body = match body {
       Some(body) => {
         request = request.header(header::CONTENT_TYPE, "application/json");
@@ -1315,8 +1330,14 @@ impl ServerHandler for Mcp {
   async fn call_tool(
     &self,
     request: rmcp::model::CallToolRequestParams,
-    context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    mut context: rmcp::service::RequestContext<rmcp::RoleServer>,
   ) -> Result<CallToolResponse, ErrorData> {
+    // The audit log names the agent's client beside the key it used.
+    if let Some(info) = context.client_info()
+      && let Some(parts) = context.extensions.get_mut::<http::request::Parts>()
+    {
+      parts.extensions.insert(crate::auth::McpClient(info.name));
+    }
     let version = context.protocol_version();
     let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
     Ok(match self.tool_router.call(call).await? {

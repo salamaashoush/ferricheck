@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::{non_empty, required, slugify};
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -154,7 +154,6 @@ async fn custom_domain(state: &AppState, page: Option<Uuid>, given: Option<&str>
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<PageInput>,
 ) -> ApiResult<(StatusCode, Json<StatusPage>)> {
   access.require(Role::Admin)?;
@@ -178,7 +177,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "status_page.created",
     page.id,
     json!({ "slug": page.slug }),
@@ -227,7 +225,6 @@ async fn get_page(
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<PageInput>,
 ) -> ApiResult<Json<StatusPage>> {
@@ -256,7 +253,6 @@ async fn update(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "status_page.updated",
     page.id,
     json!({ "slug": page.slug, "customDomain": page.custom_domain }),
@@ -274,7 +270,6 @@ async fn update(
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -288,15 +283,7 @@ async fn delete(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("status page"))?;
-  audit::record(
-    &mut *tx,
-    &access,
-    ip,
-    "status_page.deleted",
-    id,
-    json!({ "slug": slug }),
-  )
-  .await?;
+  audit::record(&mut *tx, &access, "status_page.deleted", id, json!({ "slug": slug })).await?;
   tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(StatusCode::NO_CONTENT)
@@ -357,6 +344,14 @@ async fn set_components(
     .execute(&mut *tx)
     .await?;
   }
+  audit::record(
+    &mut *tx,
+    &access,
+    "status_page.components_set",
+    id,
+    json!({ "checks": checks }),
+  )
+  .await?;
   tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(StatusCode::NO_CONTENT)
@@ -428,6 +423,7 @@ async fn create_notice(
   if !owned {
     return Err(ApiError::NotFound("status page"));
   }
+  let mut tx = state.db.begin().await?;
   let notice = sqlx::query_as!(
     Notice,
     "INSERT INTO status_page_notices (page_id, title, status, impact, body, resolved_at)
@@ -439,8 +435,17 @@ async fn create_notice(
     input.impact,
     input.body.trim(),
   )
-  .fetch_one(&state.db)
+  .fetch_one(&mut *tx)
   .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "status_page.notice_created",
+    notice.id,
+    json!({ "pageId": id, "title": notice.title, "status": notice.status, "impact": notice.impact }),
+  )
+  .await?;
+  tx.commit().await?;
   state.status_cache.lock().clear();
   Ok((StatusCode::CREATED, Json(notice)))
 }
@@ -456,6 +461,7 @@ async fn update_notice(
   let (_, id) = path;
   access.write()?;
   let title = non_empty("title", &input.title, 200)?;
+  let mut tx = state.db.begin().await?;
   let notice = sqlx::query_as!(
     Notice,
     "UPDATE status_page_notices n SET title = $3, status = $4, impact = $5, body = $6, updated_at = now(),
@@ -469,9 +475,18 @@ async fn update_notice(
     input.impact,
     input.body.trim(),
   )
-  .fetch_optional(&state.db)
+  .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("notice"))?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "status_page.notice_updated",
+    id,
+    json!({ "title": notice.title, "status": notice.status, "impact": notice.impact }),
+  )
+  .await?;
+  tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(Json(notice))
 }
@@ -485,13 +500,18 @@ async fn delete_notice(
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
   access.write()?;
-  sqlx::query!(
+  let mut tx = state.db.begin().await?;
+  let deleted = sqlx::query!(
     "DELETE FROM status_page_notices n USING status_pages p WHERE n.id = $1 AND p.id = n.page_id AND p.org_id = $2",
     id,
     access.org_id
   )
-  .execute(&state.db)
+  .execute(&mut *tx)
   .await?;
+  if deleted.rows_affected() > 0 {
+    audit::record(&mut *tx, &access, "status_page.notice_deleted", id, json!({})).await?;
+  }
+  tx.commit().await?;
   state.status_cache.lock().clear();
   Ok(StatusCode::NO_CONTENT)
 }

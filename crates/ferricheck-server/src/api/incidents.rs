@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::{Cursor, Page, non_empty, required};
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::notify::alerts;
@@ -205,7 +205,6 @@ pub struct IncidentInput {
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<IncidentInput>,
 ) -> ApiResult<(StatusCode, Json<IncidentDetail>)> {
   access.write()?;
@@ -272,7 +271,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "incident.created",
     id,
     json!({ "title": title, "checkId": input.check_id }),
@@ -322,7 +320,6 @@ pub struct IncidentUpdate {
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(change): Json<IncidentUpdate>,
 ) -> ApiResult<Json<IncidentDetail>> {
@@ -387,15 +384,7 @@ async fn update(
     .await?;
   }
   let changed: Vec<&str> = events.iter().map(|(kind, _)| *kind).collect();
-  audit::record(
-    &mut *tx,
-    &access,
-    ip,
-    "incident.updated",
-    id,
-    json!({ "changed": changed }),
-  )
-  .await?;
+  audit::record(&mut *tx, &access, "incident.updated", id, json!({ "changed": changed })).await?;
   publish(
     &mut *tx,
     access.org_id,
@@ -414,7 +403,6 @@ async fn update(
 async fn acknowledge(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
@@ -440,7 +428,7 @@ async fn acknowledge(
   .await?;
   alerts::enqueue(&mut tx, id, "acknowledged").await?;
   alerts::stop(&mut tx, id, false).await?;
-  audit::record(&mut *tx, &access, ip, "incident.acknowledged", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "incident.acknowledged", id, json!({})).await?;
   publish(
     &mut *tx,
     access.org_id,
@@ -466,7 +454,6 @@ pub struct ResolveRequest {
 async fn resolve(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   body: Option<Json<ResolveRequest>>,
 ) -> ApiResult<Json<IncidentDetail>> {
@@ -512,7 +499,7 @@ async fn resolve(
   .await?;
   alerts::enqueue(&mut tx, id, "resolved").await?;
   alerts::stop(&mut tx, id, true).await?;
-  audit::record(&mut *tx, &access, ip, "incident.resolved", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "incident.resolved", id, json!({})).await?;
   publish(
     &mut *tx,
     access.org_id,
@@ -567,6 +554,14 @@ async fn comment(
   .fetch_one(&mut *tx)
   .await?;
   publish(&mut *tx, access.org_id, "incident.updated", json!({ "incidentId": id })).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "incident.commented",
+    id,
+    json!({ "eventId": event.id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok((StatusCode::CREATED, Json(event)))
 }

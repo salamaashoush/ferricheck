@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::http::header::{LOCATION, USER_AGENT};
+use axum::http::header::LOCATION;
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -19,8 +19,9 @@ use sha2::{Digest, Sha256};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::api::auth::start_session;
-use crate::auth::{ClientIp, SESSION_COOKIE};
+use crate::api::audit::{self, Scope};
+use crate::api::auth::{person, start_session};
+use crate::auth::{Client, ClientIp, SESSION_COOKIE};
 use crate::config::{SESSION_TTL, Signup};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -204,12 +205,10 @@ async fn callback(
   State(state): State<AppState>,
   Path(provider): Path<String>,
   Query(query): Query<CallbackQuery>,
-  ip: ClientIp,
-  headers: axum::http::HeaderMap,
+  client: Client,
   jar: CookieJar,
 ) -> Response {
-  let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
-  let result = finish(&state, &provider, &query, &jar, ip, user_agent).await;
+  let result = finish(&state, &provider, &query, &jar, &client).await;
   // The state is single-use whatever happened.
   let jar = jar.remove(Cookie::build(STATE_COOKIE).path("/api/v1/auth/oauth"));
   match result {
@@ -252,8 +251,7 @@ async fn finish(
   provider: &str,
   query: &CallbackQuery,
   jar: &CookieJar,
-  ip: ClientIp,
-  user_agent: Option<String>,
+  client: &Client,
 ) -> ApiResult<(String, String)> {
   let provider = Provider::parse(provider)?;
   if let Some(error) = &query.error {
@@ -282,8 +280,17 @@ async fn finish(
     .as_deref()
     .ok_or_else(|| ApiError::BadRequest("the provider sent no code".to_owned()))?;
   let identity = identify(state, provider, code, &pending.verifier).await?;
-  let user = account_for(state, provider, &identity).await?;
-  let token = start_session(state, user, user_agent, ip).await?;
+  let user = account_for(state, provider, &identity, client).await?;
+  audit::write(
+    &state.db,
+    Scope::MemberOrgs(user),
+    person(user, provider.as_str(), client),
+    "auth.login",
+    user,
+    serde_json::json!({ "email": identity.email, "provider": provider.as_str() }),
+  )
+  .await?;
+  let token = start_session(state, user, client.user_agent.clone(), ClientIp(client.ip)).await?;
   Ok((token, pending.redirect))
 }
 
@@ -375,7 +382,12 @@ async fn identify(state: &AppState, provider: Provider, code: &str, verifier: &s
 /// The user an identity signs in as: the one it is linked to, else the
 /// account with its verified email (linking it), else a new account when
 /// signup allows one.
-async fn account_for(state: &AppState, provider: Provider, identity: &Identity) -> ApiResult<uuid::Uuid> {
+async fn account_for(
+  state: &AppState,
+  provider: Provider,
+  identity: &Identity,
+  client: &Client,
+) -> ApiResult<uuid::Uuid> {
   if identity.subject.is_empty() {
     return Err(ApiError::BadRequest("the provider sent no account id".to_owned()));
   }
@@ -412,6 +424,15 @@ async fn account_for(state: &AppState, provider: Provider, identity: &Identity) 
     identity.email
   )
   .execute(&mut *tx)
+  .await?;
+  audit::write(
+    &mut *tx,
+    Scope::MemberOrgs(user),
+    person(user, provider.as_str(), client),
+    "auth.identity_linked",
+    user,
+    serde_json::json!({ "email": identity.email, "provider": provider.as_str() }),
+  )
   .await?;
   tx.commit().await?;
   Ok(user)

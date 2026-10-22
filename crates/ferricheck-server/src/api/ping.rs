@@ -2,9 +2,6 @@
 //! succeeds and `/ping/{token}/fail` when it knows it failed. Any method
 //! works, so `curl -fsS` in a crontab is enough.
 
-use std::sync::LazyLock;
-use std::time::Duration;
-
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -18,10 +15,11 @@ use ferricheck_core::{RunStatus, Trigger};
 use crate::auth::ClientIp;
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
-use crate::limiter::Limiter;
+use crate::limiter::{self, Quota};
 use crate::state::AppState;
 
-static PINGS: LazyLock<Limiter> = LazyLock::new(|| Limiter::new(30, Duration::from_secs(60)));
+/// Pings per check, across every replica.
+const PINGS: Quota = Quota::per_minute("pings", 30);
 
 pub fn router() -> Router<AppState> {
   Router::new()
@@ -64,8 +62,9 @@ fn sender(method: &Method, ip: Option<std::net::IpAddr>, headers: &HeaderMap) ->
 }
 
 async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body: &[u8]) -> ApiResult<StatusCode> {
-  if !PINGS.allow(token) {
-    return Err(ApiError::TooMany("too many pings for this check"));
+  let decision = limiter::take(&state.db, &[(format!("ping:{token}"), PINGS)]).await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
   }
   let check = sqlx::query!(
     r#"UPDATE heartbeat_deadlines d SET

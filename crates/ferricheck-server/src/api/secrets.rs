@@ -13,7 +13,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -61,7 +61,6 @@ pub struct SecretInput {
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<SecretInput>,
 ) -> ApiResult<(StatusCode, Json<Secret>)> {
   access.require(Role::Admin)?;
@@ -97,7 +96,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "secret.created",
     &secret.name,
     json!({ "projectId": secret.project_id }),
@@ -117,7 +115,6 @@ pub struct SecretValue {
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<SecretValue>,
 ) -> ApiResult<StatusCode> {
@@ -137,7 +134,7 @@ async fn update(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("secret"))?;
-  audit::record(&mut *tx, &access, ip, "secret.updated", &name, json!({})).await?;
+  audit::record(&mut *tx, &access, "secret.updated", &name, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -147,7 +144,6 @@ async fn update(
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -161,7 +157,7 @@ async fn delete(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("secret"))?;
-  audit::record(&mut *tx, &access, ip, "secret.deleted", &name, json!({})).await?;
+  audit::record(&mut *tx, &access, "secret.deleted", &name, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

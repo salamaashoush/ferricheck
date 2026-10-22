@@ -9,10 +9,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use ferricheck_core::{CheckKind, RunStatus, Trigger};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::audit;
 use crate::api::deploy::location_ids;
 use crate::api::wait::{self, Wait};
 use crate::auth::OrgAccess;
@@ -180,10 +182,19 @@ async fn create_batch(
       "no enabled check matches, or none runs from those locations".to_owned(),
     ));
   }
+  let runs = queued.len();
   let woken: BTreeSet<Uuid> = queued.into_iter().collect();
   for location in woken {
     wake_location(&mut *tx, location).await?;
   }
+  audit::record(
+    &mut *tx,
+    &access,
+    "checks.triggered",
+    id,
+    json!({ "runs": runs, "tags": tags, "checks": request.checks, "project": request.project }),
+  )
+  .await?;
   tx.commit().await?;
   Ok((StatusCode::ACCEPTED, Json(load(&state, access.org_id, id).await?)))
 }

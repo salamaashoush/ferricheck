@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::required;
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -190,7 +190,6 @@ async fn write_steps(tx: &mut Transaction<'_, Postgres>, policy: Uuid, steps: &[
 async fn create_policy(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<EscalationPolicyInput>,
 ) -> ApiResult<(StatusCode, Json<EscalationPolicy>)> {
   access.write()?;
@@ -207,7 +206,6 @@ async fn create_policy(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "escalation_policy.created",
     id,
     json!({ "name": name }),
@@ -225,7 +223,6 @@ async fn create_policy(
 async fn update_policy(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<EscalationPolicyInput>,
 ) -> ApiResult<Json<EscalationPolicy>> {
@@ -248,7 +245,6 @@ async fn update_policy(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "escalation_policy.updated",
     id,
     json!({ "name": name }),
@@ -263,7 +259,6 @@ async fn update_policy(
 async fn delete_policy(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -279,7 +274,7 @@ async fn delete_policy(
   if deleted.rows_affected() == 0 {
     return Err(ApiError::NotFound("escalation policy"));
   }
-  audit::record(&mut *tx, &access, ip, "escalation_policy.deleted", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "escalation_policy.deleted", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

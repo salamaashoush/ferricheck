@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::audit;
 use crate::api::runs::{live, read_network_log, serve_artifact, serve_entry};
 use crate::api::wait::{self, Wait};
 use crate::auth::OrgAccess;
@@ -157,6 +158,7 @@ async fn cancel(
     json!({ "jobId": id, "status": "cancelled" }),
   )
   .await?;
+  audit::record(&mut *tx, &access, "job.cancelled", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

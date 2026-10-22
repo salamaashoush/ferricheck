@@ -39,6 +39,7 @@ pub fn config(database_url: String) -> ServerConfig {
     google_client_id: None,
     google_client_secret: None,
     oauth_test_base: None,
+    vendor_test_base: None,
     stripe_secret_key: None,
     stripe_webhook_secret: None,
     stripe_team_price: None,
@@ -173,6 +174,40 @@ impl TestApp {
       .oneshot(builder.body(Body::empty()).unwrap())
       .await
       .unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    (
+      status,
+      headers,
+      response.into_body().collect().await.unwrap().to_bytes(),
+    )
+  }
+
+  /// Any request whose response headers or non-JSON body matter: rate
+  /// limits, exports.
+  pub async fn send_raw(
+    &self,
+    method: Method,
+    path: &str,
+    auth: &str,
+    body: Option<Value>,
+  ) -> (StatusCode, axum::http::HeaderMap, Bytes) {
+    let mut builder = Request::builder()
+      .method(method)
+      .uri(path)
+      .header(header::ORIGIN, ORIGIN);
+    builder = if auth.starts_with("fck_") {
+      builder.header(header::AUTHORIZATION, format!("Bearer {auth}"))
+    } else {
+      builder.header(header::COOKIE, auth)
+    };
+    let request = match body {
+      Some(body) => builder
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string())),
+      None => builder.body(Body::empty()),
+    }
+    .unwrap();
+    let response = self.router.clone().oneshot(request).await.unwrap();
     let (status, headers) = (response.status(), response.headers().clone());
     (
       status,

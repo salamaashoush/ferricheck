@@ -76,6 +76,7 @@ pub struct PlanInput {
 async fn set_plan(
   State(state): State<AppState>,
   auth: Auth,
+  client: crate::auth::Client,
   Path(id): Path<Uuid>,
   Json(input): Json<PlanInput>,
 ) -> ApiResult<StatusCode> {
@@ -94,14 +95,14 @@ async fn set_plan(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("organization"))?;
-  sqlx::query!(
-    "INSERT INTO audit_log (org_id, actor_user, action, target, data) VALUES ($1, $2, 'billing.changed', $3, $4)",
-    id,
-    actor,
-    input.plan,
+  crate::api::audit::write(
+    &mut *tx,
+    crate::api::audit::Scope::Org(id),
+    crate::api::auth::person(actor, "session", &client),
+    "billing.changed",
+    &input.plan,
     json!({ "from": previous, "by": "staff" }),
   )
-  .execute(&mut *tx)
   .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)

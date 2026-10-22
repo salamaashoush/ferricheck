@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::{non_empty, slugify};
-use crate::auth::{Actor, ClientIp, OrgAccess};
+use crate::auth::{Actor, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -177,7 +177,6 @@ pub struct LocationInput {
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<LocationInput>,
 ) -> ApiResult<(StatusCode, Json<Location>)> {
   access.require(Role::Admin)?;
@@ -203,7 +202,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "location.created",
     id,
     json!({ "name": name, "public": input.public }),
@@ -370,7 +368,6 @@ async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiRe
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -380,7 +377,7 @@ async fn delete(
   sqlx::query!("DELETE FROM locations WHERE id = $1", id)
     .execute(&mut *tx)
     .await?;
-  audit::record(&mut *tx, &access, ip, "location.deleted", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "location.deleted", id, json!({})).await?;
   publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
@@ -484,7 +481,6 @@ pub struct RunnerCreated {
 async fn create_runner(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<RunnerInput>,
 ) -> ApiResult<(StatusCode, Json<RunnerCreated>)> {
@@ -509,7 +505,6 @@ async fn create_runner(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "runner.created",
     runner.id,
     json!({ "name": runner.name, "location": location }),
@@ -524,7 +519,6 @@ async fn create_runner(
 async fn revoke_runner(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -538,7 +532,7 @@ async fn revoke_runner(
   sqlx::query!("UPDATE runners SET revoked_at = now() WHERE id = $1", id)
     .execute(&mut *tx)
     .await?;
-  audit::record(&mut *tx, &access, ip, "runner.revoked", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "runner.revoked", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

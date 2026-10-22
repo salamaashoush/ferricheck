@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::types::{non_empty, slugify};
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -60,7 +60,6 @@ pub struct ProjectInput {
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(body): Json<ProjectInput>,
 ) -> ApiResult<(StatusCode, Json<Project>)> {
   access.require(Role::Admin)?;
@@ -78,7 +77,7 @@ async fn create(
   )
   .fetch_one(&mut *tx)
   .await?;
-  audit::record(&mut *tx, &access, ip, "project.created", &slug, json!({ "name": name })).await?;
+  audit::record(&mut *tx, &access, "project.created", &slug, json!({ "name": name })).await?;
   tx.commit().await?;
   Ok((
     StatusCode::CREATED,
@@ -98,7 +97,6 @@ async fn create(
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(body): Json<ProjectInput>,
 ) -> ApiResult<StatusCode> {
@@ -119,7 +117,7 @@ async fn update(
   if updated.rows_affected() == 0 {
     return Err(ApiError::NotFound("project"));
   }
-  audit::record(&mut *tx, &access, ip, "project.updated", id, json!({ "name": name })).await?;
+  audit::record(&mut *tx, &access, "project.updated", id, json!({ "name": name })).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -130,7 +128,6 @@ async fn update(
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -160,7 +157,7 @@ async fn delete(
   if deleted.rows_affected() == 0 {
     return Err(ApiError::NotFound("project"));
   }
-  audit::record(&mut *tx, &access, ip, "project.deleted", id, json!({})).await?;
+  audit::record(&mut *tx, &access, "project.deleted", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

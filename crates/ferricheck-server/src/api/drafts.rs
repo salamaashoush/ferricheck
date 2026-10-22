@@ -17,6 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::audit;
 use crate::api::checks::{Trial, enqueue_trial};
 use crate::api::types::{Cursor, Page, non_empty};
 use crate::auth::OrgAccess;
@@ -163,6 +164,14 @@ async fn create(
   .execute(&mut *tx)
   .await?;
   wake_location(&mut *tx, input.location_id).await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "draft.created",
+    draft.id,
+    json!({ "goal": draft.goal, "url": draft.url, "locationId": input.location_id }),
+  )
+  .await?;
   tx.commit().await?;
   Ok((StatusCode::ACCEPTED, Json(draft)))
 }
@@ -243,6 +252,14 @@ async fn retry(
     access.org_id,
     "draft.updated",
     json!({ "draftId": id, "status": draft.status }),
+  )
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "draft.retried",
+    id,
+    json!({ "locationId": location }),
   )
   .await?;
   tx.commit().await?;
@@ -361,6 +378,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
       project: Some(draft.project_id),
       draft: Some(draft_id),
       user: draft.created_by,
+      audit: None,
       env: Vec::new(),
     },
   )

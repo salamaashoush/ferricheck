@@ -7,16 +7,19 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::headers::UserAgent;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::api::audit::{self, Scope};
 use crate::api::orgs::{OrgSummary, create_org};
 use crate::api::types::non_empty;
-use crate::auth::{Auth, ClientIp, SESSION_COOKIE};
+use crate::auth::{Auth, Client, ClientIp, SESSION_COOKIE};
 use crate::config::SESSION_TTL;
 use crate::crypto::{burn_password_check, hash_password, hash_token, new_token, verify_password};
 use crate::error::{ApiError, ApiResult};
+use crate::limiter::{self, Quota};
 use crate::mail::Mail;
 use crate::state::AppState;
 
@@ -134,6 +137,31 @@ fn time_duration(duration: std::time::Duration) -> time::Duration {
   time::Duration::seconds(i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
 }
 
+/// The person an account event is about, as the audit log names them.
+pub(crate) const fn person<'a>(user: Uuid, method: &'static str, client: &'a Client) -> audit::Actor<'a> {
+  audit::Actor {
+    user: Some(user),
+    key: None,
+    method,
+    client: Some(client),
+  }
+}
+
+/// Counts an attempt at an abuse-prone route against `key`, shared by every
+/// replica; refused once the key has spent its attempts for fifteen minutes.
+pub(crate) async fn attempt(state: &AppState, key: &str, refusal: &'static str) -> ApiResult<()> {
+  let quota = Quota {
+    name: "auth",
+    limit: state.config.auth_attempts,
+    window: std::time::Duration::from_mins(15),
+  };
+  if limiter::take(&state.db, &[(key.to_owned(), quota)]).await?.allowed {
+    Ok(())
+  } else {
+    Err(ApiError::TooMany(refusal))
+  }
+}
+
 fn check_password(password: &str) -> ApiResult<()> {
   if password.chars().count() < MIN_PASSWORD {
     return Err(ApiError::Unprocessable(format!(
@@ -187,14 +215,17 @@ pub(crate) async fn start_session(
   responses((status = 201, body = Me), (status = 409, description = "Email taken")))]
 async fn signup(
   State(state): State<AppState>,
-  ip: ClientIp,
+  client: Client,
   agent: Option<TypedHeader<UserAgent>>,
   jar: CookieJar,
   Json(body): Json<SignupRequest>,
 ) -> ApiResult<(StatusCode, CookieJar, Json<Me>)> {
-  if !state.auth_limiter.allow(&format!("signup:{:?}", ip.0)) {
-    return Err(ApiError::TooMany("too many attempts, try again later"));
-  }
+  attempt(
+    &state,
+    &format!("signup:{:?}", client.ip),
+    "too many attempts, try again later",
+  )
+  .await?;
   let name = non_empty("name", &body.name, 100)?;
   let email = normalize_email(&body.email)?;
   check_password(&body.password)?;
@@ -250,15 +281,41 @@ async fn signup(
     .execute(&mut *tx)
     .await?;
   }
+  if let Some(invitation) = &invitation {
+    audit::write(
+      &mut *tx,
+      Scope::Org(invitation.org_id),
+      person(user_id, "password", &client),
+      "member.joined",
+      user_id,
+      json!({ "email": email, "role": invitation.role, "signup": true }),
+    )
+    .await?;
+  }
   if let Some(org_name) = &body.organization {
-    create_org(&mut tx, user_id, org_name, None).await?;
+    let org = create_org(&mut tx, user_id, org_name, None).await?;
+    audit::write(
+      &mut *tx,
+      Scope::Org(org.id),
+      person(user_id, "password", &client),
+      "organization.created",
+      &org.slug,
+      json!({ "name": org.name }),
+    )
+    .await?;
   }
   tx.commit().await?;
 
   if !verified {
     send_verification(&state, user_id, &email).await?;
   }
-  let token = start_session(&state, user_id, agent.map(|TypedHeader(a)| a.to_string()), ip).await?;
+  let token = start_session(
+    &state,
+    user_id,
+    agent.map(|TypedHeader(a)| a.to_string()),
+    ClientIp(client.ip),
+  )
+  .await?;
   let me = load_me(&state, user_id).await?;
   Ok((StatusCode::CREATED, jar.add(session_cookie(&state, token)), Json(me)))
 }
@@ -267,21 +324,20 @@ async fn signup(
   responses((status = 200, body = Me), (status = 401, description = "Wrong email or password")))]
 async fn login(
   State(state): State<AppState>,
-  ip: ClientIp,
+  client: Client,
   agent: Option<TypedHeader<UserAgent>>,
   jar: CookieJar,
   Json(body): Json<LoginRequest>,
 ) -> ApiResult<(CookieJar, Json<Me>)> {
   let email = body.email.trim().to_lowercase();
-  let key = format!("login:{:?}:{email}", ip.0);
-  if !state.auth_limiter.allow(&key) {
-    return Err(ApiError::TooMany("too many attempts, try again in a few minutes"));
-  }
+  let key = format!("login:{:?}:{email}", client.ip);
+  attempt(&state, &key, "too many attempts, try again in a few minutes").await?;
   let row = sqlx::query!("SELECT id, password_hash FROM users WHERE email = $1", email)
     .fetch_optional(&state.db)
     .await?;
+  let account = row.as_ref().map(|row| row.id);
   let password = body.password;
-  let user_id = tokio::task::spawn_blocking(move || match row {
+  let verified = tokio::task::spawn_blocking(move || match row {
     Some(row)
       if row
         .password_hash
@@ -297,10 +353,40 @@ async fn login(
     },
   })
   .await
-  .map_err(anyhow::Error::from)?
-  .ok_or(ApiError::Unauthenticated)?;
-  state.auth_limiter.reset(&key);
-  let token = start_session(&state, user_id, agent.map(|TypedHeader(a)| a.to_string()), ip).await?;
+  .map_err(anyhow::Error::from)?;
+  let Some(user_id) = verified else {
+    // A wrong password for a real account is worth its organizations
+    // knowing about; an unknown address belongs to no one.
+    if let Some(user) = account {
+      audit::write(
+        &state.db,
+        Scope::MemberOrgs(user),
+        person(user, "password", &client),
+        "auth.login_failed",
+        user,
+        json!({ "email": email }),
+      )
+      .await?;
+    }
+    return Err(ApiError::Unauthenticated);
+  };
+  limiter::forget(&state.db, &key).await?;
+  audit::write(
+    &state.db,
+    Scope::MemberOrgs(user_id),
+    person(user_id, "password", &client),
+    "auth.login",
+    user_id,
+    json!({ "email": email }),
+  )
+  .await?;
+  let token = start_session(
+    &state,
+    user_id,
+    agent.map(|TypedHeader(a)| a.to_string()),
+    ClientIp(client.ip),
+  )
+  .await?;
   Ok((
     jar.add(session_cookie(&state, token)),
     Json(load_me(&state, user_id).await?),
@@ -308,11 +394,27 @@ async fn login(
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204)))]
-async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<(StatusCode, CookieJar)> {
+async fn logout(State(state): State<AppState>, client: Client, jar: CookieJar) -> ApiResult<(StatusCode, CookieJar)> {
   if let Some(cookie) = jar.get(SESSION_COOKIE) {
-    sqlx::query!("DELETE FROM sessions WHERE token_hash = $1", hash_token(cookie.value()))
-      .execute(&state.db)
+    let mut tx = state.db.begin().await?;
+    let ended = sqlx::query_scalar!(
+      "DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id",
+      hash_token(cookie.value())
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(user) = ended {
+      audit::write(
+        &mut *tx,
+        Scope::MemberOrgs(user),
+        person(user, "session", &client),
+        "auth.logout",
+        user,
+        json!({}),
+      )
       .await?;
+    }
+    tx.commit().await?;
   }
   Ok((
     StatusCode::NO_CONTENT,
@@ -334,7 +436,7 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   let organizations = sqlx::query_as!(
     OrgSummary,
     r#"SELECT o.id, o.slug, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
-       WHERE m.user_id = $1 ORDER BY o.name"#,
+       WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL ORDER BY o.name"#,
     user_id,
   )
   .fetch_all(&state.db)
@@ -369,19 +471,46 @@ pub struct UpdateMe {
 }
 
 #[utoipa::path(patch, path = "/api/v1/me", tag = "auth", request_body = UpdateMe, responses((status = 200, body = Me)))]
-async fn update_me(State(state): State<AppState>, auth: Auth, Json(body): Json<UpdateMe>) -> ApiResult<Json<Me>> {
+async fn update_me(
+  State(state): State<AppState>,
+  auth: Auth,
+  client: Client,
+  Json(body): Json<UpdateMe>,
+) -> ApiResult<Json<Me>> {
   let user_id = auth.user()?;
-  if let Some(name) = body.name {
-    let name = non_empty("name", &name, 100)?;
-    sqlx::query!("UPDATE users SET name = $2 WHERE id = $1", user_id, name)
-      .execute(&state.db)
-      .await?;
+  let name = body.name.map(|name| non_empty("name", &name, 100)).transpose()?;
+  let mut tx = state.db.begin().await?;
+  let before = sqlx::query!(
+    "SELECT name, weekly_digest FROM users WHERE id = $1 FOR UPDATE",
+    user_id
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  let after = sqlx::query!(
+    "UPDATE users SET name = coalesce($2, name), weekly_digest = coalesce($3, weekly_digest) WHERE id = $1
+     RETURNING name, weekly_digest",
+    user_id,
+    name,
+    body.weekly_digest,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  let changes = audit::diff(
+    &json!({ "name": before.name, "weeklyDigest": before.weekly_digest }),
+    &json!({ "name": after.name, "weeklyDigest": after.weekly_digest }),
+  );
+  if changes.as_object().is_some_and(|changes| !changes.is_empty()) {
+    audit::write(
+      &mut *tx,
+      Scope::MemberOrgs(user_id),
+      person(user_id, "session", &client),
+      "user.updated",
+      user_id,
+      json!({ "changes": changes }),
+    )
+    .await?;
   }
-  if let Some(digest) = body.weekly_digest {
-    sqlx::query!("UPDATE users SET weekly_digest = $2 WHERE id = $1", user_id, digest)
-      .execute(&state.db)
-      .await?;
-  }
+  tx.commit().await?;
   Ok(Json(load_me(&state, user_id).await?))
 }
 
@@ -399,6 +528,7 @@ pub struct ChangePassword {
 async fn change_password(
   State(state): State<AppState>,
   auth: Auth,
+  client: Client,
   Json(body): Json<ChangePassword>,
 ) -> ApiResult<StatusCode> {
   let user_id = auth.user()?;
@@ -428,6 +558,15 @@ async fn change_password(
     .execute(&mut *tx)
     .await?;
   }
+  audit::write(
+    &mut *tx,
+    Scope::MemberOrgs(user_id),
+    person(user_id, "session", &client),
+    "auth.password_changed",
+    user_id,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -467,30 +606,43 @@ pub struct TokenRequest {
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/verify-email", tag = "auth", request_body = TokenRequest, responses((status = 204)))]
-async fn verify_email(State(state): State<AppState>, Json(body): Json<TokenRequest>) -> ApiResult<StatusCode> {
+async fn verify_email(
+  State(state): State<AppState>,
+  client: Client,
+  Json(body): Json<TokenRequest>,
+) -> ApiResult<StatusCode> {
+  let mut tx = state.db.begin().await?;
   let user = sqlx::query_scalar!(
     "UPDATE email_tokens SET used_at = now()
      WHERE token_hash = $1 AND purpose = 'verify' AND used_at IS NULL AND expires_at > now() RETURNING user_id",
     hash_token(&body.token),
   )
-  .fetch_optional(&state.db)
+  .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::BadRequest("that link is invalid or expired".to_owned()))?;
   sqlx::query!(
     "UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1",
     user
   )
-  .execute(&state.db)
+  .execute(&mut *tx)
   .await?;
+  audit::write(
+    &mut *tx,
+    Scope::MemberOrgs(user),
+    person(user, "session", &client),
+    "auth.email_verified",
+    user,
+    json!({}),
+  )
+  .await?;
+  tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(post, path = "/api/v1/me/resend-verification", tag = "auth", responses((status = 204)))]
 async fn resend_verification(State(state): State<AppState>, auth: Auth) -> ApiResult<StatusCode> {
   let user_id = auth.user()?;
-  if !state.auth_limiter.allow(&format!("verify:{user_id}")) {
-    return Err(ApiError::TooMany("too many emails, try again later"));
-  }
+  attempt(&state, &format!("verify:{user_id}"), "too many emails, try again later").await?;
   let row = sqlx::query!(
     r#"SELECT email::text AS "email!", email_verified_at FROM users WHERE id = $1"#,
     user_id
@@ -512,18 +664,30 @@ pub struct ForgotPassword {
 #[utoipa::path(post, path = "/api/v1/auth/forgot-password", tag = "auth", request_body = ForgotPassword, responses((status = 204)))]
 async fn forgot_password(
   State(state): State<AppState>,
-  ip: ClientIp,
+  client: Client,
   Json(body): Json<ForgotPassword>,
 ) -> ApiResult<StatusCode> {
   let email = body.email.trim().to_lowercase();
-  if !state.auth_limiter.allow(&format!("forgot:{:?}", ip.0)) {
-    return Err(ApiError::TooMany("too many attempts, try again later"));
-  }
+  attempt(
+    &state,
+    &format!("forgot:{:?}", client.ip),
+    "too many attempts, try again later",
+  )
+  .await?;
   if let Some(user) = sqlx::query_scalar!("SELECT id FROM users WHERE email = $1", email)
     .fetch_optional(&state.db)
     .await?
   {
     let token = issue_email_token(&state, user, "reset", 1.0).await?;
+    audit::write(
+      &state.db,
+      Scope::MemberOrgs(user),
+      person(user, "password", &client),
+      "auth.password_reset_requested",
+      user,
+      json!({ "email": email }),
+    )
+    .await?;
     let link = state.config.link(&format!("/reset-password?token={token}"));
     state
       .mailer
@@ -548,7 +712,11 @@ pub struct ResetPassword {
 /// Sets the password, verifies the email (the link reached it) and signs out
 /// every session.
 #[utoipa::path(post, path = "/api/v1/auth/reset-password", tag = "auth", request_body = ResetPassword, responses((status = 204)))]
-async fn reset_password(State(state): State<AppState>, Json(body): Json<ResetPassword>) -> ApiResult<StatusCode> {
+async fn reset_password(
+  State(state): State<AppState>,
+  client: Client,
+  Json(body): Json<ResetPassword>,
+) -> ApiResult<StatusCode> {
   check_password(&body.password)?;
   let hash = hash_blocking(body.password).await?;
   let mut tx = state.db.begin().await?;
@@ -570,6 +738,15 @@ async fn reset_password(State(state): State<AppState>, Json(body): Json<ResetPas
   sqlx::query!("DELETE FROM sessions WHERE user_id = $1", user)
     .execute(&mut *tx)
     .await?;
+  audit::write(
+    &mut *tx,
+    Scope::MemberOrgs(user),
+    person(user, "password", &client),
+    "auth.password_reset",
+    user,
+    json!({}),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -605,11 +782,29 @@ async fn list_sessions(State(state): State<AppState>, auth: Auth) -> ApiResult<J
 }
 
 #[utoipa::path(delete, path = "/api/v1/me/sessions/{id}", tag = "auth", params(("id" = Uuid, Path)), responses((status = 204)))]
-async fn revoke_session(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+async fn revoke_session(
+  State(state): State<AppState>,
+  auth: Auth,
+  client: Client,
+  Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
   let user_id = auth.user()?;
-  sqlx::query!("DELETE FROM sessions WHERE id = $1 AND user_id = $2", id, user_id)
-    .execute(&state.db)
+  let mut tx = state.db.begin().await?;
+  let revoked = sqlx::query!("DELETE FROM sessions WHERE id = $1 AND user_id = $2", id, user_id)
+    .execute(&mut *tx)
     .await?;
+  if revoked.rows_affected() > 0 {
+    audit::write(
+      &mut *tx,
+      Scope::MemberOrgs(user_id),
+      person(user_id, "session", &client),
+      "auth.session_revoked",
+      id,
+      json!({}),
+    )
+    .await?;
+  }
+  tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
 
@@ -619,6 +814,7 @@ async fn revoke_session(State(state): State<AppState>, auth: Auth, Path(id): Pat
 async fn accept_invitation(
   State(state): State<AppState>,
   auth: Auth,
+  client: Client,
   Json(body): Json<TokenRequest>,
 ) -> ApiResult<Json<OrgSummary>> {
   let user_id = auth.user()?;
@@ -647,6 +843,15 @@ async fn accept_invitation(
     user_id,
   )
   .fetch_one(&mut *tx)
+  .await?;
+  audit::write(
+    &mut *tx,
+    Scope::Org(invitation.org_id),
+    person(user_id, "session", &client),
+    "member.joined",
+    user_id,
+    json!({ "role": invitation.role }),
+  )
   .await?;
   tx.commit().await?;
   Ok(Json(org))

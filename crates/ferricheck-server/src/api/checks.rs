@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::api::audit;
 use crate::api::check_edits::record_version;
 use crate::api::types::non_empty;
-use crate::auth::{ClientIp, OrgAccess};
+use crate::auth::OrgAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -318,7 +318,7 @@ const fn yes() -> bool {
 /// A check input that passed validation, in the shape the database stores.
 pub(crate) struct Validated {
   project: Uuid,
-  name: String,
+  pub(crate) name: String,
   config: CheckConfig,
   enabled: bool,
   interval: i32,
@@ -351,9 +351,7 @@ pub(crate) async fn validate(
   config.validate()?;
   check_references(state, org, Some(input.project_id), &config).await?;
   let kind = config.kind();
-  let plan = sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1", org)
-    .fetch_one(&state.db)
-    .await?;
+  let (plan, controls) = crate::api::data::load(&state.db, org).await?;
   let limits = plans::limits(&plan);
 
   if kind == CheckKind::Heartbeat {
@@ -381,7 +379,11 @@ pub(crate) async fn validate(
   if input.retries > 3 {
     return Err(ApiError::invalid("retries", "at most 3 retries"));
   }
-  if let Some(refusal) = config.capture().and_then(|policy| limits.capture_refusal(policy)) {
+  if let Some(refusal) = config.capture().and_then(|policy| {
+    limits
+      .capture_refusal(policy)
+      .or_else(|| controls.capture_refusal(policy))
+  }) {
     return Err(ApiError::invalid("config.capture", refusal));
   }
 
@@ -884,7 +886,6 @@ pub(crate) async fn store(
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
   access.write()?;
@@ -895,7 +896,6 @@ async fn create(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "check.created",
     id,
     json!({ "name": valid.name, "kind": valid.kind() }),
@@ -911,7 +911,6 @@ async fn create(
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<CheckInput>,
 ) -> ApiResult<Json<Check>> {
@@ -921,14 +920,13 @@ async fn update(
   let mut tx = state.db.begin().await?;
   let (_, changed) = store(&mut tx, access.org_id, Some(id), None, &valid, FirstRun::Now).await?;
   if changed {
-    record_version(&mut tx, id, &access).await?;
+    let delta = record_version(&mut tx, id, &access).await?;
     audit::record(
       &mut *tx,
       &access,
-      ip,
       "check.updated",
       id,
-      json!({ "name": valid.name, "enabled": valid.enabled }),
+      json!({ "name": valid.name, "changes": delta }),
     )
     .await?;
     publish(&mut *tx, access.org_id, "check.updated", json!({ "checkId": id })).await?;
@@ -942,7 +940,6 @@ async fn update(
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
@@ -959,7 +956,7 @@ async fn delete(
   sqlx::query!("DELETE FROM runs WHERE check_id = $1", id)
     .execute(&mut *tx)
     .await?;
-  audit::record(&mut *tx, &access, ip, "check.deleted", id, json!({ "name": name })).await?;
+  audit::record(&mut *tx, &access, "check.deleted", id, json!({ "name": name })).await?;
   publish(
     &mut *tx,
     access.org_id,
@@ -1029,6 +1026,14 @@ async fn run_now(
   for job in &jobs {
     wake_location(&mut *tx, job.location_id).await?;
   }
+  audit::record(
+    &mut *tx,
+    &access,
+    "check.run",
+    id,
+    json!({ "locations": jobs.iter().map(|job| job.location_id).collect::<Vec<_>>() }),
+  )
+  .await?;
   tx.commit().await?;
   Ok((
     StatusCode::ACCEPTED,
@@ -1054,7 +1059,6 @@ pub struct Mute {
 async fn mute(
   State(state): State<AppState>,
   access: OrgAccess,
-  ip: ClientIp,
   Path(path): Path<(String, Uuid)>,
   Json(body): Json<Mute>,
 ) -> ApiResult<StatusCode> {
@@ -1081,7 +1085,6 @@ async fn mute(
   audit::record(
     &mut *tx,
     &access,
-    ip,
     "check.muted",
     id,
     json!({ "until": body.until, "reason": reason }),
@@ -1187,6 +1190,7 @@ async fn test_config(
       draft: None,
       user: access.actor.user_id(),
       env: body.env,
+      audit: Some(&access),
     },
   )
   .await?;
@@ -1201,6 +1205,8 @@ pub struct Trial<'a> {
   pub draft: Option<Uuid>,
   pub user: Option<Uuid>,
   pub env: Vec<EnvOverride>,
+  /// Records the test in the audit log as this caller's.
+  pub audit: Option<&'a OrgAccess>,
 }
 
 /// The key of a trial job's payload holding its sealed `env` overrides,
@@ -1226,6 +1232,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     draft,
     user,
     env,
+    audit,
   } = trial;
   let usable = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
@@ -1262,6 +1269,17 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   .fetch_one(&mut *tx)
   .await?;
   wake_location(&mut *tx, location).await?;
+  if let Some(access) = audit {
+    let names: Vec<&str> = env.iter().map(|var| var.name.as_str()).collect();
+    audit::record(
+      &mut *tx,
+      access,
+      "check.tested",
+      id,
+      json!({ "kind": config.kind(), "locationId": location, "env": names }),
+    )
+    .await?;
+  }
   tx.commit().await?;
   Ok(id)
 }

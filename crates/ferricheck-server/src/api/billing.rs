@@ -118,6 +118,14 @@ async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult
   let url = session["url"]
     .as_str()
     .ok_or_else(|| ApiError::Unavailable("billing: no checkout URL".to_owned()))?;
+  crate::api::audit::record(
+    &state.db,
+    &access,
+    "billing.checkout_started",
+    &org.slug,
+    json!({ "session": session["id"] }),
+  )
+  .await?;
   Ok(Json(Redirect { url: url.to_owned() }))
 }
 
@@ -302,13 +310,14 @@ async fn apply(
   .fetch_optional(&mut *tx)
   .await?;
   if let Some(plan) = changed {
-    sqlx::query!(
-      "INSERT INTO audit_log (org_id, action, target, data) VALUES ($1, 'billing.changed', $2, $3)",
-      org,
+    crate::api::audit::write(
+      &mut *tx,
+      crate::api::audit::Scope::Org(org),
+      crate::api::audit::Actor::SYSTEM,
+      "billing.changed",
       plan,
       json!({ "event": event, "status": status }),
     )
-    .execute(&mut *tx)
     .await?;
   }
   tx.commit().await?;
