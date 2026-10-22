@@ -717,7 +717,18 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
     .await;
   assert_eq!(manual.status, StatusCode::CREATED);
 
-  let changed = deploy(json!([home("https://example.com/v2")]), false).await;
+  // Deleting a check with an API key takes the plan's token.
+  let held = deploy(json!([home("https://example.com/v2")]), false).await;
+  assert_eq!(held.status, StatusCode::PRECONDITION_REQUIRED, "{}", held.body);
+  let confirmation = held.body["error"]["confirmation"]["token"].as_str().unwrap();
+  let changed = app
+    .post(
+      &format!("/api/v1/orgs/{org}/deploy"),
+      &token,
+      json!({ "project": "default", "checks": [home("https://example.com/v2")], "confirmation": confirmation }),
+    )
+    .await;
+  assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
   assert_eq!(changed.body["updated"], json!(["home"]));
   assert_eq!(changed.body["deleted"], json!(["api"]));
   let checks = app.get(&format!("/api/v1/orgs/{org}/checks"), &cookie).await;
@@ -1013,10 +1024,11 @@ async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
   );
 }
 
-/// One JSON-RPC exchange with the MCP endpoint; answers may come as JSON or
-/// as a single server-sent event.
-async fn mcp(
-  app: &TestApp,
+/// One JSON-RPC exchange with the MCP endpoint of `router`; answers may come
+/// as JSON or as a single server-sent event. Returns any session id the
+/// server handed out with the answer.
+async fn mcp_on(
+  router: &axum::Router,
   token: &str,
   session: Option<&str>,
   message: serde_json::Value,
@@ -1031,8 +1043,12 @@ async fn mcp(
   if let Some(session) = session {
     request = request.header("mcp-session-id", session);
   }
+  // After `initialize`, a client names its protocol on every request.
+  if message["method"] != "initialize" {
+    request = request.header("mcp-protocol-version", "2025-06-18");
+  }
   let response = tower::ServiceExt::oneshot(
-    app.router.clone(),
+    router.clone(),
     request.body(axum::body::Body::from(message.to_string())).unwrap(),
   )
   .await
@@ -1055,9 +1071,24 @@ async fn mcp(
   (session, json)
 }
 
+async fn mcp(
+  app: &TestApp,
+  token: &str,
+  session: Option<&str>,
+  message: serde_json::Value,
+) -> (Option<String>, serde_json::Value) {
+  mcp_on(&app.router, token, session, message).await
+}
+
+fn initialize() -> serde_json::Value {
+  json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+          "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } })
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn agents_reach_checks_over_mcp(pool: PgPool) {
-  let app = TestApp::new(pool);
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let project = app.project(&cookie, &org).await;
   let created = app
@@ -1077,64 +1108,26 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     .await;
   let token = key.body["token"].as_str().unwrap().to_owned();
 
-  let (session, init) = mcp(
-    &app,
-    &token,
-    None,
-    json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
-  )
-  .await;
+  let (session, init) = mcp(&app, &token, None, initialize()).await;
   assert_eq!(init["result"]["serverInfo"]["name"], "ferricheck", "{init}");
-  let session = session.as_deref();
-  mcp(
-    &app,
-    &token,
-    session,
-    json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-  )
-  .await;
+  assert_eq!(session, None, "no session for any one replica to hold");
 
   let (_, tools) = mcp(
     &app,
     &token,
-    session,
+    None,
     json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
   )
   .await;
-  let names: Vec<&str> = tools["result"]["tools"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|t| t["name"].as_str().unwrap())
-    .collect();
-  assert!(names.contains(&"list_checks") && names.contains(&"deploy"), "{names:?}");
-
-  let (_, listed) = mcp(
-    &app,
-    &token,
-    session,
-    json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_checks", "arguments": {} } }),
-  )
-  .await;
-  let text = listed["result"]["content"][0]["text"].as_str().unwrap();
-  assert!(text.contains("Backups"), "{text}");
-
-  // A viewer key cannot run checks through MCP either.
-  let id = created.body["id"].as_str().unwrap();
-  let (_, denied) = mcp(
-    &app,
-    &token,
-    session,
-    json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "run_check", "arguments": { "id": id } } }),
-  )
-  .await;
-  assert!(denied.to_string().contains("viewers cannot make changes"), "{denied}");
-
+  let tools = tools["result"]["tools"].as_array().unwrap().clone();
+  let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
   for name in [
+    "list_checks",
+    "deploy",
     "list_projects",
     "list_locations",
     "get_job",
+    "wait_for_job",
     "test_check",
     "update_check",
     "pause_check",
@@ -1143,15 +1136,42 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     "resolve_incident",
     "trigger_checks",
     "get_batch",
+    "wait_for_batch",
   ] {
     assert!(names.contains(&name), "{name} missing from {names:?}");
   }
-  let schema = &tools["result"]["tools"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .find(|t| t["name"] == "create_check")
-    .unwrap()["inputSchema"];
+  let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
+  for listed in &tools {
+    let output = &listed["outputSchema"];
+    assert_eq!(
+      output["type"], "object",
+      "{} needs an object output schema",
+      listed["name"]
+    );
+    jsonschema::meta::validate(output).unwrap_or_else(|e| panic!("{}: {e}", listed["name"]));
+    assert!(
+      !output.to_string().contains("#/components/"),
+      "{} has a dangling reference",
+      listed["name"]
+    );
+    assert!(
+      listed["annotations"].is_object(),
+      "{} has no annotations",
+      listed["name"]
+    );
+  }
+  assert_eq!(tool("list_checks")["annotations"]["readOnlyHint"], true);
+  assert_eq!(tool("deploy")["annotations"]["destructiveHint"], true);
+  assert_eq!(tool("deploy")["annotations"]["idempotentHint"], true);
+  assert_eq!(tool("trigger_checks")["annotations"]["idempotentHint"], false);
+  assert_eq!(tool("resume_check")["annotations"]["destructiveHint"], false);
+  for writes in ["run_check", "create_check", "test_check", "trigger_checks", "deploy"] {
+    assert!(
+      tool(writes)["inputSchema"]["properties"]["idempotency_key"].is_object(),
+      "{writes} takes an idempotency key"
+    );
+  }
+  let schema = tool("create_check")["inputSchema"].clone();
   assert_eq!(schema["properties"]["check"]["$ref"], "#/$defs/CheckInput", "{schema}");
   for definition in ["CheckInput", "CheckConfig", "HttpConfig", "BrowserConfig"] {
     assert!(schema["$defs"][definition].is_object(), "{definition} not embedded");
@@ -1160,6 +1180,34 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     !schema.to_string().contains("#/components/"),
     "every reference resolves"
   );
+
+  let viewer = Agent::open(&app, &token, &tools).await;
+  let listed = viewer.call("list_checks", json!({})).await.unwrap();
+  assert_eq!(listed["items"][0]["name"], "Backups", "{listed}");
+
+  // A viewer key cannot run checks through MCP either, and hears why as a
+  // tool result rather than a protocol error.
+  let id = created.body["id"].as_str().unwrap();
+  let (_, denied) = mcp(
+    &app,
+    &token,
+    None,
+    json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "run_check", "arguments": { "id": id } } }),
+  )
+  .await;
+  assert!(denied["error"].is_null(), "{denied}");
+  assert_eq!(denied["result"]["isError"], true, "{denied}");
+  assert_eq!(denied["result"]["structuredContent"]["error"]["code"], "forbidden");
+  let text = denied["result"]["content"][0]["text"].as_str().unwrap();
+  assert!(
+    text.contains("viewers cannot make changes") && text.contains("role"),
+    "{text}"
+  );
+  let missing = viewer
+    .call("get_run", json!({ "id": uuid::Uuid::now_v7() }))
+    .await
+    .unwrap_err();
+  assert!(missing.contains("not found") && missing.contains("list_"), "{missing}");
 
   // A member's agent can write a check, try it, change it and run it.
   let (location, runner) = app.location(&cookie, &org).await;
@@ -1170,12 +1218,12 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
       json!({ "name": "agent", "role": "member" }),
     )
     .await;
-  let agent = Agent::open(&app, key.body["token"].as_str().unwrap()).await;
+  let agent = Agent::open(&app, key.body["token"].as_str().unwrap(), &tools).await;
   let projects = agent.call("list_projects", json!({})).await.unwrap();
-  assert_eq!(projects[0]["id"], project.as_str());
+  assert_eq!(projects["items"][0]["id"], project.as_str());
   let locations = agent.call("list_locations", json!({})).await.unwrap();
   assert!(
-    locations
+    locations["items"]
       .as_array()
       .unwrap()
       .iter()
@@ -1183,16 +1231,33 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     "{locations}"
   );
 
+  let definition = json!({ "projectId": project, "name": "Home", "kind": "http", "intervalSeconds": 300,
+          "locations": [location], "tags": ["smoke"], "config": { "url": "https://example.com/", "method": "HEAD" },
+          "severity": "critical", "retryElsewhere": true, "retryDelaySeconds": 30, "retries": 2 });
   let check = agent
     .call(
       "create_check",
-      json!({ "check": { "projectId": project, "name": "Home", "kind": "http", "intervalSeconds": 300,
-              "locations": [location], "tags": ["smoke"], "config": { "url": "https://example.com/", "method": "HEAD" },
-              "severity": "critical", "retryElsewhere": true, "retryDelaySeconds": 30, "retries": 2 } }),
+      json!({ "check": definition, "idempotency_key": "create-home-1" }),
     )
     .await
     .unwrap();
+  let retried = agent
+    .call(
+      "create_check",
+      json!({ "check": definition, "idempotency_key": "create-home-1" }),
+    )
+    .await
+    .unwrap();
+  assert_eq!(retried["id"], check["id"], "a retried create returns the first check");
   let id = check["id"].as_str().unwrap().to_owned();
+  let invalid = agent
+    .call("update_check", json!({ "id": id, "timeout_ms": 10 }))
+    .await
+    .unwrap_err();
+  assert!(
+    invalid.contains("`timeoutMs`") && invalid.contains("call again"),
+    "{invalid}"
+  );
   let updated = agent
     .call(
       "update_check",
@@ -1225,7 +1290,11 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   assert!(muted["mutedUntil"].is_string());
   let stored = app.get(&format!("/api/v1/orgs/{org}/checks/{id}"), &cookie).await;
   assert!(stored.body["mutedUntil"].is_string());
+  let overview = agent.call("get_check", json!({ "id": id })).await.unwrap();
+  assert_eq!(overview["check"]["id"], id.as_str());
 
+  // A test waited on returns the moment its runner reports, with its
+  // artifacts as links rather than inline.
   let trial = agent
     .call(
       "test_check",
@@ -1233,101 +1302,274 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     )
     .await
     .unwrap();
-  let job = agent.call("get_job", json!({ "id": trial["jobId"] })).await.unwrap();
+  let job = trial["jobId"].as_str().unwrap().to_owned();
+  let queued = agent.call("get_job", json!({ "id": job })).await.unwrap();
   assert_eq!(
-    (job["kind"].clone(), job["status"].clone()),
+    (queued["kind"].clone(), queued["status"].clone()),
     (json!("trial"), json!("queued"))
   );
+  let reporter = {
+    let (router, runner, job) = (app.router.clone(), runner.clone(), job.clone());
+    tokio::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+      runner_reports(&router, &runner, &job, "failed", true).await;
+    })
+  };
+  let started = std::time::Instant::now();
+  let (finished, links) = agent
+    .call_with_links("wait_for_job", json!({ "id": job, "timeout_seconds": 20 }))
+    .await
+    .unwrap();
+  reporter.await.unwrap();
+  assert_eq!(finished["status"], "done", "{finished}");
+  assert!(
+    started.elapsed() < std::time::Duration::from_secs(4),
+    "woken by the report, not a timer: {:?}",
+    started.elapsed()
+  );
+  let trace = &finished["result"]["artifacts"][0];
+  let url = format!("{}/api/v1/orgs/{org}/jobs/{job}/artifacts/trace.zip", common::ORIGIN);
+  assert_eq!(trace["url"], url.as_str(), "{finished}");
+  assert!(
+    links
+      .iter()
+      .any(|link| link["type"] == "resource_link" && link["uri"] == url.as_str()),
+    "{links:?}"
+  );
+  let log = finished["result"]["detail"]["log"].as_str().unwrap();
+  assert!(log.len() < 5000 && log.contains("cut here"), "long output is cut");
 
   let batch = agent
-    .call("trigger_checks", json!({ "tags": ["smoke"] }))
+    .call(
+      "trigger_checks",
+      json!({ "tags": ["smoke"], "idempotency_key": "smoke-after-release-42" }),
+    )
     .await
     .unwrap();
   assert_eq!(batch["status"], "pending");
+  let again = agent
+    .call(
+      "trigger_checks",
+      json!({ "tags": ["smoke"], "idempotency_key": "smoke-after-release-42" }),
+    )
+    .await
+    .unwrap();
+  assert_eq!(again["id"], batch["id"], "a retried trigger starts no second batch");
   let batch_job = batch["runs"][0]["jobId"].as_str().unwrap().to_owned();
-  app
-    .post(
-      "/runner/v1/claim",
-      &runner,
-      json!({ "capacity": 8, "waitMs": 0, "version": "test" }),
-    )
-    .await;
-  let reported = app
-    .post(
-      &format!("/runner/v1/jobs/{batch_job}/report"),
-      &runner,
-      json!({ "status": "failed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 90, "error": "expected 200, got 500" }),
-    )
-    .await;
-  assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
-  let settled = agent.call("get_batch", json!({ "id": batch["id"] })).await.unwrap();
-  assert_eq!(settled["status"], "failed");
+  let reporter = {
+    let (router, runner) = (app.router.clone(), runner.clone());
+    tokio::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+      runner_reports(&router, &runner, &batch_job, "failed", false).await;
+    })
+  };
+  let settled = agent
+    .call("wait_for_batch", json!({ "id": batch["id"], "timeout_seconds": 20 }))
+    .await
+    .unwrap();
+  reporter.await.unwrap();
+  assert_eq!(settled["status"], "failed", "{settled}");
+  let run = settled["runs"][0]["runId"].as_str().unwrap();
+  let (detail, links) = agent.call_with_links("get_run", json!({ "id": run })).await.unwrap();
+  assert_eq!(detail["status"], "failed");
+  assert!(links.is_empty(), "a run without artifacts links to nothing");
 
   let open = agent.call("list_incidents", json!({ "status": "open" })).await.unwrap();
   let resolved = agent
     .call(
       "resolve_incident",
-      json!({ "id": open[0]["id"], "note": "Rolled back the release" }),
+      json!({ "id": open["items"][0]["id"], "note": "Rolled back the release" }),
     )
     .await
     .unwrap();
   assert_eq!(resolved["status"], "resolved", "{resolved}");
 }
 
-/// An initialized MCP session.
+/// The runner claims what is queued and reports `job` with `status`; with
+/// `evidence`, a trace and a long log come along.
+async fn runner_reports(router: &axum::Router, runner: &str, job: &str, status: &str, evidence: bool) {
+  let send = |path: String, body: Vec<u8>, content_type: &'static str| {
+    let method = if path.contains("/artifacts/") {
+      Method::PUT
+    } else {
+      Method::POST
+    };
+    let request = axum::http::Request::builder()
+      .method(method)
+      .uri(path)
+      .header("authorization", format!("Bearer {runner}"))
+      .header("content-type", content_type)
+      .body(axum::body::Body::from(body))
+      .unwrap();
+    tower::ServiceExt::oneshot(router.clone(), request)
+  };
+  let claim = json!({ "capacity": 8, "waitMs": 0, "version": "test" });
+  let claimed = send(
+    "/runner/v1/claim".to_owned(),
+    claim.to_string().into_bytes(),
+    "application/json",
+  )
+  .await
+  .unwrap();
+  assert_eq!(claimed.status(), StatusCode::OK);
+  let mut artifacts = Vec::new();
+  if evidence {
+    let uploaded = send(
+      format!("/runner/v1/jobs/{job}/artifacts/trace.zip"),
+      b"PK not really a zip".to_vec(),
+      "application/zip",
+    )
+    .await
+    .unwrap();
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let bytes = http_body_util::BodyExt::collect(uploaded.into_body())
+      .await
+      .unwrap()
+      .to_bytes();
+    let mut artifact: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    artifact["kind"] = json!("trace");
+    artifacts.push(artifact);
+  }
+  let log = if evidence { "x".repeat(10_000) } else { String::new() };
+  let report = json!({ "status": status, "startedAt": "2026-10-22T10:00:00Z", "durationMs": 90,
+                       "error": "expected 200, got 500", "detail": { "log": log }, "artifacts": artifacts });
+  let reported = send(
+    format!("/runner/v1/jobs/{job}/report"),
+    report.to_string().into_bytes(),
+    "application/json",
+  )
+  .await
+  .unwrap();
+  assert_eq!(reported.status(), StatusCode::NO_CONTENT);
+}
+
+/// An MCP client: it sends `initialize` once, as a client on a protocol
+/// before 2026-07-28 does, then calls tools without any session.
 struct Agent<'a> {
-  app: &'a TestApp,
+  router: &'a axum::Router,
   token: String,
-  session: Option<String>,
+  tools: Vec<serde_json::Value>,
   next: std::cell::Cell<u64>,
 }
 
 impl<'a> Agent<'a> {
-  async fn open(app: &'a TestApp, token: &str) -> Self {
-    let (session, _) = mcp(
-      app,
+  async fn open(app: &'a TestApp, token: &str, tools: &[serde_json::Value]) -> Self {
+    Self::on(&app.router, token, tools).await
+  }
+
+  async fn on(router: &'a axum::Router, token: &str, tools: &[serde_json::Value]) -> Self {
+    let (session, _) = mcp_on(router, token, None, initialize()).await;
+    assert_eq!(session, None);
+    mcp_on(
+      router,
       token,
       None,
-      json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
-              "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
-    )
-    .await;
-    mcp(
-      app,
-      token,
-      session.as_deref(),
       json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
     )
     .await;
     Self {
-      app,
+      router,
       token: token.to_owned(),
-      session,
+      tools: tools.to_vec(),
       next: std::cell::Cell::new(2),
     }
   }
 
-  /// The tool's JSON answer, or the error it reported.
+  /// The tool's structured answer, or the error it reported.
   async fn call(&self, name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
+    self.call_with_links(name, arguments).await.map(|(value, _)| value)
+  }
+
+  /// The structured answer, checked against the tool's output schema and
+  /// its text copy, with the content blocks after the text.
+  async fn call_with_links(
+    &self,
+    name: &str,
+    arguments: serde_json::Value,
+  ) -> Result<(serde_json::Value, Vec<serde_json::Value>), String> {
     let id = self.next.replace(self.next.get() + 1);
-    let (_, answer) = mcp(
-      self.app,
+    let (_, answer) = mcp_on(
+      self.router,
       &self.token,
-      self.session.as_deref(),
+      None,
       json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } }),
     )
     .await;
     if let Some(error) = answer["error"]["message"].as_str() {
-      return Err(error.to_owned());
+      panic!("{name} answered with a protocol error: {error}");
     }
-    let text = answer["result"]["content"][0]["text"]
+    let result = &answer["result"];
+    let text = result["content"][0]["text"]
       .as_str()
       .ok_or_else(|| answer.to_string())?;
-    if answer["result"]["isError"] == true {
+    if result["isError"] == true {
       return Err(text.to_owned());
     }
-    serde_json::from_str(text).map_err(|e| format!("{e}: {text}"))
+    let structured = result["structuredContent"].clone();
+    assert_eq!(
+      serde_json::from_str::<serde_json::Value>(text).unwrap(),
+      structured,
+      "{name}: the text copy is the structured answer"
+    );
+    let tool = self.tools.iter().find(|t| t["name"] == name).unwrap();
+    let validator = jsonschema::validator_for(&tool["outputSchema"]).unwrap();
+    if let Err(error) = validator.validate(&structured) {
+      panic!("{name}'s answer does not fit its output schema: {error}\n{structured}");
+    }
+    let links = result["content"].as_array().unwrap()[1..].to_vec();
+    Ok((structured, links))
   }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn any_replica_answers_any_mcp_call(pool: PgPool) {
+  let first = TestApp::new(pool.clone());
+  let second = TestApp::new(pool);
+  let (cookie, org) = first.signup("salama@example.com", "Acme").await;
+  let key = first
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "agent", "role": "viewer" }),
+    )
+    .await;
+  let token = key.body["token"].as_str().unwrap();
+
+  // Initialized against one replica, the client's next call lands on another.
+  let (session, _) = mcp_on(&first.router, token, None, initialize()).await;
+  assert_eq!(session, None);
+  let (_, listed) = mcp_on(
+    &second.router,
+    token,
+    None,
+    json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_projects", "arguments": {} } }),
+  )
+  .await;
+  assert_eq!(
+    listed["result"]["structuredContent"]["items"][0]["slug"], "default",
+    "{listed}"
+  );
+
+  // A client whose old session id another replica never saw is not refused.
+  let (_, stale) = mcp_on(
+    &second.router,
+    token,
+    Some("a-session-from-another-replica"),
+    json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
+  )
+  .await;
+  assert!(stale["result"]["tools"].is_array(), "{stale}");
+
+  // A client on an older protocol is answered in its own.
+  let (_, old) = mcp_on(
+    &second.router,
+    token,
+    None,
+    json!({ "jsonrpc": "2.0", "id": 4, "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "old", "version": "1" } } }),
+  )
+  .await;
+  assert_eq!(old["result"]["protocolVersion"], "2025-03-26", "{old}");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -1713,5 +1955,358 @@ async fn failed_drafts_retry_from_the_page(pool: PgPool) {
     app.post(&retry, &cookie, json!({})).await.status,
     StatusCode::CONFLICT,
     "twice in a row starts it once"
+  );
+}
+
+async fn api_key(app: &TestApp, cookie: &str, org: &str, role: &str) -> String {
+  let key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      cookie,
+      json!({ "name": role, "role": role }),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  key.body["token"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn idempotency_keys_replay_the_first_answer(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let token = api_key(&app, &cookie, &org, "member").await;
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  let batches = format!("/api/v1/orgs/{org}/batches");
+  let home = json!({ "projectId": project, "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
+                     "intervalSeconds": 300, "locations": [location], "tags": ["smoke"] });
+  let post = |path: &str, body: serde_json::Value, key: &str| {
+    let (app, token, path, key) = (&app, token.clone(), path.to_owned(), key.to_owned());
+    async move {
+      app
+        .request_with(
+          Method::POST,
+          &path,
+          Some(&token),
+          Some(body),
+          &[("idempotency-key", &key)],
+        )
+        .await
+    }
+  };
+  let count = |sql: &'static str| {
+    let db = app.state.db.clone();
+    async move { sqlx::query_scalar::<_, i64>(sql).fetch_one(&db).await.unwrap() }
+  };
+
+  let created = post(&checks, home.clone(), "create-home").await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert!(created.headers.get("idempotent-replayed").is_none());
+  // The same request again, its fields in another order and the key quoted
+  // as the draft writes it.
+  let mut reordered = serde_json::Map::new();
+  for (field, value) in home.as_object().unwrap().iter().rev() {
+    reordered.insert(field.clone(), value.clone());
+  }
+  let replayed = post(&checks, serde_json::Value::Object(reordered), "\"create-home\"").await;
+  assert_eq!(replayed.status, StatusCode::CREATED);
+  assert_eq!(replayed.body, created.body, "the first answer comes back");
+  assert_eq!(replayed.headers["idempotent-replayed"], "true");
+  assert_eq!(count("SELECT count(*) FROM checks").await, 1, "and nothing ran twice");
+
+  let mut renamed = home.clone();
+  renamed["name"] = json!("Home 2");
+  let reused = post(&checks, renamed.clone(), "create-home").await;
+  assert_eq!(reused.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(reused.body["error"]["code"], "idempotency_key_reused");
+
+  // A failed request leaves its key free for the corrected one.
+  let mut broken = home.clone();
+  broken["intervalSeconds"] = json!(1);
+  let refused = post(&checks, broken, "create-second").await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(refused.body["error"]["code"], "invalid");
+  let fixed = post(&checks, renamed, "create-second").await;
+  assert_eq!(fixed.status, StatusCode::CREATED, "{}", fixed.body);
+
+  let first = post(&batches, json!({ "tags": ["smoke"] }), "smoke-1").await;
+  assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+  let retried = post(&batches, json!({ "tags": ["smoke"] }), "smoke-1").await;
+  assert_eq!(retried.body["id"], first.body["id"]);
+  assert_eq!(count("SELECT count(DISTINCT batch_id) FROM jobs").await, 1);
+
+  // Keys belong to the credential: another key's `smoke-1` is its own.
+  let other = api_key(&app, &cookie, &org, "member").await;
+  let theirs = app
+    .request_with(
+      Method::POST,
+      &batches,
+      Some(&other),
+      Some(json!({ "tags": ["smoke"] })),
+      &[("idempotency-key", "smoke-1")],
+    )
+    .await;
+  assert_eq!(theirs.status, StatusCode::ACCEPTED);
+  assert_ne!(theirs.body["id"], first.body["id"]);
+
+  // While the first request runs, a retry is told to wait; a request that
+  // died holding the key gives it up once its lease runs out.
+  let holder = sqlx::query_scalar::<_, uuid::Uuid>(
+    "SELECT principal FROM idempotency_keys WHERE key = 'smoke-1' ORDER BY created_at LIMIT 1",
+  )
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  sqlx::query(
+    "UPDATE idempotency_keys SET status = NULL, locked_until = now() + interval '1 minute'
+     WHERE key = 'smoke-1' AND principal = $1",
+  )
+  .bind(holder)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let busy = post(&batches, json!({ "tags": ["smoke"] }), "smoke-1").await;
+  assert_eq!(busy.status, StatusCode::CONFLICT);
+  assert_eq!(busy.body["error"]["code"], "idempotency_key_in_flight");
+  sqlx::query("UPDATE idempotency_keys SET locked_until = now() - interval '1 second' WHERE key = 'smoke-1'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let taken_over = post(&batches, json!({ "tags": ["smoke"] }), "smoke-1").await;
+  assert_eq!(taken_over.status, StatusCode::ACCEPTED);
+  assert!(taken_over.headers.get("idempotent-replayed").is_none());
+
+  // After 24 hours a key is free again, and maintenance clears it.
+  sqlx::query("UPDATE idempotency_keys SET expires_at = now() - interval '1 second' WHERE key = 'create-home'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let mut third = home.clone();
+  third["name"] = json!("Home 3");
+  assert_eq!(post(&checks, third, "create-home").await.status, StatusCode::CREATED);
+  sqlx::query("UPDATE idempotency_keys SET expires_at = now() - interval '1 second'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert!(ferricheck_server::api::idempotency::sweep(&app.state).await.unwrap() >= 4);
+  assert_eq!(count("SELECT count(*) FROM idempotency_keys").await, 0);
+
+  let run = format!("{checks}/{}/run", created.body["id"].as_str().unwrap());
+  let queued = post(&run, json!({}), "run-1").await;
+  assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+  assert_eq!(post(&run, json!({}), "run-1").await.body, queued.body);
+  let unkeyed = app.post(&run, &token, json!({})).await;
+  assert_ne!(unkeyed.body, queued.body, "a request without a key always runs");
+
+  let long = "k".repeat(256);
+  assert_eq!(post(&run, json!({}), &long).await.status, StatusCode::BAD_REQUEST);
+  // Routes outside the list ignore the header.
+  let muted = app
+    .request_with(
+      Method::POST,
+      &format!("{checks}/{}/mute", created.body["id"].as_str().unwrap()),
+      Some(&token),
+      Some(json!({ "until": null })),
+      &[("idempotency-key", &long)],
+    )
+    .await;
+  assert_eq!(muted.status, StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let token = api_key(&app, &cookie, &org, "member").await;
+  let deploy_path = format!("/api/v1/orgs/{org}/deploy");
+  let declared = |key: &str| {
+    json!({ "key": key, "name": key, "kind": "http", "config": { "url": "https://example.com" },
+            "intervalSeconds": 300, "locations": ["office"] })
+  };
+  let first = app
+    .post(
+      &deploy_path,
+      &token,
+      json!({ "project": "default", "checks": [declared("home"), declared("api")] }),
+    )
+    .await;
+  assert_eq!(first.status, StatusCode::OK, "creating needs no confirmation");
+
+  let shrink = json!({ "project": "default", "checks": [declared("home")] });
+  let held = app.post(&deploy_path, &token, shrink.clone()).await;
+  assert_eq!(held.status, StatusCode::PRECONDITION_REQUIRED, "{}", held.body);
+  let error = &held.body["error"];
+  assert_eq!(error["code"], "confirmation_required");
+  assert_eq!(error["confirmation"]["plan"]["deleted"], json!(["api"]));
+  assert!(error["message"].as_str().unwrap().contains("api"), "{error}");
+  let checks = app.get(&format!("/api/v1/orgs/{org}/checks"), &cookie).await;
+  assert_eq!(checks.body.as_array().unwrap().len(), 2, "nothing was deleted");
+  let confirmation = error["confirmation"]["token"].as_str().unwrap().to_owned();
+
+  // The token is for this key and this plan only.
+  let other = api_key(&app, &cookie, &org, "member").await;
+  let mut confirmed = shrink.clone();
+  confirmed["confirmation"] = json!(confirmation);
+  let borrowed = app.post(&deploy_path, &other, confirmed.clone()).await;
+  assert_eq!(borrowed.status, StatusCode::PRECONDITION_REQUIRED);
+  let mut different = json!({ "project": "default", "checks": [declared("api")], "confirmation": confirmation });
+  let elsewhere = app.post(&deploy_path, &token, different.clone()).await;
+  assert_eq!(elsewhere.status, StatusCode::PRECONDITION_REQUIRED);
+  assert!(
+    elsewhere.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("different plan")
+  );
+  let applied = app.post(&deploy_path, &token, confirmed).await;
+  assert_eq!(applied.status, StatusCode::OK, "{}", applied.body);
+  assert_eq!(applied.body["deleted"], json!(["api"]));
+  different["confirmation"] = json!("fcc_forged");
+  assert_eq!(
+    app.post(&deploy_path, &token, different).await.status,
+    StatusCode::PRECONDITION_REQUIRED
+  );
+
+  // Bulk: a few pauses go through, more than ten and any delete wait for a
+  // confirmation; the web app's own requests are never held.
+  let mut ids = Vec::new();
+  for n in 0..11 {
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": format!("Check {n:02}"), "kind": "http",
+                "config": { "url": "https://example.com" }, "intervalSeconds": 300, "locations": [location] }),
+      )
+      .await;
+    ids.push(created.body["id"].as_str().unwrap().to_owned());
+  }
+  let bulk = format!("/api/v1/orgs/{org}/checks/bulk");
+  let few = app
+    .post(&bulk, &token, json!({ "ids": &ids[..3], "action": "pause" }))
+    .await;
+  assert_eq!(few.status, StatusCode::OK, "{}", few.body);
+  let many = app.post(&bulk, &token, json!({ "ids": ids, "action": "resume" })).await;
+  assert_eq!(many.status, StatusCode::OK, "resuming is never held");
+  let wide = app.post(&bulk, &token, json!({ "ids": ids, "action": "pause" })).await;
+  assert_eq!(wide.status, StatusCode::PRECONDITION_REQUIRED, "{}", wide.body);
+  assert_eq!(
+    wide.body["error"]["confirmation"]["plan"]["checks"]
+      .as_array()
+      .unwrap()
+      .len(),
+    11
+  );
+  let token_for_pause = wide.body["error"]["confirmation"]["token"].as_str().unwrap();
+  let paused = app
+    .post(
+      &bulk,
+      &token,
+      json!({ "ids": ids, "action": "pause", "confirmation": token_for_pause }),
+    )
+    .await;
+  assert_eq!(paused.body["checks"].as_array().unwrap().len(), 11);
+
+  let delete = app
+    .post(&bulk, &token, json!({ "ids": &ids[..1], "action": "delete" }))
+    .await;
+  assert_eq!(delete.status, StatusCode::PRECONDITION_REQUIRED);
+  assert_eq!(
+    delete.body["error"]["confirmation"]["plan"]["checks"][0]["name"],
+    "Check 00"
+  );
+  let by_person = app
+    .post(&bulk, &cookie, json!({ "ids": &ids[..1], "action": "delete" }))
+    .await;
+  assert_eq!(by_person.status, StatusCode::OK, "the web app confirms in its dialog");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn waits_answer_when_work_settles(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  tokio::spawn(app.state.hub.clone().run(pool));
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  let token = api_key(&app, &cookie, &org, "member").await;
+  let trial = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks/test"),
+      &token,
+      json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": location }),
+    )
+    .await;
+  let job = trial.body["id"].as_str().unwrap().to_owned();
+  let path = format!("/api/v1/orgs/{org}/jobs/{job}");
+
+  let started = std::time::Instant::now();
+  let at_once = app.get(&path, &token).await;
+  assert_eq!(at_once.body["status"], "queued");
+  let timed_out = app.get(&format!("{path}?waitSeconds=1"), &token).await;
+  assert_eq!(
+    timed_out.body["status"], "queued",
+    "a wait that runs out answers as things are"
+  );
+  assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+
+  let reporter = {
+    let (router, runner, job) = (app.router.clone(), runner.clone(), job.clone());
+    tokio::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+      runner_reports(&router, &runner, &job, "passed", false).await;
+    })
+  };
+  let started = std::time::Instant::now();
+  let done = app.get(&format!("{path}?waitSeconds=20"), &token).await;
+  reporter.await.unwrap();
+  assert_eq!(done.body["status"], "done", "{}", done.body);
+  assert!(
+    started.elapsed() < std::time::Duration::from_secs(4),
+    "{:?}",
+    started.elapsed()
+  );
+
+  app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks"),
+      &cookie,
+      json!({ "projectId": project, "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
+              "intervalSeconds": 300, "locations": [location], "tags": ["smoke"] }),
+    )
+    .await;
+  let batch = app
+    .post(
+      &format!("/api/v1/orgs/{org}/batches"),
+      &token,
+      json!({ "tags": ["smoke"] }),
+    )
+    .await;
+  let batch_job = batch.body["runs"][0]["jobId"].as_str().unwrap().to_owned();
+  let reporter = {
+    let (router, runner) = (app.router.clone(), runner.clone());
+    tokio::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+      runner_reports(&router, &runner, &batch_job, "passed", false).await;
+    })
+  };
+  let started = std::time::Instant::now();
+  let settled = app
+    .get(
+      &format!(
+        "/api/v1/orgs/{org}/batches/{}?waitSeconds=20",
+        batch.body["id"].as_str().unwrap()
+      ),
+      &token,
+    )
+    .await;
+  reporter.await.unwrap();
+  assert_eq!(settled.body["status"], "passed", "{}", settled.body);
+  assert!(
+    started.elapsed() < std::time::Duration::from_secs(4),
+    "{:?}",
+    started.elapsed()
   );
 }

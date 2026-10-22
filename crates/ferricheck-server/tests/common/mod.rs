@@ -59,6 +59,7 @@ pub struct Response {
   pub status: StatusCode,
   pub body: Value,
   pub set_cookie: Option<String>,
+  pub headers: axum::http::HeaderMap,
 }
 
 impl TestApp {
@@ -75,10 +76,25 @@ impl TestApp {
   }
 
   pub async fn request(&self, method: Method, path: &str, auth: Option<&str>, body: Option<Value>) -> Response {
+    self.request_with(method, path, auth, body, &[]).await
+  }
+
+  /// A request carrying extra headers, such as `Idempotency-Key`.
+  pub async fn request_with(
+    &self,
+    method: Method,
+    path: &str,
+    auth: Option<&str>,
+    body: Option<Value>,
+    headers: &[(&str, &str)],
+  ) -> Response {
     let mut builder = Request::builder()
       .method(method)
       .uri(path)
       .header(header::ORIGIN, ORIGIN);
+    for (name, value) in headers {
+      builder = builder.header(*name, *value);
+    }
     if let Some(auth) = auth {
       builder = if auth.starts_with("fck_") || auth.starts_with("fcr_") {
         builder.header(header::AUTHORIZATION, format!("Bearer {auth}"))
@@ -95,6 +111,7 @@ impl TestApp {
     .unwrap();
     let response = self.router.clone().oneshot(request).await.unwrap();
     let status = response.status();
+    let headers = response.headers().clone();
     let set_cookie = response
       .headers()
       .get(header::SET_COOKIE)
@@ -109,6 +126,7 @@ impl TestApp {
       status,
       body,
       set_cookie,
+      headers,
     }
   }
 

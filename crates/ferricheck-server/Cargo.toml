@@ -61,6 +61,7 @@ hmac.workspace = true
 sha2.workspace = true
 ferricheck-runner.workspace = true
 http-body-util.workspace = true
+jsonschema.workspace = true
 
 [lints]
 workspace = true

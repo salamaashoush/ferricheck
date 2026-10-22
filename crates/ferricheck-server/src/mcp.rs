@@ -2,29 +2,47 @@
 //! own: every tool forwards to the HTTP API in-process with the caller's
 //! `Authorization` header, so an agent can do exactly what its API key
 //! could do over HTTP, and nothing else.
+//!
+//! It keeps no state between requests, so any replica answers any call: a
+//! client on a protocol older than 2026-07-28 still sends `initialize`, is
+//! answered without a session id, and its later calls need none. Results
+//! carry `structuredContent` described by each tool's `outputSchema`, with
+//! the same JSON as text for older clients; API failures come back as
+//! `isError` results the model can act on; artifacts come as links the
+//! agent fetches with its key rather than inline.
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use http::{Method, Request, header};
+use http::{HeaderValue, Method, Request, header};
 use http_body_util::BodyExt;
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::model::{
+  CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ProtocolVersion, Resource,
+  ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, ServerHandler, tool, tool_router};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 use tower::ServiceExt;
+
+use crate::api::wait::MAX_WAIT_SECONDS;
 
 #[derive(Clone)]
 pub struct Mcp {
   api: Router,
-  tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
+  /// The public URL artifact links start with.
+  base: Arc<str>,
+  tool_router: ToolRouter<Self>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -38,6 +56,14 @@ pub struct ListChecks {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Id {
   pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RunCheck {
+  pub id: String,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the check is not run twice.
+  pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -55,6 +81,24 @@ static API_SCHEMAS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
     .unwrap_or_default()
 });
 
+/// The named API schemas and every schema they reference, with references
+/// rewritten to start with `prefix`.
+fn definitions(mut pending: Vec<String>, prefix: &str, known: impl Fn(&str) -> bool) -> Map<String, Value> {
+  let mut found = Map::new();
+  while let Some(next) = pending.pop() {
+    if found.contains_key(&next) || known(&next) {
+      continue;
+    }
+    let Some(schema) = API_SCHEMAS.get(&next) else {
+      continue;
+    };
+    let mut schema = schema.clone();
+    retarget(&mut schema, prefix, &mut pending);
+    found.insert(next, schema);
+  }
+  found
+}
+
 /// Copies an API schema and every schema it references into the tool's
 /// definitions and points at it.
 fn api_schema(generator: &mut SchemaGenerator, name: &str) -> Schema {
@@ -65,18 +109,10 @@ fn api_schema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     .trim_end_matches('/')
     .to_owned();
   let prefix = format!("#{path}/");
-  let mut pending = vec![name.to_owned()];
-  while let Some(next) = pending.pop() {
-    if generator.definitions().contains_key(&next) {
-      continue;
-    }
-    let Some(schema) = API_SCHEMAS.get(&next) else {
-      continue;
-    };
-    let mut schema = schema.clone();
-    retarget(&mut schema, &prefix, &mut pending);
-    generator.definitions_mut().insert(next, schema);
-  }
+  let found = definitions(vec![name.to_owned()], &prefix, |next| {
+    generator.definitions().contains_key(next)
+  });
+  generator.definitions_mut().extend(found);
   Schema::new_ref(format!("{prefix}{name}"))
 }
 
@@ -102,6 +138,87 @@ fn retarget(value: &mut Value, prefix: &str, found: &mut Vec<String>) {
     },
     _ => {},
   }
+}
+
+/// An output schema: `shape`, an object schema that may reference API
+/// schemas as `#/components/schemas/X`, with those carried along in `$defs`.
+fn output_shape(mut shape: Value) -> Arc<JsonObject> {
+  let mut pending = Vec::new();
+  retarget(&mut shape, "#/$defs/", &mut pending);
+  let defs = definitions(pending, "#/$defs/", |_| false);
+  let mut root = shape.as_object().cloned().unwrap_or_default();
+  // The specification requires an object at the root; a flattened API
+  // type is an `allOf` without a `type` of its own.
+  root.entry("type").or_insert_with(|| Value::String("object".to_owned()));
+  if !defs.is_empty() {
+    root.insert("$defs".to_owned(), Value::Object(defs));
+  }
+  Arc::new(root)
+}
+
+/// The output schema of a tool answering with the API schema `name`.
+fn output(name: &str) -> Arc<JsonObject> {
+  output_shape(API_SCHEMAS.get(name).cloned().unwrap_or_else(|| json!({})))
+}
+
+/// The output schema of a tool answering with a list of `name`, as
+/// `{ "items": [...] }`: structured content is always an object.
+fn output_items(name: &str) -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["items"],
+    "properties": { "items": { "type": "array", "items": { "$ref": format!("#/components/schemas/{name}") } } },
+  }))
+}
+
+fn check_summaries() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["items"],
+    "properties": { "items": { "type": "array", "items": {
+      "type": "object",
+      "required": ["id", "name", "kind", "status"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "status": { "type": "string", "description": "`passing`, `degraded`, `failing`, `pending` or `paused`." },
+        "uptime24h": { "type": ["number", "null"] },
+        "openIncident": { "type": ["string", "null"], "format": "uuid" },
+      },
+    } } },
+  }))
+}
+
+fn check_overview() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["check", "stats24h", "recentRuns"],
+    "properties": {
+      "check": { "$ref": "#/components/schemas/Check" },
+      "stats24h": { "$ref": "#/components/schemas/Aggregate" },
+      "recentRuns": { "type": "array", "items": { "$ref": "#/components/schemas/RunSummary" } },
+    },
+  }))
+}
+
+fn muted() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["id", "mutedUntil"],
+    "properties": {
+      "id": { "type": "string" },
+      "mutedUntil": { "type": ["string", "null"], "format": "date-time" },
+    },
+  }))
+}
+
+fn queued_test() -> Arc<JsonObject> {
+  output_shape(json!({
+    "type": "object",
+    "required": ["jobId"],
+    "properties": { "jobId": { "type": "string", "format": "uuid" } },
+  }))
 }
 
 /// The top-level properties an API schema accepts, following `$ref` and
@@ -163,6 +280,9 @@ pub struct CreateCheck {
   /// `projectId` comes from `list_projects` and `locations` from
   /// `list_locations`.
   pub check: CheckInputValue,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the check is not created twice.
+  pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -174,6 +294,12 @@ pub struct Deploy {
   /// Report the changes without making them.
   #[serde(default)]
   pub dry_run: bool,
+  /// The token a deploy that deletes checks answers with. Pass it only
+  /// once the user has approved the plan that came with it.
+  pub confirmation: Option<String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the deploy is not applied twice.
+  pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -189,6 +315,9 @@ pub struct TestCheck {
   /// the same name. Redacted from the result like secrets.
   #[serde(default)]
   pub env: std::collections::BTreeMap<String, String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the test is not queued twice.
+  pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -256,29 +385,159 @@ pub struct TriggerChecks {
   /// Only from these locations, by slug.
   #[serde(default)]
   pub locations: Vec<String>,
+  /// Any unique string; send the same one when retrying a call that timed
+  /// out, and the batch is not started twice.
+  pub idempotency_key: Option<String>,
 }
 
-fn failure(message: impl Into<String>) -> ErrorData {
-  ErrorData::invalid_request(message.into(), None)
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WaitFor {
+  pub id: String,
+  /// The most seconds to wait, 1 to 120; 30 when left out.
+  pub timeout_seconds: Option<u32>,
+}
+
+const DEFAULT_WAIT_SECONDS: u32 = 30;
+const MAX_TOOL_WAIT_SECONDS: u32 = 120;
+
+/// Long text a run carries inline (a page snapshot, executor output) is cut
+/// to this many characters; the run's own URL has the rest.
+const MAX_INLINE_CHARS: usize = 4000;
+
+/// An API answer other than success, as a tool error the model can act on.
+#[derive(Debug)]
+struct Failure {
+  code: String,
+  message: String,
+  field: Option<String>,
+  confirmation: Option<Value>,
+}
+
+impl Failure {
+  fn new(code: &str, message: impl Into<String>) -> Self {
+    Self {
+      code: code.to_owned(),
+      message: message.into(),
+      field: None,
+      confirmation: None,
+    }
+  }
+
+  fn from_api(status: http::StatusCode, body: &Value) -> Self {
+    let error = &body["error"];
+    let code = error["code"].as_str().map_or_else(
+      || match status.as_u16() {
+        401 => "unauthenticated",
+        403 => "forbidden",
+        404 => "not_found",
+        409 => "conflict",
+        400 | 422 => "invalid",
+        _ => "internal",
+      },
+      |code| code,
+    );
+    Self {
+      code: code.to_owned(),
+      message: error["message"]
+        .as_str()
+        .map_or_else(|| status.to_string(), str::to_owned),
+      field: error["field"].as_str().map(str::to_owned),
+      confirmation: error.get("confirmation").filter(|c| c.is_object()).cloned(),
+    }
+  }
+
+  /// What went wrong and what to do about it.
+  fn advice(&self) -> String {
+    let message = self.message.trim_end_matches('.');
+    match self.code.as_str() {
+      "unauthenticated" => "The API key is missing, revoked or expired. Connect with an organization API key sent \
+                            as `Authorization: Bearer fck_...`."
+        .to_owned(),
+      "forbidden" => {
+        format!("{message}. This API key's role does not allow it; a person with a higher role can do it.")
+      },
+      "not_found" => format!("{message}. Check the id: the list_ tools return the ones that exist."),
+      "invalid" => match &self.field {
+        Some(field) => format!("`{field}`: {message}. Correct it and call again."),
+        None => format!("{message}. Correct the arguments and call again."),
+      },
+      "confirmation_required" => {
+        let confirmation = self.confirmation.as_ref();
+        let plan = confirmation.map(|c| c["plan"].to_string()).unwrap_or_default();
+        let token = confirmation.and_then(|c| c["token"].as_str()).unwrap_or_default();
+        format!(
+          "{message}\n\nPlan: {plan}\n\nAsk the user to approve this plan. Once they do, call the tool again with \
+           the same arguments and `confirmation` set to \"{token}\"."
+        )
+      },
+      "rate_limited" | "unavailable" | "internal" => {
+        format!("{message}. The server could not do this right now; try again shortly.")
+      },
+      _ => format!("{message}."),
+    }
+  }
+}
+
+impl From<Failure> for CallToolResult {
+  fn from(failure: Failure) -> Self {
+    let mut error = json!({ "code": failure.code, "message": failure.message });
+    if let Some(field) = &failure.field {
+      error["field"] = Value::from(field.clone());
+    }
+    if let Some(confirmation) = &failure.confirmation {
+      error["confirmation"] = confirmation.clone();
+    }
+    let mut result = Self::error(vec![ContentBlock::text(failure.advice())]);
+    result.structured_content = Some(json!({ "error": error }));
+    result
+  }
+}
+
+/// A tool's answer: structured content with its text copy, then any links.
+fn answer(outcome: Result<(Value, Vec<ContentBlock>), Failure>) -> CallToolResult {
+  match outcome {
+    Ok((value, links)) => {
+      let mut result = CallToolResult::structured(value);
+      result.content.extend(links);
+      result
+    },
+    Err(failure) => failure.into(),
+  }
+}
+
+fn plain(outcome: Result<Value, Failure>) -> CallToolResult {
+  answer(outcome.map(|value| (value, Vec::new())))
+}
+
+fn items(value: Value) -> Value {
+  let mut object = Map::new();
+  object.insert("items".to_owned(), value);
+  Value::Object(object)
 }
 
 impl Mcp {
-  async fn call(
+  async fn send(
     &self,
     parts: &http::request::Parts,
     method: Method,
     path: &str,
     body: Option<Value>,
-  ) -> Result<Value, ErrorData> {
+    idempotency_key: Option<&str>,
+  ) -> Result<Value, Failure> {
     let auth = parts
       .headers
       .get(header::AUTHORIZATION)
       .cloned()
-      .ok_or_else(|| failure("send an API key: Authorization: Bearer fck_..."))?;
+      .ok_or_else(|| Failure::new("unauthenticated", "no API key was sent"))?;
     let mut request = Request::builder()
       .method(method)
       .uri(path)
       .header(header::AUTHORIZATION, auth);
+    if let Some(key) = idempotency_key {
+      let value =
+        HeaderValue::from_str(key).map_err(|_| Failure::new("invalid", "idempotency_key must be printable ASCII"))?;
+      request = request.header(crate::api::idempotency::HEADER, value);
+    }
     let body = match body {
       Some(body) => {
         request = request.header(header::CONTENT_TYPE, "application/json");
@@ -286,19 +545,15 @@ impl Mcp {
       },
       None => Body::empty(),
     };
-    let request = request.body(body).map_err(|e| failure(e.to_string()))?;
-    let response = self
-      .api
-      .clone()
-      .oneshot(request)
-      .await
-      .map_err(|e| failure(e.to_string()))?;
+    let internal = |error: &dyn std::fmt::Display| Failure::new("internal", error.to_string());
+    let request = request.body(body).map_err(|e| internal(&e))?;
+    let response = self.api.clone().oneshot(request).await.map_err(|e| internal(&e))?;
     let status = response.status();
     let bytes = response
       .into_body()
       .collect()
       .await
-      .map_err(|e| failure(e.to_string()))?
+      .map_err(|e| internal(&e))?
       .to_bytes();
     let value: Value = if bytes.is_empty() {
       Value::Null
@@ -306,20 +561,30 @@ impl Mcp {
       serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
     if !status.is_success() {
-      return Err(failure(
-        value["error"]["message"].as_str().unwrap_or(status.as_str()).to_owned(),
-      ));
+      return Err(Failure::from_api(status, &value));
     }
     Ok(value)
   }
 
+  async fn call(
+    &self,
+    parts: &http::request::Parts,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+  ) -> Result<Value, Failure> {
+    self.send(parts, method, path, body, None).await
+  }
+
   /// The organization an API key belongs to.
-  async fn org(&self, parts: &http::request::Parts) -> Result<String, ErrorData> {
+  async fn org(&self, parts: &http::request::Parts) -> Result<String, Failure> {
     let who = self.call(parts, Method::GET, "/api/v1/whoami", None).await?;
-    who["org"]
-      .as_str()
-      .map(str::to_owned)
-      .ok_or_else(|| failure("the MCP endpoint takes an API key, not a session"))
+    who["org"].as_str().map(str::to_owned).ok_or_else(|| {
+      Failure::new(
+        "forbidden",
+        "the MCP endpoint takes an organization API key, not a session",
+      )
+    })
   }
 
   /// Loads the check, applies `change` to its full input and stores it with
@@ -331,7 +596,7 @@ impl Mcp {
     parts: &http::request::Parts,
     id: &str,
     change: impl FnOnce(&mut Value),
-  ) -> Result<Value, ErrorData> {
+  ) -> Result<Value, Failure> {
     let org = self.org(parts).await?;
     let path = format!("/api/v1/orgs/{org}/checks/{id}");
     let check = self.call(parts, Method::GET, &path, None).await?;
@@ -342,7 +607,7 @@ impl Mcp {
     let mut fields = std::collections::BTreeSet::new();
     property_names(&Value::String("CheckInput".into()), &mut fields);
     if fields.is_empty() {
-      return Err(failure("the API schema has no CheckInput"));
+      return Err(Failure::new("internal", "the API schema has no CheckInput"));
     }
     for field in fields {
       if let Some(value) = check.get(&field) {
@@ -353,10 +618,80 @@ impl Mcp {
     self.call(parts, Method::PUT, &path, Some(input)).await
   }
 
-  fn json(value: &Value) -> CallToolResult {
-    CallToolResult::success(vec![ContentBlock::text(
-      serde_json::to_string_pretty(value).unwrap_or_default(),
-    )])
+  /// Reads `path` with the API's long poll until `settled` holds or the
+  /// tool's wait runs out.
+  async fn wait(
+    &self,
+    parts: &http::request::Parts,
+    path: &str,
+    timeout_seconds: Option<u32>,
+    settled: impl Fn(&Value) -> bool,
+  ) -> Result<Value, Failure> {
+    let budget = timeout_seconds
+      .unwrap_or(DEFAULT_WAIT_SECONDS)
+      .clamp(1, MAX_TOOL_WAIT_SECONDS);
+    let deadline = Instant::now() + Duration::from_secs(u64::from(budget));
+    loop {
+      let left = deadline.saturating_duration_since(Instant::now()).as_secs();
+      let seconds = left.clamp(1, u64::from(MAX_WAIT_SECONDS));
+      let value = self
+        .call(parts, Method::GET, &format!("{path}?waitSeconds={seconds}"), None)
+        .await?;
+      if settled(&value) || Instant::now() >= deadline {
+        return Ok(value);
+      }
+    }
+  }
+
+  /// Gives each artifact under `owner` (`/api/v1/orgs/{org}/runs/{id}` or
+  /// `.../jobs/{id}`) a `url` the agent fetches with its API key, returning
+  /// a link to each; inline text past a few thousand characters is cut.
+  fn links(&self, report: &mut Value, owner: &str) -> Vec<ContentBlock> {
+    let owner_url = format!("{}{owner}", self.base);
+    let detail = &mut report["detail"];
+    for field in ["snapshot", "log"] {
+      if let Some(text) = detail.get_mut(field)
+        && let Some(long) = text.as_str().filter(|t| t.chars().count() > MAX_INLINE_CHARS)
+      {
+        let kept: String = long.chars().take(MAX_INLINE_CHARS).collect();
+        *text = Value::String(format!("{kept}\n... cut here; GET {owner_url} has all of it."));
+      }
+    }
+    let mut links = Vec::new();
+    for artifact in report["artifacts"].as_array_mut().into_iter().flatten() {
+      let Some(name) = artifact["name"].as_str().map(str::to_owned) else {
+        continue;
+      };
+      let url = format!("{owner_url}/artifacts/{name}");
+      let mut link = Resource::new(url.clone(), name.clone())
+        .with_description("A run artifact; fetch it with the same API key as a bearer token.");
+      if let Some(content_type) = artifact["contentType"].as_str() {
+        link = link.with_mime_type(content_type);
+      }
+      if let Some(size) = artifact["size"].as_u64() {
+        link = link.with_size(size);
+      }
+      links.push(ContentBlock::resource_link(link));
+      if artifact["kind"] == "detail" {
+        links.push(ContentBlock::resource_link(
+          Resource::new(format!("{owner_url}/network"), "network")
+            .with_description("Requests, console and film strip as JSON; fetch with the same API key.")
+            .with_mime_type("application/json"),
+        ));
+      }
+      artifact["url"] = Value::String(url);
+    }
+    links
+  }
+
+  fn job_links(&self, org: &str, mut job: Value) -> (Value, Vec<ContentBlock>) {
+    let owner = format!("/api/v1/orgs/{org}/jobs/{}", job["id"].as_str().unwrap_or_default());
+    let links = if job["result"].is_object() {
+      self.links(&mut job["result"], &owner)
+    } else {
+      Vec::new()
+    };
+    (job, links)
   }
 }
 
@@ -383,436 +718,597 @@ fn query(pairs: &[(&str, Option<&str>)]) -> String {
 impl Mcp {
   #[tool(
     description = "List the organization's checks with their current status and last-day uptime.",
-    annotations(read_only_hint = true)
+    output_schema = check_summaries(),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn list_checks(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<ListChecks>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let path = format!(
-      "/api/v1/orgs/{org}/checks{}",
-      query(&[("status", p.status.as_deref()), ("q", p.q.as_deref())])
-    );
-    let checks = self.call(&parts, Method::GET, &path, None).await?;
-    let summary: Vec<Value> = checks
-      .as_array()
-      .into_iter()
-      .flatten()
-      .map(|c| json!({ "id": c["id"], "name": c["name"], "kind": c["kind"], "status": c["status"], "uptime24h": c["uptime24h"], "openIncident": c["openIncident"] }))
-      .collect();
-    Ok(Self::json(&Value::Array(summary)))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!(
+          "/api/v1/orgs/{org}/checks{}",
+          query(&[("status", p.status.as_deref()), ("q", p.q.as_deref())])
+        );
+        let checks = self.call(&parts, Method::GET, &path, None).await?;
+        let summary: Vec<Value> = checks
+          .as_array()
+          .into_iter()
+          .flatten()
+          .map(|c| json!({ "id": c["id"], "name": c["name"], "kind": c["kind"], "status": c["status"], "uptime24h": c["uptime24h"], "openIncident": c["openIncident"] }))
+          .collect();
+        Ok(items(Value::Array(summary)))
+      }
+      .await,
+    )
   }
 
   #[tool(
     description = "A check's definition, per-location state, last-day stats and recent runs.",
-    annotations(read_only_hint = true)
+    output_schema = check_overview(),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn get_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let check = self
-      .call(
-        &parts,
-        Method::GET,
-        &format!("/api/v1/orgs/{org}/checks/{}", p.id),
-        None,
-      )
-      .await?;
-    let stats = self
-      .call(
-        &parts,
-        Method::GET,
-        &format!("/api/v1/orgs/{org}/checks/{}/stats?window=24h", p.id),
-        None,
-      )
-      .await?;
-    let runs = self
-      .call(
-        &parts,
-        Method::GET,
-        &format!("/api/v1/orgs/{org}/checks/{}/runs?limit=10", p.id),
-        None,
-      )
-      .await?;
-    Ok(Self::json(
-      &json!({ "check": check, "stats24h": stats["total"], "recentRuns": runs["items"] }),
-    ))
-  }
-
-  #[tool(description = "Run a check now from each of its locations; returns the queued job ids.")]
-  async fn run_check(
-    &self,
-    Extension(parts): Extension<http::request::Parts>,
-    Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let queued = self
-      .call(
-        &parts,
-        Method::POST,
-        &format!("/api/v1/orgs/{org}/checks/{}/run", p.id),
-        Some(json!({})),
-      )
-      .await?;
-    Ok(Self::json(&queued))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let base = format!("/api/v1/orgs/{org}/checks/{}", p.id);
+        let check = self.call(&parts, Method::GET, &base, None).await?;
+        let stats = self
+          .call(&parts, Method::GET, &format!("{base}/stats?window=24h"), None)
+          .await?;
+        let runs = self
+          .call(&parts, Method::GET, &format!("{base}/runs?limit=10"), None)
+          .await?;
+        Ok(json!({ "check": check, "stats24h": stats["total"], "recentRuns": runs["items"] }))
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "A run's full result: error, assertions or test outcomes, timings, artifacts and any AI diagnosis.",
-    annotations(read_only_hint = true)
+    description = "Run a check now from each of its locations; returns the queued job ids. wait_for_job waits for one.",
+    output_schema = output("Queued"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
+  async fn run_check(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<RunCheck>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/checks/{}/run", p.id),
+            Some(json!({})),
+            p.idempotency_key.as_deref(),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A run's full result: error, assertions or test outcomes, timings and any AI diagnosis. Its artifacts (trace, video, screenshots, network log) come as links to fetch with the same API key.",
+    output_schema = output("Run"),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn get_run(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/runs/{}", p.id), None)
-        .await?,
-    ))
+  ) -> CallToolResult {
+    answer(
+      async {
+        let org = self.org(&parts).await?;
+        let owner = format!("/api/v1/orgs/{org}/runs/{}", p.id);
+        let mut run = self.call(&parts, Method::GET, &owner, None).await?;
+        let links = self.links(&mut run, &owner);
+        Ok((run, links))
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "Ask the model what went wrong with a failed run: users affected, check drift, network or flaky."
+    description = "Ask the model what went wrong with a failed run: users affected, check drift, network or flaky.",
+    output_schema = output("Diagnosis"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
   async fn diagnose_run(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(
-          &parts,
-          Method::POST,
-          &format!("/api/v1/orgs/{org}/runs/{}/diagnose", p.id),
-          None,
-        )
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/runs/{}/diagnose", p.id);
+        self.call(&parts, Method::POST, &path, None).await
+      }
+      .await,
+    )
   }
 
-  #[tool(description = "List incidents, newest first.", annotations(read_only_hint = true))]
+  #[tool(
+    description = "List incidents, newest first.",
+    output_schema = output_items("Incident"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
   async fn list_incidents(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<ListIncidents>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let path = format!(
-      "/api/v1/orgs/{org}/incidents{}",
-      query(&[("status", p.status.as_deref())])
-    );
-    Ok(Self::json(&self.call(&parts, Method::GET, &path, None).await?["items"]))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!(
+          "/api/v1/orgs/{org}/incidents{}",
+          query(&[("status", p.status.as_deref())])
+        );
+        let page = self.call(&parts, Method::GET, &path, None).await?;
+        Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
   }
 
-  #[tool(description = "An incident with its timeline.", annotations(read_only_hint = true))]
+  #[tool(
+    description = "An incident with its timeline.",
+    output_schema = output("IncidentDetail"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
   async fn get_incident(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(
-          &parts,
-          Method::GET,
-          &format!("/api/v1/orgs/{org}/incidents/{}", p.id),
-          None,
-        )
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/incidents/{}", p.id);
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
   }
 
-  #[tool(description = "Acknowledge an open incident, telling the team and PagerDuty someone is on it.")]
+  #[tool(
+    description = "Acknowledge an open incident, telling the team and PagerDuty someone is on it.",
+    output_schema = output("IncidentDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+  )]
   async fn acknowledge_incident(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let path = format!("/api/v1/orgs/{org}/incidents/{}/acknowledge", p.id);
-    Ok(Self::json(&self.call(&parts, Method::POST, &path, None).await?))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/incidents/{}/acknowledge", p.id);
+        self.call(&parts, Method::POST, &path, None).await
+      }
+      .await,
+    )
   }
 
-  #[tool(description = "Close an incident by hand. If the check still fails, its next failures open a new one.")]
+  #[tool(
+    description = "Close an incident by hand. If the check still fails, its next failures open a new one.",
+    output_schema = output("IncidentDetail"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
+  )]
   async fn resolve_incident(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<ResolveIncident>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let path = format!("/api/v1/orgs/{org}/incidents/{}/resolve", p.id);
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::POST, &path, Some(json!({ "note": p.note })))
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/incidents/{}/resolve", p.id);
+        self
+          .call(&parts, Method::POST, &path, Some(json!({ "note": p.note })))
+          .await
+      }
+      .await,
+    )
   }
 
-  #[tool(description = "Create a check. Try the definition with test_check first; the first run starts at once.")]
+  #[tool(
+    description = "Create a check. Try the definition with test_check first; the first run starts at once.",
+    output_schema = output("Check"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+  )]
   async fn create_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<CreateCheck>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(
-          &parts,
-          Method::POST,
-          &format!("/api/v1/orgs/{org}/checks"),
-          Some(p.check.0),
-        )
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/checks"),
+            Some(p.check.0),
+            p.idempotency_key.as_deref(),
+          )
+          .await
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "Change a check's settings. Fields left out keep their value; `config` keys are merged into the current config. Validated exactly as an edit in the web app."
+    description = "Change a check's settings. Fields left out keep their value; `config` keys are merged into the current config. Validated exactly as an edit in the web app.",
+    output_schema = output("Check"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
   async fn update_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<UpdateCheck>,
-  ) -> Result<CallToolResult, ErrorData> {
+  ) -> CallToolResult {
     let UpdateCheck { id, config, .. } = &p;
-    let updated = self
-      .update(&parts, id, |input| {
-        let fields = [
-          ("version", p.version.map(Value::from)),
-          ("name", p.name.clone().map(Value::from)),
-          ("projectId", p.project_id.clone().map(Value::from)),
-          ("enabled", p.enabled.map(Value::from)),
-          ("intervalSeconds", p.interval_seconds.map(Value::from)),
-          ("timeoutMs", p.timeout_ms.map(Value::from)),
-          ("retries", p.retries.map(Value::from)),
-          ("degradedMs", p.degraded_ms.map(Value::from)),
-          ("failureThreshold", p.failure_threshold.map(Value::from)),
-          ("recoveryThreshold", p.recovery_threshold.map(Value::from)),
-          ("retryDelaySeconds", p.retry_delay_seconds.map(Value::from)),
-          ("retryBackoff", p.retry_backoff.clone().map(Value::from)),
-          ("retryElsewhere", p.retry_elsewhere.map(Value::from)),
-          ("severity", p.severity.clone().map(Value::from)),
-          ("locationQuorum", p.location_quorum.map(Value::from)),
-          ("runStrategy", p.run_strategy.clone().map(Value::from)),
-          ("tags", p.tags.clone().map(Value::from)),
-          ("locations", p.locations.clone().map(Value::from)),
-        ];
-        for (field, value) in fields {
-          if let Some(value) = value {
-            input[field] = value;
-          }
-        }
-        if let (Some(changes), Some(current)) = (config, input["config"].as_object_mut()) {
-          for (key, value) in changes {
-            if value.is_null() {
-              current.remove(key);
-            } else {
-              current.insert(key.clone(), value.clone());
+    plain(
+      self
+        .update(&parts, id, |input| {
+          let fields = [
+            ("version", p.version.map(Value::from)),
+            ("name", p.name.clone().map(Value::from)),
+            ("projectId", p.project_id.clone().map(Value::from)),
+            ("enabled", p.enabled.map(Value::from)),
+            ("intervalSeconds", p.interval_seconds.map(Value::from)),
+            ("timeoutMs", p.timeout_ms.map(Value::from)),
+            ("retries", p.retries.map(Value::from)),
+            ("degradedMs", p.degraded_ms.map(Value::from)),
+            ("failureThreshold", p.failure_threshold.map(Value::from)),
+            ("recoveryThreshold", p.recovery_threshold.map(Value::from)),
+            ("retryDelaySeconds", p.retry_delay_seconds.map(Value::from)),
+            ("retryBackoff", p.retry_backoff.clone().map(Value::from)),
+            ("retryElsewhere", p.retry_elsewhere.map(Value::from)),
+            ("severity", p.severity.clone().map(Value::from)),
+            ("locationQuorum", p.location_quorum.map(Value::from)),
+            ("runStrategy", p.run_strategy.clone().map(Value::from)),
+            ("tags", p.tags.clone().map(Value::from)),
+            ("locations", p.locations.clone().map(Value::from)),
+          ];
+          for (field, value) in fields {
+            if let Some(value) = value {
+              input[field] = value;
             }
           }
-        }
-      })
-      .await?;
-    Ok(Self::json(&updated))
+          if let (Some(changes), Some(current)) = (config, input["config"].as_object_mut()) {
+            for (key, value) in changes {
+              if value.is_null() {
+                current.remove(key);
+              } else {
+                current.insert(key.clone(), value.clone());
+              }
+            }
+          }
+        })
+        .await,
+    )
   }
 
-  #[tool(description = "Pause a check: it stops running until resumed.")]
+  #[tool(
+    description = "Pause a check: it stops running until resumed.",
+    output_schema = output("Check"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
   async fn pause_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let updated = self
-      .update(&parts, &p.id, |input| input["enabled"] = Value::Bool(false))
-      .await?;
-    Ok(Self::json(&updated))
+  ) -> CallToolResult {
+    plain(
+      self
+        .update(&parts, &p.id, |input| input["enabled"] = Value::Bool(false))
+        .await,
+    )
   }
 
-  #[tool(description = "Resume a paused check; it runs again at once.")]
+  #[tool(
+    description = "Resume a paused check; it runs again at once.",
+    output_schema = output("Check"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+  )]
   async fn resume_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let updated = self
-      .update(&parts, &p.id, |input| input["enabled"] = Value::Bool(true))
-      .await?;
-    Ok(Self::json(&updated))
+  ) -> CallToolResult {
+    plain(
+      self
+        .update(&parts, &p.id, |input| input["enabled"] = Value::Bool(true))
+        .await,
+    )
   }
 
-  #[tool(description = "Silence a check's notifications for a while. It keeps running and recording.")]
+  #[tool(
+    description = "Silence a check's notifications for a while. It keeps running and recording.",
+    output_schema = muted(),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
   async fn mute_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<MuteCheck>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let until = p
-      .minutes
-      .filter(|minutes| *minutes > 0)
-      .map(|minutes| chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes)));
-    self
-      .call(
-        &parts,
-        Method::POST,
-        &format!("/api/v1/orgs/{org}/checks/{}/mute", p.id),
-        Some(json!({ "until": until, "reason": p.reason })),
-      )
-      .await?;
-    Ok(Self::json(
-      &json!({ "id": p.id, "mutedUntil": until, "muteReason": p.reason }),
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let until = p
+          .minutes
+          .filter(|minutes| *minutes > 0)
+          .map(|minutes| chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes)));
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/checks/{}/mute", p.id),
+            Some(json!({ "until": until, "reason": p.reason })),
+          )
+          .await?;
+        Ok(json!({ "id": p.id, "mutedUntil": until, "muteReason": p.reason }))
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "Run an unsaved definition once from one location, without saving it. Returns a job id; poll get_job until its status is `done` or `cancelled`."
+    description = "Run an unsaved definition once from one location, without saving it. Returns a job id; wait_for_job returns its result.",
+    output_schema = queued_test(),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
   async fn test_check(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<TestCheck>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let mut body = p.definition.0;
-    if !body.is_object() {
-      return Err(failure("`definition` is an object with `kind` and `config`"));
-    }
-    body["locationId"] = Value::from(p.location_id);
-    body["projectId"] = p.project_id.map_or(Value::Null, Value::from);
-    body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
-    body["env"] = p
-      .env
-      .into_iter()
-      .map(|(name, value)| json!({ "name": name, "value": value }))
-      .collect();
-    let queued = self
-      .call(
-        &parts,
-        Method::POST,
-        &format!("/api/v1/orgs/{org}/checks/test"),
-        Some(body),
-      )
-      .await?;
-    Ok(Self::json(&json!({ "jobId": queued["id"] })))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let mut body = p.definition.0;
+        if !body.is_object() {
+          return Err(Failure::new(
+            "invalid",
+            "`definition` is an object with `kind` and `config`",
+          ));
+        }
+        body["locationId"] = Value::from(p.location_id);
+        body["projectId"] = p.project_id.map_or(Value::Null, Value::from);
+        body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
+        body["env"] = p
+          .env
+          .into_iter()
+          .map(|(name, value)| json!({ "name": name, "value": value }))
+          .collect();
+        let queued = self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/checks/test"),
+            Some(body),
+            p.idempotency_key.as_deref(),
+          )
+          .await?;
+        Ok(json!({ "jobId": queued["id"] }))
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "A job's state. A test's `result` holds its report once `status` is `done`; a run job points at its run.",
-    annotations(read_only_hint = true)
+    description = "A job's state, at once. A test's `result` holds its report once `status` is `done`; a run job points at its run. To wait for it, use wait_for_job.",
+    output_schema = output("JobView"),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn get_job(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/jobs/{}", p.id), None)
-        .await?,
-    ))
+  ) -> CallToolResult {
+    answer(
+      async {
+        let org = self.org(&parts).await?;
+        let job = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/jobs/{}", p.id), None)
+          .await?;
+        Ok(self.job_links(&org, job))
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "Run many checks now as one batch, by tags (a check needs all of them), ids, project or locations. Paused checks run only when listed by id. Poll get_batch for the verdict."
+    description = "Wait until a job is `done` or `cancelled`, up to timeout_seconds (30 by default, at most 120), and return it as get_job does. The server holds the call and answers the moment the job finishes; if `status` is still `queued` or `leased`, call again.",
+    output_schema = output("JobView"),
+    annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn wait_for_job(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<WaitFor>,
+  ) -> CallToolResult {
+    answer(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/jobs/{}", p.id);
+        let job = self
+          .wait(&parts, &path, p.timeout_seconds, |job| {
+            matches!(job["status"].as_str(), Some("done" | "cancelled"))
+          })
+          .await?;
+        Ok(self.job_links(&org, job))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Run many checks now as one batch, by tags (a check needs all of them), ids, project or locations. Paused checks run only when listed by id. wait_for_batch returns the verdict.",
+    output_schema = output("Batch"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
   )]
   async fn trigger_checks(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<TriggerChecks>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let body = json!({ "tags": p.tags, "checks": p.checks, "project": p.project, "locations": p.locations });
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::POST, &format!("/api/v1/orgs/{org}/batches"), Some(body))
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let body = json!({ "tags": p.tags, "checks": p.checks, "project": p.project, "locations": p.locations });
+        self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/batches"),
+            Some(body),
+            p.idempotency_key.as_deref(),
+          )
+          .await
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "A batch's verdict: `pending` until every run settles, then `passed` or `failed`, with each run's status and error.",
-    annotations(read_only_hint = true)
+    description = "A batch's verdict, at once: `pending` until every run settles, then `passed` or `failed`, with each run's status and error. To wait for it, use wait_for_batch.",
+    output_schema = output("Batch"),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn get_batch(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Id>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(
-          &parts,
-          Method::GET,
-          &format!("/api/v1/orgs/{org}/batches/{}", p.id),
-          None,
-        )
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/batches/{}", p.id);
+        self.call(&parts, Method::GET, &path, None).await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Wait until every run in a batch has settled, up to timeout_seconds (30 by default, at most 120), and return the batch as get_batch does. The server holds the call and answers the moment the last run finishes; if `status` is still `pending`, call again.",
+    output_schema = output("Batch"),
+    annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn wait_for_batch(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<WaitFor>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = format!("/api/v1/orgs/{org}/batches/{}", p.id);
+        self
+          .wait(&parts, &path, p.timeout_seconds, |batch| batch["status"] != "pending")
+          .await
+      }
+      .await,
+    )
   }
 
   #[tool(
     description = "The organization's projects, with their ids and slugs.",
-    annotations(read_only_hint = true)
+    output_schema = output_items("Project"),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
-  async fn list_projects(
-    &self,
-    Extension(parts): Extension<http::request::Parts>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/projects"), None)
-        .await?,
-    ))
+  async fn list_projects(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let projects = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/projects"), None)
+          .await?;
+        Ok(items(projects))
+      }
+      .await,
+    )
   }
 
   #[tool(
     description = "Locations checks can run from, with their ids, slugs and how many runners are online.",
-    annotations(read_only_hint = true)
+    output_schema = output_items("Location"),
+    annotations(read_only_hint = true, open_world_hint = false)
   )]
-  async fn list_locations(
-    &self,
-    Extension(parts): Extension<http::request::Parts>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/locations"), None)
-        .await?,
-    ))
+  async fn list_locations(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let locations = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/locations"), None)
+          .await?;
+        Ok(items(locations))
+      }
+      .await,
+    )
   }
 
   #[tool(
-    description = "Sync a project's declared checks (create, update, delete by key), as `ferricheck deploy` does. Use dry_run first."
+    description = "Sync a project's declared checks (create, update, delete by key), as `ferricheck deploy` does. Use dry_run first. A deploy that deletes checks changes nothing and answers with the plan and a confirmation token: show the user the plan, and only once they approve call again with `confirmation`.",
+    output_schema = output("DeployResult"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
   )]
   async fn deploy(
     &self,
     Extension(parts): Extension<http::request::Parts>,
     Parameters(p): Parameters<Deploy>,
-  ) -> Result<CallToolResult, ErrorData> {
-    let org = self.org(&parts).await?;
-    let checks: Vec<Value> = p.checks.into_iter().map(|check| check.0).collect();
-    let body = json!({ "project": p.project, "checks": checks, "dryRun": p.dry_run });
-    Ok(Self::json(
-      &self
-        .call(&parts, Method::POST, &format!("/api/v1/orgs/{org}/deploy"), Some(body))
-        .await?,
-    ))
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let checks: Vec<Value> = p.checks.into_iter().map(|check| check.0).collect();
+        let body =
+          json!({ "project": p.project, "checks": checks, "dryRun": p.dry_run, "confirmation": p.confirmation });
+        self
+          .send(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/deploy"),
+            Some(body),
+            p.idempotency_key.as_deref(),
+          )
+          .await
+      }
+      .await,
+    )
   }
+}
+
+/// Resource links arrived in protocol 2025-06-18; an older client is not
+/// sent a content type it cannot read.
+fn for_version(mut result: CallToolResult, version: Option<&ProtocolVersion>) -> CallToolResult {
+  if version.is_some_and(|version| *version < ProtocolVersion::V_2025_06_18) {
+    result
+      .content
+      .retain(|block| !matches!(block, ContentBlock::ResourceLink(_)));
+  }
+  result
 }
 
 impl ServerHandler for Mcp {
@@ -820,9 +1316,13 @@ impl ServerHandler for Mcp {
     &self,
     request: rmcp::model::CallToolRequestParams,
     context: rmcp::service::RequestContext<rmcp::RoleServer>,
-  ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+  ) -> Result<CallToolResponse, ErrorData> {
+    let version = context.protocol_version();
     let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-    self.tool_router.call(call).await
+    Ok(match self.tool_router.call(call).await? {
+      CallToolResponse::Complete(result) => CallToolResponse::Complete(for_version(result, version.as_ref())),
+      other => other,
+    })
   }
 
   fn list_tools(
@@ -838,36 +1338,90 @@ impl ServerHandler for Mcp {
   fn get_info(&self) -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
       .with_server_info(Implementation::new("ferricheck", env!("CARGO_PKG_VERSION")))
-      .with_instructions(
-        "ferricheck runs synthetic checks against websites and APIs. List checks to see what is failing, \
-         read a check or run for detail, diagnose failed runs, and acknowledge or resolve incidents. To \
-         write a check, take ids from list_projects and list_locations, try the definition with test_check \
-         and poll get_job, then create_check; change one with update_check. trigger_checks runs many \
-         checks at once and get_batch reports when they settle. Authenticate with an organization API \
-         key as a bearer token.",
-      )
+      .with_instructions(INSTRUCTIONS)
   }
 }
 
-/// The `/mcp` service over the given API router.
+pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against websites and APIs. list_checks shows what \
+  is failing; get_check and get_run give detail, and diagnose_run explains a failed run. Acknowledge or resolve \
+  incidents with acknowledge_incident and resolve_incident. To write a check, take ids from list_projects and \
+  list_locations, try the definition with test_check and wait_for_job, then create_check; change one with \
+  update_check. trigger_checks runs many checks at once and wait_for_batch returns when they settle. Tools that \
+  start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
+  is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
+  deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \
+  fetch with the same API key. Authenticate with an organization API key as a bearer token.";
+
+/// Every tool as an agent lists it.
+#[must_use]
+pub fn tools() -> Vec<Tool> {
+  Mcp::tool_router().list_all()
+}
+
+/// The `/mcp` service over the given API router. `public_url` is where
+/// artifact links point.
 #[must_use]
 pub fn service(
   api: Router,
+  public_url: &str,
   shutdown: &tokio_util::sync::CancellationToken,
-) -> StreamableHttpService<Mcp, LocalSessionManager> {
+) -> StreamableHttpService<Mcp, NeverSessionManager> {
+  let tool_router = Mcp::tool_router();
+  let base: Arc<str> = Arc::from(public_url.trim_end_matches('/'));
   StreamableHttpService::new(
     move || {
       Ok(Mcp {
         api: api.clone(),
-        tool_router: Mcp::tool_router(),
+        base: base.clone(),
+        tool_router: tool_router.clone(),
       })
     },
-    Arc::new(LocalSessionManager::default()),
+    Arc::new(NeverSessionManager::default()),
     // Host checks defend a local server against DNS rebinding, which works by
     // riding the browser's ambient credentials. This endpoint accepts only a
     // bearer API key, never a cookie, and is served under any public host.
+    // Every tool forwards to the API and keeps nothing between calls, so a
+    // session held in one replica's memory would only break clients routed
+    // to another.
     StreamableHttpServerConfig::default()
       .disable_allowed_hosts()
+      .with_legacy_session_mode(false)
       .with_cancellation_token(shutdown.child_token()),
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use rmcp::model::{CallToolResult, ContentBlock, ProtocolVersion, Resource};
+
+  use super::for_version;
+
+  #[test]
+  fn older_clients_get_no_resource_links() {
+    let result = || {
+      let mut result = CallToolResult::structured(serde_json::json!({ "id": "x" }));
+      result.content.push(ContentBlock::resource_link(Resource::new(
+        "https://ferricheck.example.com/api/v1/orgs/acme/runs/x/artifacts/trace.zip",
+        "trace.zip",
+      )));
+      result
+    };
+    let old = for_version(result(), Some(&ProtocolVersion::V_2025_03_26));
+    assert_eq!(old.content.len(), 1);
+    let current = for_version(result(), Some(&ProtocolVersion::V_2025_06_18));
+    assert_eq!(current.content.len(), 2);
+    let latest = for_version(result(), Some(&ProtocolVersion::V_2026_07_28));
+    assert_eq!(latest.content.len(), 2);
+  }
+
+  #[test]
+  fn every_tool_describes_its_output() {
+    for tool in super::tools() {
+      let output = tool
+        .output_schema
+        .unwrap_or_else(|| panic!("{} has no output schema", tool.name));
+      assert_eq!(output["type"], "object", "{}", tool.name);
+      assert!(tool.annotations.is_some(), "{} has no annotations", tool.name);
+    }
+  }
 }
