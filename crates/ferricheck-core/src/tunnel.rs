@@ -706,13 +706,10 @@ mod tests {
   #[test]
   fn names_match_exactly_or_below_a_wildcard() {
     let allow = list(&["app.example.com:443", "*.corp.example.com:443"]);
-    assert!(allow.admits("app.example.com", ip("93.184.216.34"), 443));
-    assert!(allow.admits("APP.example.com.", ip("93.184.216.34"), 443));
-    assert!(
-      !allow.admits("app.example.com", ip("93.184.216.34"), 80),
-      "another port"
-    );
-    assert!(!allow.admits("www.app.example.com", ip("93.184.216.34"), 443));
+    assert!(allow.admits("app.example.com", ip("1.1.1.1"), 443));
+    assert!(allow.admits("APP.example.com.", ip("1.1.1.1"), 443));
+    assert!(!allow.admits("app.example.com", ip("1.1.1.1"), 80), "another port");
+    assert!(!allow.admits("www.app.example.com", ip("1.1.1.1"), 443));
     assert!(allow.admits("db.corp.example.com", ip("10.0.0.5"), 443));
     assert!(allow.admits("a.b.corp.example.com", ip("10.0.0.5"), 443));
     assert!(
@@ -746,7 +743,7 @@ mod tests {
   #[test]
   fn a_wildcard_host_reaches_public_addresses_only() {
     let allow = list(&["*:443"]);
-    assert!(allow.admits("example.com", ip("93.184.216.34"), 443));
+    assert!(allow.admits("example.com", ip("1.1.1.1"), 443));
     for private in [
       "127.0.0.1",
       "10.0.0.1",
@@ -762,7 +759,7 @@ mod tests {
       );
       assert!(!allow.admits(private, ip(private), 443), "{private} as a literal");
     }
-    assert!(!allow.admits("example.com", ip("93.184.216.34"), 80));
+    assert!(!allow.admits("example.com", ip("1.1.1.1"), 80));
   }
 
   #[test]
@@ -810,7 +807,7 @@ mod tests {
   fn every_list_must_admit_an_address_and_only_checked_ones_are_used() {
     let plane = list(&["*.corp.example.com:443", "10.0.0.0/8:*"]);
     let local = list(&["db.corp.example.com:443"]);
-    let resolved = [ip("10.0.0.5"), ip("93.184.216.34")];
+    let resolved = [ip("10.0.0.5"), ip("1.1.1.1")];
     assert_eq!(
       permitted(&[&plane, &local], "db.corp.example.com", 443, &resolved).unwrap(),
       resolved
@@ -819,14 +816,8 @@ mod tests {
     assert!(refused.contains("none of the addresses"), "{refused}");
     let wider = list(&["*:443"]);
     assert_eq!(
-      permitted(
-        &[&wider],
-        "mixed.example.com",
-        443,
-        &[ip("10.0.0.1"), ip("93.184.216.34")]
-      )
-      .unwrap(),
-      [ip("93.184.216.34")],
+      permitted(&[&wider], "mixed.example.com", 443, &[ip("10.0.0.1"), ip("1.1.1.1")]).unwrap(),
+      [ip("1.1.1.1")],
       "the private address is dropped, the public one kept"
     );
     assert!(
