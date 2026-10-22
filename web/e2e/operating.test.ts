@@ -54,6 +54,32 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
   await expect(page.getByText("trust_policy.deleted")).toBeVisible();
 });
 
+test("a private location can require sandboxes for its customer code", async ({ page }) => {
+  const org = await signUp(page, "Isolation");
+  await open(page, `/${org}/settings/locations`);
+  const shared = page.getByRole("table", { name: "Shared locations" });
+  await expect(shared.getByRole("columnheader", { name: "Isolation" })).toBeVisible();
+
+  await page.getByLabel("Name", { exact: true }).fill("Office network");
+  await page.getByRole("button", { name: "Create location" }).click();
+  const isolation = page.getByRole("form", { name: "Isolation of Office network" });
+  const sandboxes = isolation.getByRole("switch", { name: "Run customer code only in sandboxes" });
+  await expect(sandboxes).not.toBeChecked();
+  await sandboxes.click();
+  await isolation.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Isolation saved")).toBeVisible();
+
+  await open(page, `/${org}/settings/locations`);
+  await expect(
+    page
+      .getByRole("form", { name: "Isolation of Office network" })
+      .getByRole("switch", { name: "Run customer code only in sandboxes" }),
+  ).toBeChecked();
+  await page.getByLabel("Runner name").fill("office-1");
+  await page.getByRole("button", { name: "Add runner" }).click();
+  await expect(page.getByText("FERRICHECK_SANDBOX=docker")).toBeVisible();
+});
+
 test("usage shows metered work against the plan's limits", async ({ page }) => {
   const org = await signUp(page, "Metering");
   await open(page, `/${org}/settings/usage`);

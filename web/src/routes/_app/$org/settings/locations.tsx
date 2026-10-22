@@ -101,6 +101,22 @@ function RunnerVersion({ runner }: { runner: Runner }) {
   );
 }
 
+/** How to start a runner for the location: in a sandbox when the pool requires one. */
+function runnerCommand(origin: string, token: string, location: Location): string {
+  const sandbox =
+    location.isolation === "sandbox"
+      ? `FERRICHECK_SANDBOX=docker \\
+FERRICHECK_SANDBOX_IMAGE=registry.example.com/ferricheck-job@sha256:... \\
+FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \\
+`
+      : "";
+  return `FERRICHECK_URL=${origin} \\
+FERRICHECK_RUNNER_TOKEN=${token} \\
+FERRICHECK_ALLOW_PRIVATE_TARGETS=true \\
+FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \\
+${sandbox}ferricheck runner`;
+}
+
 function Runners({ org, location }: { org: string; location: Location }) {
   const runners = useQuery(runnersQuery(org, location.id));
   const [name, setName] = useState("");
@@ -138,14 +154,7 @@ function Runners({ org, location }: { org: string; location: Location }) {
             value={token}
             hint="Start the runner inside the network it should watch. The token is shown once."
           />
-          <CodeBlock
-            label="Copy command"
-            code={`FERRICHECK_URL=${origin} \\
-FERRICHECK_RUNNER_TOKEN=${token} \\
-FERRICHECK_ALLOW_PRIVATE_TARGETS=true \\
-FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \\
-ferricheck runner`}
-          />
+          <CodeBlock label="Copy command" code={runnerCommand(origin, token, location)} />
         </>
       )}
       <DataTable
@@ -157,6 +166,7 @@ ferricheck runner`}
         empty={
           <EmptyState variant="inline" title="No runners yet." description="Add one to start running checks here." />
         }
+        footerWhenEmpty
         columns={[
           {
             id: "name",
@@ -383,6 +393,49 @@ function LocationSettings({ org, location }: { org: string; location: Location }
   );
 }
 
+/** Whether customer code runs in a fresh sandbox per job here, or as processes on its runners. */
+function IsolationSettings({ org, location }: { org: string; location: Location }) {
+  const [sandboxed, setSandboxed] = useState(location.isolation === "sandbox");
+  const save = useAction(
+    () =>
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/locations/{id}", {
+          params: { path: { org, id: location.id } },
+          body: { isolation: sandboxed ? "sandbox" : "process" },
+        }),
+      ),
+    { success: "Isolation saved", invalidates: [[...keys.org(org), "locations"]] },
+  );
+  return (
+    <form
+      method="post"
+      aria-label={`Isolation of ${location.name}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate(undefined);
+      }}
+    >
+      <FormSection
+        title="Isolation"
+        description="Suites, sessions and browser checks run code your team wrote. On runners you trust they run as processes; required sandboxes give each job a fresh container with no network but its proxy."
+        actions={
+          <Button type="submit" size="sm" disabled={save.isPending}>
+            Save
+          </Button>
+        }
+      >
+        <Field orientation="horizontal" className="w-auto">
+          <Switch id={`sandbox-${location.id}`} checked={sandboxed} onCheckedChange={setSandboxed} />
+          <FieldLabel htmlFor={`sandbox-${location.id}`}>Run customer code only in sandboxes</FieldLabel>
+        </Field>
+        <FieldDescription>
+          Runners started without a sandbox then take only HTTP, TCP, DNS, SSL and multistep checks here.
+        </FieldDescription>
+      </FormSection>
+    </form>
+  );
+}
+
 const SHARED: Column<Location>[] = [
   {
     id: "name",
@@ -400,6 +453,21 @@ const SHARED: Column<Location>[] = [
     header: "Region",
     hideBelow: "sm",
     cell: (l) => <span className="text-muted-foreground">{l.region}</span>,
+  },
+  {
+    id: "isolation",
+    header: "Isolation",
+    hideBelow: "sm",
+    cell: (l) =>
+      l.isolation === "sandbox" ? (
+        <span title="Customer code runs in a fresh sandbox per job">
+          <Badge variant="outline">Sandboxed</Badge>
+        </span>
+      ) : (
+        <span className="text-muted-foreground" title="Runs customer code as processes on its runners">
+          Processes
+        </span>
+      ),
   },
   { id: "runners", header: "Runners online", align: "end", cell: (l) => l.runnersOnline },
   {
@@ -485,6 +553,7 @@ function Locations() {
               org={org}
               location={location}
             />
+            <IsolationSettings key={location.isolation} org={org} location={location} />
           </div>
         </Section>
       ))}
