@@ -82,6 +82,8 @@ pub struct DeviceDescriptor {
   pub is_mobile: bool,
   /// The engine the real device uses: `chromium`, `firefox` or `webkit`.
   pub default_browser_type: String,
+  #[serde(skip)]
+  pub user_agent: String,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +93,8 @@ struct Descriptor {
   #[serde(default)]
   is_mobile: bool,
   default_browser_type: String,
+  #[serde(default)]
+  user_agent: String,
 }
 
 static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
@@ -103,13 +107,20 @@ static DEVICES: LazyLock<Vec<DeviceDescriptor>> = LazyLock::new(|| {
       viewport: d.viewport,
       is_mobile: d.is_mobile,
       default_browser_type: d.default_browser_type,
+      user_agent: d.user_agent,
     })
     .collect()
 });
 
 /// Whether `name` is a device a browser check can emulate.
+#[must_use]
 pub fn is_device(name: &str) -> bool {
-  DEVICES.iter().any(|device| device.name == name)
+  device(name).is_some()
+}
+
+#[must_use]
+pub fn device(name: &str) -> Option<&'static DeviceDescriptor> {
+  DEVICES.iter().find(|device| device.name == name)
 }
 
 /// Playwright's device registry, as `context.device` accepts it.
@@ -135,5 +146,6 @@ mod tests {
     assert!(DEVICES.len() > 100);
     assert!(is_device("iPhone 15"));
     assert!(!is_device("iPhone 99"));
+    assert!(device("iPhone 15").unwrap().user_agent.contains("iPhone"));
   }
 }

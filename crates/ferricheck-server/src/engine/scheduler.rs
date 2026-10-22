@@ -6,6 +6,7 @@ use std::time::Duration;
 use chrono::Utc;
 use ferricheck_core::detail::HeartbeatMiss;
 use ferricheck_core::protocol::{RunDetail, RunReport};
+use ferricheck_core::recording::RecordingEnd;
 use ferricheck_core::{ErrorCause, HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
@@ -169,10 +170,11 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   let lost = sqlx::query!(
     r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text
        WHERE id IN (
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind <> 'run'
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now()
+           AND (attempt >= $1 OR kind = 'recording') AND kind <> 'run'
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id"#,
+       RETURNING id, org_id, draft_id, recording_id"#,
     MAX_LEASE_LOSSES,
     crate::api::jobs::not_run(LOST_RUNNER),
     crate::api::checks::TRIAL_ENV,
@@ -186,13 +188,22 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
            AND scheduled_at < now() - make_interval(secs => $1)
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, draft_id"#,
+       RETURNING id, org_id, draft_id, recording_id"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
     crate::api::checks::TRIAL_ENV,
   )
   .fetch_all(&mut *tx)
   .await?;
+  let mut recordings: Vec<(Uuid, RecordingEnd, &str)> = lost
+    .iter()
+    .filter_map(|job| Some((job.recording_id?, RecordingEnd::RunnerLost, LOST_RECORDING_RUNNER)))
+    .chain(
+      unclaimed
+        .iter()
+        .filter_map(|job| Some((job.recording_id?, RecordingEnd::NoRunner, NO_RECORDING_RUNNER))),
+    )
+    .collect();
   let ended: Vec<_> = lost
     .into_iter()
     .map(|job| (job.id, job.org_id, job.draft_id, LOST_RUNNER))
@@ -219,6 +230,20 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
     }
   }
 
+  // The runner enforces a recording's limits; this is for one that did not.
+  let overdue = sqlx::query_scalar!(
+    "SELECT id FROM recordings WHERE status IN ('starting', 'recording')
+       AND coalesce(started_at, created_at) < now() - make_interval(secs => max_seconds + $1)",
+    RECORDING_GRACE,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  recordings.extend(
+    overdue
+      .into_iter()
+      .map(|id| (id, RecordingEnd::Error, OVERDUE_RECORDING)),
+  );
+  crate::api::recordings::end_all(state, &recordings).await?;
   Ok(())
 }
 
@@ -227,6 +252,13 @@ const TRIAL_WAIT: Duration = Duration::from_secs(120);
 const NO_RUNNER: &str =
   "No runner at this location picked the test up within two minutes. Check that the location has a runner online.";
 const LOST_RUNNER: &str = "The runner stopped responding while running this test.";
+const NO_RECORDING_RUNNER: &str =
+  "No runner at this location picked the recording up within two minutes. Check that the location has a runner online.";
+const LOST_RECORDING_RUNNER: &str = "The runner stopped responding during the recording.";
+const OVERDUE_RECORDING: &str = "The runner did not end the recording at its time limit.";
+/// How far past its time limit, in seconds, a recording may run before the
+/// control plane ends it: time to start the browser and to report the spec.
+const RECORDING_GRACE: i32 = 5 * 60;
 
 pub async fn run_reaper(state: AppState) {
   let mut tick = tokio::time::interval(Duration::from_secs(10));
@@ -246,7 +278,9 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
     r#"UPDATE jobs SET status = 'queued', runner_id = NULL, lease_until = NULL, leased_at = NULL,
                        attempt = attempt + 1, scheduled_at = now()
        WHERE id IN (
-         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt < $1
+         -- A recording's browser and everything done in it went with its
+         -- runner, so it ends rather than starting over elsewhere.
+         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt < $1 AND kind <> 'recording'
          FOR UPDATE SKIP LOCKED
        )
        RETURNING location_id"#,

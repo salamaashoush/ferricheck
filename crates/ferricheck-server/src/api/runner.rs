@@ -13,6 +13,7 @@ use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep
 use ferricheck_core::protocol::{
   Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, LiveStep, MAX_LIVE_STEPS, RunReport, Task,
 };
+use ferricheck_core::recording::RecordingEnd;
 use ferricheck_core::{BrowserName, CheckConfig, CheckKind, ErrorCause, JobKind, TlsOptions, TraceContext, Trigger};
 use rand::RngExt as _;
 use serde_json::json;
@@ -45,6 +46,10 @@ pub fn router() -> Router<AppState> {
     .route(
       "/runner/v1/jobs/{job}/progress",
       put(progress).layer(DefaultBodyLimit::max(512 * 1024)),
+    )
+    .route(
+      "/runner/v1/recordings/{job}/finish",
+      post(crate::api::recordings::finish).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
     )
 }
 
@@ -212,6 +217,7 @@ struct Claimed {
   trace_state: Option<String>,
   trace_capture: Option<String>,
   video_capture: Option<String>,
+  recording_id: Option<Uuid>,
 }
 
 async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiResult<Vec<Job>> {
@@ -231,7 +237,7 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
                            lease_until = now() + make_interval(secs => $5)
          FROM picked WHERE j.id = picked.id
          RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,
-                   j.payload
+                   j.payload, j.recording_id
        )
        SELECT l.id AS "id!", l.org_id AS "org_id!", l.check_id, l.kind AS "kind!", l.attempt AS "attempt!",
               l.trigger AS "trigger!", l.retry_of, l.judged_location_id, l.payload,
@@ -241,7 +247,7 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
               extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,
               coalesce(ob.trace_propagation, true) AS "trace_propagation!", ob.trace_state AS "trace_state?",
-              o.trace_capture, o.video_capture
+              o.trace_capture, o.video_capture, l.recording_id
        FROM leased l JOIN organizations o ON o.id = l.org_id
        LEFT JOIN checks c ON c.id = l.check_id
        LEFT JOIN capture_state cs ON cs.check_id = l.check_id AND cs.location_id = $1
@@ -290,35 +296,36 @@ async fn unrunnable(state: &AppState, runner: &RunnerAuth, row: &Claimed, error:
     trace: None,
     browser: None,
   };
-  match (row.kind.parse::<JobKind>(), row.check_id) {
-    (Ok(JobKind::Run), Some(check_id)) => {
-      record_run(
-        state,
-        RunInput {
-          org_id: row.org_id,
-          check_id,
-          location_id: runner.location,
-          runner_id: Some(runner.runner),
-          job_id: Some(row.id),
-          trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
-          attempt: u16::try_from(row.attempt).unwrap_or(0),
-          retry_of: row.retry_of,
-          judged_location_id: row.judged_location_id,
-          report,
-        },
-      )
-      .await?;
-    },
-    _ => {
-      sqlx::query!(
-        "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text WHERE id = $1",
-        row.id,
-        serde_json::to_value(&report).map_err(anyhow::Error::from)?,
-        TRIAL_ENV,
-      )
-      .execute(&state.db)
-      .await?;
-    },
+  if let (Ok(JobKind::Run), Some(check_id)) = (row.kind.parse::<JobKind>(), row.check_id) {
+    record_run(
+      state,
+      RunInput {
+        org_id: row.org_id,
+        check_id,
+        location_id: runner.location,
+        runner_id: Some(runner.runner),
+        job_id: Some(row.id),
+        trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
+        attempt: u16::try_from(row.attempt).unwrap_or(0),
+        retry_of: row.retry_of,
+        judged_location_id: row.judged_location_id,
+        report,
+      },
+    )
+    .await?;
+  } else {
+    sqlx::query!(
+      "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text WHERE id = $1",
+      row.id,
+      serde_json::to_value(&report).map_err(anyhow::Error::from)?,
+      TRIAL_ENV,
+    )
+    .execute(&state.db)
+    .await?;
+    if let Some(recording) = row.recording_id {
+      let reason = format!("The recording could not be started: {error:#}");
+      crate::api::recordings::end_all(state, &[(recording, RecordingEnd::Error, reason.as_str())]).await?;
+    }
   }
   Ok(())
 }
@@ -407,6 +414,13 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
       let browser: BrowserName = serde_json::from_value(payload["browser"].clone()).unwrap_or_default();
       (Task::Explore { url, browser }, Values::default())
     },
+    JobKind::Recording => {
+      let recording = row
+        .recording_id
+        .ok_or_else(|| anyhow::anyhow!("recording job without a recording"))?;
+      let task = crate::api::recordings::task(state, recording).await?;
+      (Task::Record(task), None, Vec::new())
+    },
   };
   // A private location's CA bundle and client certificate fill in what the
   // check leaves unset, before values are chosen, so the ones they name
@@ -460,7 +474,7 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
         since_baseline: seconds(row.since_baseline),
       })
     }),
-    Task::Explore { .. } => None,
+    Task::Explore { .. } | Task::Record(_) => None,
   };
   // Held to the organization's data controls as they stand now, tests
   // included: a check saved before they tightened keeps no more than they
@@ -646,6 +660,11 @@ async fn report(
           }
         });
       }
+    },
+    JobKind::Recording => {
+      return Err(ApiError::BadRequest(
+        "a recording reports how it ended through its finish endpoint".to_owned(),
+      ));
     },
     JobKind::Trial | JobKind::Explore => {
       let mut tx = state.db.begin().await?;

@@ -104,6 +104,23 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_DNS_RESOLVER")]
   pub dns_resolver: Option<String>,
 
+  /// How the other replicas reach this one directly, such as
+  /// `http://10.0.3.7:8080`. A recording's live view is relayed by the
+  /// replica its runner connected to, and a person whose browser reached
+  /// another replica is proxied there through this address. Unset for a
+  /// single replica, which relays everything itself.
+  #[arg(long, env = "FERRICHECK_INTERNAL_URL")]
+  pub internal_url: Option<url::Url>,
+
+  /// The longest a recording of a browser check may run, in minutes.
+  #[arg(long, env = "FERRICHECK_RECORDING_MAX_MINUTES", default_value_t = 15)]
+  pub recording_max_minutes: u32,
+
+  /// How long a recording may go without input from the person recording
+  /// before the runner stops it, in seconds.
+  #[arg(long, env = "FERRICHECK_RECORDING_IDLE_SECONDS", default_value_t = 300)]
+  pub recording_idle_seconds: u32,
+
   /// `all` serves the API and runs the scheduler, notifier and maintenance
   /// loops; `api` only serves, for replicas that scale with traffic alone.
   #[arg(long, env = "FERRICHECK_ROLE", value_enum, default_value_t = Role::All)]

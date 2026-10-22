@@ -113,8 +113,8 @@ async fn still_allowed(state: &AppState, access: &OrgAccess) -> bool {
 }
 
 /// The project an event is about, for callers limited to some projects.
-/// Checks, incidents and drafts keep their project, so those answers are
-/// kept; jobs come and go and are looked up each time.
+/// Checks, incidents, drafts and recordings keep their project, so those
+/// answers are kept; jobs come and go and are looked up each time.
 #[derive(Default)]
 struct ProjectCache {
   known: FxHashMap<Uuid, Option<Uuid>>,
@@ -133,6 +133,9 @@ impl ProjectCache {
     }
     if let Some(draft) = id("draftId") {
       return self.cached(draft, draft_project(state, draft)).await;
+    }
+    if let Some(recording) = id("recordingId") {
+      return self.cached(recording, recording_project(state, recording)).await;
     }
     if let Some(job) = id("jobId") {
       return job_project(state, job).await;
@@ -174,6 +177,14 @@ async fn incident_project(state: &AppState, incident: Uuid) -> Option<Uuid> {
 
 async fn draft_project(state: &AppState, draft: Uuid) -> Option<Uuid> {
   sqlx::query_scalar!("SELECT project_id FROM check_drafts WHERE id = $1", draft)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn recording_project(state: &AppState, recording: Uuid) -> Option<Uuid> {
+  sqlx::query_scalar!("SELECT project_id FROM recordings WHERE id = $1", recording)
     .fetch_optional(&state.db)
     .await
     .ok()

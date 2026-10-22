@@ -2334,3 +2334,150 @@ async fn waits_answer_when_work_settles(pool: PgPool) {
     started.elapsed()
   );
 }
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let base = format!("/api/v1/orgs/{org}/recordings");
+  let input = |extra: serde_json::Value| {
+    let mut body = json!({ "projectId": project, "locationId": location, "url": "https://shop.example.com/" });
+    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    body
+  };
+
+  for (extra, field) in [
+    (json!({ "url": "ftp://shop.example.com/" }), "url"),
+    (json!({ "url": "not a url" }), "url"),
+    (json!({ "device": "iPhone 99" }), "device"),
+    (json!({ "viewport": { "width": 10, "height": 600 } }), "viewport"),
+  ] {
+    let refused = app.post(&base, &cookie, input(extra.clone())).await;
+    assert_eq!(
+      refused.status,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "{extra}: {}",
+      refused.body
+    );
+    assert_eq!(refused.body["error"]["field"], field, "{}", refused.body);
+  }
+
+  let created = app.post(&base, &cookie, input(json!({ "device": "Pixel 7" }))).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["status"], "queued");
+  assert_eq!(created.body["maxSeconds"], 900);
+  let id = created.body["id"].as_str().unwrap().to_owned();
+  let job: (String, Option<uuid::Uuid>) =
+    sqlx::query_as("SELECT kind, recording_id FROM jobs WHERE recording_id = $1::uuid")
+      .bind(&id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  assert_eq!(job.0, "recording");
+
+  // A key that only reads sees recordings and can neither start one nor
+  // open one's socket, which drives its browser.
+  let reader = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "reader", "scopes": ["checks:read"] }),
+    )
+    .await;
+  let reader = reader.body["token"].as_str().unwrap().to_owned();
+  let listed = app.get(&base, &reader).await;
+  assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+  assert_eq!(listed.body["items"][0]["id"], id.as_str());
+  for (method, path) in [
+    (Method::POST, base.clone()),
+    (Method::GET, format!("{base}/{id}/socket")),
+    (Method::POST, format!("{base}/{id}/stop")),
+  ] {
+    let response = app
+      .request(method.clone(), &path, Some(&reader), Some(input(json!({}))))
+      .await;
+    assert_eq!(
+      response.status,
+      StatusCode::FORBIDDEN,
+      "{method} {path}: {}",
+      response.body
+    );
+    assert_eq!(response.body["error"]["code"], "insufficient_scope");
+  }
+
+  // Limited to another project, a key does not see it at all.
+  let other = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects"),
+      &cookie,
+      json!({ "name": "Other" }),
+    )
+    .await;
+  let elsewhere = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "elsewhere", "scopes": ["checks:write"], "projectIds": [other.body["id"]] }),
+    )
+    .await;
+  let elsewhere = elsewhere.body["token"].as_str().unwrap().to_owned();
+  assert_eq!(
+    app.get(&format!("{base}/{id}"), &elsewhere).await.status,
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(
+    app.post(&base, &elsewhere, input(json!({}))).await.status,
+    StatusCode::NOT_FOUND
+  );
+
+  // Five may be open at once.
+  for _ in 0..4 {
+    assert_eq!(
+      app.post(&base, &cookie, input(json!({}))).await.status,
+      StatusCode::CREATED
+    );
+  }
+  let sixth = app.post(&base, &cookie, input(json!({}))).await;
+  assert_eq!(sixth.status, StatusCode::CONFLICT, "{}", sixth.body);
+
+  // Stopping one no runner has started cancels it.
+  let stopped = app.post(&format!("{base}/{id}/stop"), &cookie, json!({})).await;
+  assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.body);
+  assert_eq!(stopped.body["status"], "cancelled");
+  assert_eq!(stopped.body["endedReason"], "cancelled");
+  let again = app.post(&format!("{base}/{id}/cancel"), &cookie, json!({})).await;
+  assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+  let job: (String,) = sqlx::query_as("SELECT status FROM jobs WHERE recording_id = $1::uuid")
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert_eq!(job.0, "cancelled", "a cancelled recording's job is called off");
+
+  // One no runner takes ends with the reason.
+  let waiting = app.post(&base, &cookie, input(json!({}))).await;
+  let waiting = waiting.body["id"].as_str().unwrap().to_owned();
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '3 minutes' WHERE recording_id = $1::uuid")
+    .bind(&waiting)
+    .execute(&pool)
+    .await
+    .unwrap();
+  ferricheck_server::engine::scheduler::reap(&app.state).await.unwrap();
+  let unclaimed = app.get(&format!("{base}/{waiting}"), &cookie).await;
+  assert_eq!(unclaimed.body["status"], "failed", "{}", unclaimed.body);
+  assert_eq!(unclaimed.body["endedReason"], "no_runner");
+  assert!(unclaimed.body["error"].as_str().unwrap().contains("No runner"));
+
+  let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &cookie).await;
+  let actions: Vec<&str> = audit.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|entry| entry["action"].as_str())
+    .collect();
+  for action in ["recording.created", "recording.cancelled"] {
+    assert!(actions.contains(&action), "{action} not audited: {actions:?}");
+  }
+}

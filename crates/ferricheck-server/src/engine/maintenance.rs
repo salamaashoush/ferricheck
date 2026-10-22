@@ -38,6 +38,10 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
       tracing::warn!(%error, prefix, "deleting a test's artifacts failed");
     }
   }
+  // What a recording made is kept in the check saved from it.
+  sqlx::query!("DELETE FROM recordings WHERE ended_at < now() - interval '30 days'")
+    .execute(&state.db)
+    .await?;
   sqlx::query!("DELETE FROM sessions WHERE expires_at < now()")
     .execute(&state.db)
     .await?;

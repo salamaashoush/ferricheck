@@ -16,6 +16,7 @@ pub mod notify;
 pub mod oauth_client;
 pub mod oidc;
 pub mod plans;
+pub mod relay;
 pub mod scopes;
 pub mod state;
 pub mod storage;

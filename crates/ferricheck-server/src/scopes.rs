@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum Scope {
-  /// Projects, checks, runs, stats, reports, jobs, drafts, locations,
-  /// environments, variables and secret names.
+  /// Projects, checks, runs, stats, reports, jobs, drafts, recordings,
+  /// locations, environments, variables and secret names.
   #[serde(rename = "checks:read")]
   ChecksRead,
-  /// Create, change and delete checks; deploy; drafts; test unsaved
-  /// definitions.
+  /// Create, change and delete checks; deploy; drafts; recordings; test
+  /// unsaved definitions.
   #[serde(rename = "checks:write")]
   ChecksWrite,
   /// Run checks now, alone or in batches, and cancel their jobs.
@@ -236,8 +236,10 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     [] if read => Need::Nothing,
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
+    // Opening a recording's socket drives its browser.
+    ["recordings", "{id}", "socket"] => Need::Scope(ChecksWrite),
     // Export also marks the project's checks as managed by deploy.
-    ["checks" | "drafts", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
+    ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
     ["overview" | "usage" | "runs" | "events"] | ["reports", _] | ["runs" | "batches" | "jobs", "{id}", ..] => {
       Need::Scope(ChecksRead)
     },
@@ -327,6 +329,14 @@ mod tests {
     assert_eq!(
       need(Method::GET, "/api/v1/orgs/{org}/api-keys"),
       Some(Need::Scope(Scope::Admin))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/recordings/{id}"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/recordings/{id}/socket"),
+      Some(Need::Scope(Scope::ChecksWrite))
     );
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
   }

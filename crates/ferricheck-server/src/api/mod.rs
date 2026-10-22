@@ -32,6 +32,7 @@ pub mod observability;
 pub mod orgs;
 pub mod ping;
 pub mod projects;
+pub mod recordings;
 pub mod reports;
 pub mod runner;
 pub mod runs;
@@ -71,14 +72,19 @@ use crate::state::AppState;
   info(title = "ferricheck", description = "Synthetic monitoring: checks, runs, incidents and alerts."),
   modifiers(&Security),
   // Referenced only from query parameters, which utoipa-axum does not
-  // collect schemas from.
-  components(schemas(ferricheck_core::CheckKind)),
+  // collect schemas from,
+  // and the messages of the recording socket, which no JSON body carries.
+  components(schemas(
+    ferricheck_core::CheckKind,
+    ferricheck_core::recording::RecorderCommand,
+    ferricheck_core::recording::RecorderUpdate,
+  )),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "audit"), (name = "sso"),
-    (name = "scim")
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "audit"),
+    (name = "sso"), (name = "scim")
   )
 )]
 struct ApiDoc;
@@ -101,8 +107,15 @@ impl utoipa::Modify for Security {
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
+/// Every documented route.
 #[must_use]
 pub fn openapi_router() -> OpenApiRouter<AppState> {
+  request_router().merge(recordings::sockets())
+}
+
+/// The documented routes that answer a request and are done, as opposed to
+/// the sockets that stay open.
+fn request_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::with_openapi(ApiDoc::openapi())
     .merge(auth::router())
     .merge(mfa::router())
@@ -132,6 +145,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(agents::router())
     .merge(status_pages::router())
     .merge(drafts::router())
+    .merge(recordings::router())
     .merge(editor::router())
     .merge(audit::router())
     .merge(data::router())
@@ -181,7 +195,9 @@ fn name_operations(doc: &mut utoipa::openapi::OpenApi) {
 }
 
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
-  let (api, mut doc) = openapi_router().split_for_parts();
+  let (api, mut doc) = request_router().split_for_parts();
+  let (sockets, socket_doc) = recordings::sockets().split_for_parts();
+  doc.merge(socket_doc);
   name_operations(&mut doc);
   idempotency::document(&mut doc);
   // A route layer runs after routing, so the guard sees which route matched.
@@ -236,11 +252,13 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
       authorize::protect_mcp,
     ));
 
-  // Server-sent events (and MCP's streams) live as long as the client
-  // stays, and must not sit in a compressor's buffer.
+  // Server-sent events, sockets and MCP's streams live as long as the
+  // client stays, and must not sit in a compressor's buffer.
   Router::new()
     .merge(bounded)
     .merge(events::router())
+    .merge(sockets)
+    .merge(recordings::streams())
     .merge(mcp)
     .with_state(state)
     .layer(

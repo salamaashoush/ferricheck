@@ -49,6 +49,9 @@ pub fn config(database_url: String) -> ServerConfig {
     auth_attempts: 20,
     allow_private_egress: true,
     dns_resolver: None,
+    internal_url: None,
+    recording_max_minutes: 15,
+    recording_idle_seconds: 300,
     role: Role::All,
   }
 }
