@@ -329,7 +329,8 @@ mod tests {
   fn ctx(allow_private: bool) -> Context {
     Context {
       policy: Policy { allow_private },
-      tls: http::TlsConfigs::new().unwrap(),
+      tls: http::TlsConfigs::new(&[]).unwrap(),
+      proxies: std::sync::Arc::new(crate::exec::net::Proxies::none()),
       ferridriver: "ferridriver".into(),
       work_dir: std::env::temp_dir(),
     }

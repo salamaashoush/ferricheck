@@ -9,6 +9,8 @@ publish.workspace = true
 ferridriver-trace.workspace = true
 ferricheck-core.workspace = true
 anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 ferridriver-perf.workspace = true
@@ -35,6 +37,9 @@ url.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
 x509-parser.workspace = true
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 
 [lints]
 workspace = true

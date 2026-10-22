@@ -1,0 +1,118 @@
+//! What this runner runs checks with: its ferridriver build and the
+//! browsers ferridriver launches, each asked for its own version. Every run
+//! carries them, so a result can be told apart from one taken on a
+//! different build. A browser is asked only once a check needs it, so a
+//! runner that runs no browser checks never starts one.
+
+use std::time::Duration;
+
+use ferricheck_core::BrowserName;
+use ferricheck_core::protocol::BrowserBuild;
+use serde::Deserialize;
+
+use crate::exec::Context;
+use crate::exec::browser::{command, run_child};
+use crate::secrets::Secrets;
+
+const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environment {
+  /// `ferridriver --version` without the program name: `0.5.0 (5235a169a, stable, x86_64-unknown-linux-gnu)`.
+  pub ferridriver: Option<String>,
+  pub browsers: Vec<BrowserBuild>,
+}
+
+impl Environment {
+  #[must_use]
+  pub fn browser(&self, name: BrowserName) -> Option<&BrowserBuild> {
+    self.browsers.iter().find(|build| build.name == name)
+  }
+
+  /// Records what a browser reported, or that it could not be launched.
+  pub fn set_browser(&mut self, name: BrowserName, version: Option<String>) {
+    self.browsers.retain(|build| build.name != name);
+    if let Some(version) = version {
+      self.browsers.push(BrowserBuild { name, version });
+      self.browsers.sort_by_key(|build| build.name.as_str());
+    }
+  }
+}
+
+/// What `ferridriver --version` prints, without the program name; `None`
+/// when ferridriver cannot be run.
+pub async fn ferridriver_version(ctx: &Context) -> Option<String> {
+  let mut child = command(ctx, &ctx.work_dir, &Secrets::default());
+  child.arg("--version");
+  let finished = run_child(child, VERSION_TIMEOUT, 4096).await.ok()?;
+  if !finished.success {
+    return None;
+  }
+  parse_version(&finished.stdout)
+}
+
+fn parse_version(stdout: &str) -> Option<String> {
+  let line = stdout.lines().find(|line| !line.trim().is_empty())?.trim();
+  let version = line.strip_prefix("ferridriver").unwrap_or(line).trim();
+  (!version.is_empty()).then(|| version.to_owned())
+}
+
+#[derive(Deserialize)]
+struct Ran {
+  status: String,
+  value: Option<serde_json::Value>,
+}
+
+/// Launches the browser once and reads the version it reports; `None`
+/// when it is not installed or will not start.
+pub async fn browser_version(ctx: &Context, name: BrowserName) -> Option<String> {
+  let script = format!(
+    "const browser = await {}().launch({{ headless: true }}); const version = browser.version(); await browser.close(); return version",
+    name.as_str()
+  );
+  let mut child = command(ctx, &ctx.work_dir, &Secrets::default());
+  child.args(["run", "--no-inherit", "--json", "-e", &script]);
+  let finished = run_child(child, BROWSER_TIMEOUT, 64 * 1024).await.ok()?;
+  if !finished.success {
+    tracing::debug!(
+      browser = name.as_str(),
+      stderr = finished.stderr,
+      "browser not available"
+    );
+    return None;
+  }
+  let ran: Ran = serde_json::from_str(finished.stdout.trim()).ok()?;
+  if ran.status != "ok" {
+    return None;
+  }
+  ran
+    .value
+    .as_ref()
+    .and_then(serde_json::Value::as_str)
+    .and_then(browser_build)
+}
+
+/// ferridriver reports a browser as `product/version`: `Chrome/155.0.8059.85`,
+/// `firefox/158.0.1`, `webkit-playwright/2380`.
+fn browser_build(reported: &str) -> Option<String> {
+  let version = reported.split_once('/').map_or(reported, |(_, version)| version).trim();
+  (!version.is_empty()).then(|| version.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn reads_what_ferridriver_prints() {
+    assert_eq!(
+      parse_version("ferridriver 0.5.0 (5235a169a-dirty, stable, aarch64-apple-darwin)\n").as_deref(),
+      Some("0.5.0 (5235a169a-dirty, stable, aarch64-apple-darwin)")
+    );
+    assert_eq!(parse_version("\n"), None);
+    assert_eq!(browser_build("Chrome/155.0.8059.85").as_deref(), Some("155.0.8059.85"));
+    assert_eq!(browser_build("firefox/158.0.1").as_deref(), Some("158.0.1"));
+    assert_eq!(browser_build("17.4").as_deref(), Some("17.4"));
+  }
+}

@@ -4,10 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use ferricheck_core::MultistepConfig;
 use ferricheck_core::assertion::Observed;
 use ferricheck_core::detail::ApiStepResult;
 use ferricheck_core::protocol::{EnvVar, RunDetail};
+use ferricheck_core::{HttpConfig, MultistepConfig, TraceContext};
 use ferricheck_core::{RunStatus, Source};
 
 use crate::exec::http::{self, Response, elapsed_ms};
@@ -26,7 +26,13 @@ fn take(response: &Response, source: Source, property: Option<&str>) -> Option<S
   .value(source, property)
 }
 
-pub async fn run(config: &MultistepConfig, secrets: &Secrets, timeout: Duration, ctx: &Context) -> Outcome {
+pub async fn run(
+  config: &MultistepConfig,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+  trace: Option<&TraceContext>,
+) -> Outcome {
   let started = Instant::now();
   let mut vars: Vec<EnvVar> = secrets.vars().to_vec();
   let mut steps = Vec::with_capacity(config.steps.len());
@@ -42,7 +48,11 @@ pub async fn run(config: &MultistepConfig, secrets: &Secrets, timeout: Duration,
     };
     // Values earlier steps took are filled in and redacted like secrets.
     let scope = Secrets::new(vars.clone());
-    let (outcome, response) = http::run_raw(&step.request, &scope, remaining, ctx).await;
+    let request = HttpConfig {
+      tls: step.request.tls.over(&config.tls),
+      ..step.request.clone()
+    };
+    let (outcome, response) = http::run_raw(&request, &scope, remaining, ctx, trace).await;
     let mut status = outcome.status;
     let mut error = outcome.error;
     let mut extracted = Vec::new();

@@ -10,18 +10,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, anyhow};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use ferricheck_core::HttpConfig;
 use ferricheck_core::assertion::{Observed, Source};
 use ferricheck_core::detail::{FailureKind, HttpExchange, HttpHop, HttpRequest, TlsDetails, Verdict};
 use ferricheck_core::protocol::{ResponseSummary, RunDetail, Timings};
+use ferricheck_core::{HttpConfig, TlsOptions, TraceContext};
 use http::{HeaderName, HeaderValue, Method, Request, Uri};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use rustls::pki_types::ServerName;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use crate::exec::net::{self, Event, Via};
 use crate::exec::{Context, Outcome};
 use crate::secrets::Secrets;
 
@@ -92,8 +93,14 @@ pub struct Response {
   pub elapsed_ms: u32,
 }
 
-pub async fn run(config: &HttpConfig, secrets: &Secrets, timeout: Duration, ctx: &Context) -> Outcome {
-  run_raw(config, secrets, timeout, ctx).await.0
+pub async fn run(
+  config: &HttpConfig,
+  secrets: &Secrets,
+  timeout: Duration,
+  ctx: &Context,
+  trace: Option<&TraceContext>,
+) -> Outcome {
+  run_raw(config, secrets, timeout, ctx, trace).await.0
 }
 
 /// As `run`, also returning the response it judged, when one came back.
@@ -102,16 +109,22 @@ pub async fn run_raw(
   secrets: &Secrets,
   timeout: Duration,
   ctx: &Context,
+  trace: Option<&TraceContext>,
 ) -> (Outcome, Option<Response>) {
   let started = Instant::now();
-  let request = request_record(config, secrets);
+  let tls = match client_config(config, secrets, ctx) {
+    Ok(tls) => tls,
+    Err(error) => return (Outcome::error(elapsed_ms(started), secrets.redact(&error)), None),
+  };
+  let request = request_record(config, secrets, trace);
   let mut followed = Followed {
     hops: Vec::new(),
     last: None,
     tls: None,
     failure: None,
   };
-  let finished = tokio::time::timeout(timeout, follow(config, secrets, ctx, &mut followed)).await;
+  let sending = Sending { tls: &tls, trace, ctx };
+  let finished = tokio::time::timeout(timeout, follow(config, secrets, &sending, &mut followed)).await;
   let elapsed = elapsed_ms(started);
   if finished.is_err() {
     followed.failure = Some((
@@ -256,8 +269,42 @@ fn assertion_verdict(failed: &ferricheck_core::AssertionResult, secrets: &Secret
   }
 }
 
+/// The TLS client config for the check: the runner's own, or one built for
+/// the check's CA bundle and client certificate.
+fn client_config(config: &HttpConfig, secrets: &Secrets, ctx: &Context) -> Result<Arc<rustls::ClientConfig>, String> {
+  match Material::resolve(&config.tls, secrets)? {
+    Some(material) => ctx
+      .tls
+      .with_material(config.verify_tls, &material)
+      .map_err(|e| format!("the TLS settings cannot be used: {e}")),
+    None => Ok(ctx.tls.get(config.verify_tls)),
+  }
+}
+
+/// What every request of one run shares.
+struct Sending<'a> {
+  tls: &'a Arc<rustls::ClientConfig>,
+  trace: Option<&'a TraceContext>,
+  ctx: &'a Context,
+}
+
+/// The trace headers a request carries, unless the check sets its own.
+fn trace_headers(trace: Option<&TraceContext>, headers: &[(String, String)]) -> Vec<(&'static str, String)> {
+  let Some(trace) = trace else {
+    return Vec::new();
+  };
+  if headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("traceparent")) {
+    return Vec::new();
+  }
+  let mut out = vec![("traceparent", trace.traceparent())];
+  if let Some(state) = &trace.state {
+    out.push(("tracestate", state.clone()));
+  }
+  out
+}
+
 /// The request as the check sent it, secrets replaced by their names.
-fn request_record(config: &HttpConfig, secrets: &Secrets) -> HttpRequest {
+fn request_record(config: &HttpConfig, secrets: &Secrets, trace: Option<&TraceContext>) -> HttpRequest {
   let mut headers: Vec<(String, String)> = config
     .headers
     .iter()
@@ -270,6 +317,8 @@ fn request_record(config: &HttpConfig, secrets: &Secrets) -> HttpRequest {
   if !has(&headers, "accept") {
     headers.push(("accept".to_owned(), "*/*".to_owned()));
   }
+  let traced = trace_headers(trace, &headers);
+  headers.extend(traced.into_iter().map(|(name, value)| (name.to_owned(), value)));
   HttpRequest {
     method: config.method.clone(),
     url: secrets.redact(&secrets.render(&config.url)),
@@ -297,7 +346,7 @@ fn total_timings(hops: &[HttpHop], elapsed: u32) -> Option<Timings> {
   })
 }
 
-async fn follow(config: &HttpConfig, secrets: &Secrets, ctx: &Context, out: &mut Followed) {
+async fn follow(config: &HttpConfig, secrets: &Secrets, sending: &Sending<'_>, out: &mut Followed) {
   let mut url = match url::Url::parse(&secrets.render(&config.url)) {
     Ok(url) => url,
     Err(error) => {
@@ -319,16 +368,7 @@ async fn follow(config: &HttpConfig, secrets: &Secrets, ctx: &Context, out: &mut
   for _ in 0..=MAX_REDIRECTS {
     let started = Instant::now();
     let mut progress = Progress::default();
-    let result = once(
-      &url,
-      &method,
-      &headers,
-      body.as_deref(),
-      config.verify_tls,
-      ctx,
-      &mut progress,
-    )
-    .await;
+    let result = once(&url, &method, &headers, body.as_deref(), sending, &mut progress).await;
     let mut hop = HttpHop {
       url: secrets.redact(url.as_str()),
       status: None,
@@ -415,8 +455,7 @@ async fn once(
   method: &Method,
   headers: &[(String, String)],
   body: Option<&str>,
-  verify_tls: bool,
-  ctx: &Context,
+  sending: &Sending<'_>,
   progress: &mut Progress,
 ) -> anyhow::Result<Exchange> {
   let started = Instant::now();
@@ -433,31 +472,34 @@ async fn once(
     .to_owned();
   let port = url.port_or_known_default().unwrap_or(if https { 443 } else { 80 });
 
-  let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
-    .await
-    .with_context(|| format!("DNS lookup failed for {host}"))?
-    .collect();
-  progress.dns = Some(elapsed_ms(started));
-  let address = addresses
-    .iter()
-    .find(|addr| ctx.policy.allows(addr.ip()))
-    .copied()
-    .ok_or_else(|| anyhow!("{host} resolves only to addresses this runner may not reach"))?;
-  progress.remote = Some(address);
-
-  progress.phase = "connect";
-  let connect_start = Instant::now();
-  let tcp = TcpStream::connect(address)
-    .await
-    .with_context(|| format!("could not connect to {address}"))?;
+  let dialed = net::dial(sending.ctx, https, &host, port, &mut |event| match event {
+    Event::Resolved(ms) => {
+      progress.dns = Some(ms);
+      progress.phase = "connect";
+    },
+    Event::Remote(address) => progress.remote = Some(address),
+    Event::Connected(ms) => progress.connect = Some(ms),
+  })
+  .await;
+  let dialed = match dialed {
+    Ok(dialed) => dialed,
+    Err((kind, message)) => {
+      progress.phase = match kind {
+        FailureKind::Dns => "dns",
+        FailureKind::Connect => "connect",
+        _ => "runner",
+      };
+      anyhow::bail!(message);
+    },
+  };
+  let tcp = dialed.stream;
   tcp.set_nodelay(true)?;
-  progress.connect = Some(elapsed_ms(connect_start));
 
   let (stream, cert_expires_at, h2): (Box<dyn Stream>, Option<DateTime<Utc>>, bool) = if https {
     progress.phase = "tls";
     let tls_start = Instant::now();
     let name = ServerName::try_from(host.clone()).context("invalid TLS server name")?;
-    let connector = TlsConnector::from(ctx.tls.get(verify_tls));
+    let connector = TlsConnector::from(sending.tls.clone());
     let stream = connector.connect(name, tcp).await.context("TLS handshake failed")?;
     progress.tls = Some(elapsed_ms(tls_start));
     let (_, session) = stream.get_ref();
@@ -485,7 +527,9 @@ async fn once(
     Some(query) => format!("{}?{query}", url.path()),
     None => url.path().to_owned(),
   };
-  let uri: Uri = if h2 {
+  // A plain request through a proxy names its whole target, as HTTP/1.1
+  // requires of requests to a proxy.
+  let uri: Uri = if h2 || matches!(dialed.via, Via::Forward { .. }) {
     format!("{}://{authority}{path}", url.scheme()).parse()?
   } else {
     path.parse()?
@@ -501,8 +545,14 @@ async fn once(
   if !has("accept") {
     request = request.header(http::header::ACCEPT, "*/*");
   }
+  if let Via::Forward { auth: Some(auth) } = &dialed.via {
+    request = request.header(http::header::PROXY_AUTHORIZATION, auth.clone());
+  }
   for (name, value) in headers {
     request = request.header(HeaderName::from_bytes(name.as_bytes())?, HeaderValue::from_str(value)?);
+  }
+  for (name, value) in trace_headers(sending.trace, headers) {
+    request = request.header(name, HeaderValue::from_str(&value)?);
   }
   let request = request.body(Full::new(Bytes::from(body.unwrap_or_default().to_owned())))?;
 
@@ -594,63 +644,167 @@ pub(crate) fn tls_details(
   })
 }
 
-/// Built once per runner: one that verifies certificates against the
-/// webpki roots, one for checks that opted out of verification.
+/// A check's own TLS material, its secrets filled in and parsed.
+pub struct Material {
+  roots: Vec<CertificateDer<'static>>,
+  client: Option<ClientIdentity>,
+}
+
+type ClientIdentity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
+
+impl Material {
+  /// `None` when the options are empty. An error says what is wrong, never
+  /// what the material holds.
+  pub fn resolve(options: &TlsOptions, secrets: &Secrets) -> Result<Option<Self>, String> {
+    if options.is_empty() {
+      return Ok(None);
+    }
+    let fill = |what: &str, template: &str| {
+      let value = secrets.render(template);
+      if value.contains("{{") {
+        Err(format!("the {what} uses {template}, which is not a secret here"))
+      } else {
+        Ok(value)
+      }
+    };
+    let certificates = |what: &str, template: &str| -> Result<Vec<CertificateDer<'static>>, String> {
+      let pem = fill(what, template)?;
+      let certs = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("the {what} is not PEM certificates: {e}"))?;
+      if certs.is_empty() {
+        return Err(format!("the {what} holds no PEM certificate"));
+      }
+      Ok(certs)
+    };
+    let roots = match &options.ca_bundle {
+      Some(template) => certificates("CA bundle", template)?,
+      None => Vec::new(),
+    };
+    let client = match (&options.client_cert, &options.client_key) {
+      (Some(cert), Some(key)) => {
+        let chain = certificates("client certificate", cert)?;
+        let pem = fill("client key", key)?;
+        let key = PrivateKeyDer::from_pem_slice(pem.as_bytes())
+          .map_err(|e| format!("the client key is not a PEM private key: {e}"))?;
+        Some((chain, key))
+      },
+      _ => None,
+    };
+    Ok(Some(Self { roots, client }))
+  }
+}
+
+/// Built once per runner: one config that verifies certificates against
+/// the webpki roots and the runner's own CA file, one for checks that opted
+/// out of verification. A check with its own material gets a config built
+/// for its run.
 #[derive(Clone)]
 pub struct TlsConfigs {
   verifying: Arc<rustls::ClientConfig>,
   trusting: Arc<rustls::ClientConfig>,
   verifier: Arc<rustls::client::WebPkiServerVerifier>,
+  roots: Arc<rustls::RootCertStore>,
+  provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+/// A client config; `roots` `None` accepts any certificate.
+fn client_tls(
+  provider: &Arc<rustls::crypto::CryptoProvider>,
+  roots: Option<rustls::RootCertStore>,
+  client: Option<&ClientIdentity>,
+) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+  let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions()?;
+  let builder = match roots {
+    Some(roots) => builder.with_root_certificates(roots),
+    None => builder
+      .dangerous()
+      .with_custom_certificate_verifier(Arc::new(AcceptAny(provider.clone()))),
+  };
+  let mut config = match client {
+    Some((chain, key)) => builder.with_client_auth_cert(chain.clone(), key.clone_key())?,
+    None => builder.with_no_client_auth(),
+  };
+  config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+  Ok(Arc::new(config))
 }
 
 impl TlsConfigs {
-  pub fn new() -> anyhow::Result<Self> {
+  /// `extra_roots` are trusted beside the webpki roots: the CA of a proxy
+  /// that intercepts TLS, or of a company's internal services.
+  pub fn new(extra_roots: &[CertificateDer<'static>]) -> anyhow::Result<Self> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let roots = rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore {
       roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
+    let (_, unusable) = roots.add_parsable_certificates(extra_roots.iter().cloned());
+    if unusable > 0 {
+      anyhow::bail!("{unusable} of the extra CA certificates cannot be used as roots");
+    }
     let verifier =
       rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots.clone()), provider.clone()).build()?;
-    let mut verifying = rustls::ClientConfig::builder_with_provider(provider.clone())
-      .with_safe_default_protocol_versions()?
-      .with_root_certificates(roots)
-      .with_no_client_auth();
-    let mut trusting = rustls::ClientConfig::builder_with_provider(provider.clone())
-      .with_safe_default_protocol_versions()?
-      .dangerous()
-      .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
-      .with_no_client_auth();
-    for config in [&mut verifying, &mut trusting] {
-      config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    }
     Ok(Self {
-      verifying: Arc::new(verifying),
-      trusting: Arc::new(trusting),
+      verifying: client_tls(&provider, Some(roots.clone()), None)?,
+      trusting: client_tls(&provider, None, None)?,
       verifier,
+      roots: Arc::new(roots),
+      provider,
     })
   }
 
-  /// Completes any handshake, for reading a certificate that may not verify.
-  pub(crate) fn trusting(&self) -> Arc<rustls::ClientConfig> {
-    self.trusting.clone()
+  /// The runner's roots with a check's CA bundle added.
+  fn roots_with(&self, material: &Material) -> Result<rustls::RootCertStore, rustls::Error> {
+    let mut roots = self.roots.as_ref().clone();
+    for cert in &material.roots {
+      roots.add(cert.clone())?;
+    }
+    Ok(roots)
   }
 
-  /// Checks a presented chain against the webpki roots and `name`, as a
-  /// browser would.
+  /// A config for a check carrying its own CA bundle or client certificate.
+  pub(crate) fn with_material(
+    &self,
+    verify: bool,
+    material: &Material,
+  ) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+    let roots = if verify { Some(self.roots_with(material)?) } else { None };
+    client_tls(&self.provider, roots, material.client.as_ref())
+  }
+
+  /// Completes any handshake, for reading a certificate that may not
+  /// verify, presenting the check's client certificate when it has one.
+  pub(crate) fn trusting(&self, material: Option<&Material>) -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
+    match material.and_then(|m| m.client.as_ref()) {
+      Some(client) => client_tls(&self.provider, None, Some(client)),
+      None => Ok(self.trusting.clone()),
+    }
+  }
+
+  /// Checks a presented chain against the trusted roots, the check's own
+  /// CA bundle among them, and `name`, as a browser would.
   pub(crate) fn verify(
     &self,
-    chain: &[rustls::pki_types::CertificateDer<'static>],
+    chain: &[CertificateDer<'static>],
     name: &ServerName<'_>,
+    material: Option<&Material>,
   ) -> Result<(), rustls::Error> {
     use rustls::client::danger::ServerCertVerifier as _;
     let (end_entity, intermediates) = chain.split_first().ok_or(rustls::Error::NoCertificatesPresented)?;
-    self
-      .verifier
+    let verifier = match material.filter(|m| !m.roots.is_empty()) {
+      Some(material) => rustls::client::WebPkiServerVerifier::builder_with_provider(
+        Arc::new(self.roots_with(material)?),
+        self.provider.clone(),
+      )
+      .build()
+      .map_err(|e| rustls::Error::General(e.to_string()))?,
+      None => self.verifier.clone(),
+    };
+    verifier
       .verify_server_cert(end_entity, intermediates, name, &[], rustls::pki_types::UnixTime::now())
       .map(|_| ())
   }
 
-  fn get(&self, verify: bool) -> Arc<rustls::ClientConfig> {
+  pub(crate) fn get(&self, verify: bool) -> Arc<rustls::ClientConfig> {
     if verify {
       self.verifying.clone()
     } else {
@@ -718,4 +872,223 @@ fn truncate(text: &str, max: usize) -> &str {
     end -= 1;
   }
   &text[..end]
+}
+
+#[cfg(test)]
+mod tests {
+  use ferricheck_core::protocol::EnvVar;
+  use ferricheck_core::{RunStatus, TlsOptions, TraceContext};
+
+  use super::*;
+  use crate::exec::net::Proxies;
+  use crate::exec::testing::{ctx, http_server, mtls_server, pki, proxy};
+
+  fn secrets(pki: &crate::exec::testing::Pki) -> Secrets {
+    Secrets::new(vec![
+      EnvVar {
+        name: "CORP_CA".into(),
+        value: pki.ca_pem.clone(),
+      },
+      EnvVar {
+        name: "CLIENT_CERT".into(),
+        value: pki.client_cert_pem.clone(),
+      },
+      EnvVar {
+        name: "CLIENT_KEY".into(),
+        value: pki.client_key_pem.clone(),
+      },
+    ])
+  }
+
+  fn check(url: &str, tls: TlsOptions) -> HttpConfig {
+    let mut config: HttpConfig = serde_json::from_value(serde_json::json!({ "url": url })).unwrap();
+    config.tls = tls;
+    config
+  }
+
+  fn mutual() -> TlsOptions {
+    TlsOptions {
+      ca_bundle: Some("{{CORP_CA}}".into()),
+      client_cert: Some("{{CLIENT_CERT}}".into()),
+      client_key: Some("{{CLIENT_KEY}}".into()),
+    }
+  }
+
+  fn trace() -> TraceContext {
+    TraceContext {
+      trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
+      span_id: "00f067aa0ba902b7".into(),
+      state: Some("acme=synthetic".into()),
+    }
+  }
+
+  #[tokio::test]
+  async fn presents_a_client_certificate_to_a_service_behind_a_private_ca() {
+    let pki = pki();
+    let (port, mut heads) = mtls_server(&pki).await;
+    let ctx = ctx(true, Proxies::none());
+    let secrets = secrets(&pki);
+    let url = format!("https://127.0.0.1:{port}/health");
+
+    let outcome = run(
+      &check(&url, mutual()),
+      &secrets,
+      Duration::from_secs(10),
+      &ctx,
+      Some(&trace()),
+    )
+    .await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    let head = heads.recv().await.unwrap();
+    assert!(
+      head.contains("traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
+      "{head}"
+    );
+    assert!(head.contains("tracestate: acme=synthetic"), "{head}");
+    let request = &outcome.detail.exchange.as_ref().unwrap().request;
+    assert!(
+      request.headers.iter().any(|(name, _)| name == "traceparent"),
+      "the run page shows the header it sent"
+    );
+    let shown = serde_json::to_string(&outcome.detail).unwrap();
+    assert!(!shown.contains("PRIVATE KEY"), "the key never reaches the report");
+
+    let without_ca = TlsOptions {
+      ca_bundle: None,
+      ..mutual()
+    };
+    let untrusted = run(&check(&url, without_ca), &secrets, Duration::from_secs(10), &ctx, None).await;
+    assert_eq!(untrusted.status, RunStatus::Failed);
+    assert!(
+      untrusted.error.as_deref().unwrap_or_default().contains("TLS"),
+      "{:?}",
+      untrusted.error
+    );
+
+    let without_cert = TlsOptions {
+      ca_bundle: Some("{{CORP_CA}}".into()),
+      ..TlsOptions::default()
+    };
+    let refused = run(
+      &check(&url, without_cert),
+      &secrets,
+      Duration::from_secs(10),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(
+      refused.status,
+      RunStatus::Failed,
+      "the server wants a client certificate"
+    );
+  }
+
+  #[tokio::test]
+  async fn material_it_cannot_use_is_the_checks_error() {
+    let pki = pki();
+    let ctx = ctx(true, Proxies::none());
+    let missing = run(
+      &check("https://localhost:1/", mutual()),
+      &Secrets::default(),
+      Duration::from_secs(5),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(missing.status, RunStatus::Error);
+    assert_eq!(missing.cause, Some(ferricheck_core::ErrorCause::Check));
+    assert!(missing.error.unwrap().contains("{{CORP_CA}}"));
+
+    let garbled = Secrets::new(vec![EnvVar {
+      name: "CORP_CA".into(),
+      value: "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----".into(),
+    }]);
+    let ca_only = TlsOptions {
+      ca_bundle: Some("{{CORP_CA}}".into()),
+      ..TlsOptions::default()
+    };
+    let outcome = run(
+      &check("https://localhost:1/", ca_only),
+      &garbled,
+      Duration::from_secs(5),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(outcome.status, RunStatus::Error);
+    assert!(!outcome.error.unwrap().contains("not base64"));
+    drop(pki);
+  }
+
+  #[tokio::test]
+  async fn checks_go_through_the_proxy_the_environment_names() {
+    let pki = pki();
+    let (tls_port, _heads) = mtls_server(&pki).await;
+    let plain_port = http_server().await;
+    let (proxy_port, mut lines) = proxy().await;
+    let ctx = ctx(true, Proxies::all(&format!("http://127.0.0.1:{proxy_port}")));
+    let secrets = secrets(&pki);
+
+    let tunnelled = run(
+      &check(&format!("https://127.0.0.1:{tls_port}/"), mutual()),
+      &secrets,
+      Duration::from_secs(10),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(tunnelled.status, RunStatus::Passed, "{:?}", tunnelled.error);
+    assert_eq!(
+      lines.recv().await.unwrap(),
+      format!("CONNECT 127.0.0.1:{tls_port} HTTP/1.1")
+    );
+    let hop = &tunnelled.detail.exchange.as_ref().unwrap().hops[0];
+    assert_eq!(
+      hop.remote_address.as_deref(),
+      Some(format!("127.0.0.1:{proxy_port}").as_str()),
+      "the connection is to the proxy"
+    );
+
+    let forwarded = run(
+      &check(
+        &format!("http://localhost:{plain_port}/status?x=1"),
+        TlsOptions::default(),
+      ),
+      &Secrets::default(),
+      Duration::from_secs(10),
+      &ctx,
+      Some(&trace()),
+    )
+    .await;
+    assert_eq!(forwarded.status, RunStatus::Passed, "{:?}", forwarded.error);
+    assert_eq!(
+      lines.recv().await.unwrap(),
+      format!("GET http://localhost:{plain_port}/status?x=1 HTTP/1.1"),
+      "a plain request names its whole target"
+    );
+    let body = &forwarded.detail.response.as_ref().unwrap().body_preview;
+    assert!(body.starts_with("proxied"), "{body}");
+    assert!(body.contains("traceparent: 00-"), "{body}");
+  }
+
+  #[tokio::test]
+  async fn a_public_runner_keeps_its_policy_behind_a_proxy() {
+    let (proxy_port, _lines) = proxy().await;
+    let ctx = ctx(false, Proxies::all(&format!("http://127.0.0.1:{proxy_port}")));
+    let outcome = run(
+      &check("http://localhost:9/", TlsOptions::default()),
+      &Secrets::default(),
+      Duration::from_secs(5),
+      &ctx,
+      None,
+    )
+    .await;
+    assert_eq!(outcome.status, RunStatus::Failed);
+    assert!(
+      outcome.error.as_deref().unwrap_or_default().contains("may not reach"),
+      "{:?}",
+      outcome.error
+    );
+  }
 }

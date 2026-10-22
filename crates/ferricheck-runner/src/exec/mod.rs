@@ -6,9 +6,12 @@ pub mod evidence;
 pub mod http;
 pub mod live;
 pub mod multistep;
+pub mod net;
 pub mod perf;
 pub mod ssl;
 pub mod tcp;
+#[cfg(test)]
+pub(crate) mod testing;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -110,6 +113,9 @@ impl Policy {
 pub struct Context {
   pub policy: Policy,
   pub tls: http::TlsConfigs,
+  /// The proxy HTTP, multistep and SSL checks go through, from the
+  /// environment the runner started in.
+  pub proxies: std::sync::Arc<net::Proxies>,
   /// The `ferridriver` binary that runs browser checks.
   pub ferridriver: PathBuf,
   /// Scratch space; each job gets a directory removed when it ends.
@@ -123,18 +129,19 @@ pub async fn execute(
   job: uuid::Uuid,
   capture: ferricheck_core::capture::CaptureDirective,
   live: Option<tokio::sync::watch::Sender<Vec<ferricheck_core::protocol::LiveStep>>>,
+  trace: Option<&ferricheck_core::TraceContext>,
 ) -> Outcome {
   match task {
     Task::Check { spec } => {
       let timeout = Duration::from_millis(u64::from(spec.timeout_ms));
       match &spec.config {
-        CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx, trace).await,
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
         CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, capture, live).await,
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
         CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,
-        CheckConfig::Multistep(config) => multistep::run(config, secrets, timeout, ctx).await,
+        CheckConfig::Multistep(config) => multistep::run(config, secrets, timeout, ctx, trace).await,
         CheckConfig::Heartbeat(_) => {
           Outcome::platform_error(0, "heartbeat checks are judged by the control plane".to_owned())
         },

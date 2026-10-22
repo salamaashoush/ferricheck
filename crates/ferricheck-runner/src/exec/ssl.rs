@@ -10,10 +10,10 @@ use ferricheck_core::detail::{FailureKind, TlsDetails, Verdict};
 use ferricheck_core::protocol::{RunDetail, Timings};
 use ferricheck_core::{Source, SslConfig};
 use rustls::pki_types::ServerName;
-use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
-use crate::exec::http::{elapsed_ms, tls_details};
+use crate::exec::http::{Material, elapsed_ms, tls_details};
+use crate::exec::net::{self, Event};
 use crate::exec::{Context, Outcome};
 use crate::secrets::Secrets;
 
@@ -34,7 +34,7 @@ async fn handshake(
   port: u16,
   name: &str,
   ctx: &Context,
-  started: Instant,
+  material: Option<&Material>,
   reached: &Mutex<Reached>,
 ) -> Result<(TlsDetails, Result<(), String>), Failure> {
   let note = |update: &dyn Fn(&mut Reached)| {
@@ -44,27 +44,21 @@ async fn handshake(
   };
   let server_name = ServerName::try_from(name.to_owned())
     .map_err(|_| (FailureKind::Runner, format!("`{name}` is not a host name to verify")))?;
-  let address = tokio::net::lookup_host((host, port))
-    .await
-    .map_err(|e| (FailureKind::Dns, format!("DNS lookup failed for {host}: {e}")))?
-    .find(|addr| ctx.policy.allows(addr.ip()))
-    .ok_or_else(|| {
-      (
-        FailureKind::Dns,
-        format!("{host} resolves only to addresses this runner may not reach"),
-      )
-    })?;
-  let dns = elapsed_ms(started);
-  note(&|r| r.dns = Some(dns));
-  let connect_start = Instant::now();
-  let tcp = TcpStream::connect(address)
-    .await
-    .map_err(|e| (FailureKind::Connect, format!("could not connect to {address}: {e}")))?;
-  let connect = elapsed_ms(connect_start);
-  note(&|r| r.connect = Some(connect));
+  let config = ctx.tls.trusting(material).map_err(|e| {
+    (
+      FailureKind::Runner,
+      format!("the client certificate cannot be used: {e}"),
+    )
+  })?;
+  let dialed = net::dial(ctx, true, host, port, &mut |event| match event {
+    Event::Resolved(ms) => note(&|r| r.dns = Some(ms)),
+    Event::Connected(ms) => note(&|r| r.connect = Some(ms)),
+    Event::Remote(_) => {},
+  })
+  .await?;
   let tls_start = Instant::now();
-  let stream = TlsConnector::from(ctx.tls.trusting())
-    .connect(server_name.clone(), tcp)
+  let stream = TlsConnector::from(config)
+    .connect(server_name.clone(), dialed.stream)
     .await
     .map_err(|e| (FailureKind::Tls, format!("the TLS handshake failed: {e}")))?;
   let tls = elapsed_ms(tls_start);
@@ -87,7 +81,7 @@ async fn handshake(
     })?;
   let trusted = ctx
     .tls
-    .verify(&chain, &server_name)
+    .verify(&chain, &server_name, material)
     .map_err(|e| untrusted(&e, &details));
   Ok((details, trusted))
 }
@@ -99,8 +93,12 @@ pub async fn run(config: &SslConfig, secrets: &Secrets, timeout: Duration, ctx: 
     .as_deref()
     .map_or_else(|| host.clone(), |n| secrets.render(n));
   let started = Instant::now();
+  let material = match Material::resolve(&config.tls, secrets) {
+    Ok(material) => material,
+    Err(error) => return Outcome::error(elapsed_ms(started), secrets.redact(&error)),
+  };
   let reached = Mutex::new(Reached::default());
-  let probe = handshake(&host, config.port, &name, ctx, started, &reached);
+  let probe = handshake(&host, config.port, &name, ctx, material.as_ref(), &reached);
   let result = tokio::time::timeout(timeout, probe).await;
   let total = elapsed_ms(started);
   let reached = reached.lock().map(|r| *r).unwrap_or_default();
@@ -202,4 +200,62 @@ fn failed(total: u32, timings: Timings, kind: FailureKind, message: String) -> O
     ..RunDetail::default()
   };
   Outcome::failed(total, message, detail)
+}
+
+#[cfg(test)]
+mod tests {
+  use ferricheck_core::protocol::EnvVar;
+  use ferricheck_core::{RunStatus, TlsOptions};
+
+  use super::*;
+  use crate::exec::net::Proxies;
+  use crate::exec::testing::{ctx, mtls_server, pki};
+
+  #[tokio::test]
+  async fn trusts_a_private_ca_and_presents_a_client_certificate() {
+    let pki = pki();
+    let (port, _heads) = mtls_server(&pki).await;
+    let ctx = ctx(true, Proxies::none());
+    let secrets = Secrets::new(vec![
+      EnvVar {
+        name: "CORP_CA".into(),
+        value: pki.ca_pem.clone(),
+      },
+      EnvVar {
+        name: "CLIENT_KEY".into(),
+        value: pki.client_key_pem.clone(),
+      },
+    ]);
+    let check = |tls: TlsOptions| {
+      let mut config: SslConfig =
+        serde_json::from_value(serde_json::json!({ "host": "127.0.0.1", "port": port })).unwrap();
+      config.tls = tls;
+      config
+    };
+    let client = TlsOptions {
+      ca_bundle: None,
+      client_cert: Some(pki.client_cert_pem.clone()),
+      client_key: Some("{{CLIENT_KEY}}".into()),
+    };
+
+    let untrusted = run(&check(client.clone()), &secrets, Duration::from_secs(10), &ctx).await;
+    assert_eq!(untrusted.status, RunStatus::Failed);
+    assert!(
+      untrusted
+        .error
+        .as_deref()
+        .unwrap_or_default()
+        .contains("no trusted authority"),
+      "{:?}",
+      untrusted.error
+    );
+
+    let trusted = TlsOptions {
+      ca_bundle: Some("{{CORP_CA}}".into()),
+      ..client
+    };
+    let outcome = run(&check(trusted), &secrets, Duration::from_secs(10), &ctx).await;
+    assert_eq!(outcome.status, RunStatus::Passed, "{:?}", outcome.error);
+    assert_eq!(outcome.detail.certificate.unwrap().issuer, "CN=Acme Internal CA");
+  }
 }

@@ -14,15 +14,26 @@ pub struct ControlPlane {
 }
 
 impl ControlPlane {
-  pub fn new(base: url::Url, token: &str) -> anyhow::Result<Self> {
+  /// `extra_roots` are trusted beside the system's, for a control plane
+  /// reached through a proxy that inspects TLS.
+  pub fn new(
+    base: url::Url,
+    token: &str,
+    extra_roots: &[rustls::pki_types::CertificateDer<'static>],
+  ) -> anyhow::Result<Self> {
     let mut headers = HeaderMap::new();
     let mut auth =
       HeaderValue::from_str(&format!("Bearer {token}")).context("the runner token has invalid characters")?;
     auth.set_sensitive(true);
     headers.insert(AUTHORIZATION, auth);
+    let roots = extra_roots
+      .iter()
+      .map(|der| reqwest::Certificate::from_der(der))
+      .collect::<Result<Vec<_>, _>>()?;
     let http = reqwest::Client::builder()
       .user_agent(concat!("ferricheck-runner/", env!("CARGO_PKG_VERSION")))
       .default_headers(headers)
+      .tls_certs_merge(roots)
       .connect_timeout(Duration::from_secs(10))
       .pool_idle_timeout(Duration::from_secs(90))
       .build()?;
