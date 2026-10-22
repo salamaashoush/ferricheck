@@ -290,6 +290,8 @@ pub(crate) fn command(ctx: &Context, dir: &Path, secrets: &Secrets) -> Command {
 
 pub(crate) struct Finished {
   pub(crate) success: bool,
+  /// The exit status; absent when a signal ended the child.
+  pub(crate) code: Option<i32>,
   pub(crate) stdout: String,
   pub(crate) stderr: String,
 }
@@ -332,6 +334,7 @@ pub(crate) async fn run_child(
   match ended {
     Ok((Ok((out, err)), Ok(status))) => Ok(Finished {
       success: status.success(),
+      code: status.code(),
       stdout: tail(&String::from_utf8_lossy(&out), max_stdout),
       stderr: tail(&String::from_utf8_lossy(&err), MAX_LOG),
     }),

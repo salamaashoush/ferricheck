@@ -9,6 +9,7 @@ use ferricheck_core::protocol::{
   PresignedUpload, RunReport, UploadTarget,
 };
 use ferricheck_core::recording::RecordingOutcome;
+use ferricheck_core::suite::{BlobRequest, EventAck, EventBatch, UnitOutcome};
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue};
 use uuid::Uuid;
 
@@ -29,6 +30,17 @@ pub struct ControlPlane {
   /// The job token every request carries in place of the runner token,
   /// for a plane handed to one job.
   job_token: Option<String>,
+}
+
+/// Why a suite unit's events did not go through.
+#[derive(Debug, thiserror::Error)]
+pub enum ForwardError {
+  /// The job is no longer this runner's: cancelled, stopped early, or its
+  /// lease lost.
+  #[error("the job was taken away")]
+  Lost,
+  #[error(transparent)]
+  Failed(#[from] anyhow::Error),
 }
 
 /// Why the control plane would not take an artifact, said so it can be
@@ -289,6 +301,84 @@ impl ControlPlane {
       delay *= 2;
     }
     bail!("gave up reporting the recording after 5 attempts")
+  }
+
+  /// The manifest of the tree a suite unit runs in, as stored.
+  pub async fn manifest(&self, job: Uuid) -> anyhow::Result<bytes::Bytes> {
+    let response = self
+      .authed(self.http.get(self.url(&format!("runner/v1/jobs/{job}/manifest"))?))
+      .timeout(Duration::from_secs(60))
+      .send()
+      .await?
+      .error_for_status()?;
+    Ok(response.bytes().await?)
+  }
+
+  /// Asks for blobs a suite unit needs, answered as a pack to read as it
+  /// streams.
+  pub async fn blobs(&self, job: Uuid, digests: &[String]) -> anyhow::Result<reqwest::Response> {
+    Ok(
+      self
+        .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/blobs"))?))
+        .timeout(UPLOAD_TIMEOUT)
+        .json(&BlobRequest {
+          digests: digests.to_vec(),
+        })
+        .send()
+        .await?
+        .error_for_status()?,
+    )
+  }
+
+  /// Forwards a batch of a suite unit's events.
+  pub async fn events(&self, job: Uuid, batch: &EventBatch) -> Result<EventAck, ForwardError> {
+    let response = self
+      .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/events"))?))
+      .timeout(Duration::from_secs(30))
+      .json(batch)
+      .send()
+      .await
+      .map_err(anyhow::Error::from)?;
+    if response.status() == reqwest::StatusCode::CONFLICT {
+      return Err(ForwardError::Lost);
+    }
+    Ok(
+      response
+        .error_for_status()
+        .map_err(anyhow::Error::from)?
+        .json()
+        .await
+        .map_err(anyhow::Error::from)?,
+    )
+  }
+
+  /// Says how a suite unit ended, retrying transient failures.
+  pub async fn outcome(&self, job: Uuid, outcome: &UnitOutcome) -> anyhow::Result<()> {
+    let url = self.url(&format!("runner/v1/jobs/{job}/outcome"))?;
+    let mut delay = Duration::from_millis(500);
+    for attempt in 1..=5 {
+      let result = self
+        .authed(self.http.post(url.clone()))
+        .timeout(Duration::from_secs(30))
+        .json(outcome)
+        .send()
+        .await;
+      match result {
+        Ok(response) if response.status().is_success() => return Ok(()),
+        Ok(response) if response.status().is_client_error() => {
+          bail!(
+            "the control plane refused how the unit ended ({}): {}",
+            response.status(),
+            response.text().await.unwrap_or_default()
+          )
+        },
+        Ok(response) => tracing::warn!(attempt, status = %response.status(), "reporting a unit failed"),
+        Err(error) => tracing::warn!(attempt, %error, "reporting a unit failed"),
+      }
+      tokio::time::sleep(delay).await;
+      delay *= 2;
+    }
+    bail!("gave up reporting the unit after 5 attempts")
   }
 
   /// Retries transient failures: losing a finished result costs a rerun.

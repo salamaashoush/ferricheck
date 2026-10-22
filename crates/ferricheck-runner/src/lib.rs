@@ -142,12 +142,16 @@ struct Runner {
   /// Something the runner advertises changed (a browser found), so a
   /// claim in progress is asked again with the new capabilities.
   advertised: Notify,
+  /// A job ended. A claim made while every browser slot was busy is asked
+  /// again, or browser work queued meanwhile would wait out its long poll.
+  ended: Notify,
   concurrency: u32,
   browser_slots: u32,
   labels: Vec<String>,
   environment: Arc<RwLock<Environment>>,
   probed: Probed,
   health: Arc<Health>,
+  suites: exec::suite::Cache,
 }
 
 impl Runner {
@@ -250,19 +254,21 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       tls: exec::http::TlsConfigs::new(&roots)?,
       proxies: Arc::new(exec::net::Proxies::from_env()),
       ferridriver: config.ferridriver.clone(),
-      work_dir,
+      work_dir: work_dir.clone(),
     },
     slots,
     browsers,
     in_flight: InFlight::default(),
     freed: Notify::new(),
     advertised: Notify::new(),
+    ended: Notify::new(),
     concurrency,
     browser_slots,
     labels,
     environment,
     probed: Probed::default(),
     health,
+    suites: exec::suite::Cache::new(&work_dir),
   };
   tracing::info!(
     url = %config.url,
@@ -290,6 +296,10 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     let runner = runner.clone();
     async move { recorder::sweep(&runner.ctx).await }
   });
+  tokio::spawn({
+    let runner = runner.clone();
+    async move { runner.suites.sweep().await }
+  });
   // Leases are renewed until the last job drains, not until shutdown starts.
   let drained = CancellationToken::new();
   let heartbeat = tokio::spawn(heartbeats(runner.clone(), drained.clone()));
@@ -309,6 +319,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
       continue;
     }
     let capabilities = runner.capabilities();
+    let browsers_busy = capabilities.free(Resource::Browser) == 0;
     let request = ClaimRequest {
       capacity: free,
       wait_ms: LONG_POLL_MS,
@@ -325,6 +336,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
       // Ask again with what changed; an offer this claim made and nobody
       // read goes back to the queue on its own.
       () = runner.advertised.notified() => continue,
+      () = runner.ended.notified(), if browsers_busy => continue,
       () = shutdown.cancelled() => break,
     };
     match response {
@@ -462,6 +474,7 @@ fn browser_of(task: &Task) -> Option<BrowserName> {
       _ => None,
     },
     Task::Explore { browser, .. } => Some(*browser),
+    Task::Suite(task) => Some(task.browser),
     Task::Record(_) => None,
   }
 }
@@ -483,7 +496,7 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
       CheckConfig::Browser(config) => !config.trace_hosts.is_empty() && !outcome.detail.tests.is_empty(),
       _ => false,
     },
-    Task::Explore { .. } | Task::Record(_) => false,
+    Task::Explore { .. } | Task::Record(_) | Task::Suite(_) => false,
   }
 }
 
@@ -514,12 +527,13 @@ fn take_offer(runner: &Arc<Runner>, offer: &Offer) {
       },
     }
     runner.freed.notify_one();
+    runner.ended.notify_waiters();
   });
 }
 
 fn needs_browser(task: &Task) -> bool {
   matches!(task, Task::Check { spec } if spec.config.kind().uses_browser())
-    || matches!(task, Task::Explore { .. } | Task::Record(_))
+    || matches!(task, Task::Explore { .. } | Task::Record(_) | Task::Suite(_))
 }
 
 async fn run_job(
@@ -622,6 +636,10 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
     }
     return;
   }
+  if let Task::Suite(task) = &job.task {
+    run_unit(runner, plane, job, task, stop).await;
+    return;
+  }
   let browser = match browser_of(&job.task) {
     Some(name) => browser_build(runner, name).await,
     None => None,
@@ -687,6 +705,50 @@ async fn handle(runner: &Runner, plane: &ControlPlane, job: &Job, stop: &Cancell
   tracing::info!(job = %job.id, status = %report.status, duration_ms = report.duration_ms, "finished");
   if let Err(error) = plane.report(job.id, &report).await {
     tracing::error!(job = %job.id, error = %format!("{error:#}"), "report failed; the lease will expire and the job rerun");
+  }
+}
+
+/// Runs a suite unit and says how it ended. Beyond the browser slot every
+/// job of its kind holds, it takes one more for each further ferridriver
+/// worker the run asked for, as far as the runner has them free.
+async fn run_unit(
+  runner: &Runner,
+  plane: &ControlPlane,
+  job: &Job,
+  task: &ferricheck_core::suite::SuiteTask,
+  stop: &CancellationToken,
+) {
+  let mut extra = Vec::new();
+  for _ in 1..task.workers {
+    match runner.browsers.clone().try_acquire_owned() {
+      Ok(permit) => extra.push(permit),
+      Err(_) => break,
+    }
+  }
+  let workers = u16::try_from(extra.len() + 1).unwrap_or(1);
+  if let Some(name) = browser_of(&job.task) {
+    browser_build(runner, name).await;
+  }
+  let secrets = Secrets::new(job.env.clone());
+  let outcome = exec::suite::run(exec::suite::Unit {
+    ctx: &runner.ctx,
+    cache: &runner.suites,
+    plane,
+    job,
+    task,
+    secrets: &secrets,
+    workers,
+    stop,
+  })
+  .await;
+  drop(extra);
+  let Some(outcome) = outcome else {
+    tracing::info!(job = %job.id, "unit stopped");
+    return;
+  };
+  tracing::info!(job = %job.id, exit = ?outcome.exit_code, cause = ?outcome.cause, "unit finished");
+  if let Err(error) = plane.outcome(job.id, &outcome).await {
+    tracing::error!(job = %job.id, error = %format!("{error:#}"), "reporting the unit failed; its lease will expire and its tests go out again");
   }
 }
 

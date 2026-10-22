@@ -11,6 +11,7 @@ pub mod multistep;
 pub mod net;
 pub mod perf;
 pub mod ssl;
+pub mod suite;
 pub mod tcp;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -165,5 +166,6 @@ pub async fn execute(
     },
     Task::Explore { url, browser } => browser::explore(url, *browser, ctx, job).await,
     Task::Record(_) => Outcome::platform_error(0, "a recording is not run as a check".to_owned()),
+    Task::Suite(_) => Outcome::platform_error(0, "a suite unit is not run as a check".to_owned()),
   }
 }
