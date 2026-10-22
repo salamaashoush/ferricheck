@@ -43,7 +43,8 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
   await edit.getByRole("button", { name: "Remove condition 1" }).click();
   await edit.getByRole("button", { name: "Save policy" }).click();
   await expect(page.getByText("pin whose pipeline may exchange tokens")).toBeVisible();
-  await edit.getByRole("button", { name: "Cancel" }).click();
+  // The save toasts cover the form's actions.
+  await edit.getByRole("button", { name: "Cancel" }).press("Enter");
 
   await card.getByRole("button", { name: "Delete main branch" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete policy" }).click();
