@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
-use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, RunStatus};
+use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, ErrorCause, RunStatus};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use ferridriver_trace::redact::{RewriteOptions, rewrite_zip};
 use serde::Deserialize;
@@ -179,12 +179,19 @@ pub(crate) struct Finished {
   pub(crate) stderr: String,
 }
 
-pub(crate) async fn run_child(mut command: Command, limit: Duration, max_stdout: usize) -> Result<Finished, String> {
+/// Runs ferridriver to the end. A failure to start it or read from it is the
+/// runner's; one that outlives its time limit is the check's, which set it.
+pub(crate) async fn run_child(
+  mut command: Command,
+  limit: Duration,
+  max_stdout: usize,
+) -> Result<Finished, (ErrorCause, String)> {
+  let platform = |message: String| (ErrorCause::Platform, message);
   let mut child = command
     .spawn()
-    .map_err(|e| format!("could not start ferridriver: {e}"))?;
-  let mut stdout = child.stdout.take().ok_or("no stdout")?;
-  let mut stderr = child.stderr.take().ok_or("no stderr")?;
+    .map_err(|e| platform(format!("could not start ferridriver: {e}")))?;
+  let mut stdout = child.stdout.take().ok_or_else(|| platform("no stdout".to_owned()))?;
+  let mut stderr = child.stderr.take().ok_or_else(|| platform("no stderr".to_owned()))?;
   let read = async {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let (a, b) = tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
@@ -201,10 +208,13 @@ pub(crate) async fn run_child(mut command: Command, limit: Duration, max_stdout:
       stdout: tail(&String::from_utf8_lossy(&out), max_stdout),
       stderr: tail(&String::from_utf8_lossy(&err), MAX_LOG),
     }),
-    Ok((Err(error), _) | (_, Err(error))) => Err(format!("ferridriver I/O failed: {error}")),
+    Ok((Err(error), _) | (_, Err(error))) => Err(platform(format!("ferridriver I/O failed: {error}"))),
     Err(_) => {
       let _ = child.kill().await;
-      Err(format!("the browser check did not finish within {} s", limit.as_secs()))
+      Err((
+        ErrorCause::Check,
+        format!("the browser check did not finish within {} s", limit.as_secs()),
+      ))
     },
   }
 }
@@ -222,7 +232,7 @@ pub async fn run(
   let dir = job_dir(ctx, job);
   let settings = config_json(config, timeout, secrets, capture.video != Keep::Never);
   if let Err(error) = prepare(&dir, &config.script, &settings.to_string()).await {
-    return Outcome::error(elapsed_ms(started), format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let mut command = command(ctx, &dir, secrets);
   command.args([
@@ -245,7 +255,7 @@ pub async fn run(
   stop.cancel();
   let finished = match finished {
     Ok(finished) => finished,
-    Err(error) => return Outcome::error(elapsed_ms(started), error),
+    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
   };
   let duration = elapsed_ms(started);
   let log = secrets.redact(&format!("{}{}", finished.stdout, finished.stderr));
@@ -256,12 +266,14 @@ pub async fn run(
     Err(error) => Err(error.to_string()),
   };
   let Ok(report) = report else {
-    let reason = if finished.success {
-      "ferridriver wrote no report"
+    // A clean exit with no report is ferridriver's fault; a failed one is
+    // most often a script that does not compile.
+    let (cause, reason) = if finished.success {
+      (ErrorCause::Platform, "ferridriver wrote no report")
     } else {
-      "the script could not run"
+      (ErrorCause::Check, "the script could not run")
     };
-    let mut outcome = Outcome::error(duration, format!("{reason}\n{}", first_lines(&log, 20)));
+    let mut outcome = Outcome::error_from(cause, duration, format!("{reason}\n{}", first_lines(&log, 20)));
     outcome.detail.log = Some(log);
     return outcome;
   };
@@ -276,6 +288,7 @@ pub async fn run(
     status,
     duration_ms: duration,
     error,
+    cause: (status == RunStatus::Error).then_some(ErrorCause::Check),
     detail: RunDetail {
       tests,
       log: Some(log),
@@ -709,13 +722,13 @@ pub async fn explore(url: &str, browser: BrowserName, ctx: &Context, job: Uuid) 
   }
   .await
   {
-    return Outcome::error(0, format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(0, format!("could not prepare the run: {error}"));
   }
   let mut command = command(ctx, &dir, &Secrets::default());
   command.args(["run", "--no-inherit", "--json", "explore.js", "--", url]);
   let finished = match run_child(command, Duration::from_secs(60), MAX_LOG).await {
     Ok(finished) => finished,
-    Err(error) => return Outcome::error(elapsed_ms(started), error),
+    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
   };
   let duration = elapsed_ms(started);
   match serde_json::from_str::<RunOutput>(&finished.stdout) {
@@ -739,7 +752,7 @@ pub async fn explore(url: &str, browser: BrowserName, ctx: &Context, job: Uuid) 
       format!("could not open the page: {}", output.error),
       RunDetail::default(),
     ),
-    Err(_) => Outcome::error(
+    Err(_) => Outcome::platform_error(
       duration,
       format!("ferridriver run failed:\n{}", first_lines(&finished.stderr, 20)),
     ),
@@ -788,6 +801,31 @@ pub(crate) fn first_lines(text: &str, lines: usize) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  async fn blames_the_runner_for_ferridriver_it_cannot_start_and_the_check_for_its_time() {
+    let missing = Command::new("/nonexistent/ferridriver");
+    let Err((cause, _)) = run_child(missing, Duration::from_secs(5), MAX_LOG).await else {
+      panic!("a missing binary cannot run");
+    };
+    assert_eq!(cause, ErrorCause::Platform);
+
+    let mut slow = Command::new("sleep");
+    slow.arg("5").stdout(Stdio::piped()).stderr(Stdio::piped());
+    let Err((cause, message)) = run_child(slow, Duration::from_millis(100), MAX_LOG).await else {
+      panic!("it outlives its limit");
+    };
+    assert_eq!(cause, ErrorCause::Check, "{message}");
+  }
+
+  #[test]
+  fn judges_a_script_without_tests_as_the_checks_error() {
+    let report: Report = serde_json::from_value(serde_json::json!({ "suites": [] })).unwrap();
+    assert_eq!(
+      judge(&[], &report, &Secrets::default()),
+      (RunStatus::Error, Some("the script defines no tests".to_owned()))
+    );
+  }
 
   #[test]
   fn reads_a_playwright_json_report() {

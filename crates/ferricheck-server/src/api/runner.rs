@@ -12,10 +12,11 @@ use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep
 use ferricheck_core::protocol::{
   Artifact, CheckSpec, ClaimRequest, ClaimResponse, EnvVar, Job, LiveStep, MAX_LIVE_STEPS, RunReport, Task,
 };
-use ferricheck_core::{BrowserName, CheckConfig, CheckKind, JobKind, Trigger};
+use ferricheck_core::{BrowserName, CheckConfig, CheckKind, ErrorCause, JobKind, Trigger};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::api::checks::{EnvOverride, TRIAL_ENV};
 use crate::config::{MAX_CLAIM_WAIT, RUNNER_LEASE};
 use crate::crypto::hash_token;
 use crate::engine::record::{RunInput, record_run};
@@ -166,6 +167,9 @@ struct Claimed {
   check_id: Option<Uuid>,
   kind: String,
   attempt: i16,
+  trigger: String,
+  retry_of: Option<Uuid>,
+  judged_location_id: Option<Uuid>,
   payload: Option<serde_json::Value>,
   check_kind: Option<String>,
   config: Option<serde_json::Value>,
@@ -193,9 +197,11 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
          UPDATE jobs j SET status = 'leased', runner_id = $3, leased_at = now(),
                            lease_until = now() + make_interval(secs => $5)
          FROM picked WHERE j.id = picked.id
-         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.payload
+         RETURNING j.id, j.org_id, j.check_id, j.kind, j.attempt, j.trigger, j.retry_of, j.judged_location_id,
+                   j.payload
        )
-       SELECT l.id AS "id!", l.org_id AS "org_id!", l.check_id, l.kind AS "kind!", l.attempt AS "attempt!", l.payload,
+       SELECT l.id AS "id!", l.org_id AS "org_id!", l.check_id, l.kind AS "kind!", l.attempt AS "attempt!",
+              l.trigger AS "trigger!", l.retry_of, l.judged_location_id, l.payload,
               c.kind AS "check_kind?", c.config AS "config?", c.timeout_ms AS "timeout_ms?", c.degraded_ms,
               c.project_id AS "project_id?", cs.kept_failures AS "kept_failures?",
               extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,
@@ -216,23 +222,47 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
       Ok(job) => jobs.push(job),
       Err(error) => {
         // A job that cannot be described cannot run; record why instead of
-        // handing a runner something broken.
+        // handing a runner something broken. It is the platform's failure,
+        // never the check's.
         tracing::error!(job = %row.id, %error, "unrunnable job");
         let report = RunReport {
           status: ferricheck_core::RunStatus::Error,
           started_at: chrono::Utc::now(),
           duration_ms: 0,
           error: Some(format!("the job could not be prepared: {error:#}")),
+          cause: Some(ErrorCause::Platform),
           detail: ferricheck_core::protocol::RunDetail::default(),
           artifacts: Vec::new(),
         };
-        sqlx::query!(
-          "UPDATE jobs SET status = 'cancelled', result = $2 WHERE id = $1",
-          row.id,
-          serde_json::to_value(&report).map_err(anyhow::Error::from)?
-        )
-        .execute(&state.db)
-        .await?;
+        match (row.kind.parse::<JobKind>(), row.check_id) {
+          (Ok(JobKind::Run), Some(check_id)) => {
+            record_run(
+              state,
+              RunInput {
+                org_id: row.org_id,
+                check_id,
+                location_id: runner.location,
+                job_id: Some(row.id),
+                trigger: row.trigger.parse().unwrap_or(Trigger::Schedule),
+                attempt: u16::try_from(row.attempt).unwrap_or(0),
+                retry_of: row.retry_of,
+                judged_location_id: row.judged_location_id,
+                report,
+              },
+            )
+            .await?;
+          },
+          _ => {
+            sqlx::query!(
+              "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text WHERE id = $1",
+              row.id,
+              serde_json::to_value(&report).map_err(anyhow::Error::from)?,
+              TRIAL_ENV,
+            )
+            .execute(&state.db)
+            .await?;
+          },
+        }
       },
     }
   }
@@ -244,7 +274,7 @@ async fn take_jobs(state: &AppState, runner: RunnerAuth, capacity: u32) -> ApiRe
 
 async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
   let kind: JobKind = row.kind.parse()?;
-  let (task, project) = match kind {
+  let (task, project, overrides) = match kind {
     JobKind::Run => {
       let check_kind: CheckKind = row
         .check_kind
@@ -258,7 +288,7 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
         timeout_ms: u32::try_from(row.timeout_ms.unwrap_or(10_000)).unwrap_or(10_000),
         degraded_ms: row.degraded_ms.and_then(|ms| u32::try_from(ms).ok()),
       };
-      (Task::Check { spec: Box::new(spec) }, row.project_id)
+      (Task::Check { spec: Box::new(spec) }, row.project_id, Vec::new())
     },
     JobKind::Trial => {
       let payload = row
@@ -276,7 +306,8 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
         degraded_ms: None,
       };
       let project = payload["projectId"].as_str().and_then(|p| p.parse().ok());
-      (Task::Check { spec: Box::new(spec) }, project)
+      let overrides = crate::api::checks::trial_env(state, payload)?;
+      (Task::Check { spec: Box::new(spec) }, project, overrides)
     },
     JobKind::Explore => {
       let payload = row
@@ -288,10 +319,10 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
         .ok_or_else(|| anyhow::anyhow!("explore without url"))?
         .to_owned();
       let browser: BrowserName = serde_json::from_value(payload["browser"].clone()).unwrap_or_default();
-      (Task::Explore { url, browser }, None)
+      (Task::Explore { url, browser }, None, Vec::new())
     },
   };
-  let env = secrets_for(state, row.org_id, project, &task).await?;
+  let env = secrets_for(state, row.org_id, project, &task, overrides).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = match &task {
     // Someone is authoring this check and wants to see every step, pass or fail.
@@ -326,8 +357,15 @@ async fn build_job(state: &AppState, row: &Claimed) -> anyhow::Result<Job> {
 }
 
 /// Only the secrets the definition mentions by name: a runner never holds
-/// more of an organization's secrets than the job in hand needs.
-async fn secrets_for(state: &AppState, org: Uuid, project: Option<Uuid>, task: &Task) -> anyhow::Result<Vec<EnvVar>> {
+/// more of an organization's secrets than the job in hand needs. A test's
+/// own values stand in for secrets of the same name.
+async fn secrets_for(
+  state: &AppState,
+  org: Uuid,
+  project: Option<Uuid>,
+  task: &Task,
+  overrides: Vec<EnvOverride>,
+) -> anyhow::Result<Vec<EnvVar>> {
   let Task::Check { spec } = task else {
     return Ok(Vec::new());
   };
@@ -341,9 +379,16 @@ async fn secrets_for(state: &AppState, org: Uuid, project: Option<Uuid>, task: &
   )
   .fetch_all(&state.db)
   .await?;
-  let mut env = Vec::new();
+  let mut env: Vec<EnvVar> = overrides
+    .into_iter()
+    .filter(|var| mentions(&text, &var.name))
+    .map(|var| EnvVar {
+      name: var.name,
+      value: var.value,
+    })
+    .collect();
   for row in rows {
-    if mentions(&text, &row.name) {
+    if mentions(&text, &row.name) && !env.iter().any(|var| var.name == row.name) {
       env.push(EnvVar {
         name: row.name,
         value: String::from_utf8(state.crypto.open(&row.ciphertext)?)?,
@@ -372,12 +417,13 @@ struct LeasedJob {
   attempt: i16,
   draft_id: Option<Uuid>,
   retry_of: Option<Uuid>,
+  judged_location_id: Option<Uuid>,
 }
 
 async fn leased_job(state: &AppState, runner: RunnerAuth, job: Uuid) -> ApiResult<LeasedJob> {
   sqlx::query_as!(
     LeasedJob,
-    "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id, retry_of FROM jobs
+    "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id, retry_of, judged_location_id FROM jobs
      WHERE id = $1 AND runner_id = $2 AND status = 'leased'",
     job,
     runner.runner,
@@ -444,6 +490,7 @@ async fn report(
           trigger: leased.trigger.parse().unwrap_or(Trigger::Schedule),
           attempt: u16::try_from(leased.attempt).unwrap_or(0),
           retry_of: leased.retry_of,
+          judged_location_id: leased.judged_location_id,
           report,
         },
       )
@@ -460,9 +507,10 @@ async fn report(
     JobKind::Trial | JobKind::Explore => {
       let mut tx = state.db.begin().await?;
       sqlx::query!(
-        "UPDATE jobs SET status = 'done', lease_until = NULL, result = $2 WHERE id = $1",
+        "UPDATE jobs SET status = 'done', lease_until = NULL, result = $2, payload = payload - $3::text WHERE id = $1",
         job,
         serde_json::to_value(&report).map_err(anyhow::Error::from)?,
+        TRIAL_ENV,
       )
       .execute(&mut *tx)
       .await?;

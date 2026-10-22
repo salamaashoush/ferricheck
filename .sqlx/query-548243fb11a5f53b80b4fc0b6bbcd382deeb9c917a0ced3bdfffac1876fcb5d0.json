@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs\n       WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id <= $3\n       ORDER BY id DESC LIMIT 60",
+  "query": "SELECT id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -79,12 +79,21 @@
             "name": "error"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "error_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error_cause"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
         "Uuid"
       ]
     },
@@ -95,8 +104,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "6cc1b917d490e4b4e11e92198baf57c17526da595141eb95bbfaaa1e80fe6217"
+  "hash": "548243fb11a5f53b80b4fc0b6bbcd382deeb9c917a0ced3bdfffac1876fcb5d0"
 }

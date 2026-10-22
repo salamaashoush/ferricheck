@@ -16,7 +16,7 @@ use crate::assertion::AssertionResult;
 use crate::capture::CaptureDirective;
 use crate::check::{BrowserName, CheckConfig};
 use crate::detail::{ConsoleEntry, Counts, HeartbeatMiss, HttpExchange, PageError, Ping, Step, Verdict};
-use crate::model::{JobKind, RunStatus};
+use crate::model::{ErrorCause, JobKind, RunStatus};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -138,10 +138,21 @@ pub struct RunReport {
   pub duration_ms: u32,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
+  /// Why an `error` run could not be judged. Absent means the check.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cause: Option<ErrorCause>,
   #[serde(default)]
   pub detail: RunDetail,
   #[serde(default)]
   pub artifacts: Vec<Artifact>,
+}
+
+impl RunReport {
+  /// The platform, not the check, kept this run from being judged.
+  #[must_use]
+  pub fn is_platform_error(&self) -> bool {
+    self.status == RunStatus::Error && self.cause == Some(ErrorCause::Platform)
+  }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -191,6 +202,9 @@ pub struct RunDetail {
   /// DNS checks: what the resolver answered.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub dns: Option<crate::detail::DnsAnswer>,
+  /// TCP checks: the connection and what crossed it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tcp: Option<crate::detail::TcpExchange>,
   /// SSL checks: the certificate the server presented.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub certificate: Option<crate::detail::TlsDetails>,
@@ -349,6 +363,8 @@ mod tests {
           config: CheckConfig::Tcp(TcpConfig {
             host: "example.com".into(),
             port: 443,
+            send: None,
+            assertions: Vec::new(),
           }),
           timeout_ms: 5000,
           degraded_ms: None,

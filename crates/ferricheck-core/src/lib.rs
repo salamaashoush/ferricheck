@@ -19,6 +19,7 @@ pub use check::{
   RecordType, SslConfig, TcpConfig, Viewport,
 };
 pub use model::{
-  ChannelKind, CheckKind, IncidentStatus, JobKind, RetryBackoff, Role, RunStatus, RunStrategy, Severity, Trigger,
+  ChannelKind, CheckKind, ErrorCause, IncidentStatus, JobKind, RetryBackoff, Role, RunStatus, RunStrategy, Severity,
+  Trigger,
 };
 pub use policy::RunPolicy;

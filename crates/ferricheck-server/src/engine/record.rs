@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunReport};
 use ferricheck_core::stats;
-use ferricheck_core::{CheckKind, RunPolicy, RunStatus, Trigger};
+use ferricheck_core::{CheckKind, ErrorCause, RunPolicy, RunStatus, Trigger};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -33,7 +33,20 @@ pub struct RunInput {
   pub attempt: u16,
   /// The run this attempt retried.
   pub retry_of: Option<Uuid>,
+  /// The location this attempt counts for, when it is a retry that ran at
+  /// another one.
+  pub judged_location_id: Option<Uuid>,
   pub report: RunReport,
+}
+
+impl RunInput {
+  /// Where the result counts: the check's state, quorum and incident
+  /// follow this location, while the run row and the latency rollup keep
+  /// the one it ran at.
+  #[must_use]
+  pub fn judged_location(&self) -> Uuid {
+    self.judged_location_id.unwrap_or(self.location_id)
+  }
 }
 
 struct CheckFacts {
@@ -45,6 +58,7 @@ struct CheckFacts {
   recovery_threshold: i16,
   retry_delay_seconds: i32,
   retry_backoff: String,
+  retry_elsewhere: bool,
   location_quorum: i16,
   muted_until: Option<DateTime<Utc>>,
   version: i32,
@@ -57,8 +71,8 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let Some(check) = sqlx::query_as!(
     CheckFacts,
     r#"SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
-              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, c.severity,
-              o.plan
+              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
+              c.version, c.severity, o.plan
        FROM checks c JOIN organizations o ON o.id = c.org_id
        WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
     input.check_id,
@@ -106,30 +120,23 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   }
 
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
-  let retry_left = status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
-  if retry_left {
+  let platform = input.report.is_platform_error();
+  let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
+  if retry_left || platform {
     // An attempt with retries left is shown but judged by its retry, which
-    // waits out the backoff so a blip has time to clear.
-    let policy = RunPolicy {
-      retry_delay_seconds: u32::try_from(check.retry_delay_seconds).unwrap_or(0),
-      retry_backoff: check.retry_backoff.parse().unwrap_or_default(),
-      ..RunPolicy::default()
-    };
-    sqlx::query!(
-      r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, retry_of, scheduled_at)
-         VALUES ($1, $2, $3, 'run', 'retry', $4, $5, now() + make_interval(secs => $6))"#,
-      input.org_id,
-      input.check_id,
-      input.location_id,
-      i16::try_from(input.attempt + 1).unwrap_or(i16::MAX),
-      run_id,
-      f64::from(policy.retry_delay(input.attempt + 1)),
-    )
-    .execute(&mut *tx)
-    .await?;
-    wake_location(&mut *tx, input.location_id).await?;
+    // waits out the backoff so a blip has time to clear. A platform error
+    // says nothing about the target: it is shown and retried, but never
+    // judged, so it cannot open or hold an incident or cost uptime.
+    if retry_left {
+      queue_retry(&mut tx, &input, &check, run_id).await?;
+    } else if !manual {
+      retry_platform_error(&mut tx, &input, run_id).await?;
+    }
     publish_run(&mut tx, &input, run_id, status).await?;
     tx.commit().await?;
+    if platform {
+      metrics::counter!("ferricheck_platform_errors_total").increment(1);
+    }
     return Ok(Outcome {
       run_id,
       opened_incident: None,
@@ -160,6 +167,99 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   tx.commit().await?;
   metrics::counter!("ferricheck_runs_total", "status" => status.as_str()).increment(1);
   Ok(outcome)
+}
+
+/// Queues the next attempt after the backoff: where this one ran, or with
+/// `retryElsewhere` at another location, judged for the same one.
+async fn queue_retry(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+) -> sqlx::Result<()> {
+  let policy = RunPolicy {
+    retry_delay_seconds: u32::try_from(check.retry_delay_seconds).unwrap_or(0),
+    retry_backoff: check.retry_backoff.parse().unwrap_or_default(),
+    ..RunPolicy::default()
+  };
+  let at = if check.retry_elsewhere {
+    retry_location(tx, input).await?.unwrap_or(input.location_id)
+  } else {
+    input.location_id
+  };
+  insert_retry(tx, input, run_id, at, policy.retry_delay(input.attempt + 1)).await
+}
+
+/// Retries a platform error at once from another location with a runner
+/// online, judged for the same location. Not when the attempt it follows
+/// was one too: two in a row point at something larger than one runner,
+/// and the next scheduled run tries again anyway.
+async fn retry_platform_error(tx: &mut Transaction<'_, Postgres>, input: &RunInput, run_id: Uuid) -> sqlx::Result<()> {
+  if let Some(previous) = input.retry_of {
+    let repeated = sqlx::query_scalar!(
+      r#"SELECT coalesce(error_cause = 'platform', false) AS "repeated!" FROM runs WHERE id = $1"#,
+      previous,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false);
+    if repeated {
+      return Ok(());
+    }
+  }
+  match retry_location(tx, input).await? {
+    Some(at) => insert_retry(tx, input, run_id, at, 0).await,
+    None => Ok(()),
+  }
+}
+
+async fn insert_retry(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  run_id: Uuid,
+  at: Uuid,
+  delay_seconds: u32,
+) -> sqlx::Result<()> {
+  let judged = input.judged_location();
+  sqlx::query!(
+    r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, attempt, retry_of, scheduled_at,
+                         judged_location_id)
+       VALUES ($1, $2, $3, 'run', 'retry', $4, $5, now() + make_interval(secs => $6), $7)"#,
+    input.org_id,
+    input.check_id,
+    at,
+    i16::try_from(input.attempt + 1).unwrap_or(i16::MAX),
+    run_id,
+    f64::from(delay_seconds),
+    (at != judged).then_some(judged),
+  )
+  .execute(&mut **tx)
+  .await?;
+  wake_location(&mut **tx, at).await
+}
+
+/// Another of the check's locations to retry a failed attempt from: one
+/// with a runner online, preferring locations not already failing and
+/// coming back to the judged location only when nothing else is left.
+/// `None` when no other location could take it.
+async fn retry_location(tx: &mut Transaction<'_, Postgres>, input: &RunInput) -> sqlx::Result<Option<Uuid>> {
+  sqlx::query_scalar!(
+    r#"SELECT cl.location_id FROM check_locations cl
+       WHERE cl.check_id = $1 AND cl.location_id <> $2
+         AND EXISTS (SELECT 1 FROM runners r
+                     WHERE r.location_id = cl.location_id AND r.revoked_at IS NULL
+                       AND r.last_seen_at > now() - interval '2 minutes')
+       ORDER BY cl.location_id = $3,
+                EXISTS (SELECT 1 FROM check_state s
+                        WHERE s.check_id = $1 AND s.location_id = cl.location_id AND s.consecutive_failures > 0),
+                random()
+       LIMIT 1"#,
+    input.check_id,
+    input.location_id,
+    input.judged_location(),
+  )
+  .fetch_optional(&mut **tx)
+  .await
 }
 
 /// Whether enough locations are past the failure threshold to open an
@@ -209,8 +309,8 @@ async fn insert_run(
   .await?;
   sqlx::query!(
     r#"INSERT INTO runs (id, org_id, check_id, location_id, job_id, trigger, status, attempt, started_at,
-                         duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)"#,
+                         duration_ms, error, detail, artifacts, in_maintenance, retry_of, check_version, error_cause)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"#,
     run_id,
     input.org_id,
     input.check_id,
@@ -227,6 +327,11 @@ async fn insert_run(
     in_maintenance,
     input.retry_of,
     check_version,
+    input
+      .report
+      .cause
+      .filter(|_| status == RunStatus::Error)
+      .map(ErrorCause::as_str),
   )
   .execute(&mut **tx)
   .await?;
@@ -362,7 +467,7 @@ async fn advance_state(
          last_duration_ms = EXCLUDED.last_duration_ms
        RETURNING consecutive_failures, consecutive_passes"#,
     input.check_id,
-    input.location_id,
+    input.judged_location(),
     status.as_str(),
     i32::from(failed),
     i32::from(!failed),
@@ -422,7 +527,7 @@ async fn open_or_extend(
        RETURNING i.id, current.already AS "already!""#,
     input.check_id,
     run_id,
-    input.location_id,
+    input.judged_location(),
   )
   .fetch_optional(&mut **tx)
   .await?;
@@ -453,7 +558,7 @@ async fn open_or_extend(
     input.check_id,
     title,
     run_id,
-    input.location_id,
+    input.judged_location(),
     check.severity,
   )
   .fetch_optional(&mut **tx)
@@ -503,7 +608,7 @@ async fn recover(
        WHERE check_id = $1 AND status <> 'resolved'
        RETURNING id, status"#,
     input.check_id,
-    input.location_id,
+    input.judged_location(),
     run_id,
   )
   .fetch_optional(&mut **tx)

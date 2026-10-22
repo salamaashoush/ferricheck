@@ -77,7 +77,7 @@ pub async fn run(
   }
   .await
   {
-    return Outcome::error(0, format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(0, format!("could not prepare the run: {error}"));
   }
   let mut child = command(ctx, &dir, &Secrets::default());
   let timeout_ms = timeout.as_millis().to_string();
@@ -93,7 +93,7 @@ pub async fn run(
   ]);
   let finished = match run_child(child, timeout + Duration::from_secs(30), MAX_TRACE).await {
     Ok(finished) => finished,
-    Err(error) => return Outcome::error(elapsed_ms(started), error),
+    Err((cause, error)) => return Outcome::error_from(cause, elapsed_ms(started), error),
   };
   let duration = elapsed_ms(started);
   let loaded = match serde_json::from_str::<RunOutput>(&finished.stdout) {
@@ -113,7 +113,7 @@ pub async fn run(
       );
     },
     Err(_) => {
-      return Outcome::error(
+      return Outcome::platform_error(
         duration,
         format!("ferridriver run failed:\n{}", first_lines(&finished.stderr, 20)),
       );

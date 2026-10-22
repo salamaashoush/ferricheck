@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'cancelled', result = $3\n     WHERE id = $1 AND org_id = $2 AND status = 'queued' AND kind = 'trial' AND draft_id IS NULL\n     RETURNING id",
+  "query": "UPDATE jobs SET status = 'cancelled', result = $3, payload = payload - $4::text\n     WHERE id = $1 AND org_id = $2 AND status = 'queued' AND kind = 'trial' AND draft_id IS NULL\n     RETURNING id",
   "describe": {
     "columns": [
       {
@@ -19,12 +19,13 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Jsonb"
+        "Jsonb",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "5753c9967f75b3c78a1d946a7d750ef18295af03209b562ac4fad81379cd291b"
+  "hash": "c4b401a1deeff88ace38e69563be7a9dad28b1c1563c8c332b7939809d988210"
 }

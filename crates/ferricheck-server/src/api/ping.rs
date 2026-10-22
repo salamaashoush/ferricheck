@@ -90,11 +90,13 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body
       trigger: Trigger::Api,
       attempt: 0,
       retry_of: None,
+      judged_location_id: None,
       report: RunReport {
         status,
         started_at: Utc::now(),
         duration_ms: 0,
         error: (status == RunStatus::Failed).then(|| "The job reported a failure".to_owned()),
+        cause: None,
         detail: RunDetail {
           log,
           ping: Some(from),

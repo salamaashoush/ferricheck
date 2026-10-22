@@ -46,6 +46,10 @@ pub struct RunSummary {
   pub started_at: DateTime<Utc>,
   pub duration_ms: i32,
   pub error: Option<String>,
+  /// On an `error` run: `platform` when ferricheck itself could not run the
+  /// check (a runner lost, a job it could not prepare), which never counts
+  /// against the check; `check` or absent when the definition is at fault.
+  pub error_cause: Option<String>,
   pub in_maintenance: bool,
 }
 
@@ -79,7 +83,7 @@ async fn list_runs(
   let rows = sqlx::query_as!(
     RunSummary,
     r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.in_maintenance
+              r.duration_ms, r.error, r.error_cause, r.in_maintenance
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.org_id = $1 AND r.id < $2
          AND ($3::text[] IS NULL OR r.status = ANY($3))
@@ -111,7 +115,7 @@ async fn check_runs(
   let rows = sqlx::query_as!(
     RunSummary,
     r#"SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,
-              r.duration_ms, r.error, r.in_maintenance
+              r.duration_ms, r.error, r.error_cause, r.in_maintenance
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.check_id = $1 AND c.org_id = $2 AND r.id < $3
          AND ($4::text[] IS NULL OR r.status = ANY($4))
@@ -157,7 +161,7 @@ async fn get_run(
 async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
   let row = sqlx::query!(
     r#"SELECT r.id, r.check_id, c.name AS check_name, c.kind AS check_kind, r.location_id, r.trigger, r.status,
-              r.attempt, r.started_at, r.duration_ms, r.error, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
+              r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.detail, r.artifacts, r.diagnosis,
               r.check_version, r.retry_of
        FROM runs r JOIN checks c ON c.id = r.check_id
        WHERE r.id = $1 AND r.org_id = $2"#,
@@ -179,6 +183,7 @@ async fn load_run(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Run> {
       started_at: row.started_at,
       duration_ms: row.duration_ms,
       error: row.error,
+      error_cause: row.error_cause,
       in_maintenance: row.in_maintenance,
     },
     check_kind: row.check_kind,
@@ -360,6 +365,8 @@ pub struct RunRef {
   pub started_at: DateTime<Utc>,
   pub duration_ms: i32,
   pub error: Option<String>,
+  /// As on a run: `platform` for an error ferricheck itself caused.
+  pub error_cause: Option<String>,
 }
 
 /// Where this run sits: what came before it at its location, what else ran
@@ -427,7 +434,7 @@ async fn run_context(
   let half = f64::from(check.interval_seconds.max(60)) / 2.0;
   let siblings = sqlx::query_as!(
     RunRef,
-    r#"SELECT DISTINCT ON (location_id) id, location_id, status, attempt, started_at, duration_ms, error FROM runs
+    r#"SELECT DISTINCT ON (location_id) id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs
        WHERE check_id = $1 AND location_id IS DISTINCT FROM $2
          AND id >= uuid_floor($3::timestamptz - make_interval(secs => $4))
          AND id < uuid_floor($3::timestamptz + make_interval(secs => $4))
@@ -486,7 +493,7 @@ struct History {
 async fn history(state: &AppState, place: Place) -> ApiResult<History> {
   let earlier = sqlx::query_as!(
     RunRef,
-    r#"SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs
+    r#"SELECT id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs
        WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id <= $3
        ORDER BY id DESC LIMIT 60"#,
     place.check,
@@ -496,7 +503,13 @@ async fn history(state: &AppState, place: Place) -> ApiResult<History> {
   .fetch_all(&state.db)
   .await?;
   let failed = |status: &str| status == "failed" || status == "error";
-  let streak: Vec<&RunRef> = earlier.iter().take_while(|r| failed(&r.status)).collect();
+  // A platform error is neither a pass nor a failure, so it neither ends a
+  // streak nor adds to one.
+  let streak: Vec<&RunRef> = earlier
+    .iter()
+    .filter(|r| r.error_cause.as_deref() != Some("platform"))
+    .take_while(|r| failed(&r.status))
+    .collect();
   let consecutive_failures = u32::try_from(streak.len()).unwrap_or(u32::MAX);
   let failing_since = streak.last().map(|r| r.started_at);
   let last_pass = match earlier.iter().position(|r| r.status == "passed" && r.id != place.run) {
@@ -504,7 +517,7 @@ async fn history(state: &AppState, place: Place) -> ApiResult<History> {
     None => {
       sqlx::query_as!(
         RunRef,
-        r#"SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs
+        r#"SELECT id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs
            WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id < $3 AND status = 'passed'
            ORDER BY id DESC LIMIT 1"#,
         place.check,
@@ -554,7 +567,7 @@ async fn attempts(state: &AppState, place: Place, retry_of: Option<Uuid>) -> Api
   while let Some(at) = cursor.filter(|_| chain.len() < 8) {
     let Some(row) = sqlx::query_as!(
       RunRef,
-      "SELECT id, location_id, status, attempt, started_at, duration_ms, error FROM runs WHERE id = $1",
+      "SELECT id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs WHERE id = $1",
       at
     )
     .fetch_optional(&state.db)

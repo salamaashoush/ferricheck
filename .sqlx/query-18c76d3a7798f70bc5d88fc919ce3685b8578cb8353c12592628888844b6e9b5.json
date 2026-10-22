@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n       ORDER BY r.id DESC LIMIT $5",
+  "query": "SELECT id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs\n       WHERE check_id = $1 AND location_id IS NOT DISTINCT FROM $2 AND id <= $3\n       ORDER BY id DESC LIMIT 60",
   "describe": {
     "columns": [
       {
@@ -16,28 +16,6 @@
       },
       {
         "ordinal": 1,
-        "name": "check_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "check_id"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
-        "name": "check_name",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "checks",
-            "name": "name"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "location_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,18 +26,7 @@
         }
       },
       {
-        "ordinal": 4,
-        "name": "trigger",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "trigger"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
+        "ordinal": 2,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -70,7 +37,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 3,
         "name": "attempt",
         "type_info": "Int2",
         "origin": {
@@ -81,7 +48,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 4,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +59,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 5,
         "name": "duration_ms",
         "type_info": "Int4",
         "origin": {
@@ -103,7 +70,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 6,
         "name": "error",
         "type_info": "Text",
         "origin": {
@@ -114,13 +81,13 @@
         }
       },
       {
-        "ordinal": 10,
-        "name": "in_maintenance",
-        "type_info": "Bool",
+        "ordinal": 7,
+        "name": "error_cause",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "runs",
-            "name": "in_maintenance"
+            "name": "error_cause"
           }
         }
       }
@@ -129,24 +96,19 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "TextArray",
-        "Uuid",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
-      false,
-      false,
       true,
       false,
       false,
       false,
       false,
-      false,
       true,
-      false
+      true
     ]
   },
-  "hash": "dd4b475394ed19c29bb5d3998a814df3da998af9687154e80f4a34520bb94114"
+  "hash": "18c76d3a7798f70bc5d88fc919ce3685b8578cb8353c12592628888844b6e9b5"
 }

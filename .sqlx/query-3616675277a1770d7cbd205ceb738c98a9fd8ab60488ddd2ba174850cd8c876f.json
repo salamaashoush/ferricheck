@@ -1,6 +1,12 @@
 {
   "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-3616675277a1770d7cbd205ceb738c98a9fd8ab60488ddd2ba174850cd8c876f.json
   "query": "UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,\n         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,\n         key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,\n         run_strategy = $18, severity = $19, version = version + 1, updated_at = now()\n       WHERE id = $1 AND org_id = $2\n         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,\n              failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,\n              run_strategy, severity)\n             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19)\n       RETURNING id",
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-3b0208eebc66353a5c68dc3a5be4e0723fdc34c5dbe689109ffd1fd4fe6f5f3f.json
+  "query": "UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,\n         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,\n         key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,\n         run_strategy = $18, version = version + 1, updated_at = now()\n       WHERE id = $1 AND org_id = $2\n         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,\n              failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,\n              run_strategy)\n             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18)\n       RETURNING id",
+========
+  "query": "UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,\n         retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,\n         key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,\n         run_strategy = $18, retry_elsewhere = $19, version = version + 1, updated_at = now()\n       WHERE id = $1 AND org_id = $2\n         AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,\n              failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,\n              run_strategy, retry_elsewhere)\n             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19)\n       RETURNING id",
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-b23cc790bec8c7a2c86c5b8d06718323a36a82cbca7add523c71f84761e37093.json
   "describe": {
     "columns": [
       {
@@ -34,13 +40,26 @@
         "Int4",
         "Text",
         "Int2",
+<<<<<<<< HEAD:.sqlx/query-3616675277a1770d7cbd205ceb738c98a9fd8ab60488ddd2ba174850cd8c876f.json
         "Text",
         "Text"
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-3b0208eebc66353a5c68dc3a5be4e0723fdc34c5dbe689109ffd1fd4fe6f5f3f.json
+        "Text"
+========
+        "Text",
+        "Bool"
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-b23cc790bec8c7a2c86c5b8d06718323a36a82cbca7add523c71f84761e37093.json
       ]
     },
     "nullable": [
       false
     ]
   },
+<<<<<<<< HEAD:.sqlx/query-3616675277a1770d7cbd205ceb738c98a9fd8ab60488ddd2ba174850cd8c876f.json
   "hash": "3616675277a1770d7cbd205ceb738c98a9fd8ab60488ddd2ba174850cd8c876f"
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-3b0208eebc66353a5c68dc3a5be4e0723fdc34c5dbe689109ffd1fd4fe6f5f3f.json
+  "hash": "3b0208eebc66353a5c68dc3a5be4e0723fdc34c5dbe689109ffd1fd4fe6f5f3f"
+========
+  "hash": "b23cc790bec8c7a2c86c5b8d06718323a36a82cbca7add523c71f84761e37093"
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-b23cc790bec8c7a2c86c5b8d06718323a36a82cbca7add523c71f84761e37093.json
 }

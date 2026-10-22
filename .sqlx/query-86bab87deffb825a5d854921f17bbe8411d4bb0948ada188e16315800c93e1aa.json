@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, check_id, location_id, kind, trigger, attempt, draft_id, retry_of FROM jobs\n     WHERE id = $1 AND runner_id = $2 AND status = 'leased'",
+  "query": "UPDATE jobs SET status = 'done', lease_until = NULL\n       WHERE id IN (\n         SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'\n         FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, check_id AS \"check_id!\", location_id, trigger, attempt, retry_of, judged_location_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "org_id",
         "type_info": "Uuid",
         "origin": {
@@ -15,8 +26,8 @@
         }
       },
       {
-        "ordinal": 1,
-        "name": "check_id",
+        "ordinal": 2,
+        "name": "check_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -26,24 +37,13 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "location_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "jobs",
             "name": "location_id"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
-        "name": "kind",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "kind"
           }
         }
       },
@@ -71,17 +71,6 @@
       },
       {
         "ordinal": 6,
-        "name": "draft_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "draft_id"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
         "name": "retry_of",
         "type_info": "Uuid",
         "origin": {
@@ -90,18 +79,28 @@
             "name": "retry_of"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "judged_location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "judged_location_id"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid"
+        "Int2"
       ]
     },
     "nullable": [
       false,
-      true,
       false,
+      true,
       false,
       false,
       false,
@@ -109,5 +108,5 @@
       true
     ]
   },
-  "hash": "590368ba27ead59d9b9611caa5db1ac2f7adbc7af48edd8cb4e0cf156918b6fa"
+  "hash": "86bab87deffb825a5d854921f17bbe8411d4bb0948ada188e16315800c93e1aa"
 }

@@ -390,6 +390,93 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let (location, runner) = app.location(&cookie, &org).await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/secrets"),
+      &cookie,
+      json!({ "name": "API_TOKEN", "value": "stored-token-value" }),
+    )
+    .await;
+  assert!(created.status.is_success(), "{}", created.body);
+  let trial = |env: serde_json::Value| {
+    json!({ "kind": "http", "locationId": location, "env": env,
+      "config": { "url": "https://example.com/{{STAGING_HOST}}", "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }] } })
+  };
+
+  let unknown = app
+    .post(&format!("/api/v1/orgs/{org}/checks/test"), &cookie, trial(json!([])))
+    .await;
+  assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", unknown.body);
+  let twice = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks/test"),
+      &cookie,
+      trial(json!([{ "name": "STAGING_HOST", "value": "a" }, { "name": "STAGING_HOST", "value": "b" }])),
+    )
+    .await;
+  assert_eq!(twice.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", twice.body);
+
+  let queued = app
+    .post(
+      &format!("/api/v1/orgs/{org}/checks/test"),
+      &cookie,
+      trial(json!([{ "name": "STAGING_HOST", "value": "staging.example.com" },
+                   { "name": "API_TOKEN", "value": "ci-only-token" }])),
+    )
+    .await;
+  assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+  let job = queued.body["id"].as_str().unwrap().to_owned();
+  let stored: String = sqlx::query_scalar("SELECT payload::text FROM jobs WHERE id = $1::uuid")
+    .bind(&job)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(!stored.contains("ci-only-token"), "values are sealed at rest: {stored}");
+
+  let claimed = app
+    .post(
+      "/runner/v1/claim",
+      &runner,
+      json!({ "capacity": 1, "waitMs": 0, "version": "test" }),
+    )
+    .await;
+  let env = &claimed.body["jobs"][0]["env"];
+  let value = |name: &str| {
+    env
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|var| var["name"] == name)
+      .map(|var| var["value"].clone())
+  };
+  assert_eq!(
+    value("API_TOKEN"),
+    Some(json!("ci-only-token")),
+    "the test's value wins: {env}"
+  );
+  assert_eq!(value("STAGING_HOST"), Some(json!("staging.example.com")));
+
+  let reported = app
+    .post(
+      &format!("/runner/v1/jobs/{job}/report"),
+      &runner,
+      json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 80 }),
+    )
+    .await;
+  assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
+  let kept: bool = sqlx::query_scalar("SELECT payload ? 'env' FROM jobs WHERE id = $1::uuid")
+    .bind(&job)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(!kept, "the values go once the test ends");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;

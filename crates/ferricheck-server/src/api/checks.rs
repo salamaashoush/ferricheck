@@ -1,11 +1,12 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use base64::Engine;
 use chrono::{DateTime, Utc};
 use ferricheck_core::{CheckConfig, CheckKind, RunPolicy, Severity};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -106,6 +107,7 @@ struct CheckRow {
   recovery_threshold: i16,
   retry_delay_seconds: i32,
   retry_backoff: String,
+  retry_elsewhere: bool,
   location_quorum: i16,
   run_strategy: String,
   severity: String,
@@ -134,7 +136,8 @@ pub(crate) async fn fetch(
     CheckRow,
     r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
-              c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until, c.ping_token, c.version,
+              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until, c.ping_token,
+              c.version,
               c.key, c.created_at, c.updated_at,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -203,6 +206,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     policy: RunPolicy {
       retry_delay_seconds: u32::try_from(row.retry_delay_seconds).unwrap_or(0),
       retry_backoff: row.retry_backoff.parse()?,
+      retry_elsewhere: row.retry_elsewhere,
       location_quorum: u8::try_from(row.location_quorum).unwrap_or(1),
       run_strategy: row.run_strategy.parse()?,
     },
@@ -487,6 +491,17 @@ pub(crate) async fn check_references(
   project: Option<Uuid>,
   config: &CheckConfig,
 ) -> ApiResult<()> {
+  check_references_with(state, org, project, config, &[]).await
+}
+
+/// As `check_references`, counting names the caller supplies values for.
+async fn check_references_with(
+  state: &AppState,
+  org: Uuid,
+  project: Option<Uuid>,
+  config: &CheckConfig,
+  supplied: &[EnvOverride],
+) -> ApiResult<()> {
   if let CheckConfig::Browser(browser) = config
     && let Some(device) = &browser.context.device
     && !crate::api::editor::is_device(device)
@@ -496,7 +511,8 @@ pub(crate) async fn check_references(
       format!("`{device}` is not a device ferridriver can emulate"),
     ));
   }
-  let wanted = config.secret_references();
+  let mut wanted = config.secret_references();
+  wanted.retain(|name| !supplied.iter().any(|var| var.name == *name));
   if wanted.is_empty() {
     return Ok(());
   }
@@ -554,6 +570,7 @@ fn secret_field(config: &CheckConfig, name: &str) -> String {
     CheckConfig::Browser(browser) if browser.script.contains(name) => "config.script",
     CheckConfig::Browser(_) => "config.context",
     CheckConfig::Performance(_) => "config.url",
+    CheckConfig::Tcp(tcp) if tcp.send.as_deref().is_some_and(placeholder) => "config.send",
     CheckConfig::Tcp(_) | CheckConfig::Ssl(_) => "config.host",
     CheckConfig::Dns(_) => "config.name",
     CheckConfig::Heartbeat(_) => "config",
@@ -678,8 +695,8 @@ async fn insert(
   let id = sqlx::query_scalar!(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
-                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
        RETURNING id"#,
     org,
     valid.project,
@@ -701,6 +718,7 @@ async fn insert(
     i16::from(valid.policy.location_quorum),
     valid.policy.run_strategy.as_str(),
     valid.severity.as_str(),
+    valid.policy.retry_elsewhere,
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -721,12 +739,12 @@ async fn update_fields(
     r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
          retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
          key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
-         run_strategy = $18, severity = $19, version = version + 1, updated_at = now()
+         run_strategy = $18, severity = $19, retry_elsewhere = $20, version = version + 1, updated_at = now()
        WHERE id = $1 AND org_id = $2
          AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
-              run_strategy, severity)
-             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19)
+              run_strategy, severity, retry_elsewhere)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20)
        RETURNING id"#,
     id,
     org,
@@ -747,6 +765,7 @@ async fn update_fields(
     i16::from(valid.policy.location_quorum),
     valid.policy.run_strategy.as_str(),
     valid.severity.as_str(),
+    valid.policy.retry_elsewhere,
   )
   .fetch_optional(&mut **tx)
   .await?
@@ -1044,6 +1063,53 @@ pub struct TestRequest {
   pub timeout_ms: Option<u32>,
   /// Resolves secrets as this project's checks would.
   pub project_id: Option<Uuid>,
+  /// Values for `{{NAME}}` and `process.env.NAME` in this test only, over
+  /// any secret of the same name. They are kept encrypted on the job until
+  /// it ends and redacted from its report like secrets.
+  #[serde(default)]
+  pub env: Vec<EnvOverride>,
+}
+
+#[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
+pub struct EnvOverride {
+  pub name: String,
+  pub value: String,
+}
+
+impl std::fmt::Debug for EnvOverride {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("EnvOverride")
+      .field("name", &self.name)
+      .field("value", &"<redacted>")
+      .finish()
+  }
+}
+
+const MAX_ENV_OVERRIDES: usize = 50;
+const MAX_ENV_VALUE_BYTES: usize = 16 * 1024;
+
+fn validate_env(env: &[EnvOverride]) -> ApiResult<()> {
+  if env.len() > MAX_ENV_OVERRIDES {
+    return Err(ApiError::invalid("env", format!("at most {MAX_ENV_OVERRIDES} values")));
+  }
+  for (index, var) in env.iter().enumerate() {
+    let mut chars = var.name.chars();
+    let identifier = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+      && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !identifier || env[..index].iter().any(|other| other.name == var.name) {
+      return Err(ApiError::invalid(
+        "env",
+        format!("`{}` must be a name like API_TOKEN, given once", var.name),
+      ));
+    }
+    if var.value.len() > MAX_ENV_VALUE_BYTES {
+      return Err(ApiError::invalid(
+        "env",
+        format!("the value of `{}` is larger than {MAX_ENV_VALUE_BYTES} bytes", var.name),
+      ));
+    }
+  }
+  Ok(())
 }
 
 /// Runs a definition once without saving it; poll the job for its result.
@@ -1056,7 +1122,8 @@ async fn test_config(
 ) -> ApiResult<(StatusCode, Json<crate::api::types::Created>)> {
   access.write()?;
   body.config.validate()?;
-  check_references(&state, access.org_id, body.project_id, &body.config).await?;
+  validate_env(&body.env)?;
+  check_references_with(&state, access.org_id, body.project_id, &body.config, &body.env).await?;
   if body.config.kind() == CheckKind::Heartbeat {
     return Err(ApiError::Unprocessable(
       "heartbeat checks cannot be tested this way; ping their URL".to_owned(),
@@ -1072,6 +1139,7 @@ async fn test_config(
       project: body.project_id,
       draft: None,
       user: access.actor.user_id(),
+      env: body.env,
     },
   )
   .await?;
@@ -1085,6 +1153,20 @@ pub struct Trial<'a> {
   pub project: Option<Uuid>,
   pub draft: Option<Uuid>,
   pub user: Option<Uuid>,
+  pub env: Vec<EnvOverride>,
+}
+
+/// The key of a trial job's payload holding its sealed `env` overrides,
+/// removed once the job ends.
+pub const TRIAL_ENV: &str = "env";
+
+/// The overrides a trial job's payload carries, opened.
+pub fn trial_env(state: &AppState, payload: &Value) -> anyhow::Result<Vec<EnvOverride>> {
+  let Some(sealed) = payload[TRIAL_ENV].as_str() else {
+    return Ok(Vec::new());
+  };
+  let sealed = base64::engine::general_purpose::STANDARD.decode(sealed)?;
+  state.crypto.open_json(&sealed)
 }
 
 /// Queues a one-off job carrying its own definition (`kind = trial`).
@@ -1096,6 +1178,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     project,
     draft,
     user,
+    env,
   } = trial;
   let usable = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
@@ -1109,11 +1192,15 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     return Err(ApiError::Unprocessable("unknown location".to_owned()));
   }
   let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
-  let payload = json!({
+  let mut payload = json!({
     "config": config,
     "timeoutMs": timeout_ms.unwrap_or(default_timeout).clamp(1_000, 300_000),
     "projectId": project,
   });
+  if !env.is_empty() {
+    let sealed = state.crypto.seal_json(&env)?;
+    payload[TRIAL_ENV] = Value::String(base64::engine::general_purpose::STANDARD.encode(sealed));
+  }
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
     r#"INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)

@@ -1,0 +1,221 @@
+{
+  "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3.json
+  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, c.severity,\n              o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a.json
+  "query": "SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+========
+  "query": "SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, o.plan\n       FROM checks c JOIN organizations o ON o.id = c.org_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc.json
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "retries",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retries"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "degraded_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "degraded_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "failure_threshold",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "failure_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "recovery_threshold",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "recovery_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "retry_delay_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_delay_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "retry_backoff",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_backoff"
+          }
+        }
+      },
+      {
+<<<<<<<< HEAD:.sqlx/query-622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3.json
+        "ordinal": 8,
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a.json
+        "ordinal": 9,
+========
+        "ordinal": 9,
+        "name": "retry_elsewhere",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_elsewhere"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc.json
+        "name": "location_quorum",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "location_quorum"
+          }
+        }
+      },
+      {
+<<<<<<<< HEAD:.sqlx/query-622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3.json
+        "ordinal": 9,
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a.json
+        "ordinal": 10,
+========
+        "ordinal": 11,
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc.json
+        "name": "muted_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "muted_until"
+          }
+        }
+      },
+      {
+<<<<<<<< HEAD:.sqlx/query-622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3.json
+        "ordinal": 10,
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a.json
+        "ordinal": 11,
+========
+        "ordinal": 12,
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc.json
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "version"
+          }
+        }
+      },
+      {
+<<<<<<<< HEAD:.sqlx/query-622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3.json
+        "ordinal": 11,
+        "name": "severity",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a.json
+        "ordinal": 12,
+========
+        "ordinal": 13,
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc.json
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+<<<<<<<< HEAD:.sqlx/query-622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3.json
+  "hash": "622445514fae5fc0f4ecca659d06963c0d14219f2cf27b3e45aa35cf681444e3"
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a.json
+  "hash": "ee5001aa463404fe872a3d1861d96457417e78f9225816d56939db3049b9704a"
+========
+  "hash": "57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc"
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-57cf5917ea40caf4aeb3f6906dfce753b1f05ef7d146359b8df0c7675facc4dc.json
+}

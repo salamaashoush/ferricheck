@@ -89,6 +89,7 @@ pub fn not_run(reason: &str) -> serde_json::Value {
     started_at: Utc::now(),
     duration_ms: 0,
     error: Some(reason.to_owned()),
+    cause: None,
     detail: RunDetail::default(),
     artifacts: Vec::new(),
   })
@@ -108,12 +109,13 @@ async fn cancel(
   access.write()?;
   let mut tx = state.db.begin().await?;
   let cancelled = sqlx::query_scalar!(
-    "UPDATE jobs SET status = 'cancelled', result = $3
+    "UPDATE jobs SET status = 'cancelled', result = $3, payload = payload - $4::text
      WHERE id = $1 AND org_id = $2 AND status = 'queued' AND kind = 'trial' AND draft_id IS NULL
      RETURNING id",
     id,
     access.org_id,
     not_run("Cancelled before a runner picked it up."),
+    crate::api::checks::TRIAL_ENV,
   )
   .fetch_optional(&mut *tx)
   .await?;

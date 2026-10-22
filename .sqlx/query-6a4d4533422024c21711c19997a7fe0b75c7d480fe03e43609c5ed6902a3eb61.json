@@ -1,6 +1,12 @@
 {
   "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-6a4d4533422024c21711c19997a7fe0b75c7d480fe03e43609c5ed6902a3eb61.json
   "query": "SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,\n              c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until, c.ping_token, c.version,\n              c.key, c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h\n       FROM checks c\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n       ORDER BY c.name, c.id",
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-a52e4958eb6dd43805a82cc0d0da93001c22081d11a6e6da10d9a51ebc39a715.json
+  "query": "SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,\n              c.location_quorum, c.run_strategy, c.tags, c.muted_until, c.ping_token, c.version,\n              c.key, c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h\n       FROM checks c\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n       ORDER BY c.name, c.id",
+========
+  "query": "SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,\n              c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,\n              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.tags, c.muted_until, c.ping_token, c.version,\n              c.key, c.created_at, c.updated_at,\n              coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS \"locations!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                  'locationId', s.location_id, 'status', s.status, 'lastRunId', s.last_run_id,\n                  'lastRunAt', s.last_run_at, 'lastDurationMs', s.last_duration_ms))\n                FROM check_state s WHERE s.check_id = c.id), '[]') AS \"states!\",\n              (SELECT i.id FROM incidents i WHERE i.check_id = c.id AND i.status <> 'resolved') AS open_incident,\n              CASE WHEN h.runs > 0 THEN 100.0 * (h.runs - h.failures) / h.runs END::float8 AS uptime_24h\n       FROM checks c\n       LEFT JOIN LATERAL (\n         SELECT sum(runs)::bigint AS runs, sum(failures)::bigint AS failures FROM check_stats_hourly\n         WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '24 hours')\n       ) h ON true\n       WHERE c.org_id = $1\n         AND ($2::uuid IS NULL OR c.id = $2)\n         AND ($3::uuid IS NULL OR c.project_id = $3)\n         AND ($4::text IS NULL OR c.kind = $4)\n         AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::text IS NULL OR c.name ILIKE '%' || $6 || '%')\n       ORDER BY c.name, c.id",
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-36ad08a15e6309fc83c23a310521bf06b897cf9fe4c7272e356df30eff39f3ee.json
   "describe": {
     "columns": [
       {
@@ -159,6 +165,17 @@
       },
       {
         "ordinal": 14,
+        "name": "retry_elsewhere",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_elsewhere"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "location_quorum",
         "type_info": "Int2",
         "origin": {
@@ -169,7 +186,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "run_strategy",
         "type_info": "Text",
         "origin": {
@@ -180,6 +197,7 @@
         }
       },
       {
+<<<<<<<< HEAD:.sqlx/query-6a4d4533422024c21711c19997a7fe0b75c7d480fe03e43609c5ed6902a3eb61.json
         "ordinal": 16,
         "name": "severity",
         "type_info": "Text",
@@ -192,6 +210,11 @@
       },
       {
         "ordinal": 17,
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-a52e4958eb6dd43805a82cc0d0da93001c22081d11a6e6da10d9a51ebc39a715.json
+        "ordinal": 16,
+========
+        "ordinal": 17,
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-36ad08a15e6309fc83c23a310521bf06b897cf9fe4c7272e356df30eff39f3ee.json
         "name": "tags",
         "type_info": "TextArray",
         "origin": {
@@ -333,5 +356,11 @@
       null
     ]
   },
+<<<<<<<< HEAD:.sqlx/query-6a4d4533422024c21711c19997a7fe0b75c7d480fe03e43609c5ed6902a3eb61.json
   "hash": "6a4d4533422024c21711c19997a7fe0b75c7d480fe03e43609c5ed6902a3eb61"
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-a52e4958eb6dd43805a82cc0d0da93001c22081d11a6e6da10d9a51ebc39a715.json
+  "hash": "a52e4958eb6dd43805a82cc0d0da93001c22081d11a6e6da10d9a51ebc39a715"
+========
+  "hash": "36ad08a15e6309fc83c23a310521bf06b897cf9fe4c7272e356df30eff39f3ee"
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-36ad08a15e6309fc83c23a310521bf06b897cf9fe4c7272e356df30eff39f3ee.json
 }

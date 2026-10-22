@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use common::TestApp;
 use ferricheck_core::protocol::{RunDetail, RunReport};
-use ferricheck_core::{RunStatus, Trigger};
+use ferricheck_core::{ErrorCause, RunStatus, Trigger};
 use ferricheck_server::engine::record::{Outcome, RunInput, record_run};
 use ferricheck_server::notify::alerts::escalate_due;
 use serde_json::json;
@@ -60,7 +60,9 @@ async fn setup(pool: PgPool, settings: serde_json::Value) -> Setup {
   }
 }
 
-async fn run_at(setup: &Setup, location: Uuid, status: RunStatus) -> Outcome {
+/// Records an attempt at `location`; `retry` makes it the first retry,
+/// judged for that location.
+async fn report_at(setup: &Setup, location: Uuid, status: RunStatus, retry: Option<Uuid>) -> Outcome {
   record_run(
     &setup.app.state,
     RunInput {
@@ -68,9 +70,14 @@ async fn run_at(setup: &Setup, location: Uuid, status: RunStatus) -> Outcome {
       check_id: setup.check,
       location_id: location,
       job_id: None,
-      trigger: Trigger::Schedule,
-      attempt: 0,
+      trigger: if retry.is_some() {
+        Trigger::Retry
+      } else {
+        Trigger::Schedule
+      },
+      attempt: u16::from(retry.is_some()),
       retry_of: None,
+      judged_location_id: retry.filter(|judged| *judged != location),
       report: RunReport {
         status,
         started_at: Utc::now(),
@@ -78,6 +85,7 @@ async fn run_at(setup: &Setup, location: Uuid, status: RunStatus) -> Outcome {
         error: status
           .is_failure()
           .then(|| "Expected status code equals 200, got 503".to_owned()),
+        cause: None,
         detail: RunDetail::default(),
         artifacts: Vec::new(),
       },
@@ -87,8 +95,274 @@ async fn run_at(setup: &Setup, location: Uuid, status: RunStatus) -> Outcome {
   .unwrap()
 }
 
+/// Records a first attempt at `location` that could not be judged, for
+/// `cause`; `retry_of` makes it the retry of that run.
+async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Option<Uuid>) -> Outcome {
+  record_run(
+    &setup.app.state,
+    RunInput {
+      org_id: setup.org,
+      check_id: setup.check,
+      location_id: location,
+      job_id: None,
+      trigger: if retry_of.is_some() {
+        Trigger::Retry
+      } else {
+        Trigger::Schedule
+      },
+      attempt: u16::from(retry_of.is_some()),
+      retry_of,
+      judged_location_id: None,
+      report: RunReport {
+        status: RunStatus::Error,
+        started_at: Utc::now(),
+        duration_ms: 0,
+        error: Some(match cause {
+          ErrorCause::Platform => "The runner stopped responding while running this check".to_owned(),
+          ErrorCause::Check => "the script defines no tests".to_owned(),
+        }),
+        cause: Some(cause),
+        detail: RunDetail::default(),
+        artifacts: Vec::new(),
+      },
+    },
+  )
+  .await
+  .unwrap()
+}
+
+async fn count(setup: &Setup, sql: &'static str) -> i64 {
+  sqlx::query_scalar(sql)
+    .bind(setup.check)
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_platform_error_is_retried_elsewhere_and_never_judged(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let [office, branch] = setup.locations;
+  runners_online(&setup).await;
+
+  let lost = error_at(&setup, office, ErrorCause::Platform, None).await;
+  assert_eq!(lost.opened_incident, None, "the platform's failure pages nobody");
+  assert_eq!(
+    failing_streak(&setup, office).await,
+    None,
+    "nor counts towards a streak"
+  );
+  assert_eq!(
+    count(&setup, "SELECT count(*) FROM check_stats_hourly WHERE check_id = $1").await,
+    0,
+    "nor towards uptime"
+  );
+  assert_eq!(
+    count(
+      &setup,
+      "SELECT count(*) FROM runs WHERE check_id = $1 AND status = 'error' AND error_cause = 'platform'"
+    )
+    .await,
+    1,
+    "it stays on the record, labelled"
+  );
+  assert_eq!(
+    queued_retry(&setup).await,
+    (branch, Some(office)),
+    "it is retried at once from the location that is up"
+  );
+  let wait: f64 = sqlx::query_scalar(
+    "SELECT extract(epoch FROM scheduled_at - now())::float8 FROM jobs WHERE check_id = $1 AND trigger = 'retry'",
+  )
+  .bind(setup.check)
+  .fetch_one(&setup.app.state.db)
+  .await
+  .unwrap();
+  assert!(wait <= 0.0, "without waiting out a backoff: {wait}");
+
+  error_at(&setup, branch, ErrorCause::Platform, Some(lost.run_id)).await;
+  assert_eq!(
+    count(
+      &setup,
+      "SELECT count(*) FROM jobs WHERE check_id = $1 AND trigger = 'retry'"
+    )
+    .await,
+    1,
+    "a second platform error in a row is not retried again"
+  );
+  assert_eq!(failing_streak(&setup, office).await, None);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_platform_error_waits_for_the_schedule_without_another_location(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  error_at(&setup, setup.locations[0], ErrorCause::Platform, None).await;
+  assert_eq!(
+    count(
+      &setup,
+      "SELECT count(*) FROM jobs WHERE check_id = $1 AND trigger = 'retry'"
+    )
+    .await,
+    0
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_check_error_counts_like_a_failure(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  runners_online(&setup).await;
+  let broken = error_at(&setup, setup.locations[0], ErrorCause::Check, None).await;
+  assert!(
+    broken.opened_incident.is_some(),
+    "a script that defines no tests is the check failing"
+  );
+  assert_eq!(failing_streak(&setup, setup.locations[0]).await, Some(1));
+  assert_eq!(
+    count(
+      &setup,
+      "SELECT coalesce(sum(failures), 0)::bigint FROM check_stats_hourly WHERE check_id = $1"
+    )
+    .await,
+    1
+  );
+  assert_eq!(
+    count(
+      &setup,
+      "SELECT count(*) FROM jobs WHERE check_id = $1 AND trigger = 'retry'"
+    )
+    .await,
+    0,
+    "with no retries set, nothing is retried"
+  );
+}
+
 async fn fail_at(setup: &Setup, location: Uuid) -> Option<Uuid> {
-  run_at(setup, location, RunStatus::Failed).await.opened_incident
+  report_at(setup, location, RunStatus::Failed, None)
+    .await
+    .opened_incident
+}
+
+/// Where the queued retry runs, and the location it is judged for.
+async fn queued_retry(setup: &Setup) -> (Uuid, Option<Uuid>) {
+  sqlx::query_as(
+    "SELECT location_id, judged_location_id FROM jobs WHERE check_id = $1 AND trigger = 'retry' AND status = 'queued'",
+  )
+  .bind(setup.check)
+  .fetch_one(&setup.app.state.db)
+  .await
+  .unwrap()
+}
+
+/// A runner that checked in just now at each location.
+async fn runners_online(setup: &Setup) {
+  setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/locations/{}/runners", setup.slug, setup.locations[1]),
+      &setup.cookie,
+      json!({ "name": "runner-2" }),
+    )
+    .await;
+  sqlx::query("UPDATE runners SET last_seen_at = now()")
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn failing_streak(setup: &Setup, location: Uuid) -> Option<i32> {
+  sqlx::query_scalar("SELECT consecutive_failures FROM check_state WHERE check_id = $1 AND location_id = $2")
+    .bind(setup.check)
+    .bind(location)
+    .fetch_optional(&setup.app.state.db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_retry_elsewhere_is_judged_for_the_location_that_failed(pool: PgPool) {
+  let setup = setup(pool, json!({ "retries": 1, "retryElsewhere": true })).await;
+  let [office, branch] = setup.locations;
+  runners_online(&setup).await;
+
+  assert_eq!(fail_at(&setup, office).await, None);
+  assert_eq!(
+    queued_retry(&setup).await,
+    (branch, Some(office)),
+    "the retry runs at the other location, for the first"
+  );
+
+  let outcome = report_at(&setup, branch, RunStatus::Failed, Some(office)).await;
+  let incident = outcome.opened_incident.expect("a failed retry counts as the failure");
+  let failing: Vec<Uuid> = sqlx::query_scalar("SELECT unnest(failing_locations) FROM incidents WHERE id = $1")
+    .bind(incident)
+    .fetch_all(&setup.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(failing, [office], "the incident names the location whose run failed");
+  assert_eq!(failing_streak(&setup, office).await, Some(1));
+  assert_eq!(
+    failing_streak(&setup, branch).await,
+    None,
+    "the location that only lent its runner keeps its own record"
+  );
+
+  let recovered = report_at(&setup, branch, RunStatus::Passed, Some(office)).await;
+  assert_eq!(
+    recovered.resolved_incident,
+    Some(incident),
+    "a passing retry elsewhere clears the location"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_retry_stays_put_without_another_location_online(pool: PgPool) {
+  let setup = setup(pool, json!({ "retries": 1, "retryElsewhere": true })).await;
+  let [office, _] = setup.locations;
+  assert_eq!(fail_at(&setup, office).await, None);
+  assert_eq!(
+    queued_retry(&setup).await,
+    (office, None),
+    "no runner elsewhere, so it retries where it failed"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_retry_elsewhere_holds_back_only_the_judged_location(pool: PgPool) {
+  let setup = setup(
+    pool,
+    json!({ "retries": 1, "retryElsewhere": true, "retryDelaySeconds": 600 }),
+  )
+  .await;
+  let [office, branch] = setup.locations;
+  runners_online(&setup).await;
+  sqlx::query("DELETE FROM jobs WHERE check_id = $1")
+    .bind(setup.check)
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+  fail_at(&setup, office).await;
+  assert_eq!(queued_retry(&setup).await, (branch, Some(office)));
+
+  sqlx::query("UPDATE schedules SET next_run_at = now() WHERE check_id = $1")
+    .bind(setup.check)
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::scheduler::schedule_due(&setup.app.state)
+    .await
+    .unwrap();
+  let scheduled: Vec<Uuid> = sqlx::query_scalar(
+    "SELECT location_id FROM jobs WHERE check_id = $1 AND trigger = 'schedule' AND status = 'queued'",
+  )
+  .bind(setup.check)
+  .fetch_all(&setup.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(
+    scheduled,
+    [branch],
+    "the branch's own run is not held back by a retry it runs for the office"
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -497,7 +771,7 @@ async fn an_incident_opened_by_hand_outlasts_a_recovery(pool: PgPool) {
     None,
     "a failure joins the open incident"
   );
-  let recovered = run_at(&setup, setup.locations[0], RunStatus::Passed).await;
+  let recovered = report_at(&setup, setup.locations[0], RunStatus::Passed, None).await;
   assert_eq!(recovered.resolved_incident, None);
   let status: String = sqlx::query_scalar("SELECT status FROM incidents WHERE id = $1")
     .bind(incident)

@@ -158,6 +158,10 @@ pub struct TestCheck {
   /// Resolves `{{SECRET}}` names as this project's checks would.
   pub project_id: Option<String>,
   pub timeout_ms: Option<u32>,
+  /// Values for `{{NAME}}` in this test only, by name, over any secret of
+  /// the same name. Redacted from the result like secrets.
+  #[serde(default)]
+  pub env: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -176,6 +180,16 @@ pub struct UpdateCheck {
   pub degraded_ms: Option<u32>,
   pub failure_threshold: Option<u8>,
   pub recovery_threshold: Option<u8>,
+  /// Seconds a failed attempt waits before its retry, up to 600.
+  pub retry_delay_seconds: Option<u32>,
+  /// `fixed`, `linear` or `exponential`: how the wait grows per retry.
+  pub retry_backoff: Option<String>,
+  /// Retry a failed attempt from another of the check's locations.
+  pub retry_elsewhere: Option<bool>,
+  /// Locations that must be failing before an incident opens.
+  pub location_quorum: Option<u8>,
+  /// `parallel` or `round_robin`.
+  pub run_strategy: Option<String>,
   pub tags: Option<Vec<String>>,
   /// Location ids from `list_locations`.
   pub locations: Option<Vec<String>>,
@@ -302,6 +316,11 @@ impl Mcp {
       "degradedMs",
       "failureThreshold",
       "recoveryThreshold",
+      "retryDelaySeconds",
+      "retryBackoff",
+      "retryElsewhere",
+      "locationQuorum",
+      "runStrategy",
       "tags",
       "locations",
       "version",
@@ -559,6 +578,11 @@ impl Mcp {
           ("degradedMs", p.degraded_ms.map(Value::from)),
           ("failureThreshold", p.failure_threshold.map(Value::from)),
           ("recoveryThreshold", p.recovery_threshold.map(Value::from)),
+          ("retryDelaySeconds", p.retry_delay_seconds.map(Value::from)),
+          ("retryBackoff", p.retry_backoff.clone().map(Value::from)),
+          ("retryElsewhere", p.retry_elsewhere.map(Value::from)),
+          ("locationQuorum", p.location_quorum.map(Value::from)),
+          ("runStrategy", p.run_strategy.clone().map(Value::from)),
           ("tags", p.tags.clone().map(Value::from)),
           ("locations", p.locations.clone().map(Value::from)),
         ];
@@ -628,7 +652,7 @@ impl Mcp {
   }
 
   #[tool(
-    description = "Run an unsaved definition once from one location. Returns a job id; poll get_job until its status is `done` or `cancelled`."
+    description = "Run an unsaved definition once from one location, without saving it. Returns a job id; poll get_job until its status is `done` or `cancelled`."
   )]
   async fn test_check(
     &self,
@@ -643,6 +667,11 @@ impl Mcp {
     body["locationId"] = Value::from(p.location_id);
     body["projectId"] = p.project_id.map_or(Value::Null, Value::from);
     body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
+    body["env"] = p
+      .env
+      .into_iter()
+      .map(|(name, value)| json!({ "name": name, "value": value }))
+      .collect();
     let queued = self
       .call(
         &parts,

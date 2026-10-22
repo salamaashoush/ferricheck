@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (location_id) id, location_id, status, attempt, started_at, duration_ms, error FROM runs\n       WHERE check_id = $1 AND location_id IS DISTINCT FROM $2\n         AND id >= uuid_floor($3::timestamptz - make_interval(secs => $4))\n         AND id < uuid_floor($3::timestamptz + make_interval(secs => $4))\n       ORDER BY location_id, abs(extract(epoch FROM started_at - $3::timestamptz))",
+  "query": "SELECT DISTINCT ON (location_id) id, location_id, status, attempt, started_at, duration_ms, error, error_cause FROM runs\n       WHERE check_id = $1 AND location_id IS DISTINCT FROM $2\n         AND id >= uuid_floor($3::timestamptz - make_interval(secs => $4))\n         AND id < uuid_floor($3::timestamptz + make_interval(secs => $4))\n       ORDER BY location_id, abs(extract(epoch FROM started_at - $3::timestamptz))",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "error"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "error_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error_cause"
+          }
+        }
       }
     ],
     "parameters": {
@@ -96,8 +107,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "42330e642ce69421b75f0bb39b9c383fc22ef35ee714f81c731c5051b110add3"
+  "hash": "177bbfb8fa8f46aa01769ede2034f21ca2ceb1d3e78624c3c03345ae71e19a55"
 }

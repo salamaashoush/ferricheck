@@ -1,6 +1,12 @@
 {
   "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-421509489887265d836187c7e6ba707b3dbdbc8519d1ba6a703c0a376e704039.json
   "query": "INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,\n                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,\n                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)\n       RETURNING id",
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-9bfefb3b86d377e76f0a2204ee888af3671968f38b2cc9d28942e4ee33af9bb2.json
+  "query": "INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,\n                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,\n                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id",
+========
+  "query": "INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,\n                           degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,\n                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, retry_elsewhere)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)\n       RETURNING id",
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-fe36a0109464041aa0c0565ce90f4a0346ba54765845fef08ccda7e2355b2159.json
   "describe": {
     "columns": [
       {
@@ -35,13 +41,26 @@
         "Int4",
         "Text",
         "Int2",
+<<<<<<<< HEAD:.sqlx/query-421509489887265d836187c7e6ba707b3dbdbc8519d1ba6a703c0a376e704039.json
         "Text",
         "Text"
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-9bfefb3b86d377e76f0a2204ee888af3671968f38b2cc9d28942e4ee33af9bb2.json
+        "Text"
+========
+        "Text",
+        "Bool"
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-fe36a0109464041aa0c0565ce90f4a0346ba54765845fef08ccda7e2355b2159.json
       ]
     },
     "nullable": [
       false
     ]
   },
+<<<<<<<< HEAD:.sqlx/query-421509489887265d836187c7e6ba707b3dbdbc8519d1ba6a703c0a376e704039.json
   "hash": "421509489887265d836187c7e6ba707b3dbdbc8519d1ba6a703c0a376e704039"
+|||||||| parent of 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-9bfefb3b86d377e76f0a2204ee888af3671968f38b2cc9d28942e4ee33af9bb2.json
+  "hash": "9bfefb3b86d377e76f0a2204ee888af3671968f38b2cc9d28942e4ee33af9bb2"
+========
+  "hash": "fe36a0109464041aa0c0565ce90f4a0346ba54765845fef08ccda7e2355b2159"
+>>>>>>>> 83b7183 (feat(engine): retry elsewhere and stop judging platform errors):.sqlx/query-fe36a0109464041aa0c0565ce90f4a0346ba54765845fef08ccda7e2355b2159.json
 }

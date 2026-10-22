@@ -18,6 +18,13 @@ pub struct RunPolicy {
   pub retry_delay_seconds: u32,
   #[serde(default)]
   pub retry_backoff: RetryBackoff,
+  /// Retry a failed attempt from another of the check's locations that has
+  /// a runner online, so trouble on one location's own network does not
+  /// count as the check failing. The retry is judged for the location
+  /// whose attempt failed; with no other location online it runs where the
+  /// attempt did.
+  #[serde(default)]
+  pub retry_elsewhere: bool,
   /// Locations that must be failing before an incident opens; capped at the
   /// check's location count.
   #[serde(default = "one")]
@@ -35,6 +42,7 @@ impl Default for RunPolicy {
     Self {
       retry_delay_seconds: 0,
       retry_backoff: RetryBackoff::default(),
+      retry_elsewhere: false,
       location_quorum: 1,
       run_strategy: RunStrategy::default(),
     }
@@ -82,5 +90,6 @@ mod tests {
     let policy: RunPolicy = serde_json::from_value(serde_json::json!({ "runStrategy": "round_robin" })).unwrap();
     assert_eq!(policy.run_strategy, RunStrategy::RoundRobin);
     assert_eq!(policy.location_quorum, 1);
+    assert!(!policy.retry_elsewhere);
   }
 }

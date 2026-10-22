@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::Utc;
 use ferricheck_core::detail::HeartbeatMiss;
 use ferricheck_core::protocol::{RunDetail, RunReport};
-use ferricheck_core::{HeartbeatConfig, RunStatus, Trigger};
+use ferricheck_core::{ErrorCause, HeartbeatConfig, RunStatus, Trigger};
 use uuid::Uuid;
 
 use crate::engine::record::{CONTROL_PLANE_LOCATION, RunInput, record_run};
@@ -39,7 +39,8 @@ pub async fn run_scheduler(state: AppState) {
 
 /// Moves each due schedule forward by its interval and queues a job for it,
 /// unless the previous one for that check and location is still queued or
-/// running: a location with no runner must not pile up work.
+/// running: a location with no runner must not pile up work. A retry
+/// running at another location counts for the location it is judged for.
 pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
@@ -67,7 +68,8 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
        FROM moved m
        WHERE m.enabled AND NOT EXISTS (
          SELECT 1 FROM jobs j
-         WHERE j.check_id = m.check_id AND j.location_id = m.location_id AND j.status IN ('queued', 'leased')
+         WHERE j.check_id = m.check_id AND coalesce(j.judged_location_id, j.location_id) = m.location_id
+           AND j.status IN ('queued', 'leased')
        )
        RETURNING location_id"#,
     BATCH,
@@ -130,11 +132,13 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
         trigger: Trigger::Schedule,
         attempt: 0,
         retry_of: None,
+        judged_location_id: None,
         report: RunReport {
           status: RunStatus::Failed,
           started_at: Utc::now(),
           duration_ms: 0,
           error: Some(error),
+          cause: None,
           detail: RunDetail {
             heartbeat: serde_json::from_value::<HeartbeatConfig>(row.config.clone())
               .ok()
@@ -160,7 +164,7 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
 async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
   let mut tx = state.db.begin().await?;
   let lost = sqlx::query!(
-    r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2
+    r#"UPDATE jobs SET status = 'cancelled', lease_until = NULL, result = $2, payload = payload - $3::text
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind <> 'run'
          FOR UPDATE SKIP LOCKED
@@ -168,11 +172,12 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
        RETURNING id, org_id, draft_id"#,
     MAX_LEASE_LOSSES,
     crate::api::jobs::not_run(LOST_RUNNER),
+    crate::api::checks::TRIAL_ENV,
   )
   .fetch_all(&mut *tx)
   .await?;
   let unclaimed = sqlx::query!(
-    r#"UPDATE jobs SET status = 'cancelled', result = $2
+    r#"UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text
        WHERE id IN (
          SELECT id FROM jobs WHERE status = 'queued' AND kind <> 'run'
            AND scheduled_at < now() - make_interval(secs => $1)
@@ -181,6 +186,7 @@ async fn call_off_trials(state: &AppState) -> anyhow::Result<()> {
        RETURNING id, org_id, draft_id"#,
     TRIAL_WAIT.as_secs_f64(),
     crate::api::jobs::not_run(NO_RUNNER),
+    crate::api::checks::TRIAL_ENV,
   )
   .fetch_all(&mut *tx)
   .await?;
@@ -254,7 +260,7 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
          SELECT id FROM jobs WHERE status = 'leased' AND lease_until < now() AND attempt >= $1 AND kind = 'run'
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt"#,
+       RETURNING id, org_id, check_id AS "check_id!", location_id, trigger, attempt, retry_of, judged_location_id"#,
     MAX_LEASE_LOSSES,
   )
   .fetch_all(&mut *tx)
@@ -282,12 +288,14 @@ pub async fn reap(state: &AppState) -> anyhow::Result<()> {
         job_id: Some(job.id),
         trigger: job.trigger.parse().unwrap_or(Trigger::Schedule),
         attempt: u16::try_from(job.attempt).unwrap_or(0),
-        retry_of: None,
+        retry_of: job.retry_of,
+        judged_location_id: job.judged_location_id,
         report: RunReport {
           status: RunStatus::Error,
           started_at: Utc::now(),
           duration_ms: 0,
           error: Some("The runner stopped responding while running this check".to_owned()),
+          cause: Some(ErrorCause::Platform),
           detail: RunDetail::default(),
           artifacts: Vec::new(),
         },

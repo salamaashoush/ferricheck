@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ferricheck_core::protocol::{RunDetail, Task};
-use ferricheck_core::{CheckConfig, RunStatus};
+use ferricheck_core::{CheckConfig, ErrorCause, RunStatus};
 
 use crate::secrets::Secrets;
 
@@ -25,6 +25,8 @@ pub struct Outcome {
   pub status: RunStatus,
   pub duration_ms: u32,
   pub error: Option<String>,
+  /// Set on an `error` outcome: whether the check or the runner is to blame.
+  pub cause: Option<ErrorCause>,
   pub detail: RunDetail,
   pub files: Vec<LocalFile>,
 }
@@ -44,6 +46,7 @@ impl Outcome {
       status: RunStatus::Passed,
       duration_ms,
       error: None,
+      cause: None,
       detail,
       files: Vec::new(),
     }
@@ -55,18 +58,33 @@ impl Outcome {
       status: RunStatus::Failed,
       duration_ms,
       error: Some(error),
+      cause: None,
       detail,
       files: Vec::new(),
     }
   }
 
-  /// The check could not be judged at all (bad script, runner problem).
+  /// The check's own definition kept it from being judged: a script that
+  /// does not compile or defines no tests.
   #[must_use]
   pub fn error(duration_ms: u32, error: String) -> Self {
+    Self::error_from(ErrorCause::Check, duration_ms, error)
+  }
+
+  /// The runner kept the check from being judged: ferridriver would not
+  /// start, scratch space could not be written.
+  #[must_use]
+  pub fn platform_error(duration_ms: u32, error: String) -> Self {
+    Self::error_from(ErrorCause::Platform, duration_ms, error)
+  }
+
+  #[must_use]
+  pub fn error_from(cause: ErrorCause, duration_ms: u32, error: String) -> Self {
     Self {
       status: RunStatus::Error,
       duration_ms,
       error: Some(error),
+      cause: Some(cause),
       detail: RunDetail::default(),
       files: Vec::new(),
     }
@@ -117,7 +135,9 @@ pub async fn execute(
         CheckConfig::Dns(config) => dns::run(config, secrets, timeout, ctx).await,
         CheckConfig::Ssl(config) => ssl::run(config, secrets, timeout, ctx).await,
         CheckConfig::Multistep(config) => multistep::run(config, secrets, timeout, ctx).await,
-        CheckConfig::Heartbeat(_) => Outcome::error(0, "heartbeat checks are judged by the control plane".to_owned()),
+        CheckConfig::Heartbeat(_) => {
+          Outcome::platform_error(0, "heartbeat checks are judged by the control plane".to_owned())
+        },
       }
     },
     Task::Explore { url, browser } => browser::explore(url, *browser, ctx, job).await,

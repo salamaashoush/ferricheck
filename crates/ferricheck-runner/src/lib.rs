@@ -246,6 +246,7 @@ async fn handle(runner: &Runner, job: &Job) {
     started_at,
     duration_ms: outcome.duration_ms,
     error: outcome.error,
+    cause: outcome.cause,
     detail: outcome.detail,
     artifacts,
   };

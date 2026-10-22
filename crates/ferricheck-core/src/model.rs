@@ -98,6 +98,15 @@ impl RunStatus {
   }
 }
 
+text_enum!(
+  /// Why a run ended in `error`. The check's own definition (a script with
+  /// no tests, one that does not compile) counts against it like a failure;
+  /// the platform (a runner lost, a job that could not be prepared,
+  /// ferridriver unable to start) says nothing about the target, so it is
+  /// retried elsewhere and kept out of incidents and uptime.
+  ErrorCause { Check = "check", Platform = "platform" }
+);
+
 text_enum!(Trigger { Schedule = "schedule", Manual = "manual", Api = "api", Retry = "retry", Draft = "draft" });
 
 text_enum!(IncidentStatus { Open = "open", Acknowledged = "acknowledged", Resolved = "resolved" });

@@ -107,6 +107,7 @@ pub struct CheckPatch {
   pub recovery_threshold: Option<u8>,
   pub retry_delay_seconds: Option<u32>,
   pub retry_backoff: Option<RetryBackoff>,
+  pub retry_elsewhere: Option<bool>,
   pub location_quorum: Option<u8>,
   pub run_strategy: Option<RunStrategy>,
   pub severity: Option<Severity>,
@@ -166,6 +167,9 @@ async fn patch(
   }
   if let Some(backoff) = change.retry_backoff {
     input.policy.retry_backoff = backoff;
+  }
+  if let Some(elsewhere) = change.retry_elsewhere {
+    input.policy.retry_elsewhere = elsewhere;
   }
   if let Some(quorum) = change.location_quorum {
     input.policy.location_quorum = quorum;

@@ -359,6 +359,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
       project: Some(draft.project_id),
       draft: Some(draft_id),
       user: draft.created_by,
+      env: Vec::new(),
     },
   )
   .await
