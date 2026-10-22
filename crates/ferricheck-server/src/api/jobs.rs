@@ -87,17 +87,17 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<JobVi
   // or of its draft; a test that named none belongs to no project, and only
   // a caller who reaches every project sees it.
   let row = sqlx::query!(
-    // Spelled out: with the left joins, sqlx infers nullability from the
-    // query plan, which changes with the data.
-    r#"SELECT j.id AS "id!", j.kind AS "kind!", j.status AS "status!", j.location_id AS "location_id!",
-              j.scheduled_at AS "scheduled_at!", j.leased_at, j.result, j.progress,
+    // No joins: through left joins sqlx infers nullability from the query
+    // plan, which changes with the data, and so does what it prepares.
+    r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
        FROM jobs j
-       LEFT JOIN checks c ON c.id = j.check_id
-       LEFT JOIN check_drafts d ON d.id = j.draft_id
        WHERE j.id = $1 AND j.org_id = $2
-         AND ($3::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($3))"#,
+         AND ($3::uuid[] IS NULL OR coalesce(
+               (SELECT c.project_id FROM checks c WHERE c.id = j.check_id),
+               (j.payload->>'projectId')::uuid,
+               (SELECT d.project_id FROM check_drafts d WHERE d.id = j.draft_id)) = ANY($3))"#,
     id,
     access.org_id,
     access.visible(),
