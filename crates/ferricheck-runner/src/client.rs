@@ -4,12 +4,16 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use ferricheck_core::protocol::{Artifact, ClaimRequest, ClaimResponse, LiveStep, RunReport};
+use ferricheck_core::recording::RecordingOutcome;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct ControlPlane {
   http: reqwest::Client,
+  /// The same, held to HTTP/1.1 for the recording socket: a WebSocket is
+  /// an HTTP/1.1 upgrade.
+  sockets: reqwest::Client,
   base: url::Url,
 }
 
@@ -30,14 +34,19 @@ impl ControlPlane {
       .iter()
       .map(|der| reqwest::Certificate::from_der(der))
       .collect::<Result<Vec<_>, _>>()?;
-    let http = reqwest::Client::builder()
-      .user_agent(concat!("ferricheck-runner/", env!("CARGO_PKG_VERSION")))
-      .default_headers(headers)
-      .tls_certs_merge(roots)
-      .connect_timeout(Duration::from_secs(10))
-      .pool_idle_timeout(Duration::from_secs(90))
-      .build()?;
-    Ok(Self { http, base })
+    let builder = || {
+      reqwest::Client::builder()
+        .user_agent(concat!("ferricheck-runner/", env!("CARGO_PKG_VERSION")))
+        .default_headers(headers.clone())
+        .tls_certs_merge(roots.clone())
+        .connect_timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(90))
+    };
+    Ok(Self {
+      http: builder().build()?,
+      sockets: builder().http1_only().build()?,
+      base,
+    })
   }
 
   fn url(&self, path: &str) -> anyhow::Result<url::Url> {
@@ -80,6 +89,45 @@ impl ControlPlane {
       .await?
       .error_for_status()?;
     Ok(())
+  }
+
+  /// The socket a recording's frames, steps and commands cross.
+  pub async fn recording_socket(
+    &self,
+    job: Uuid,
+  ) -> anyhow::Result<tokio_tungstenite::WebSocketStream<reqwest::Upgraded>> {
+    let url = self.url(&format!("runner/v1/recordings/{job}/socket"))?;
+    ferricheck_core::recording::websocket(self.sockets.get(url)).await
+  }
+
+  /// Reports how a recording ended, retrying transient failures: the spec
+  /// exists nowhere else.
+  pub async fn finish_recording(&self, job: Uuid, outcome: &RecordingOutcome) -> anyhow::Result<()> {
+    let url = self.url(&format!("runner/v1/recordings/{job}/finish"))?;
+    let mut delay = Duration::from_millis(500);
+    for attempt in 1..=5 {
+      let result = self
+        .http
+        .post(url.clone())
+        .timeout(Duration::from_secs(30))
+        .json(outcome)
+        .send()
+        .await;
+      match result {
+        Ok(response) if response.status().is_success() => return Ok(()),
+        Ok(response) if response.status().is_client_error() => {
+          bail!(
+            "the control plane refused how the recording ended: {}",
+            response.text().await.unwrap_or_default()
+          )
+        },
+        Ok(response) => tracing::warn!(attempt, status = %response.status(), "reporting a recording failed"),
+        Err(error) => tracing::warn!(attempt, %error, "reporting a recording failed"),
+      }
+      tokio::time::sleep(delay).await;
+      delay *= 2;
+    }
+    bail!("gave up reporting the recording after 5 attempts")
   }
 
   /// Retries transient failures: losing a finished result costs a rerun.

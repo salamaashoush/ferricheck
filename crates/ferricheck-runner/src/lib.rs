@@ -6,6 +6,7 @@ pub mod client;
 pub mod environment;
 pub mod exec;
 pub mod health;
+pub mod recorder;
 pub mod secrets;
 
 use std::net::SocketAddr;
@@ -200,6 +201,10 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     });
   }
   tokio::spawn(probe_environment(runner.clone(), shutdown.clone()));
+  tokio::spawn({
+    let runner = runner.clone();
+    async move { recorder::sweep(&runner.ctx).await }
+  });
 
   let mut backoff = Duration::from_secs(1);
   while !shutdown.is_cancelled() {
@@ -301,6 +306,7 @@ fn browser_of(task: &Task) -> Option<BrowserName> {
       _ => None,
     },
     Task::Explore { browser, .. } => Some(*browser),
+    Task::Record(_) => None,
   }
 }
 
@@ -321,7 +327,7 @@ fn carried_trace(task: &Task, outcome: &Outcome) -> bool {
       CheckConfig::Browser(config) => !config.trace_hosts.is_empty() && !outcome.detail.tests.is_empty(),
       _ => false,
     },
-    Task::Explore { .. } => false,
+    Task::Explore { .. } | Task::Record(_) => false,
   }
 }
 
@@ -335,7 +341,7 @@ async fn spawn_job(runner: &Arc<Runner>, job: Job) {
   tokio::spawn(async move {
     let id = job.id;
     let is_browser = matches!(&job.task, Task::Check { spec } if spec.config.kind().uses_browser())
-      || matches!(job.task, Task::Explore { .. });
+      || matches!(job.task, Task::Explore { .. } | Task::Record(_));
     let browser_slot = if is_browser {
       runner.browsers.clone().acquire_owned().await.ok()
     } else {
@@ -370,6 +376,10 @@ async fn post_progress(
 }
 
 async fn handle(runner: &Runner, job: &Job) {
+  if let Task::Record(task) = &job.task {
+    recorder::record(&runner.ctx, &runner.plane, job.id, task).await;
+    return;
+  }
   let browser = match browser_of(&job.task) {
     Some(name) => browser_build(runner, name).await,
     None => None,

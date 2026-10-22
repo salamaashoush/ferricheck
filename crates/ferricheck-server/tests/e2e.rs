@@ -1671,3 +1671,429 @@ test('signs up', async ({ page }) => {
   })
   .await;
 }
+
+/// A page with everything at fixed places, so a test can click it by
+/// coordinates as a person on the canvas would.
+const SIGNUP_PAGE: &str = r#"<!doctype html><title>Acme signup</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  #email { position: absolute; left: 20px; top: 20px; width: 200px; height: 30px; }
+  #go { position: absolute; left: 20px; top: 80px; width: 120px; height: 40px; }
+  #out { position: absolute; left: 20px; top: 140px; margin: 0; width: 300px; height: 30px; }
+</style>
+<input id="email" aria-label="Email">
+<button id="go" onclick="document.querySelector('#out').textContent = 'Signed up ' + document.querySelector('#email').value">Sign up</button>
+<p id="out"></p>"#;
+
+/// The web app's side of a recording's socket.
+struct Viewer {
+  socket: tokio_tungstenite::WebSocketStream<reqwest::Upgraded>,
+  steps: Vec<Value>,
+  mode: String,
+  frames: usize,
+  viewport: Option<(u32, u32)>,
+  notices: Vec<String>,
+  waited: bool,
+}
+
+impl Viewer {
+  async fn connect(base: SocketAddr, org: &str, recording: &str, cookie: &str, origin: &str) -> Self {
+    let client = reqwest::Client::builder().http1_only().build().unwrap();
+    let request = client
+      .get(format!("http://{base}/api/v1/orgs/{org}/recordings/{recording}/socket"))
+      .header("cookie", cookie)
+      .header("origin", origin);
+    Self {
+      socket: ferricheck_core::recording::websocket(request).await.unwrap(),
+      steps: Vec::new(),
+      mode: String::new(),
+      frames: 0,
+      viewport: None,
+      notices: Vec::new(),
+      waited: false,
+    }
+  }
+
+  async fn send(&mut self, command: Value) {
+    use futures::SinkExt as _;
+    self
+      .socket
+      .send(tokio_tungstenite::tungstenite::Message::Text(
+        command.to_string().into(),
+      ))
+      .await
+      .unwrap();
+  }
+
+  async fn click(&mut self, x: f64, y: f64) {
+    self.send(json!({ "type": "mouse_move", "x": x, "y": y })).await;
+    self
+      .send(json!({ "type": "mouse_down", "x": x, "y": y, "button": "left", "clickCount": 1 }))
+      .await;
+    self
+      .send(json!({ "type": "mouse_up", "x": x, "y": y, "button": "left", "clickCount": 1 }))
+      .await;
+  }
+
+  fn codes(&self) -> Vec<&str> {
+    self.steps.iter().filter_map(|step| step["code"].as_str()).collect()
+  }
+
+  /// Reads the socket until `done` holds.
+  async fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+    use futures::StreamExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !done(self) {
+      let message = tokio::time::timeout_at(deadline, self.socket.next())
+        .await
+        .unwrap_or_else(|_| {
+          panic!(
+            "timed out waiting for {what}; steps {:?}, {} frames, notices {:?}",
+            self.codes(),
+            self.frames,
+            self.notices
+          )
+        });
+      match message {
+        Some(Ok(Message::Binary(frame))) => {
+          let (viewport, jpeg) = ferricheck_core::recording::decode_frame(&frame).unwrap();
+          assert_eq!(&jpeg[..2], b"\xff\xd8", "a frame is a JPEG");
+          self.frames += 1;
+          self.viewport = Some((viewport.width, viewport.height));
+        },
+        Some(Ok(Message::Text(text))) => {
+          let update: Value = serde_json::from_str(&text).unwrap();
+          match update["type"].as_str().unwrap() {
+            "waiting" => self.waited = true,
+            "steps" => {
+              self.steps = update["steps"].as_array().unwrap().clone();
+              self.mode = update["mode"].as_str().unwrap().to_owned();
+            },
+            "recorded" => {
+              if update["replacesPrevious"] == true {
+                self.steps.pop();
+              }
+              self.steps.push(update["step"].clone());
+            },
+            "mode" => self.mode = update["mode"].as_str().unwrap().to_owned(),
+            "notice" => self.notices.push(update["message"].as_str().unwrap().to_owned()),
+            other => panic!("unexpected update {other}: {update}"),
+          }
+        },
+        Some(Ok(Message::Close(frame))) => panic!("the socket closed while waiting for {what}: {frame:?}"),
+        Some(Ok(_)) => {},
+        Some(Err(error)) => panic!("the socket failed while waiting for {what}: {error}"),
+        None => panic!("the socket ended while waiting for {what}"),
+      }
+    }
+  }
+}
+
+async fn listen() -> (tokio::net::TcpListener, SocketAddr) {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  (listener, address)
+}
+
+fn serve_on(listener: tokio::net::TcpListener, router: Router) {
+  tokio::spawn(async move {
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+      .await
+      .unwrap();
+  });
+}
+
+/// Two replicas share the database. The runner connects to one; the
+/// person's socket lands on the other, which relays it through the first's
+/// internal address, as a load balancer would split them.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let (first_listener, first) = listen().await;
+    let (second_listener, second) = listen().await;
+    let replica = |address: SocketAddr| {
+      TestApp::with(pool.clone(), move |config| {
+        config.internal_url = Some(format!("http://{address}").parse().unwrap());
+      })
+    };
+    let app = replica(first);
+    let other = replica(second);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    ferricheck_server::engine::spawn_hub(&other.state);
+    serve_on(first_listener, app.router.clone());
+    serve_on(second_listener, other.router.clone());
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SIGNUP_PAGE) }))).await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{first}").parse().unwrap(),
+        token,
+        concurrency: 2,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+      },
+      shutdown.clone(),
+    ));
+
+    let created = other
+      .post(
+        &format!("/api/v1/orgs/{org}/recordings"),
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "url": format!("http://{site}/"),
+                "viewport": { "width": 800, "height": 600 } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(created.body["status"], "queued");
+
+    // A cross-site page riding the cookie gets no socket.
+    let refused = reqwest::Client::new()
+      .get(format!("http://{second}/api/v1/orgs/{org}/recordings/{id}/socket"))
+      .header("cookie", &cookie)
+      .header("origin", "https://evil.example")
+      .header("connection", "Upgrade")
+      .header("upgrade", "websocket")
+      .header("sec-websocket-version", "13")
+      .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+      .send()
+      .await
+      .unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let mut viewer = Viewer::connect(second, &org, &id, &cookie, common::ORIGIN).await;
+    viewer
+      .until("the page and its first frame", |viewer| {
+        viewer.frames > 0 && viewer.codes().iter().any(|code| code.contains("page.goto"))
+      })
+      .await;
+    assert_eq!(viewer.viewport, Some((800, 600)), "frames depict the chosen viewport");
+    let row = app.get(&format!("/api/v1/orgs/{org}/recordings/{id}"), &cookie).await;
+    assert_eq!(row.body["status"], "recording", "{}", row.body);
+    let relayed_by: (Option<uuid::Uuid>,) = sqlx::query_as("SELECT relay_replica FROM recordings WHERE id = $1::uuid")
+      .bind(&id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert_eq!(
+      relayed_by.0,
+      Some(app.state.relay.replica),
+      "the runner's replica holds the session; the viewer reached the other"
+    );
+
+    // Type an address, sign up, and assert on what the page then says. The
+    // recorder writes a field's fill when the field is left.
+    viewer.click(100.0, 35.0).await;
+    viewer
+      .send(json!({ "type": "insert_text", "text": "salama@example.com" }))
+      .await;
+    viewer.click(80.0, 100.0).await;
+    viewer
+      .until("the address and the click to be recorded", |viewer| {
+        let codes = viewer.codes();
+        codes.iter().any(|code| code.contains("fill('salama@example.com')"))
+          && codes
+            .iter()
+            .any(|code| code.contains("getByRole('button', { name: 'Sign up' })") && code.contains("click()"))
+      })
+      .await;
+    viewer.send(json!({ "type": "mode", "mode": "assertingText" })).await;
+    viewer
+      .until("the text mode", |viewer| viewer.mode == "assertingText")
+      .await;
+    viewer.click(60.0, 155.0).await;
+    viewer
+      .until("the text assertion", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .any(|code| code.contains("Text(") && code.contains("Signed up salama@example.com"))
+      })
+      .await;
+    viewer.send(json!({ "type": "assert", "kind": "title" })).await;
+    viewer
+      .until("the title assertion", |viewer| {
+        viewer
+          .codes()
+          .iter()
+          .any(|code| code.contains("toHaveTitle('Acme signup')"))
+      })
+      .await;
+    viewer.send(json!({ "type": "run", "code": "1" })).await;
+    viewer
+      .until("the refusal of a malformed message", |viewer| {
+        !viewer.notices.is_empty()
+      })
+      .await;
+
+    // Stop on the other replica: the request reaches the runner through
+    // the replica holding its socket, and the spec comes back.
+    let stopped = other
+      .post(&format!("/api/v1/orgs/{org}/recordings/{id}/stop"), &cookie, json!({}))
+      .await;
+    assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.body);
+    let finished = eventually("the spec", || async {
+      let row = app.get(&format!("/api/v1/orgs/{org}/recordings/{id}"), &cookie).await;
+      (row.body["status"] == "finished").then_some(row.body)
+    })
+    .await;
+    assert_eq!(finished["endedReason"], "stopped", "{finished}");
+    let spec = finished["spec"].as_str().unwrap();
+    for line in [
+      "import { test, expect } from '@ferridriver/test';",
+      &format!("page.goto('http://{site}/')"),
+      "fill('salama@example.com')",
+      "getByRole('button', { name: 'Sign up' })",
+      "toHaveTitle('Acme signup')",
+    ] {
+      assert!(spec.contains(line), "{line} missing from the spec:\n{spec}");
+    }
+    assert!(finished["actions"].as_array().unwrap().len() >= 4, "{finished}");
+
+    // The spec passes as a browser check.
+    let trial = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks/test"),
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "kind": "browser",
+                "config": { "script": spec, "context": { "viewport": { "width": 800, "height": 600 } } } }),
+      )
+      .await;
+    assert_eq!(trial.status, StatusCode::ACCEPTED, "{}", trial.body);
+    let job = app
+      .get(
+        &format!(
+          "/api/v1/orgs/{org}/jobs/{}?waitSeconds=60",
+          trial.body["id"].as_str().unwrap()
+        ),
+        &cookie,
+      )
+      .await;
+    assert_eq!(job.body["status"], "done", "{}", job.body);
+    assert_eq!(job.body["result"]["status"], "passed", "{}", job.body);
+
+    let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &cookie).await;
+    let actions: Vec<&str> = audit.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter_map(|entry| entry["action"].as_str())
+      .collect();
+    for action in ["recording.created", "recording.stopped"] {
+      assert!(actions.contains(&action), "{action} not audited: {actions:?}");
+    }
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A recording nobody touches ends at its idle timeout, and one cancelled
+/// keeps nothing; both free the runner's browser.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::with(pool.clone(), |config| config.recording_idle_seconds = 10);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let site = serve(Router::new().route("/", get(|| async { axum::response::Html(SIGNUP_PAGE) }))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 2,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+      },
+      shutdown.clone(),
+    ));
+    let recordings = format!("/api/v1/orgs/{org}/recordings");
+    let start = || {
+      app.post(
+        &recordings,
+        &cookie,
+        json!({ "projectId": project, "locationId": location, "url": format!("http://{site}/"), "device": "iPhone 15" }),
+      )
+    };
+    let status = |id: String| {
+      let (app, cookie, org) = (&app, &cookie, &org);
+      move |wanted: &'static str| {
+        let id = id.clone();
+        async move {
+          eventually(wanted, || async {
+            let row = app.get(&format!("/api/v1/orgs/{org}/recordings/{id}"), cookie).await;
+            (row.body["status"] == wanted).then_some(row.body)
+          })
+          .await
+        }
+      }
+    };
+
+    let idle = start().await;
+    assert_eq!(idle.status, StatusCode::CREATED, "{}", idle.body);
+    assert_eq!(idle.body["device"], "iPhone 15");
+    let ended = status(idle.body["id"].as_str().unwrap().to_owned())("finished").await;
+    assert_eq!(ended["endedReason"], "idle", "{ended}");
+    assert!(
+      ended["spec"].as_str().unwrap().contains("page.goto"),
+      "an idle recording keeps what it recorded: {ended}"
+    );
+
+    // The browser slot is free again: a second recording starts.
+    let cancelled = start().await;
+    assert_eq!(cancelled.status, StatusCode::CREATED, "{}", cancelled.body);
+    let id = cancelled.body["id"].as_str().unwrap().to_owned();
+    status(id.clone())("recording").await;
+    let response = app
+      .post(&format!("/api/v1/orgs/{org}/recordings/{id}/cancel"), &cookie, json!({}))
+      .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    assert_eq!(response.body["status"], "cancelled");
+    assert!(response.body["spec"].is_null());
+    let again = app
+      .post(&format!("/api/v1/orgs/{org}/recordings/{id}/stop"), &cookie, json!({}))
+      .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+    // The runner let the cancelled one's browser go: with one browser slot,
+    // a third starts.
+    let third = start().await;
+    let third = third.body["id"].as_str().unwrap().to_owned();
+    status(third.clone())("recording").await;
+    let response = app
+      .post(&format!("/api/v1/orgs/{org}/recordings/{third}/cancel"), &cookie, json!({}))
+      .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    let listed = app.get(&format!("/api/v1/orgs/{org}/recordings"), &cookie).await;
+    let statuses: Vec<&str> = listed.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|row| row["status"].as_str().unwrap())
+      .collect();
+    assert_eq!(statuses, ["cancelled", "cancelled", "finished"]);
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}

@@ -1,4 +1,5 @@
 //! Executors: one per kind of check, plus exploration for the AI author.
+//! Recordings have their own loop in `crate::recorder`.
 
 pub mod accessibility;
 pub mod browser;
@@ -153,5 +154,6 @@ pub async fn execute(
       }
     },
     Task::Explore { url, browser } => browser::explore(url, *browser, ctx, job).await,
+    Task::Record(_) => Outcome::platform_error(0, "a recording is not run as a check".to_owned()),
   }
 }
