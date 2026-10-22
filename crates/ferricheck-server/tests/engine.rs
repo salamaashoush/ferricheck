@@ -937,3 +937,57 @@ async fn a_mute_says_who_and_why(pool: PgPool) {
   let check = setup.app.get(&url, &setup.cookie).await;
   assert!(check.body["muteReason"].is_null() && check.body["mutedBy"].is_null());
 }
+
+/// A passing accessibility run that kept its trace is the baseline, so the
+/// next ones keep none until the baseline is due again.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_accessibility_run_that_kept_its_trace_is_the_baseline(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  sqlx::query("UPDATE checks SET kind = 'accessibility', config = '{\"url\":\"https://example.com/\"}' WHERE id = $1")
+    .bind(setup.check)
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+  record_run(
+    &setup.app.state,
+    RunInput {
+      org_id: setup.org,
+      check_id: setup.check,
+      location_id: setup.locations[0],
+      job_id: None,
+      trigger: Trigger::Schedule,
+      attempt: 0,
+      retry_of: None,
+      judged_location_id: None,
+      runner_id: None,
+      report: RunReport {
+        status: RunStatus::Passed,
+        started_at: Utc::now(),
+        duration_ms: 900,
+        error: None,
+        cause: None,
+        trace: None,
+        browser: None,
+        detail: RunDetail::default(),
+        artifacts: vec![ferricheck_core::protocol::Artifact {
+          name: "trace.zip".into(),
+          key: format!("orgs/{}/checks/{}/x/trace.zip", setup.org, setup.check),
+          content_type: "application/zip".into(),
+          size: 10,
+          kind: Some(ferricheck_core::protocol::ArtifactKind::Trace),
+          expires_at: None,
+        }],
+      },
+    },
+  )
+  .await
+  .unwrap();
+  let baseline: Option<chrono::DateTime<Utc>> =
+    sqlx::query_scalar("SELECT last_baseline_at FROM capture_state WHERE check_id = $1")
+      .bind(setup.check)
+      .fetch_optional(&setup.app.state.db)
+      .await
+      .unwrap()
+      .flatten();
+  assert!(baseline.is_some(), "the kept trace counts as the baseline");
+}

@@ -132,7 +132,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   expire_artifacts(&mut tx, &mut input.report.artifacts, check.artifact_days()).await?;
   let flaky = passed_after_failing(&mut tx, &input, status).await?;
   let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
-  if matches!(check.kind.as_str(), "browser" | "performance") {
+  if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
     note_capture(&mut tx, &input, status).await?;
   }
 
