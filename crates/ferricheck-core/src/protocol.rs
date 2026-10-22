@@ -17,8 +17,23 @@ use crate::capture::CaptureDirective;
 use crate::check::{BrowserName, CheckConfig};
 use crate::detail::{ConsoleEntry, Counts, HeartbeatMiss, HttpExchange, PageError, Ping, Step, Verdict};
 use crate::model::{ErrorCause, JobKind, RunStatus};
+use crate::trace::TraceContext;
 
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Whether a runner reporting `runner` is older than the control plane at
+/// `current`, comparing `major.minor.patch`. A version either side cannot
+/// read is never called outdated.
+#[must_use]
+pub fn is_outdated(runner: &str, current: &str) -> bool {
+  fn parts(version: &str) -> Option<(u64, u64, u64)> {
+    let core = version.trim().trim_start_matches('v');
+    let core = core.split(['-', '+', ' ']).next()?;
+    let mut numbers = core.split('.').map(str::parse::<u64>);
+    Some((numbers.next()?.ok()?, numbers.next()?.ok()?, numbers.next()?.ok()?))
+  }
+  matches!((parts(runner), parts(current)), (Some(runner), Some(current)) if runner < current)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -31,6 +46,24 @@ pub struct ClaimRequest {
   pub version: String,
   #[serde(default)]
   pub in_flight: Vec<Uuid>,
+  /// Jobs the runner runs at once, busy or not.
+  #[serde(default)]
+  pub slots: u32,
+  /// What `ferridriver --version` printed, once the runner has asked.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ferridriver: Option<String>,
+  /// The browsers ferridriver could launch, with the versions they reported.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub browsers: Vec<BrowserBuild>,
+}
+
+/// A browser and the version it reported when launched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserBuild {
+  pub name: BrowserName,
+  pub version: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -42,6 +75,9 @@ pub struct ClaimResponse {
   /// the runner should stop them.
   #[serde(default)]
   pub cancelled: Vec<Uuid>,
+  /// Jobs due at the runner's location that no runner has taken yet.
+  #[serde(default)]
+  pub queued: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +94,10 @@ pub struct Job {
   pub lease_ms: u32,
   #[serde(default)]
   pub capture: CaptureDirective,
+  /// Sent as `traceparent` with the check's requests; absent when the
+  /// organization turned trace propagation off.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub trace: Option<TraceContext>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +185,12 @@ pub struct RunReport {
   pub detail: RunDetail,
   #[serde(default)]
   pub artifacts: Vec<Artifact>,
+  /// The trace context the run's requests carried, when any did.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub trace: Option<TraceContext>,
+  /// The browser that ran the check, for the kinds that use one.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub browser: Option<BrowserBuild>,
 }
 
 impl RunReport {
@@ -376,6 +422,7 @@ mod tests {
       }],
       lease_ms: 60_000,
       capture: CaptureDirective::default(),
+      trace: None,
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");
@@ -384,5 +431,14 @@ mod tests {
     let back: Job = serde_json::from_value(value).unwrap();
     assert!(matches!(back.task, Task::Check { .. }));
     assert!(!format!("{job:?}").contains("secret"));
+  }
+
+  #[test]
+  fn older_runners_are_outdated() {
+    assert!(is_outdated("0.1.0", "0.2.0"));
+    assert!(is_outdated("0.9.9", "1.0.0"));
+    assert!(!is_outdated("0.2.0", "0.2.0"));
+    assert!(!is_outdated("0.3.0-dev", "0.2.0"));
+    assert!(!is_outdated("unknown", "0.2.0"));
   }
 }

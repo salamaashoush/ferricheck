@@ -11,6 +11,8 @@ pub mod net;
 pub mod policy;
 pub mod protocol;
 pub mod stats;
+pub mod tls;
+pub mod trace;
 
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
 pub use check::{
@@ -23,3 +25,5 @@ pub use model::{
   Trigger,
 };
 pub use policy::RunPolicy;
+pub use tls::TlsOptions;
+pub use trace::TraceContext;

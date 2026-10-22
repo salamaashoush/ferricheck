@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::assertion::{Assertion, Comparison, Source};
 use crate::model::CheckKind;
+use crate::tls::TlsOptions;
 
 pub const MAX_SCRIPT_BYTES: usize = 256 * 1024;
 
@@ -45,6 +46,10 @@ pub struct HttpConfig {
   pub verify_tls: bool,
   #[serde(default = "default_assertions")]
   pub assertions: Vec<Assertion>,
+  /// A private CA to trust and a client certificate to present. In a
+  /// multistep check, a step's own options win over the check's.
+  #[serde(default, skip_serializing_if = "TlsOptions::is_empty")]
+  pub tls: TlsOptions,
 }
 
 /// Opens a TCP connection, optionally writes a payload, and judges what the
@@ -205,6 +210,13 @@ pub struct BrowserConfig {
   pub capture: crate::capture::CapturePolicy,
   #[serde(default, skip_serializing_if = "BrowserContext::is_empty")]
   pub context: BrowserContext,
+  /// A private CA the browser trusts and a client certificate it presents.
+  #[serde(default, skip_serializing_if = "TlsOptions::is_empty")]
+  pub tls: TlsOptions,
+  /// Hosts whose requests carry the run's `traceparent`; `*.example.com`
+  /// covers subdomains. Third-party hosts never receive it.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub trace_hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -640,6 +652,10 @@ pub struct SslConfig {
   /// Defaults to two weeks' warning before expiry.
   #[serde(default = "default_ssl_assertions")]
   pub assertions: Vec<Assertion>,
+  /// A private CA the certificate is verified against, and a client
+  /// certificate for servers that ask for one.
+  #[serde(default, skip_serializing_if = "TlsOptions::is_empty")]
+  pub tls: TlsOptions,
 }
 
 const fn https_port() -> u16 {
@@ -687,6 +703,9 @@ pub struct ApiStep {
 #[serde(rename_all = "camelCase")]
 pub struct MultistepConfig {
   pub steps: Vec<ApiStep>,
+  /// Applies to every step that sets none of its own.
+  #[serde(default, skip_serializing_if = "TlsOptions::is_empty")]
+  pub tls: TlsOptions,
 }
 
 pub const MAX_STEPS: usize = 20;
@@ -791,7 +810,8 @@ fn validate_request(config: &mut HttpConfig, prefix: &str) -> Result<(), ConfigE
   if matches!(config.method.as_str(), "GET" | "HEAD") || config.body.as_deref().is_some_and(str::is_empty) {
     config.body = None;
   }
-  check_assertions(&config.assertions, HTTP_SOURCES, &format!("{prefix}.assertions"))
+  check_assertions(&config.assertions, HTTP_SOURCES, &format!("{prefix}.assertions"))?;
+  config.tls.validate(&format!("{prefix}.tls"))
 }
 
 impl CheckConfig {
@@ -884,6 +904,7 @@ impl CheckConfig {
           return Err(ConfigError::EmptyHost);
         }
         check_assertions(&config.assertions, SSL_SOURCES, "config.assertions")?;
+        config.tls.validate("config.tls")?;
       },
       Self::Multistep(config) => {
         if config.steps.is_empty() || config.steps.len() > MAX_STEPS {
@@ -892,6 +913,7 @@ impl CheckConfig {
             message: format!("between 1 and {MAX_STEPS} steps"),
           });
         }
+        config.tls.validate("config.tls")?;
         let mut names = std::collections::BTreeSet::new();
         for (index, step) in config.steps.iter_mut().enumerate() {
           let prefix = format!("config.steps.{index}");
@@ -926,6 +948,8 @@ impl CheckConfig {
         }
         config.context.validate()?;
         config.context.check_browser(config.browser)?;
+        config.tls.validate("config.tls")?;
+        validate_trace_hosts(&mut config.trace_hosts)?;
       },
       Self::Performance(config) => {
         if config.url.contains("{{") {
@@ -952,6 +976,49 @@ impl CheckConfig {
   }
 }
 
+/// Host names, optionally led by `*.`, lowercased and without duplicates.
+fn validate_trace_hosts(hosts: &mut Vec<String>) -> Result<(), ConfigError> {
+  for host in hosts.iter_mut() {
+    *host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+  }
+  hosts.retain(|host| !host.is_empty());
+  hosts.sort();
+  hosts.dedup();
+  if let Some(bad) = hosts.iter().find(|host| {
+    let name = host.strip_prefix("*.").unwrap_or(host);
+    name.is_empty()
+      || !name
+        .split('.')
+        .all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+  }) {
+    return Err(ConfigError::Invalid {
+      field: "config.traceHosts".to_owned(),
+      message: format!("`{bad}` is not a host name such as app.example.com or *.example.com"),
+    });
+  }
+  Ok(())
+}
+
+impl CheckConfig {
+  /// The TLS options a private location's defaults fill in, for the kinds
+  /// that make TLS connections a location's network may need them for.
+  pub fn tls_mut(&mut self) -> Option<&mut TlsOptions> {
+    match self {
+      Self::Http(config) => Some(&mut config.tls),
+      Self::Ssl(config) => Some(&mut config.tls),
+      Self::Multistep(config) => Some(&mut config.tls),
+      Self::Browser(config) => Some(&mut config.tls),
+      Self::Tcp(_) | Self::Performance(_) | Self::Heartbeat(_) | Self::Dns(_) => None,
+    }
+  }
+
+  /// Whether a run's requests can carry its trace context.
+  #[must_use]
+  pub const fn propagates_trace(&self) -> bool {
+    matches!(self, Self::Http(_) | Self::Multistep(_) | Self::Browser(_))
+  }
+}
+
 impl CheckConfig {
   /// The secret names the definition uses: `{{NAME}}` anywhere in its
   /// text, and `process.env.NAME` in a browser script. Only literal
@@ -962,7 +1029,7 @@ impl CheckConfig {
     // A script's own `{{` is JavaScript, not a placeholder; only its
     // context options are templates.
     let text = match self {
-      Self::Browser(config) => serde_json::to_string(&config.context),
+      Self::Browser(config) => serde_json::to_string(&(&config.context, &config.tls)),
       _ => serde_json::to_string(&self.body()),
     }
     .unwrap_or_default();
