@@ -1065,6 +1065,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/checks/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tests of a browser check's script, each with its flake rate and
+         *     duration over the check's latest 50 runs.
+         */
+        get: operations["checks_check_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/checks/{id}/versions": {
         parameters: {
             query?: never;
@@ -2193,6 +2213,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/runs/{id}/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A browser check run's tests, each with its attempts across the run's
+         *     retry chain and the files kept for each. Empty for other kinds and for
+         *     runs recorded before tests were.
+         */
+        get: operations["runs_run_tests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/scim-tokens": {
         parameters: {
             query?: never;
@@ -2509,7 +2550,8 @@ export interface paths {
         };
         /**
          * A test's history across runs: how each ended, how long it took, and how
-         *     often it was flaky.
+         *     often it was flaky. A browser check's tests read the same way, each of
+         *     its retry chains one run.
          */
         get: operations["suites_get_test"];
         put?: never;
@@ -2820,6 +2862,14 @@ export interface components {
         AssertionResult: components["schemas"]["Assertion"] & {
             actual?: string | null;
             passed: boolean;
+        };
+        AttachedArtifact: {
+            /**
+             * @description Its index in the outcome's `attachments`; absent for a file the worker
+             *     made itself, such as a browser check's last screenshot.
+             */
+            attachment?: number | null;
+            artifact: components["schemas"]["Artifact"];
         };
         AuditEntry: {
             /** Format: uuid */
@@ -3489,6 +3539,22 @@ export interface components {
             locations: components["schemas"]["LocationStats"][];
             series: components["schemas"]["Point"][];
         };
+        /** @description A browser check's test with how it has gone lately. */
+        CheckTest: {
+            /** Format: uuid */
+            testId: string;
+            titlePath: string[];
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            /** @description How it went in the latest run that ran it. */
+            latest: string;
+            /**
+             * @description Over the check's latest runs that ran it, by retry chain, at every
+             *     location.
+             */
+            stats: components["schemas"]["TestStats"];
+        };
         CheckVersion: {
             /** Format: int32 */
             version: number;
@@ -4030,6 +4096,16 @@ export interface components {
         ForgotPassword: {
             email: string;
         };
+        ForwardedEvent: {
+            /** Format: int64 */
+            seq: number;
+            /** @description The test the event is about, matched by the worker against its unit. */
+            stableId?: string | null;
+            /** @description ferridriver's event line as written (blob schema), secrets redacted. */
+            event: Record<string, never>;
+            /** @description For a finished test: the attachments already uploaded as artifacts. */
+            artifacts?: components["schemas"]["AttachedArtifact"][];
+        };
         /**
          * @description One frame of the run's film strip: a JPEG inside one of its trace
          *     artifacts.
@@ -4401,6 +4477,37 @@ export interface components {
             trace: components["schemas"]["Allowance"];
             video: components["schemas"]["Allowance"];
             ai: boolean;
+        };
+        /** @description One test as ferridriver lists it. */
+        ListedTest: {
+            /**
+             * @description The file's hash and the hash of the project and title path, with the
+             *     file taken relative to the config's directory.
+             */
+            stableId: string;
+            /** @description ferridriver's project (a browser configuration); empty without any. */
+            project?: string;
+            /** @description Relative to the config's directory. */
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            /** Format: int32 */
+            column?: number | null;
+            /** @description The file, each enclosing `describe` (feature, rule, outline), the test. */
+            titlePath: string[];
+            tags?: string[];
+            annotations?: Record<string, never>[];
+            /** Format: int32 */
+            retries?: number;
+            /**
+             * Format: int64
+             * @description Milliseconds.
+             */
+            timeout?: number;
+            /** @description The serial group that must run in one worker, whole. */
+            groupKey?: string | null;
+            /** Format: int32 */
+            repeatEachIndex?: number;
         };
         /** @enum {string} */
         LiveStatus: "running" | "passed" | "failed";
@@ -5686,6 +5793,7 @@ export interface components {
             artifacts?: components["schemas"]["Artifact"][];
             trace?: components["schemas"]["TraceContext"] | null;
             browser?: components["schemas"]["BrowserBuild"] | null;
+            results?: components["schemas"]["UnitResults"] | null;
         };
         /** @enum {string} */
         RunStatus: "passed" | "degraded" | "failed" | "error";
@@ -6007,14 +6115,33 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        /** @description One attempt of a test, in a suite run or in a monitor's retry chain. */
         SuiteAttempt: {
             /** Format: uuid */
             resultId: string;
-            /** Format: int32 */
-            unit: number;
+            /**
+             * Format: int32
+             * @description The suite unit's ordinal; absent for a browser check's attempt.
+             */
+            unit?: number | null;
+            /**
+             * Format: uuid
+             * @description The browser check run this attempt was recorded with, whose artifact
+             *     route serves its files; absent in a suite run.
+             */
+            runId?: string | null;
+            /**
+             * Format: uuid
+             * @description Where it ran: a suite's pool, or the check's location.
+             */
+            locationId?: string | null;
             /** Format: int32 */
             delivery: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description 0 for the first try, then each retry: ferridriver's in a suite, the
+             *     check's own for a browser check.
+             */
             attempt: number;
             status: string;
             /** Format: int32 */
@@ -6354,6 +6481,12 @@ export interface components {
             line?: number | null;
             tags: string[];
             configProject: string;
+            /**
+             * Format: uuid
+             * @description The browser check whose script holds the test; absent for a suite's.
+             */
+            checkId?: string | null;
+            checkName?: string | null;
             stats: components["schemas"]["TestStats"];
             /** @description The test's recent runs, newest first. */
             history: components["schemas"]["TestRun"][];
@@ -6394,9 +6527,27 @@ export interface components {
              */
             env?: components["schemas"]["EnvOverride"][];
         };
+        /**
+         * @description How a test went in one run: a suite run, or a browser check's retry
+         *     chain, linked by its last attempt's run.
+         */
         TestRun: {
-            /** Format: uuid */
-            suiteRunId: string;
+            /**
+             * Format: uuid
+             * @description The suite run, for a suite's test.
+             */
+            suiteRunId?: string | null;
+            /**
+             * Format: uuid
+             * @description The last attempt's run, for a browser check's test.
+             */
+            runId?: string | null;
+            /**
+             * Format: uuid
+             * @description Where a browser check's last attempt ran.
+             */
+            locationId?: string | null;
+            /** @description The suite run's verdict, or the last attempt run's status. */
             runStatus: string;
             branch?: string | null;
             commit?: string | null;
@@ -6498,6 +6649,18 @@ export interface components {
              */
             path: string;
             content: string;
+        };
+        /**
+         * @description A browser check's tests as its run went: ferridriver's listing of the
+         *     script, and every finished attempt's event as a suite unit forwards it,
+         *     with the artifacts kept for it. A check reports these with its result
+         *     rather than as they happen, so the run, its verdict and its tests are
+         *     recorded together.
+         */
+        UnitResults: {
+            tests: components["schemas"]["ListedTest"][];
+            /** @description `test-finished` events, in the order the tests finished. */
+            finished: components["schemas"]["ForwardedEvent"][];
         };
         UpdateMe: {
             name?: string | null;
@@ -8501,6 +8664,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckStats"];
+                };
+            };
+        };
+    };
+    checks_check_tests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckTest"][];
                 };
             };
         };
@@ -10597,6 +10782,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkLog"];
+                };
+            };
+        };
+    };
+    runs_run_tests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteTest"][];
                 };
             };
         };

@@ -2708,6 +2708,48 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/checks/{id}/tests": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "The tests of a browser check's script, each with its flake rate and\nduration over the check's latest 50 runs.",
+        "operationId": "checks_check_tests",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CheckTest"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/checks/{id}/versions": {
       "get": {
         "tags": [
@@ -6278,6 +6320,48 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/runs/{id}/tests": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "A browser check run's tests, each with its attempts across the run's\nretry chain and the files kept for each. Empty for other kinds and for\nruns recorded before tests were.",
+        "operationId": "runs_run_tests",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SuiteTest"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/scim-tokens": {
       "get": {
         "tags": [
@@ -7409,7 +7493,7 @@
         "tags": [
           "suites"
         ],
-        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky.",
+        "summary": "A test's history across runs: how each ended, how long it took, and how\noften it was flaky. A browser check's tests read the same way, each of\nits retry chains one run.",
         "operationId": "suites_get_test",
         "parameters": [
           {
@@ -8334,6 +8418,25 @@
             }
           }
         ]
+      },
+      "AttachedArtifact": {
+        "type": "object",
+        "required": [
+          "artifact"
+        ],
+        "properties": {
+          "attachment": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Its index in the outcome's `attachments`; absent for a file the worker\nmade itself, such as a browser check's last screenshot.",
+            "minimum": 0
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          }
+        }
       },
       "AuditEntry": {
         "type": "object",
@@ -10594,6 +10697,47 @@
           }
         }
       },
+      "CheckTest": {
+        "type": "object",
+        "description": "A browser check's test with how it has gone lately.",
+        "required": [
+          "testId",
+          "titlePath",
+          "file",
+          "latest",
+          "stats"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "latest": {
+            "type": "string",
+            "description": "How it went in the latest run that ran it."
+          },
+          "stats": {
+            "$ref": "#/components/schemas/TestStats",
+            "description": "Over the check's latest runs that ran it, by retry chain, at every\nlocation."
+          }
+        }
+      },
       "CheckVersion": {
         "type": "object",
         "required": [
@@ -12148,6 +12292,38 @@
           }
         }
       },
+      "ForwardedEvent": {
+        "type": "object",
+        "required": [
+          "seq",
+          "event"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stableId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The test the event is about, matched by the worker against its unit."
+          },
+          "event": {
+            "type": "object",
+            "description": "ferridriver's event line as written (blob schema), secrets redacted."
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachedArtifact"
+            },
+            "description": "For a finished test: the attachments already uploaded as artifacts."
+          }
+        }
+      },
       "Frame": {
         "type": "object",
         "description": "One frame of the run's film strip: a JPEG inside one of its trace\nartifacts.",
@@ -13263,6 +13439,87 @@
           },
           "ai": {
             "type": "boolean"
+          }
+        }
+      },
+      "ListedTest": {
+        "type": "object",
+        "description": "One test as ferridriver lists it.",
+        "required": [
+          "stableId",
+          "file",
+          "titlePath"
+        ],
+        "properties": {
+          "stableId": {
+            "type": "string",
+            "description": "The file's hash and the hash of the project and title path, with the\nfile taken relative to the config's directory."
+          },
+          "project": {
+            "type": "string",
+            "description": "ferridriver's project (a browser configuration); empty without any."
+          },
+          "file": {
+            "type": "string",
+            "description": "Relative to the config's directory."
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "column": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The file, each enclosing `describe` (feature, rule, outline), the test."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "annotations": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "retries": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "timeout": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds.",
+            "minimum": 0
+          },
+          "groupKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The serial group that must run in one worker, whole."
+          },
+          "repeatEachIndex": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -17182,6 +17439,17 @@
                 "type": "null"
               }
             ]
+          },
+          "results": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnitResults",
+                "description": "A browser check's tests and each of their attempts."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18157,9 +18425,9 @@
       },
       "SuiteAttempt": {
         "type": "object",
+        "description": "One attempt of a test, in a suite run or in a monitor's retry chain.",
         "required": [
           "resultId",
-          "unit",
           "delivery",
           "attempt",
           "status",
@@ -18172,8 +18440,28 @@
             "format": "uuid"
           },
           "unit": {
-            "type": "integer",
-            "format": "int32"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The suite unit's ordinal; absent for a browser check's attempt."
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The browser check run this attempt was recorded with, whose artifact\nroute serves its files; absent in a suite run."
+          },
+          "locationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Where it ran: a suite's pool, or the check's location."
           },
           "delivery": {
             "type": "integer",
@@ -18181,7 +18469,8 @@
           },
           "attempt": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "0 for the first try, then each retry: ferridriver's in a suite, the\ncheck's own for a browser check."
           },
           "status": {
             "type": "string"
@@ -19080,6 +19369,20 @@
           "configProject": {
             "type": "string"
           },
+          "checkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The browser check whose script holds the test; absent for a suite's."
+          },
+          "checkName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "stats": {
             "$ref": "#/components/schemas/TestStats"
           },
@@ -19181,8 +19484,8 @@
       },
       "TestRun": {
         "type": "object",
+        "description": "How a test went in one run: a suite run, or a browser check's retry\nchain, linked by its last attempt's run.",
         "required": [
-          "suiteRunId",
           "runStatus",
           "createdAt",
           "outcome",
@@ -19190,11 +19493,32 @@
         ],
         "properties": {
           "suiteRunId": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The suite run, for a suite's test."
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The last attempt's run, for a browser check's test."
+          },
+          "locationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Where a browser check's last attempt ran."
           },
           "runStatus": {
-            "type": "string"
+            "type": "string",
+            "description": "The suite run's verdict, or the last attempt run's status."
           },
           "branch": {
             "type": [
@@ -19470,6 +19794,29 @@
           },
           "content": {
             "type": "string"
+          }
+        }
+      },
+      "UnitResults": {
+        "type": "object",
+        "description": "A browser check's tests as its run went: ferridriver's listing of the\nscript, and every finished attempt's event as a suite unit forwards it,\nwith the artifacts kept for it. A check reports these with its result\nrather than as they happen, so the run, its verdict and its tests are\nrecorded together.",
+        "required": [
+          "tests",
+          "finished"
+        ],
+        "properties": {
+          "tests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedTest"
+            }
+          },
+          "finished": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForwardedEvent"
+            },
+            "description": "`test-finished` events, in the order the tests finished."
           }
         }
       },

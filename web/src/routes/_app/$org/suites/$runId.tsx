@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
 import { keys, orgQuery, suiteRunQuery, suiteTestsQuery } from "#/api/queries";
-import type { SuiteRun, SuiteTest } from "#/api/queries";
+import type { SuiteAttempt, SuiteRun, SuiteTest } from "#/api/queries";
 import { Confirm } from "#/components/app/confirm";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -114,8 +114,8 @@ function SuiteRunDetail() {
       onSuccess: () => void queryClient.invalidateQueries({ queryKey: suiteRunQuery(org, runId).queryKey }),
     },
   );
-  const artifactUrl = (resultId: string, name: string) =>
-    `/api/v1/orgs/${org}/suite-runs/${runId}/results/${resultId}/artifacts/${name}`;
+  const artifactUrl = (attempt: SuiteAttempt, name: string) =>
+    `/api/v1/orgs/${org}/suite-runs/${runId}/results/${attempt.resultId}/artifacts/${name}`;
 
   const columns: Column<SuiteTest>[] = [
     { id: "outcome", header: "Outcome", width: "w-28", cell: (test) => <StatusBadge status={test.outcome} /> },

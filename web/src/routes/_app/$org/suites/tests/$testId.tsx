@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
-import { testQuery } from "#/api/queries";
+import { locationsQuery, testQuery } from "#/api/queries";
 import type { TestDetail } from "#/api/queries";
 import { ChartLegend, TestDurationChart, testDurationLegend } from "#/components/app/charts";
 import { DataTable, rowLink } from "#/components/app/data-table";
@@ -32,9 +32,37 @@ function rate(value: number): string {
   return `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.round(percent)}%`;
 }
 
+/** Where a run of the test lives: its suite run, or a browser check's run. */
+function RunLink({ org, testId, run }: { org: string; testId: string; run: HistoryRun }) {
+  const className = `shrink-0 font-normal ${rowLink}`;
+  if (run.suiteRunId) {
+    return (
+      <Link
+        to="/$org/suites/$runId"
+        params={{ org, runId: run.suiteRunId }}
+        search={{ test: testId }}
+        className={className}
+      >
+        <Timestamp iso={run.createdAt} />
+      </Link>
+    );
+  }
+  if (run.runId) {
+    return (
+      <Link to="/$org/runs/$runId" params={{ org, runId: run.runId }} search={{ test: testId }} className={className}>
+        <Timestamp iso={run.createdAt} />
+      </Link>
+    );
+  }
+  return <Timestamp iso={run.createdAt} />;
+}
+
 function TestPage() {
   const { org, testId } = Route.useParams();
   const { data: test } = useSuspenseQuery(testQuery(org, testId));
+  const monitor = test.checkId != null;
+  const { data: locations } = useQuery({ ...locationsQuery(org), enabled: monitor });
+  const locationName = (id: string | null | undefined) => locations?.find((l) => l.id === id)?.name ?? "";
   const latest = test.history[0];
   const trend = [...test.history].reverse().map((run) => ({
     at: run.createdAt,
@@ -53,6 +81,16 @@ function TestPage() {
             {test.line ? `${test.file}:${test.line}` : test.file}
           </span>,
           test.configProject && `Project ${test.configProject}`,
+          test.checkId && (
+            <Link
+              key="check"
+              to="/$org/checks/$checkId"
+              params={{ org, checkId: test.checkId }}
+              className="text-link hover:underline"
+            >
+              {test.checkName ?? "Check"}
+            </Link>
+          ),
           ...test.tags,
         ]}
       />
@@ -89,8 +127,14 @@ function TestPage() {
               label="Runs of this test"
               density="compact"
               rows={test.history}
-              rowKey={(run) => run.suiteRunId}
-              empty={<EmptyState icon={History} title="No runs yet" description="This test has not run in a suite." />}
+              rowKey={(run) => run.suiteRunId ?? run.runId ?? run.createdAt}
+              empty={
+                <EmptyState
+                  icon={History}
+                  title="No runs yet"
+                  description={monitor ? "The check has not run this test yet." : "This test has not run in a suite."}
+                />
+              }
               columns={[
                 {
                   id: "outcome",
@@ -104,14 +148,7 @@ function TestPage() {
                   grow: true,
                   cell: (run) => (
                     <div className="flex min-w-0 items-baseline gap-3">
-                      <Link
-                        to="/$org/suites/$runId"
-                        params={{ org, runId: run.suiteRunId }}
-                        search={{ test: test.id }}
-                        className={`shrink-0 font-normal ${rowLink}`}
-                      >
-                        <Timestamp iso={run.createdAt} />
-                      </Link>
+                      <RunLink org={org} testId={test.id} run={run} />
                       {run.error && (
                         <span className="hidden truncate text-muted-foreground lg:inline">
                           {run.error.split("\n")[0]}
@@ -120,17 +157,24 @@ function TestPage() {
                     </div>
                   ),
                 },
-                {
-                  id: "branch",
-                  header: "Branch",
-                  hideBelow: "md",
-                  cell: (run) => (
-                    <span className="text-muted-foreground">
-                      {run.branch}
-                      {run.commit && <span className="ml-2 font-mono type-meta">{run.commit.slice(0, 7)}</span>}
-                    </span>
-                  ),
-                },
+                monitor
+                  ? {
+                      id: "location",
+                      header: "Location",
+                      hideBelow: "md",
+                      cell: (run) => <span className="text-muted-foreground">{locationName(run.locationId)}</span>,
+                    }
+                  : {
+                      id: "branch",
+                      header: "Branch",
+                      hideBelow: "md",
+                      cell: (run) => (
+                        <span className="text-muted-foreground">
+                          {run.branch}
+                          {run.commit && <span className="ml-2 font-mono type-meta">{run.commit.slice(0, 7)}</span>}
+                        </span>
+                      ),
+                    },
                 {
                   id: "attempts",
                   header: "Attempts",
@@ -149,7 +193,22 @@ function TestPage() {
               <KeyValue
                 items={[
                   { label: "Title path", value: test.titlePath.join(" › ") },
-                  { label: "Source", value: <span className="break-all">{test.source}</span> },
+                  ...(test.checkId
+                    ? [
+                        {
+                          label: "Check",
+                          value: (
+                            <Link
+                              to="/$org/checks/$checkId"
+                              params={{ org, checkId: test.checkId }}
+                              className="text-link hover:underline"
+                            >
+                              {test.checkName ?? "Check"}
+                            </Link>
+                          ),
+                        },
+                      ]
+                    : [{ label: "Source", value: <span className="break-all">{test.source}</span> }]),
                   ...(test.tags.length > 0 ? [{ label: "Tags", value: test.tags.join(", ") }] : []),
                   { label: "Stable ID", value: <span className="font-mono type-meta break-all">{test.stableId}</span> },
                 ]}

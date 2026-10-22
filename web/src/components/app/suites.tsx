@@ -58,12 +58,26 @@ const ARTIFACT_LABEL: Record<string, string> = {
   error_context: "Error context",
 };
 
+/** Where a suite's attempt ran: its unit, a redelivery, the worker. */
+function unitOf(attempt: SuiteAttempt): ReactNode {
+  return [
+    attempt.unit != null && `unit ${attempt.unit}`,
+    attempt.delivery > 1 && `delivery ${attempt.delivery}`,
+    attempt.runner,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 export function Attempts({
   attempts,
   artifactUrl,
+  describe = unitOf,
 }: {
   attempts: SuiteAttempt[];
-  artifactUrl: (resultId: string, name: string) => string;
+  artifactUrl: (attempt: SuiteAttempt, name: string) => string;
+  /** What each attempt's line says about where it ran. */
+  describe?: (attempt: SuiteAttempt) => ReactNode;
 }) {
   if (attempts.length === 0) {
     return <p className="text-muted-foreground">No attempt has finished yet.</p>;
@@ -77,17 +91,13 @@ export function Attempts({
               <span className="font-medium">{index === 0 ? "First attempt" : `Retry ${index}`}</span>
               <StatusBadge status={attempt.status} />
               <span className="text-muted-foreground tabular-nums">{ms(attempt.durationMs)}</span>
-              <span className="ml-auto type-meta text-faint">
-                {[`unit ${attempt.unit}`, attempt.delivery > 1 && `delivery ${attempt.delivery}`, attempt.runner]
-                  .filter(Boolean)
-                  .join(", ")}
-              </span>
+              <span className="ml-auto type-meta text-faint">{describe(attempt)}</span>
             </div>
             {attempt.error && <CodeBlock code={attempt.error} wrap label="Copy error" />}
             {attempt.artifacts.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {attempt.artifacts.map((artifact) => {
-                  const url = artifactUrl(attempt.resultId, artifact.name);
+                  const url = artifactUrl(attempt, artifact.name);
                   const href = artifact.kind === "trace" ? `/trace/index.html?trace=${encodeURIComponent(url)}` : url;
                   return (
                     <a

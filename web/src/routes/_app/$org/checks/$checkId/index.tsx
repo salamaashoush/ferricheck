@@ -6,11 +6,12 @@ import {
   checkQuery,
   checkRunsQuery,
   checkStatsQuery,
+  checkTestsQuery,
   environmentsQuery,
   locationsQuery,
   vitalsQuery,
 } from "#/api/queries";
-import type { Check } from "#/api/queries";
+import type { Check, CheckTest } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
 import { CheckHistory } from "#/components/app/check-history";
@@ -26,7 +27,7 @@ import {
 } from "#/components/app/charts";
 import { checkTarget, schedule } from "#/components/app/check-columns";
 import { CodeBlock } from "#/components/app/code-block";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, rowLink } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
@@ -34,7 +35,8 @@ import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { RunsTable } from "#/components/app/runs-table";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
+import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, TEXT, kindLabel } from "#/components/app/status";
+import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -292,6 +294,7 @@ function CheckDetail() {
   const history = useQuery(checkStatsQuery(org, checkId, "90d"));
   const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });
   const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter));
+  const tests = useQuery({ ...checkTestsQuery(org, checkId), enabled: check.kind === "browser" });
   const { runNow } = useCheckActions(org, check);
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
   const environment = useQuery({ ...environmentsQuery(org), enabled: Boolean(check.environmentId) }).data?.find(
@@ -509,6 +512,57 @@ function CheckDetail() {
           </Section>
         </div>
       </div>
+
+      {check.kind === "browser" && (tests.data?.length ?? 0) > 0 && (
+        <Section
+          id="tests"
+          title="Tests"
+          description="Each test in the script over the check's latest 50 runs. Flaky means it failed, then passed on a retry."
+        >
+          <DataTable<CheckTest>
+            label="Tests"
+            density="compact"
+            rows={tests.data}
+            rowKey={(test) => test.testId}
+            columns={[
+              { id: "latest", header: "Latest", width: "w-28", cell: (test) => <StatusBadge status={test.latest} /> },
+              {
+                id: "test",
+                header: "Test",
+                grow: true,
+                cell: (test) => (
+                  <Link
+                    to="/$org/suites/tests/$testId"
+                    params={{ org, testId: test.testId }}
+                    className={`truncate ${rowLink}`}
+                  >
+                    {testTitle(test.titlePath)}
+                  </Link>
+                ),
+              },
+              {
+                id: "flaky",
+                header: "Flake rate",
+                align: "end",
+                cell: (test) => (
+                  <span className={test.stats.flakeRate * 100 >= FLAKY_PERCENT ? TEXT.warn : "text-muted-foreground"}>
+                    {percent(test.stats.flakeRate * 100)}
+                  </span>
+                ),
+              },
+              {
+                id: "failed",
+                header: "Failed",
+                align: "end",
+                hideBelow: "sm",
+                cell: (test) => (test.stats.failed > 0 ? count(test.stats.failed) : null),
+              },
+              { id: "runs", header: "Runs", align: "end", hideBelow: "md", cell: (test) => count(test.stats.runs) },
+              { id: "median", header: "Median", align: "end", cell: (test) => ms(test.stats.medianMs) },
+            ]}
+          />
+        </Section>
+      )}
 
       <Section id="history" title="History" description="Every saved definition, newest first.">
         <CheckHistory org={org} check={check} />

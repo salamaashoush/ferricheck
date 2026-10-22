@@ -5,7 +5,15 @@ import type { ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Sparkles, Wrench } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
-import { checkQuery, keys, locationsQuery, runContextQuery, runNetworkQuery, runQuery } from "#/api/queries";
+import {
+  checkQuery,
+  keys,
+  locationsQuery,
+  runContextQuery,
+  runNetworkQuery,
+  runQuery,
+  runTestsQuery,
+} from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
@@ -41,6 +49,7 @@ import {
 import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
+import { RunTests } from "#/components/app/run/tests";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot, TEXT, runStatus, statusLabel, toneOf } from "#/components/app/status";
@@ -62,6 +71,7 @@ export const Route = createFileRoute("/_app/$org/runs/$runId")({
   validateSearch: z.object({
     step: z.string().optional(),
     t: z.number().optional(),
+    test: z.string().optional(),
   }),
   loader: async ({ context, params }) => {
     const [run] = await Promise.all([
@@ -96,6 +106,7 @@ function RunDetail() {
   const { data: network } = useQuery({ ...runNetworkQuery(org, runId), enabled: hasLog });
   const browser = run.checkKind === "browser";
   const { data: check } = useQuery({ ...checkQuery(org, run.checkId), enabled: browser });
+  const { data: tests } = useQuery({ ...runTestsQuery(org, runId), enabled: browser });
 
   const locationName = useCallback(
     (id: string | null | undefined) =>
@@ -200,6 +211,20 @@ function RunDetail() {
               onNavigate={(step, t) =>
                 void navigate({ search: (prev) => ({ ...prev, step, t }), replace: true, resetScroll: false })
               }
+              recordedTests={(tests?.length ?? 0) > 0}
+            />
+          )}
+
+          {browser && tests && tests.length > 0 && (
+            <RunTests
+              org={org}
+              runId={runId}
+              tests={tests}
+              selected={search.test}
+              onSelect={(test) =>
+                void navigate({ search: (prev) => ({ ...prev, test }), replace: true, resetScroll: false })
+              }
+              locationName={locationName}
             />
           )}
 
@@ -560,6 +585,7 @@ function BrowserEvidence({
   selected,
   atMs,
   onNavigate,
+  recordedTests,
 }: {
   run: Run;
   network: NetworkLog | null | undefined;
@@ -570,6 +596,8 @@ function BrowserEvidence({
   selected: string | undefined;
   atMs: number | undefined;
   onNavigate: (step: string | undefined, t: number | undefined) => void;
+  /** The run's tests are listed with their attempts below. */
+  recordedTests: boolean;
 }) {
   const steps = run.detail.steps ?? [];
   const frames = network?.frames ?? [];
@@ -589,7 +617,7 @@ function BrowserEvidence({
             <img src={screenshot} alt="The page when the run ended" className="rounded-lg border" />
           </Section>
         )}
-        {run.detail.tests && run.detail.tests.length > 0 && (
+        {!recordedTests && run.detail.tests && run.detail.tests.length > 0 && (
           <Section id="tests" title="Tests">
             <Tests tests={run.detail.tests} />
           </Section>

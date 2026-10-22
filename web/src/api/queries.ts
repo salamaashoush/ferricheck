@@ -152,6 +152,14 @@ export const runContextQuery = (org: string, id: string) =>
     queryFn: () => fetchRunContext(org, id),
   });
 
+/** A browser check run's tests, each with its attempts across the retry
+ * chain; empty for other kinds and for runs recorded before tests were. */
+export const runTestsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.runs(org), "tests", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/runs/{id}/tests", { params: { path: { org, id } } })),
+  });
+
 /** A run's requests, console and film strip; absent on older runs. */
 const fetchRunNetwork = async (org: string, id: string) => {
   const { data, response } = await api.GET("/api/v1/orgs/{org}/runs/{id}/network", {
@@ -448,6 +456,13 @@ export const suiteTestsQuery = (org: string, id: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/suite-runs/{id}/tests", { params: { path: { org, id } } })),
   });
 
+/** A browser check's tests, each with its flake rate over recent runs. */
+export const checkTestsQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.check(org, id), "tests"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/checks/{id}/tests", { params: { path: { org, id } } })),
+  });
+
 export const testQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: [...keys.suites(org), "tests", id],
@@ -512,3 +527,4 @@ export type SuiteRun = Schemas["SuiteRun"];
 export type SuiteTest = Schemas["SuiteTest"];
 export type SuiteAttempt = Schemas["SuiteAttempt"];
 export type TestDetail = Schemas["TestDetail"];
+export type CheckTest = Schemas["CheckTest"];
