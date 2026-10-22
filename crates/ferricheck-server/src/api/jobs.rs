@@ -86,7 +86,10 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<JobVi
   // or of its draft; a test that named none belongs to no project, and only
   // a caller who reaches every project sees it.
   let row = sqlx::query!(
-    r#"SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,
+    // Spelled out: with the left joins, sqlx infers nullability from the
+    // query plan, which changes with the data.
+    r#"SELECT j.id AS "id!", j.kind AS "kind!", j.status AS "status!", j.location_id AS "location_id!",
+              j.scheduled_at AS "scheduled_at!", j.leased_at, j.result, j.progress,
               (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id
                ORDER BY r.id LIMIT 1) AS run_id
        FROM jobs j

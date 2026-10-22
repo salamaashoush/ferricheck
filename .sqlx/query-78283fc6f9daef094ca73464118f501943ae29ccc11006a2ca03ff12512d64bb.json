@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.id, j.kind, j.status, j.location_id, j.scheduled_at, j.leased_at, j.result, j.progress,\n              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id\n               ORDER BY r.id LIMIT 1) AS run_id\n       FROM jobs j\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN check_drafts d ON d.id = j.draft_id\n       WHERE j.id = $1 AND j.org_id = $2\n         AND ($3::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($3))",
+  "query": "SELECT j.id AS \"id!\", j.kind AS \"kind!\", j.status AS \"status!\", j.location_id AS \"location_id!\",\n              j.scheduled_at AS \"scheduled_at!\", j.leased_at, j.result, j.progress,\n              (SELECT r.id FROM runs r WHERE r.check_id = j.check_id AND r.id > j.id AND r.job_id = j.id\n               ORDER BY r.id LIMIT 1) AS run_id\n       FROM jobs j\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN check_drafts d ON d.id = j.draft_id\n       WHERE j.id = $1 AND j.org_id = $2\n         AND ($3::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($3))",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "kind",
+        "name": "kind!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "status",
+        "name": "status!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "location_id",
+        "name": "location_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "scheduled_at",
+        "name": "scheduled_at!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -117,5 +117,5 @@
       null
     ]
   },
-  "hash": "be28f3b5627ab4c87cc57232f71ee648d495e0644d554ff2ce4b7390f8f31166"
+  "hash": "78283fc6f9daef094ca73464118f501943ae29ccc11006a2ca03ff12512d64bb"
 }
