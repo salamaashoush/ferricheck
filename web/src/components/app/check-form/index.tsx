@@ -2,6 +2,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { GitCompare } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -121,6 +122,7 @@ export function CheckForm({
   version,
   deployKey,
   proposal,
+  recordAction,
 }: {
   org: string;
   initial: CheckValues;
@@ -134,6 +136,8 @@ export function CheckForm({
   deployKey?: string | null;
   /** A script someone (the AI diagnosis) proposes in place of the saved one, reviewed before it applies. */
   proposal?: string;
+  /** Offered beside a browser check's script: record one instead of writing it. */
+  recordAction?: ReactNode;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
@@ -387,6 +391,7 @@ export function CheckForm({
                     secretNames={secretNames}
                     scriptExtensions={SCRIPT_INTELLIGENCE}
                     onRun={() => runTest.current?.()}
+                    record={recordAction}
                   />
                 )}
                 {kind === "performance" && <PerformanceFields form={form} />}

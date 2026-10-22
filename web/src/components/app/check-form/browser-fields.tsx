@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Extension } from "@codemirror/state";
 import { Check, ChevronDown, ChevronsUpDown, Monitor, Smartphone } from "lucide-react";
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { devicesQuery } from "#/api/queries";
@@ -167,8 +168,9 @@ export const BrowserFields = withForm({
     secretNames: [] as readonly string[],
     scriptExtensions: [] as Extension,
     onRun: undefined as (() => void) | undefined,
+    record: undefined as ReactNode,
   },
-  render: function BrowserFields({ form, variables, secretNames, scriptExtensions, onRun }) {
+  render: function BrowserFields({ form, variables, secretNames, scriptExtensions, onRun, record }) {
     const zones = useMemo(timeZones, []);
     return (
       <FieldGroup>
@@ -206,8 +208,11 @@ export const BrowserFields = withForm({
             <Field>
               <div className="flex items-baseline justify-between gap-2">
                 <FieldLabel htmlFor="script">Script</FieldLabel>
-                <span className="type-meta text-faint">
-                  {onRun ? "⌘↵ runs a test" : "Playwright's API, run by ferridriver"}
+                <span className="flex items-center gap-3">
+                  <span className="type-meta text-faint">
+                    {onRun ? "⌘↵ runs a test" : "Playwright's API, run by ferridriver"}
+                  </span>
+                  {record}
                 </span>
               </div>
               <CodeEditor

@@ -14,6 +14,7 @@ export const keys = {
   runs: (org: string) => ["org", org, "runs"] as const,
   incidents: (org: string) => ["org", org, "incidents"] as const,
   drafts: (org: string) => ["org", org, "drafts"] as const,
+  recordings: (org: string) => ["org", org, "recordings"] as const,
 };
 
 export const meQuery = queryOptions({
@@ -405,6 +406,18 @@ export const draftQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: [...keys.drafts(org), id],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/drafts/{id}", { params: { path: { org, id } } })),
+  });
+
+export const recordingsQuery = (org: string) =>
+  queryOptions({
+    queryKey: keys.recordings(org),
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/recordings", { params: { path: { org }, query: { limit: 20 } } })),
+  });
+
+export const recordingQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.recordings(org), id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/recordings/{id}", { params: { path: { org, id } } })),
   });
 
 export const sessionsQuery = queryOptions({

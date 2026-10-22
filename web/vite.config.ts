@@ -11,12 +11,19 @@ import { nitro } from "nitro/vite";
 // this origin too, through the well-known metadata documents.
 const api = process.env.FERRICHECK_API_URL ?? "http://localhost:8080";
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   resolve: { tsconfigPaths: true },
   server: {
     port: 3000,
     proxy: {
       "/api": { target: api, changeOrigin: false },
+      // A recording's live socket, at a path of its own: the built server's
+      // proxy for /api cannot carry a WebSocket (see the relay below).
+      "/sockets/recordings": {
+        target: api,
+        ws: true,
+        rewrite: (path) => path.replace(/^\/sockets\/recordings\/([^/]+)\/([^/?]+)/, "/api/v1/orgs/$1/recordings/$2/socket"),
+      },
       "/ping": { target: api },
       "/mcp": { target: api },
       "/trace": { target: api },
@@ -26,6 +33,19 @@ export default defineConfig({
   plugins: [
     devtools(),
     nitro({
+      // The image runs the server on Bun, and a WebSocket needs the server
+      // adapter of the runtime that serves it.
+      preset: "bun",
+      // The production proxy below is fetch-based and cannot carry a
+      // WebSocket, so the built server relays the recording socket itself,
+      // outside /api, whose proxy rule would answer the handshake first. Only
+      // there: in development the dev server's proxy above carries it, and a
+      // second upgrade handler would answer the handshake twice.
+      features: { websocket: command === "build" },
+      handlers:
+        command === "build"
+          ? [{ route: "/sockets/recordings/:org/:id", handler: "./src/server/recording-socket.ts" }]
+          : [],
       // The proxy hands the browser's Accept-Encoding to the control plane
       // but drops the Content-Encoding it gets back, trusting fetch to have
       // decoded the body. Node before 24 cannot decode zstd, which Chrome
@@ -61,4 +81,4 @@ export default defineConfig({
     tanstackStart(),
     viteReact(),
   ],
-});
+}));

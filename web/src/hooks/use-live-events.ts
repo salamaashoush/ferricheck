@@ -7,6 +7,7 @@ type Payload = {
   checkId?: string;
   incidentId?: string;
   draftId?: string;
+  recordingId?: string;
   jobId?: string;
   runId?: string;
 };
@@ -33,6 +34,8 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [keys.checks(org), ...check];
     case "draft.updated":
       return [keys.drafts(org)];
+    case "recording.updated":
+      return [keys.recordings(org)];
     case "job.completed":
       return data.jobId ? [[...keys.org(org), "jobs", data.jobId]] : [];
     case "location.updated":
@@ -60,6 +63,7 @@ const EVENTS = [
   "incident.resolved",
   "check.updated",
   "draft.updated",
+  "recording.updated",
   "job.completed",
   "location.updated",
   "observability.updated",

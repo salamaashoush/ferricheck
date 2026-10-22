@@ -24,6 +24,7 @@ const TONE: Record<string, Tone> = {
   resolved: "ok",
   sent: "ok",
   ready: "ok",
+  finished: "ok",
   online: "ok",
   published: "ok",
   degraded: "warn",
@@ -45,6 +46,8 @@ const TONE: Record<string, Tone> = {
   exploring: "info",
   writing: "info",
   trying: "info",
+  starting: "info",
+  recording: "info",
   scheduled: "info",
   monitoring: "info",
   active: "info",
@@ -54,6 +57,7 @@ const TONE: Record<string, Tone> = {
   offline: "neutral",
   none: "neutral",
   draft: "neutral",
+  cancelled: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {

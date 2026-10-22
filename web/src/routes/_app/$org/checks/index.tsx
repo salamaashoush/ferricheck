@@ -1,7 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ListChecks, Plus, Sparkles, X } from "lucide-react";
+import { CircleDot, ListChecks, Plus, Sparkles, X } from "lucide-react";
 import { z } from "zod";
 import { checksQuery, environmentsQuery, locationsQuery, projectsQuery } from "#/api/queries";
 import { CheckBulkBar } from "#/components/app/check-bulk";
@@ -92,6 +92,11 @@ function Checks() {
         description="Everything ferricheck runs for you, worst first."
         actions={
           <>
+            <Button variant="outline" asChild>
+              <Link to="/$org/recordings" params={{ org }}>
+                <CircleDot /> Record
+              </Link>
+            </Button>
             <Button variant="outline" asChild>
               <Link to="/$org/drafts" params={{ org }}>
                 <Sparkles /> Write with AI
