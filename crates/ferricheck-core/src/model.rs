@@ -144,3 +144,10 @@ text_enum!(
   #[derive(Default)]
   RetryBackoff { #[default] Fixed = "fixed", Linear = "linear", Exponential = "exponential" }
 );
+
+text_enum!(
+  /// How bad an incident is: a check's setting, carried by the incidents it
+  /// opens and changeable on each.
+  #[derive(Default)]
+  Severity { Critical = "critical", #[default] Major = "major", Minor = "minor" }
+);

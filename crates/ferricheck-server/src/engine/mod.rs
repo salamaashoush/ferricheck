@@ -15,4 +15,5 @@ pub fn spawn_all(state: &AppState) {
   tokio::spawn(maintenance::run_maintenance(state.clone()));
   tokio::spawn(digest::run_digests(state.clone()));
   tokio::spawn(crate::notify::run_notifier(state.clone()));
+  tokio::spawn(crate::notify::alerts::run_escalations(state.clone()));
 }

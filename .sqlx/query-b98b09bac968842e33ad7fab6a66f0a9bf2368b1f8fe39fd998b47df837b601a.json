@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO incidents (org_id, check_id, status, title, first_run_id, last_run_id, failing_locations)\n       VALUES ($1, $2, 'open', $3, $4, $4, ARRAY[$5::uuid])\n       ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING\n       RETURNING id",
+  "query": "INSERT INTO incidents (org_id, check_id, status, title, manual, severity, assignee_id)\n       VALUES ($1, $2, 'open', $3, true, $4, $5)\n       ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING\n       RETURNING id",
   "describe": {
     "columns": [
       {
@@ -20,7 +20,7 @@
         "Uuid",
         "Uuid",
         "Text",
-        "Uuid",
+        "Text",
         "Uuid"
       ]
     },
@@ -28,5 +28,5 @@
       false
     ]
   },
-  "hash": "d2eb989568e06a1d49c2d149a01d16d318f4a0adfb16baa5bba5aaa17d905fc9"
+  "hash": "b98b09bac968842e33ad7fab6a66f0a9bf2368b1f8fe39fd998b47df837b601a"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.title, i.cause, i.opened_at, i.resolved_at, i.check_id, c.name AS check_name,\n              p.name AS project, o.name AS organization, o.slug, r.error AS \"error?\"\n       FROM incidents i\n       JOIN checks c ON c.id = i.check_id\n       JOIN projects p ON p.id = c.project_id\n       JOIN organizations o ON o.id = i.org_id\n       LEFT JOIN runs r ON r.id = i.last_run_id\n       WHERE i.id = $1",
+  "query": "SELECT i.id, i.title, i.severity, i.cause, i.opened_at, i.resolved_at, i.check_id, c.name AS \"check_name?\",\n              p.name AS \"project?\", o.name AS organization, o.slug, r.error AS \"error?\"\n       FROM incidents i\n       JOIN organizations o ON o.id = i.org_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       LEFT JOIN projects p ON p.id = c.project_id\n       LEFT JOIN runs r ON r.id = i.last_run_id\n       WHERE i.id = $1",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "severity",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "cause",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "opened_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "resolved_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "check_id",
         "type_info": "Uuid",
         "origin": {
@@ -70,8 +81,8 @@
         }
       },
       {
-        "ordinal": 6,
-        "name": "check_name",
+        "ordinal": 7,
+        "name": "check_name?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -81,8 +92,8 @@
         }
       },
       {
-        "ordinal": 7,
-        "name": "project",
+        "ordinal": 8,
+        "name": "project?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "organization",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "slug",
         "type_info": "Text",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "error?",
         "type_info": "Text",
         "origin": {
@@ -133,10 +144,11 @@
     "nullable": [
       false,
       false,
-      true,
       false,
       true,
       false,
+      true,
+      true,
       false,
       false,
       false,
@@ -144,5 +156,5 @@
       true
     ]
   },
-  "hash": "d485c14aa8bbda09772c0a7e4ff838927056b0f203b5301db6cc55b3d3bbe731"
+  "hash": "e60b1c0f92302ee3085bcea6c07c9f6816bb0a9c666efec62e84766206e9e015"
 }

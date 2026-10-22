@@ -11,6 +11,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::events::{publish, wake_location};
+use crate::notify::alerts;
 use crate::state::AppState;
 
 pub const CONTROL_PLANE_LOCATION: Uuid = Uuid::from_u128(1);
@@ -37,7 +38,6 @@ pub struct RunInput {
 
 struct CheckFacts {
   name: String,
-  project_id: Uuid,
   kind: String,
   retries: i16,
   degraded_ms: Option<i32>,
@@ -48,6 +48,7 @@ struct CheckFacts {
   location_quorum: i16,
   muted_until: Option<DateTime<Utc>>,
   version: i32,
+  severity: String,
   plan: String,
 }
 
@@ -55,8 +56,9 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let mut tx = state.db.begin().await?;
   let Some(check) = sqlx::query_as!(
     CheckFacts,
-    r#"SELECT c.name, c.project_id, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
-              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, o.plan
+    r#"SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
+              c.retry_delay_seconds, c.retry_backoff, c.location_quorum, c.muted_until, c.version, c.severity,
+              o.plan
        FROM checks c JOIN organizations o ON o.id = c.org_id
        WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c"#,
     input.check_id,
@@ -151,7 +153,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   {
     outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id, silenced).await?;
   } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
-    outcome.resolved_incident = recover(&mut tx, &input, &check, run_id, silenced).await?;
+    outcome.resolved_incident = recover(&mut tx, &input, run_id, silenced).await?;
   }
 
   publish_run(&mut tx, &input, run_id, status).await?;
@@ -443,8 +445,8 @@ async fn open_or_extend(
     None => format!("{} is failing", check.name),
   };
   let Some(incident) = sqlx::query_scalar!(
-    r#"INSERT INTO incidents (org_id, check_id, status, title, first_run_id, last_run_id, failing_locations)
-       VALUES ($1, $2, 'open', $3, $4, $4, ARRAY[$5::uuid])
+    r#"INSERT INTO incidents (org_id, check_id, status, title, first_run_id, last_run_id, failing_locations, severity)
+       VALUES ($1, $2, 'open', $3, $4, $4, ARRAY[$5::uuid], $6)
        ON CONFLICT (check_id) WHERE status <> 'resolved' DO NOTHING
        RETURNING id"#,
     input.org_id,
@@ -452,6 +454,7 @@ async fn open_or_extend(
     title,
     run_id,
     input.location_id,
+    check.severity,
   )
   .fetch_optional(&mut **tx)
   .await?
@@ -467,7 +470,7 @@ async fn open_or_extend(
   .execute(&mut **tx)
   .await?;
   if !silenced {
-    enqueue(tx, input.org_id, check.project_id, input.check_id, incident, "opened").await?;
+    alerts::enqueue(tx, incident, "opened").await?;
   }
   publish(
     &mut **tx,
@@ -480,10 +483,12 @@ async fn open_or_extend(
   Ok(Some(incident))
 }
 
+/// Takes a recovered location off the open incident and resolves it once
+/// none is failing. An incident someone opened by hand waits for someone to
+/// resolve it.
 async fn recover(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
-  check: &CheckFacts,
   run_id: Uuid,
   silenced: bool,
 ) -> anyhow::Result<Option<Uuid>> {
@@ -491,9 +496,9 @@ async fn recover(
     r#"UPDATE incidents SET
          failing_locations = array_remove(failing_locations, $2),
          last_run_id = $3,
-         status = CASE WHEN failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0
+         status = CASE WHEN NOT manual AND (failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0)
                        THEN 'resolved' ELSE status END,
-         resolved_at = CASE WHEN failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0
+         resolved_at = CASE WHEN NOT manual AND (failing_locations = ARRAY[$2::uuid] OR cardinality(failing_locations) = 0)
                             THEN now() ELSE resolved_at END
        WHERE check_id = $1 AND status <> 'resolved'
        RETURNING id, status"#,
@@ -517,8 +522,9 @@ async fn recover(
   .execute(&mut **tx)
   .await?;
   if !silenced {
-    enqueue(tx, input.org_id, check.project_id, input.check_id, row.id, "resolved").await?;
+    alerts::enqueue(tx, row.id, "resolved").await?;
   }
+  alerts::stop(tx, row.id, true).await?;
   publish(
     &mut **tx,
     input.org_id,
@@ -527,34 +533,6 @@ async fn recover(
   )
   .await?;
   Ok(Some(row.id))
-}
-
-/// One notification per channel routed to this check for `event`. The payload
-/// is assembled by the notifier at delivery time, so it carries only ids.
-pub async fn enqueue(
-  tx: &mut Transaction<'_, Postgres>,
-  org_id: Uuid,
-  project_id: Uuid,
-  check_id: Uuid,
-  incident_id: Uuid,
-  event: &str,
-) -> sqlx::Result<u64> {
-  let inserted = sqlx::query!(
-    r#"INSERT INTO notifications (org_id, channel_id, incident_id, event, payload)
-       SELECT DISTINCT $1::uuid, r.channel_id, $4::uuid, $5::text, '{}'::jsonb
-       FROM alert_routes r JOIN alert_channels c ON c.id = r.channel_id AND c.enabled
-       WHERE r.org_id = $1
-         AND $5 = ANY(r.events)
-         AND (r.check_id = $3 OR r.project_id = $2 OR (r.check_id IS NULL AND r.project_id IS NULL))"#,
-    org_id,
-    project_id,
-    check_id,
-    incident_id,
-    event,
-  )
-  .execute(&mut **tx)
-  .await?;
-  Ok(inserted.rows_affected())
 }
 
 fn first_line(text: &str, max: usize) -> String {

@@ -274,7 +274,7 @@ pub struct StatusCounts {
 #[serde(rename_all = "camelCase")]
 pub struct IncidentBrief {
   pub id: Uuid,
-  pub check_id: Uuid,
+  pub check_id: Option<Uuid>,
   pub title: String,
   pub status: String,
   pub opened_at: DateTime<Utc>,

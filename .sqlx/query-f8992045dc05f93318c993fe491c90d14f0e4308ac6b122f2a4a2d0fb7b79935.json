@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO alert_routes (org_id, channel_id, project_id, check_id, events) VALUES ($1, $2, $3, $4, $5)\n     RETURNING id, channel_id, project_id, check_id, events",
+  "query": "SELECT id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes\n     FROM alert_routes WHERE org_id = $1 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "policy_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "policy_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "project_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "check_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +59,18 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "events",
         "type_info": "TextArray",
         "origin": {
@@ -57,24 +79,34 @@
             "name": "events"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "remind_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "remind_minutes"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "TextArray"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
+      true,
+      true,
+      true,
+      true,
       false,
-      true,
-      true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "c40fc100af4e5a1f254cda19fc5cc0d61388ef70069aba07ce6ab2950936f2fe"
+  "hash": "f8992045dc05f93318c993fe491c90d14f0e4308ac6b122f2a4a2d0fb7b79935"
 }

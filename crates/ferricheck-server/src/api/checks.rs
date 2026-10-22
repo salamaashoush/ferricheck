@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind, RunPolicy};
+use ferricheck_core::{CheckConfig, CheckKind, RunPolicy, Severity};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -57,6 +57,8 @@ pub struct Check {
   pub recovery_threshold: i16,
   #[serde(flatten)]
   pub policy: RunPolicy,
+  /// The severity of the incidents this check opens.
+  pub severity: Severity,
   pub tags: Vec<String>,
   pub muted_until: Option<DateTime<Utc>>,
   pub locations: Vec<Uuid>,
@@ -106,6 +108,7 @@ struct CheckRow {
   retry_backoff: String,
   location_quorum: i16,
   run_strategy: String,
+  severity: String,
   tags: Vec<String>,
   muted_until: Option<DateTime<Utc>>,
   ping_token: Option<String>,
@@ -131,7 +134,7 @@ pub(crate) async fn fetch(
     CheckRow,
     r#"SELECT c.id, c.project_id, c.name, c.kind, c.config, c.enabled, c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
-              c.location_quorum, c.run_strategy, c.tags, c.muted_until, c.ping_token, c.version,
+              c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until, c.ping_token, c.version,
               c.key, c.created_at, c.updated_at,
               coalesce((SELECT array_agg(location_id ORDER BY location_id) FROM check_locations cl WHERE cl.check_id = c.id), '{}') AS "locations!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -203,6 +206,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
       location_quorum: u8::try_from(row.location_quorum).unwrap_or(1),
       run_strategy: row.run_strategy.parse()?,
     },
+    severity: row.severity.parse()?,
     tags: row.tags,
     muted_until: row.muted_until,
     locations: row
@@ -270,6 +274,8 @@ pub struct CheckInput {
   #[serde(flatten)]
   pub policy: RunPolicy,
   #[serde(default)]
+  pub severity: Severity,
+  #[serde(default)]
   pub tags: Vec<String>,
   /// Where it runs; ignored for heartbeats.
   #[serde(default)]
@@ -298,6 +304,7 @@ pub(crate) struct Validated {
   failure_threshold: i16,
   recovery_threshold: i16,
   policy: RunPolicy,
+  severity: Severity,
   tags: Vec<String>,
   locations: Vec<Uuid>,
   version: Option<i32>,
@@ -390,6 +397,7 @@ pub(crate) async fn validate(
     timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
     degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
     policy: input.policy,
+    severity: input.severity,
     tags,
     locations,
     version: input.version,
@@ -670,8 +678,9 @@ async fn insert(
   let id = sqlx::query_scalar!(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
-                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id"#,
+                           retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+       RETURNING id"#,
     org,
     valid.project,
     valid.name,
@@ -691,6 +700,7 @@ async fn insert(
     valid.policy.retry_backoff.as_str(),
     i16::from(valid.policy.location_quorum),
     valid.policy.run_strategy.as_str(),
+    valid.severity.as_str(),
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -711,12 +721,12 @@ async fn update_fields(
     r#"UPDATE checks SET project_id = $3, name = $4, config = $5, enabled = $6, interval_seconds = $7, timeout_ms = $8,
          retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
          key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
-         run_strategy = $18, version = version + 1, updated_at = now()
+         run_strategy = $18, severity = $19, version = version + 1, updated_at = now()
        WHERE id = $1 AND org_id = $2
          AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
-              run_strategy)
-             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18)
+              run_strategy, severity)
+             IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19)
        RETURNING id"#,
     id,
     org,
@@ -736,6 +746,7 @@ async fn update_fields(
     valid.policy.retry_backoff.as_str(),
     i16::from(valid.policy.location_quorum),
     valid.policy.run_strategy.as_str(),
+    valid.severity.as_str(),
   )
   .fetch_optional(&mut **tx)
   .await?

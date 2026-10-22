@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incident_alerts SET\n             step_at = CASE WHEN step_at <= now() THEN now() + interval '1 minute' ELSE step_at END,\n             remind_at = CASE WHEN remind_at <= now() THEN now() + interval '1 minute' ELSE remind_at END\n           WHERE incident_id = $1 AND route_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "60a4894290f550e7ca973432dd467a020918cf3364b8625d94fa574e9da050d4"
+}

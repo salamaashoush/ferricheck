@@ -12,6 +12,7 @@ pub mod checks;
 pub mod deploy;
 pub mod drafts;
 pub mod editor;
+pub mod escalation;
 pub mod events;
 pub mod health;
 pub mod incidents;
@@ -23,6 +24,7 @@ pub mod oauth;
 pub mod orgs;
 pub mod ping;
 pub mod projects;
+pub mod reports;
 pub mod runner;
 pub mod runs;
 pub mod secrets;
@@ -61,7 +63,7 @@ use crate::state::AppState;
   components(schemas(ferricheck_core::CheckKind)),
   tags(
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
-    (name = "incidents"), (name = "alerting"), (name = "maintenance"), (name = "secrets"), (name = "locations"),
+    (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "locations"),
     (name = "api-keys"), (name = "status-pages"), (name = "drafts"), (name = "audit")
   )
 )]
@@ -99,8 +101,10 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(batches::router())
     .merge(jobs::router())
     .merge(stats::router())
+    .merge(reports::router())
     .merge(incidents::router())
     .merge(channels::router())
+    .merge(escalation::router())
     .merge(maintenance::router())
     .merge(secrets::router())
     .merge(locations::router())

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT next_step FROM incident_alerts WHERE incident_id = $1 AND route_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "next_step",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "incident_alerts",
+            "name": "next_step"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7991a6aff0e06beb24c34fbddef39c8d64dcef99977deef540e8167712443225"
+}

@@ -271,13 +271,16 @@ impl ChannelPatch {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
-  /// `opened`, `acknowledged`, `resolved`, `test`.
+  /// `opened`, `escalated`, `reminder`, `acknowledged`, `resolved`, `test`.
   pub event: String,
   pub incident_id: Uuid,
   pub title: String,
-  pub check_name: String,
-  pub check_id: Uuid,
-  pub project: String,
+  /// `critical`, `major` or `minor`.
+  pub severity: String,
+  /// Absent for an incident opened by hand without a check.
+  pub check_name: Option<String>,
+  pub check_id: Option<Uuid>,
+  pub project: Option<String>,
   pub organization: String,
   pub error: Option<String>,
   pub cause: Option<String>,
@@ -287,17 +290,36 @@ pub struct Message {
 }
 
 impl Message {
+  fn subject(&self) -> &str {
+    self.check_name.as_deref().unwrap_or(&self.title)
+  }
+
   fn headline(&self) -> String {
+    let subject = self.subject();
     match self.event.as_str() {
-      "resolved" => format!("Resolved: {}", self.check_name),
-      "acknowledged" => format!("Acknowledged: {}", self.check_name),
+      "resolved" => format!("Resolved: {subject}"),
+      "acknowledged" => format!("Acknowledged: {subject}"),
+      "escalated" => format!("Escalated: {subject}"),
+      "reminder" => format!("Still open: {subject}"),
       "test" => "Test alert from ferricheck".to_owned(),
-      _ => format!("Failing: {}", self.check_name),
+      _ if self.check_name.is_none() => format!("Incident: {subject}"),
+      _ => format!("Failing: {subject}"),
+    }
+  }
+
+  /// Where the incident belongs, for the footer of chat messages.
+  fn context(&self) -> String {
+    match &self.project {
+      Some(project) => format!("{} / {project}", self.organization),
+      None => self.organization.clone(),
     }
   }
 
   fn body(&self) -> String {
     let mut text = self.title.clone();
+    if self.event != "test" && self.severity != "major" {
+      let _ = write!(text, "\nSeverity: {}", self.severity);
+    }
     if let Some(cause) = &self.cause {
       let _ = write!(text, "\nLikely cause: {cause}");
     } else if let Some(error) = &self.error {
@@ -347,7 +369,7 @@ pub async fn deliver(
           "color": message.color(),
           "blocks": [
             { "type": "section", "text": { "type": "mrkdwn", "text": format!("*<{}|{}>*\n{}", message.url, message.headline(), message.body()) } },
-            { "type": "context", "elements": [{ "type": "mrkdwn", "text": format!("{} / {}", message.organization, message.project) }] }
+            { "type": "context", "elements": [{ "type": "mrkdwn", "text": message.context() }] }
           ]
         }]
       });
@@ -357,7 +379,7 @@ pub async fn deliver(
       let color = u32::from_str_radix(message.color().trim_start_matches('#'), 16).unwrap_or(0);
       let payload = json!({
         "embeds": [{ "title": message.headline(), "url": message.url, "description": message.body(), "color": color,
-                     "footer": { "text": format!("{} / {}", message.organization, message.project) } }]
+                     "footer": { "text": message.context() } }]
       });
       post(http, webhook_url, &payload).await
     },
@@ -396,14 +418,19 @@ pub async fn deliver(
         "acknowledged" => "acknowledge",
         _ => "trigger",
       };
+      let severity = match message.severity.as_str() {
+        "critical" => "critical",
+        "minor" => "warning",
+        _ => "error",
+      };
       let payload = json!({
         "routing_key": routing_key,
         "event_action": action,
         "dedup_key": message.incident_id.to_string(),
         "payload": {
           "summary": message.title,
-          "source": message.check_name,
-          "severity": "critical",
+          "source": message.subject(),
+          "severity": severity,
           "custom_details": { "error": message.error, "cause": message.cause, "project": message.project },
         },
         "links": [{ "href": message.url, "text": "Incident in ferricheck" }],

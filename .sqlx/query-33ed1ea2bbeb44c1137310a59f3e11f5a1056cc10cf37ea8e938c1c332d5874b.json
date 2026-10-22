@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM incident_alerts WHERE incident_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "33ed1ea2bbeb44c1137310a59f3e11f5a1056cc10cf37ea8e938c1c332d5874b"
+}

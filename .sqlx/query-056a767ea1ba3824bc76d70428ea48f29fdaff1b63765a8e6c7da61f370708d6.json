@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incident_alerts SET step_at = NULL, remind_at = NULL WHERE incident_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "056a767ea1ba3824bc76d70428ea48f29fdaff1b63765a8e6c7da61f370708d6"
+}

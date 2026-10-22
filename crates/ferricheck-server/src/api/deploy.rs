@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::State;
-use ferricheck_core::{CheckConfig, RunPolicy};
+use ferricheck_core::{CheckConfig, RunPolicy, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -52,6 +52,8 @@ pub struct DeployCheck {
   pub recovery_threshold: Option<u8>,
   #[serde(flatten)]
   pub policy: RunPolicy,
+  #[serde(default)]
+  pub severity: Severity,
   #[serde(default)]
   pub tags: Vec<String>,
   /// Location slugs, so a declaration reads the same in every organization.
@@ -177,6 +179,7 @@ async fn prepare(state: &AppState, org: Uuid, project: Uuid, checks: Vec<DeployC
       failure_threshold: check.failure_threshold,
       recovery_threshold: check.recovery_threshold,
       policy: check.policy,
+      severity: check.severity,
       tags: check.tags,
       locations: check
         .locations
@@ -413,6 +416,7 @@ async fn export(
       failure_threshold: Some(small(check.failure_threshold)),
       recovery_threshold: Some(small(check.recovery_threshold)),
       policy: check.policy,
+      severity: check.severity,
       tags: check.tags,
       locations: check.locations.iter().filter_map(|id| slugs.get(id).cloned()).collect(),
     })

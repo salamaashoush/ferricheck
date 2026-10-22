@@ -18,5 +18,7 @@ pub use check::{
   Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MultistepConfig, PerformanceConfig,
   RecordType, SslConfig, TcpConfig, Viewport,
 };
-pub use model::{ChannelKind, CheckKind, IncidentStatus, JobKind, RetryBackoff, Role, RunStatus, RunStrategy, Trigger};
+pub use model::{
+  ChannelKind, CheckKind, IncidentStatus, JobKind, RetryBackoff, Role, RunStatus, RunStrategy, Severity, Trigger,
+};
 pub use policy::RunPolicy;

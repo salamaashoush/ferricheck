@@ -7,7 +7,8 @@ use chrono::Utc;
 use common::TestApp;
 use ferricheck_core::protocol::{RunDetail, RunReport};
 use ferricheck_core::{RunStatus, Trigger};
-use ferricheck_server::engine::record::{RunInput, record_run};
+use ferricheck_server::engine::record::{Outcome, RunInput, record_run};
+use ferricheck_server::notify::alerts::escalate_due;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -59,7 +60,7 @@ async fn setup(pool: PgPool, settings: serde_json::Value) -> Setup {
   }
 }
 
-async fn fail_at(setup: &Setup, location: Uuid) -> Option<Uuid> {
+async fn run_at(setup: &Setup, location: Uuid, status: RunStatus) -> Outcome {
   record_run(
     &setup.app.state,
     RunInput {
@@ -71,10 +72,12 @@ async fn fail_at(setup: &Setup, location: Uuid) -> Option<Uuid> {
       attempt: 0,
       retry_of: None,
       report: RunReport {
-        status: RunStatus::Failed,
+        status,
         started_at: Utc::now(),
         duration_ms: 120,
-        error: Some("Expected status code equals 200, got 503".to_owned()),
+        error: status
+          .is_failure()
+          .then(|| "Expected status code equals 200, got 503".to_owned()),
         detail: RunDetail::default(),
         artifacts: Vec::new(),
       },
@@ -82,7 +85,10 @@ async fn fail_at(setup: &Setup, location: Uuid) -> Option<Uuid> {
   )
   .await
   .unwrap()
-  .opened_incident
+}
+
+async fn fail_at(setup: &Setup, location: Uuid) -> Option<Uuid> {
+  run_at(setup, location, RunStatus::Failed).await.opened_incident
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -238,4 +244,265 @@ async fn recurring_maintenance_keeps_its_local_time(pool: PgPool) {
     .unwrap();
   assert!(active("2026-03-31T23:30:00Z").await, "Wednesday 1 April");
   assert!(!active("2026-04-01T23:30:00Z").await, "but not Thursday");
+}
+
+async fn channel(setup: &Setup, name: &str) -> String {
+  let created = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/channels", setup.slug),
+      &setup.cookie,
+      json!({ "name": name, "config": { "kind": "webhook", "url": "https://example.com/hook" }, "routeAll": false }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  created.body["id"].as_str().unwrap().to_owned()
+}
+
+async fn route(setup: &Setup, body: serde_json::Value) {
+  let created = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/alert-routes", setup.slug),
+      &setup.cookie,
+      body,
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+}
+
+/// A policy paging the first line at once and the second ten minutes in,
+/// routed for every check.
+async fn two_step_policy(setup: &Setup) {
+  let first = channel(setup, "First line").await;
+  let second = channel(setup, "Second line").await;
+  let policy = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Payments on call", "steps": [
+        { "delayMinutes": 0, "channelIds": [first] },
+        { "delayMinutes": 10, "channelIds": [second] },
+      ] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  route(
+    setup,
+    json!({ "policyId": policy.body["id"], "events": ["opened", "acknowledged", "resolved"] }),
+  )
+  .await;
+}
+
+/// Every queued notification as channel name and event, oldest first.
+async fn outbox(setup: &Setup) -> Vec<(String, String)> {
+  sqlx::query_as(
+    "SELECT c.name, n.event FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
+     WHERE n.org_id = $1 ORDER BY n.id",
+  )
+  .bind(setup.org)
+  .fetch_all(&setup.app.state.db)
+  .await
+  .unwrap()
+}
+
+fn sent(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+  pairs
+    .iter()
+    .map(|(channel, event)| ((*channel).to_owned(), (*event).to_owned()))
+    .collect()
+}
+
+/// Moves the incident's clock back, as if it had opened `minutes` earlier.
+async fn age(setup: &Setup, incident: Uuid, minutes: i32) {
+  sqlx::query("UPDATE incidents SET opened_at = opened_at - make_interval(mins => $2) WHERE id = $1")
+    .bind(incident)
+    .bind(minutes)
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+  sqlx::query(
+    "UPDATE incident_alerts SET step_at = step_at - make_interval(mins => $2),
+       remind_at = remind_at - make_interval(mins => $2) WHERE incident_id = $1",
+  )
+  .bind(incident)
+  .bind(minutes)
+  .execute(&setup.app.state.db)
+  .await
+  .unwrap();
+}
+
+async fn incident_post(setup: &Setup, incident: Uuid, action: &str) {
+  let response = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/incidents/{incident}/{action}", setup.slug),
+      &setup.cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_escalation_pages_each_step_when_it_comes_due(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[("First line", "opened")]),
+    "the first step pages at once"
+  );
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(outbox(&setup).await.len(), 1, "the second step waits ten minutes");
+
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[("First line", "opened"), ("Second line", "escalated")]),
+    "the second step pages once"
+  );
+  let detail = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/incidents/{incident}", setup.slug),
+      &setup.cookie,
+    )
+    .await;
+  let escalated = detail.body["events"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|event| event["kind"] == "escalated")
+    .cloned()
+    .expect("the timeline shows the escalation");
+  assert_eq!(escalated["body"], "Paged Second line");
+
+  incident_post(&setup, incident, "resolve").await;
+  assert_eq!(
+    outbox(&setup).await[2..],
+    sent(&[("First line", "resolved"), ("Second line", "resolved")]),
+    "everyone paged hears it is over"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn acknowledging_stops_the_escalation(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  incident_post(&setup, incident, "acknowledge").await;
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  incident_post(&setup, incident, "resolve").await;
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[
+      ("First line", "opened"),
+      ("First line", "acknowledged"),
+      ("First line", "resolved")
+    ]),
+    "the second line is never paged, so it hears nothing"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn reminders_repeat_until_someone_acknowledges(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let ops = channel(&setup, "Ops room").await;
+  route(
+    &setup,
+    json!({ "channelId": ops, "events": ["opened"], "remindMinutes": 30 }),
+  )
+  .await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  age(&setup, incident, 20).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(outbox(&setup).await, sent(&[("Ops room", "opened")]));
+
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[("Ops room", "opened"), ("Ops room", "reminder")]),
+    "one reminder after 30 minutes, the next 30 minutes after it"
+  );
+
+  let muted = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/checks/{}/mute", setup.slug, setup.check),
+      &setup.cookie,
+      json!({ "until": Utc::now() + chrono::Duration::hours(1) }),
+    )
+    .await;
+  assert_eq!(muted.status, StatusCode::NO_CONTENT, "{}", muted.body);
+  age(&setup, incident, 31).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(outbox(&setup).await.len(), 2, "a muted check reminds no one");
+
+  incident_post(&setup, incident, "acknowledge").await;
+  sqlx::query("UPDATE checks SET muted_until = NULL WHERE id = $1")
+    .bind(setup.check)
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+  age(&setup, incident, 120).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(outbox(&setup).await.len(), 2, "an acknowledged incident reminds no one");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn tag_routes_cover_the_checks_carrying_a_tag(pool: PgPool) {
+  let setup = setup(pool, json!({ "tags": ["payments"], "severity": "critical" })).await;
+  let payments = channel(&setup, "Payments team").await;
+  let search = channel(&setup, "Search team").await;
+  route(
+    &setup,
+    json!({ "channelId": payments, "tags": ["Billing", "payments"] }),
+  )
+  .await;
+  route(&setup, json!({ "channelId": search, "tags": ["search"] })).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  assert_eq!(outbox(&setup).await, sent(&[("Payments team", "opened")]));
+  let severity: String = sqlx::query_scalar("SELECT severity FROM incidents WHERE id = $1")
+    .bind(incident)
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(severity, "critical", "the incident takes the check's severity");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_incident_opened_by_hand_outlasts_a_recovery(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let opened = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/incidents", setup.slug),
+      &setup.cookie,
+      json!({ "title": "Payments are slow for EU customers", "checkId": setup.check }),
+    )
+    .await;
+  assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+  let incident: Uuid = opened.body["id"].as_str().unwrap().parse().unwrap();
+
+  assert_eq!(
+    fail_at(&setup, setup.locations[0]).await,
+    None,
+    "a failure joins the open incident"
+  );
+  let recovered = run_at(&setup, setup.locations[0], RunStatus::Passed).await;
+  assert_eq!(recovered.resolved_incident, None);
+  let status: String = sqlx::query_scalar("SELECT status FROM incidents WHERE id = $1")
+    .bind(incident)
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(status, "open", "whoever opened it resolves it");
 }

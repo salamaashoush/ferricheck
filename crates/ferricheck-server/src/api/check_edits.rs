@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, RunStrategy};
+use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, RunStrategy, Severity};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -63,6 +63,7 @@ fn input_of(check: Check) -> CheckInput {
     failure_threshold: u8::try_from(check.failure_threshold).ok(),
     recovery_threshold: u8::try_from(check.recovery_threshold).ok(),
     policy: check.policy,
+    severity: check.severity,
     tags: check.tags,
     locations: check.locations,
     version: Some(check.version),
@@ -108,6 +109,7 @@ pub struct CheckPatch {
   pub retry_backoff: Option<RetryBackoff>,
   pub location_quorum: Option<u8>,
   pub run_strategy: Option<RunStrategy>,
+  pub severity: Option<Severity>,
   pub tags: Option<Vec<String>>,
   pub locations: Option<Vec<Uuid>>,
   /// As on `PUT`: the version the change started from.
@@ -170,6 +172,9 @@ async fn patch(
   }
   if let Some(strategy) = change.run_strategy {
     input.policy.run_strategy = strategy;
+  }
+  if let Some(severity) = change.severity {
+    input.severity = severity;
   }
   if let Some(tags) = change.tags {
     input.tags = tags;

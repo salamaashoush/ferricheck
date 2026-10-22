@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH start AS (\n         SELECT coalesce(make_date($1, $2, 1)::timestamp, date_trunc('month', now() AT TIME ZONE $3)) AS local\n       )\n       SELECT (local AT TIME ZONE $3) AS \"from!\", ((local + interval '1 month') AT TIME ZONE $3) AS \"to!\",\n              to_char(local, 'YYYY-MM') AS \"label!\"\n       FROM start",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "from!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "to!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "label!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6bb5924b238e58c51d4490b09d827dd8cdcb856a867cd7004ee48461f97d70f4"
+}

@@ -1,6 +1,7 @@
 //! Delivers the notification outbox: claims due rows, sends each through its
 //! channel, and retries failures with exponential backoff.
 
+pub mod alerts;
 pub mod channels;
 
 use std::time::Duration;
@@ -126,12 +127,12 @@ pub async fn send_checked(state: &AppState, config: &ChannelConfig, message: &Me
 
 pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> anyhow::Result<Message> {
   let row = sqlx::query!(
-    r#"SELECT i.id, i.title, i.cause, i.opened_at, i.resolved_at, i.check_id, c.name AS check_name,
-              p.name AS project, o.name AS organization, o.slug, r.error AS "error?"
+    r#"SELECT i.id, i.title, i.severity, i.cause, i.opened_at, i.resolved_at, i.check_id, c.name AS "check_name?",
+              p.name AS "project?", o.name AS organization, o.slug, r.error AS "error?"
        FROM incidents i
-       JOIN checks c ON c.id = i.check_id
-       JOIN projects p ON p.id = c.project_id
        JOIN organizations o ON o.id = i.org_id
+       LEFT JOIN checks c ON c.id = i.check_id
+       LEFT JOIN projects p ON p.id = c.project_id
        LEFT JOIN runs r ON r.id = i.last_run_id
        WHERE i.id = $1"#,
     incident_id,
@@ -142,6 +143,7 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
     event: event.to_owned(),
     incident_id: row.id,
     title: row.title,
+    severity: row.severity,
     check_name: row.check_name,
     check_id: row.check_id,
     project: row.project,

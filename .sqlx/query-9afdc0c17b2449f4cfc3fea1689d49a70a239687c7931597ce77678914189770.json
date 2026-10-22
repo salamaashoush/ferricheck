@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incident_alerts a SET next_step = $3,\n         step_at = (SELECT i.opened_at + make_interval(mins => s.delay_minutes)\n                    FROM alert_routes r\n                    JOIN escalation_steps s ON s.policy_id = r.policy_id\n                    JOIN incidents i ON i.id = a.incident_id\n                    WHERE r.id = a.route_id AND s.position = $3)\n       WHERE a.incident_id = $1 AND a.route_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9afdc0c17b2449f4cfc3fea1689d49a70a239687c7931597ce77678914189770"
+}

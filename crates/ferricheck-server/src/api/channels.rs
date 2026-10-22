@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
+use ferricheck_core::{Role, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
@@ -10,6 +10,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
+use crate::api::checks::normalize_tags;
 use crate::api::types::{Cursor, Page, required};
 use crate::auth::{ClientIp, OrgAccess};
 use crate::error::{ApiError, ApiResult};
@@ -260,6 +261,14 @@ async fn delete(
   if deleted.rows_affected() == 0 {
     return Err(ApiError::NotFound("channel"));
   }
+  sqlx::query!(
+    r#"UPDATE escalation_steps s SET channel_ids = array_remove(s.channel_ids, $1)
+       FROM escalation_policies p WHERE p.id = s.policy_id AND p.org_id = $2 AND $1 = ANY(s.channel_ids)"#,
+    id,
+    access.org_id
+  )
+  .execute(&mut *tx)
+  .await?;
   audit::record(&mut *tx, &access, ip, "channel.deleted", id, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
@@ -289,9 +298,10 @@ async fn test(
     event: "test".to_owned(),
     incident_id: Uuid::nil(),
     title: "This is a test alert. If you can read it, the channel works.".to_owned(),
-    check_name: "Example check".to_owned(),
-    check_id: Uuid::nil(),
-    project: "Default".to_owned(),
+    severity: Severity::Major.as_str().to_owned(),
+    check_name: Some("Example check".to_owned()),
+    check_id: None,
+    project: Some("Default".to_owned()),
     organization: row.org_name,
     error: None,
     cause: None,
@@ -309,12 +319,20 @@ async fn test(
 #[serde(rename_all = "camelCase")]
 pub struct Route {
   pub id: Uuid,
-  pub channel_id: Uuid,
-  /// Neither set: every check in the organization.
+  /// Exactly one of channel and policy is set.
+  pub channel_id: Option<Uuid>,
+  pub policy_id: Option<Uuid>,
+  /// At most one of project, check and tags is set; none covers every
+  /// check in the organization.
   pub project_id: Option<Uuid>,
   pub check_id: Option<Uuid>,
+  /// Checks carrying any of these tags.
+  pub tags: Vec<String>,
   /// Any of `opened`, `acknowledged`, `resolved`.
   pub events: Vec<String>,
+  /// Repeats the alert this often while the incident stays open and
+  /// unacknowledged.
+  pub remind_minutes: Option<i32>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path)),
@@ -322,7 +340,8 @@ pub struct Route {
 async fn list_routes(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Route>>> {
   let routes = sqlx::query_as!(
     Route,
-    "SELECT id, channel_id, project_id, check_id, events FROM alert_routes WHERE org_id = $1 ORDER BY id",
+    "SELECT id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes
+     FROM alert_routes WHERE org_id = $1 ORDER BY id",
     access.org_id
   )
   .fetch_all(&state.db)
@@ -333,18 +352,36 @@ async fn list_routes(State(state): State<AppState>, access: OrgAccess) -> ApiRes
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteInput {
-  pub channel_id: Uuid,
+  pub channel_id: Option<Uuid>,
+  pub policy_id: Option<Uuid>,
   pub project_id: Option<Uuid>,
   pub check_id: Option<Uuid>,
+  #[serde(default)]
+  pub tags: Vec<String>,
   pub events: Option<Vec<String>>,
+  pub remind_minutes: Option<u32>,
 }
 
-/// The route's events, once the route is known to name only rows that
-/// belong to the organization.
-async fn check_route(state: &AppState, org: Uuid, input: &RouteInput) -> ApiResult<Vec<String>> {
-  if input.project_id.is_some() && input.check_id.is_some() {
+/// A route as stored, once it names only rows that belong to the organization.
+struct ValidRoute {
+  tags: Vec<String>,
+  events: Vec<String>,
+  remind_minutes: Option<i32>,
+}
+
+async fn check_route(state: &AppState, org: Uuid, input: &RouteInput) -> ApiResult<ValidRoute> {
+  if input.channel_id.is_some() == input.policy_id.is_some() {
+    return Err(ApiError::invalid(
+      "channelId",
+      "send to a channel or to an escalation policy",
+    ));
+  }
+  let tags = normalize_tags(&input.tags)?;
+  let scopes =
+    usize::from(input.project_id.is_some()) + usize::from(input.check_id.is_some()) + usize::from(!tags.is_empty());
+  if scopes > 1 {
     return Err(ApiError::Unprocessable(
-      "route a project or a check, not both".to_owned(),
+      "route a project, a check or tags, one at a time".to_owned(),
     ));
   }
   let events = input
@@ -361,11 +398,32 @@ async fn check_route(state: &AppState, org: Uuid, input: &RouteInput) -> ApiResu
       "events are opened, acknowledged and resolved",
     ));
   }
+  let opened = events.iter().any(|e| e == "opened");
+  if input.policy_id.is_some() && !opened {
+    return Err(ApiError::invalid(
+      "events",
+      "an escalation policy starts when an incident opens",
+    ));
+  }
+  let remind_minutes = match input.remind_minutes {
+    Some(minutes) if !(5..=1440).contains(&minutes) => {
+      return Err(ApiError::invalid("remindMinutes", "between 5 and 1440 minutes"));
+    },
+    Some(_) if !opened => {
+      return Err(ApiError::invalid(
+        "remindMinutes",
+        "reminders repeat the opened alert, so the route must send it",
+      ));
+    },
+    minutes => minutes.and_then(|m| i32::try_from(m).ok()),
+  };
   let owned = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM alert_channels WHERE id = $1 AND org_id = $4)
-          AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = $2 AND org_id = $4))
-          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM checks WHERE id = $3 AND org_id = $4)) AS "ok!""#,
+    r#"SELECT ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM alert_channels WHERE id = $1 AND org_id = $5))
+          AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM escalation_policies WHERE id = $2 AND org_id = $5))
+          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = $3 AND org_id = $5))
+          AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM checks WHERE id = $4 AND org_id = $5)) AS "ok!""#,
     input.channel_id,
+    input.policy_id,
     input.project_id,
     input.check_id,
     org,
@@ -373,9 +431,15 @@ async fn check_route(state: &AppState, org: Uuid, input: &RouteInput) -> ApiResu
   .fetch_one(&state.db)
   .await?;
   if !owned {
-    return Err(ApiError::Unprocessable("unknown channel, project or check".to_owned()));
+    return Err(ApiError::Unprocessable(
+      "unknown channel, escalation policy, project or check".to_owned(),
+    ));
   }
-  Ok(events)
+  Ok(ValidRoute {
+    tags,
+    events,
+    remind_minutes,
+  })
 }
 
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/alert-routes", tag = "alerting", params(("org" = String, Path)),
@@ -386,23 +450,28 @@ async fn create_route(
   Json(input): Json<RouteInput>,
 ) -> ApiResult<(StatusCode, Json<Route>)> {
   access.write()?;
-  let events = check_route(&state, access.org_id, &input).await?;
+  let valid = check_route(&state, access.org_id, &input).await?;
   let route = sqlx::query_as!(
     Route,
-    "INSERT INTO alert_routes (org_id, channel_id, project_id, check_id, events) VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, channel_id, project_id, check_id, events",
+    "INSERT INTO alert_routes (org_id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     RETURNING id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes",
     access.org_id,
     input.channel_id,
+    input.policy_id,
     input.project_id,
     input.check_id,
-    &events,
+    &valid.tags,
+    &valid.events,
+    valid.remind_minutes,
   )
   .fetch_one(&state.db)
   .await?;
   Ok((StatusCode::CREATED, Json(route)))
 }
 
-/// Replaces where a route sends and what it covers.
+/// Replaces where a route sends and what it covers. Open incidents keep the
+/// escalation they started with until they are acknowledged or resolved.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/alert-routes/{id}", tag = "alerting",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RouteInput, responses((status = 200, body = Route)))]
 async fn update_route(
@@ -413,17 +482,22 @@ async fn update_route(
 ) -> ApiResult<Json<Route>> {
   let (_, id) = path;
   access.write()?;
-  let events = check_route(&state, access.org_id, &input).await?;
+  let valid = check_route(&state, access.org_id, &input).await?;
   let route = sqlx::query_as!(
     Route,
-    "UPDATE alert_routes SET channel_id = $3, project_id = $4, check_id = $5, events = $6
-     WHERE id = $1 AND org_id = $2 RETURNING id, channel_id, project_id, check_id, events",
+    "UPDATE alert_routes SET channel_id = $3, policy_id = $4, project_id = $5, check_id = $6, tags = $7, events = $8,
+            remind_minutes = $9
+     WHERE id = $1 AND org_id = $2
+     RETURNING id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes",
     id,
     access.org_id,
     input.channel_id,
+    input.policy_id,
     input.project_id,
     input.check_id,
-    &events,
+    &valid.tags,
+    &valid.events,
+    valid.remind_minutes,
   )
   .fetch_optional(&state.db)
   .await?
