@@ -83,7 +83,8 @@ beside indigo without reading blue. Roles follow Radix step semantics.
 
 Incident lifecycle maps to the same five: open is `bad`, acknowledged is
 `warn`, resolved is `ok`. That is deliberate: an acknowledged incident is
-still a problem, just an owned one.
+still a problem, just an owned one. Severity does too: critical and major
+are `bad`, minor is `warn`.
 
 ### Values
 
@@ -223,7 +224,7 @@ outside chart internals.
 
 - Sidebar: 232px on `background` with a right `border`. Collapses
   to a sheet below `md`. Order: organization switcher; Monitor (Overview,
-  Checks, Incidents, Runs, AI drafts); Communicate (Status pages,
+  Checks, Incidents, Runs, Reports, AI drafts); Communicate (Status pages,
   Maintenance); at the bottom Settings (one entry for all settings pages) and
   the account menu. The incidents count shows only when non-zero, in `bad`.
 - Top bar: 48px, sticky, breadcrumb on the left (organization is implied,
@@ -262,7 +263,17 @@ incident, muted alerts, failed draft); then sections. Check detail opens with
 a Performance section (StatStrip, time range control in its actions), the
 charts two-up, 90-day uptime, locations and definition, and recent runs.
 Incident, run and draft detail put the story in the main column and the
-metadata in a 280 to 300px rail at `lg`.
+metadata in a 280 to 300px rail at `lg`. The incident rail opens with
+Ownership, the severity and assignee selects, which save as they change and
+land on the timeline.
+
+**Report** (SLA reports): PageHeader with the CSV export as its one outline
+action; Toolbar with the period (a month, or a custom range as two date
+inputs), the target and the time zone, all in the URL; a StatStrip of four
+(availability, error budget left, checks meeting the target, downtime);
+then "By tag" and "By check" DataTables sharing the figure columns. A
+missed target is the only colour: the availability value in `bad` text and
+a Missed badge, and a budget past zero reads "120% over" in `bad`.
 
 Run detail answers four questions above the fold, in order: what failed
 (the Verdict's sentence), where and since when (its second line and the

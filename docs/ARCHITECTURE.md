@@ -90,13 +90,32 @@ in turn (round robin). A failure with retries left is retried after its
 backoff. `failureThreshold` consecutive failures at `locationQuorum`
 locations open an incident; `recoveryThreshold` consecutive passes at every
 failing location resolve it. Maintenance windows and mutes suppress
-notifications, not runs.
+notifications, not runs. An incident takes its check's severity; one opened
+by hand may name no check and is resolved only by hand.
 
 Every save records the definition in `check_versions`, so an edit can be
 compared and restored. A test of an unsaved definition is a `trial` job: its
 report and artifacts live on the job, it keeps its trace whatever the
 capture policy, and it is called off with a reason if no runner takes it
 within two minutes.
+
+## Alerting
+
+A route covers the whole organization, a project, a check, or the checks
+carrying any of its tags, and sends to a channel or to an escalation
+policy: ordered steps, each paging its channels once the incident has been
+open for the step's delay. A route can also remind every N minutes while
+the incident stays open and unacknowledged. `incident_alerts` holds what
+each route still owes an open incident (the next step and when, the next
+reminder); the escalation loop claims due rows with `FOR UPDATE SKIP LOCKED`
+and queues their notifications in the same outbox the notifier delivers.
+Acknowledging clears the due times, so nobody further is paged; resolution
+goes to every channel already paged, then the rows are deleted.
+
+SLA reports read the hourly rollup, which counts runs inside maintenance
+windows apart so availability can leave them out. Availability is the
+share of judged runs that passed or were degraded; a tag's figure is the
+mean of its checks.
 
 ## Crates
 
