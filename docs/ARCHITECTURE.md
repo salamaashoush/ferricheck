@@ -68,7 +68,9 @@ into the job a runner has claimed.
 - `multistep`: HTTP requests in order. Values taken from one response
   (a JSON path, a header) fill `{{NAME}}` in later requests and are redacted
   like secrets; the run stops at the first step that fails.
-- `tcp`: connect latency.
+- `tcp`: a connection, optionally a payload written to it, and assertions
+  on connect time and the response, read until the server closes the
+  connection or goes quiet.
 - `dns`: one record type, from the runner's resolver or a named server,
   judged on the answers.
 - `ssl`: the certificate a server presents, read whatever its state and then
@@ -87,11 +89,23 @@ into the job a runner has claimed.
 
 A check runs from each of its locations every interval, or from one location
 in turn (round robin). A failure with retries left is retried after its
-backoff. `failureThreshold` consecutive failures at `locationQuorum`
-locations open an incident; `recoveryThreshold` consecutive passes at every
-failing location resolve it. Maintenance windows and mutes suppress
-notifications, not runs. An incident takes its check's severity; one opened
-by hand may name no check and is resolved only by hand.
+backoff; with `retryElsewhere` the retry runs from another of the check's
+locations with a runner online, and its result counts for the location
+whose attempt failed (`jobs.judged_location_id`), so one location's own
+network trouble never fails the check. `failureThreshold` consecutive
+failures at `locationQuorum` locations open an incident;
+`recoveryThreshold` consecutive passes at every failing location resolve
+it. Maintenance windows and mutes suppress notifications, not runs. An
+incident takes its check's severity; one opened by hand may name no check
+and is resolved only by hand.
+
+An `error` run carries a cause. A `check` error (a script that does not
+compile or defines no tests) counts like a failure. A `platform` error (a
+runner that stopped responding, a job that could not be prepared,
+ferridriver unable to start) says nothing about the target: it is kept and
+shown as not judged, retried at once from another location when one is up,
+and never advances a streak, opens or holds an incident, or reaches the
+uptime rollups.
 
 Every save records the definition in `check_versions`, so an edit can be
 compared and restored. A test of an unsaved definition is a `trial` job: its
