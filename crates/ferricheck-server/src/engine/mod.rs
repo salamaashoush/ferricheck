@@ -5,6 +5,7 @@ pub mod digest;
 pub mod locations;
 pub mod maintenance;
 pub mod record;
+pub mod results;
 pub mod scheduler;
 pub mod suites;
 

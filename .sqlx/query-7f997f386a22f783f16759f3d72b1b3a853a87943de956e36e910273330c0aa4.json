@@ -1,0 +1,149 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.test_id, r.first_run_id AS \"chain!\", r.run_id AS \"run!\", r.location_id, r.created_at, r.delivery,\n              r.attempt, r.final, r.status, r.duration_ms, r.error\n       FROM test_results r JOIN tests t ON t.id = r.test_id\n       WHERE t.check_id = $1 AND r.first_run_id IN (\n         SELECT DISTINCT r2.first_run_id FROM test_results r2 JOIN tests t2 ON t2.id = r2.test_id\n         WHERE t2.check_id = $1 AND r2.first_run_id IS NOT NULL\n         ORDER BY r2.first_run_id DESC LIMIT $2)\n       ORDER BY r.first_run_id DESC, r.attempt, r.delivery",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "chain!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "first_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "run!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "delivery",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "delivery"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "attempt",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "final",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "final"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "duration_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "7f997f386a22f783f16759f3d72b1b3a853a87943de956e36e910273330c0aa4"
+}

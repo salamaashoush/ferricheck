@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM test_results WHERE run_id >= uuid_floor($1::date) AND run_id < uuid_floor($2::date)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55ec46f715771521f3a086c39ea31701a878dbec28fa83726c5357f55e0c7935"
+}

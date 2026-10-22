@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO test_results (org_id, test_id, suite_run_id, suite_unit_id, run_id, first_run_id, seq, delivery,\n                                attempt, final, status, duration_ms, started_at, error, error_stack, steps, artifacts,\n                                worker_index, runner_id, runner_name, location_id)\n       SELECT $1, r.test, $2, $3, $4, $5, r.seq, $6, r.attempt, r.final, r.status, r.duration, r.started, r.error,\n              r.stack, r.steps, r.artifacts, r.worker, $7,\n              coalesce($8::text, (SELECT name FROM runners WHERE id = $7)), $9\n       FROM unnest($10::uuid[], $11::bigint[], $12::smallint[], $13::boolean[], $14::text[], $15::int[],\n                   $16::timestamptz[], $17::text[], $18::text[], $19::jsonb[], $20::jsonb[], $21::int[])\n            AS r(test, seq, attempt, final, status, duration, started, error, stack, steps, artifacts, worker)\n       ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "UuidArray",
+        "Int8Array",
+        "Int2Array",
+        "BoolArray",
+        "TextArray",
+        "Int4Array",
+        "TimestamptzArray",
+        "TextArray",
+        "TextArray",
+        "JsonbArray",
+        "JsonbArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e383ac96224a53bdad7963c941440583c2803bf9c4f2faac7c0a524bd37ce446"
+}

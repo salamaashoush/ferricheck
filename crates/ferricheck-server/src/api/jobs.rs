@@ -131,6 +131,7 @@ pub fn not_run(reason: &str) -> serde_json::Value {
     artifacts: Vec::new(),
     trace: None,
     browser: None,
+    results: None,
   })
   .unwrap_or_default()
 }

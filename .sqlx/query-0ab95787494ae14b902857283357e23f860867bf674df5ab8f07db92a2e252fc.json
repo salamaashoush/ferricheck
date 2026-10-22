@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+  "query": "SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "retries",
         "type_info": "Int2",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "degraded_ms",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "failure_threshold",
         "type_info": "Int2",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "recovery_threshold",
         "type_info": "Int2",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "retry_delay_seconds",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "retry_backoff",
         "type_info": "Text",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "retry_elsewhere",
         "type_info": "Bool",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "location_quorum",
         "type_info": "Int2",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "muted_until",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "severity",
         "type_info": "Text",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "plan",
         "type_info": "Text",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "org_slug",
         "type_info": "Text",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "project",
         "type_info": "Text",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "artifact_retention_days",
         "type_info": "Int4",
         "origin": {
@@ -191,7 +202,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "otlp!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -204,6 +215,7 @@
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -224,5 +236,5 @@
       null
     ]
   },
-  "hash": "04771dcdc6e506eacd40127eac2dba222e0f2f208691039db3ce47cf4d84afb0"
+  "hash": "0ab95787494ae14b902857283357e23f860867bf674df5ab8f07db92a2e252fc"
 }

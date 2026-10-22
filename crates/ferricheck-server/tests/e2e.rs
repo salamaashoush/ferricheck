@@ -572,6 +572,21 @@ test('signs up', async ({{ page }}) => {{
       assert_eq!(status, StatusCode::OK, "{name}");
       assert!(!artifact_text(name, &bytes).contains(SECRET), "{name} leaks the secret");
     }
+    let tests = app.get(&format!("{runs}/tests"), &cookie).await;
+    assert_eq!(tests.body[0]["outcome"], "failed", "{}", tests.body);
+    assert!(
+      !tests.body.to_string().contains(SECRET),
+      "the run's tests leak the secret"
+    );
+    let recorded: Vec<String> = sqlx::query_scalar("SELECT steps::text || coalesce(error, '') FROM test_results")
+      .fetch_all(&pool)
+      .await
+      .unwrap();
+    assert_ne!(recorded, Vec::<String>::new());
+    assert!(
+      recorded.iter().all(|row| !row.contains(SECRET)),
+      "a recorded attempt leaks the secret"
+    );
 
     let context = app.get(&format!("{runs}/context"), &cookie).await;
     assert_eq!(context.status, StatusCode::OK, "{}", context.body);
@@ -744,6 +759,177 @@ test('carries the trace', async ({{ page }}) => {{
       "the run records its trace: {}",
       run.body
     );
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    // The cart is down the first time it is asked for and up after.
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let site = serve(
+      Router::new()
+        .route(
+          "/",
+          get(|| async { axum::response::Html("<title>Acme</title><h1>Welcome</h1>") }),
+        )
+        .route(
+          "/cart",
+          get(move || {
+            let asked = asked.clone();
+            async move {
+              let heading = if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                "Down"
+              } else {
+                "Your cart"
+              };
+              axum::response::Html(format!("<title>Cart</title><h1>{heading}</h1>"))
+            }
+          }),
+        ),
+    )
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 2,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+      },
+      shutdown.clone(),
+    ));
+
+    let script = format!(
+      r"import {{ test, expect }} from '@ferridriver/test';
+test('home loads', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await expect(page.getByRole('heading')).toHaveText('Welcome');
+}});
+test.describe('checkout', () => {{
+  test('shows the cart', async ({{ page }}) => {{
+    await page.goto('http://{site}/cart');
+    await expect(page.getByRole('heading')).toHaveText('Your cart', {{ timeout: 1000 }});
+  }});
+}});
+"
+    );
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Shop", "kind": "browser", "intervalSeconds": 3600,
+                "retries": 1, "retryDelaySeconds": 0, "locations": [location],
+                "config": { "script": script, "capture": { "trace": "on_failure", "video": "never" } } }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let check = created.body["id"].as_str().unwrap().to_owned();
+
+    // The scheduled run fails on the cart, and its retry passes.
+    let url = format!("/api/v1/orgs/{org}/checks/{check}/runs");
+    let runs = eventually("a run and its retry", || async {
+      let items = app.get(&url, &cookie).await.body["items"].as_array().cloned()?;
+      (items.len() >= 2).then_some(Value::Array(items))
+    })
+    .await;
+    let (retry, first) = (&runs[0], &runs[1]);
+    assert_eq!(first["status"], "failed", "{runs}");
+    assert_eq!(
+      (retry["status"].as_str(), retry["attempt"].as_i64()),
+      (Some("passed"), Some(1)),
+      "{runs}"
+    );
+    assert_eq!(retry["flaky"], true, "the cart test failed, then passed on the retry");
+
+    // Each test with its attempts, the failed one's trace kept for it.
+    let retry_id = retry["id"].as_str().unwrap();
+    let tests = app
+      .get(&format!("/api/v1/orgs/{org}/runs/{retry_id}/tests"), &cookie)
+      .await;
+    assert_eq!(tests.status, StatusCode::OK, "{}", tests.body);
+    let outcomes: Vec<(&Value, &Value)> = tests
+      .body
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|t| (&t["titlePath"], &t["outcome"]))
+      .collect();
+    assert_eq!(
+      outcomes,
+      [
+        (&json!(["check.test.ts", "home loads"]), &json!("passed")),
+        (&json!(["check.test.ts", "checkout", "shows the cart"]), &json!("flaky")),
+      ],
+      "{}",
+      tests.body
+    );
+    let cart = &tests.body[1];
+    let attempts = cart["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 2, "{cart}");
+    assert_eq!(attempts[0]["status"], "failed");
+    assert_eq!(attempts[0]["runId"], first["id"]);
+    assert!(attempts[0]["error"].as_str().unwrap().contains("Your cart"), "{cart}");
+    assert_eq!(attempts[1]["status"], "passed");
+    assert_eq!(attempts[1]["runId"], retry["id"]);
+    let kept = &attempts[0]["artifacts"][0];
+    assert_eq!(kept["kind"], "trace", "{cart}");
+    let first_id = first["id"].as_str().unwrap();
+    let (status, _, bytes) = app
+      .raw(
+        &format!(
+          "/api/v1/orgs/{org}/runs/{first_id}/artifacts/{}",
+          kept["name"].as_str().unwrap()
+        ),
+        &cookie,
+        None,
+      )
+      .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&bytes[..2], b"PK", "a trace zip");
+    let home_trace = &tests.body[0]["attempts"][0]["artifacts"][0];
+    assert_ne!(home_trace["name"], kept["name"], "each test keeps its own trace");
+
+    // The steps of each attempt are kept with it.
+    let steps: Value = sqlx::query_scalar("SELECT steps FROM test_results WHERE id = $1::uuid")
+      .bind(attempts[0]["resultId"].as_str().unwrap())
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+    assert!(
+      steps
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["category"] == "expect" && s["status"] == "failed"),
+      "{steps}"
+    );
+
+    // The test's page holds its history across the check's runs.
+    let test_id = cart["testId"].as_str().unwrap();
+    let detail = app.get(&format!("/api/v1/orgs/{org}/tests/{test_id}"), &cookie).await;
+    assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+    assert_eq!(detail.body["checkId"], check.as_str());
+    assert_eq!(detail.body["history"][0]["outcome"], "flaky");
+    assert_eq!(detail.body["history"][0]["attempts"], 2);
+    assert_eq!(detail.body["stats"]["flaky"], 1);
 
     shutdown.cancel();
     runner.await.unwrap().unwrap();

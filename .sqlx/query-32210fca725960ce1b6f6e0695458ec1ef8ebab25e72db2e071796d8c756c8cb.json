@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM test_results c\n       WHERE c.run_id = $2 AND c.status = 'passed'\n         AND EXISTS (SELECT 1 FROM test_results p\n                     WHERE p.first_run_id = $1 AND p.test_id = c.test_id AND p.run_id <> $2\n                       AND p.status IN ('failed', 'timed_out'))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "32210fca725960ce1b6f6e0695458ec1ef8ebab25e72db2e071796d8c756c8cb"
+}

@@ -18,6 +18,7 @@ use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::audit;
 use crate::api::checks::check_project;
+use crate::api::suites::{SuiteTest, chain_tests};
 use crate::api::types::{Cursor, Page};
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -30,6 +31,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(check_runs))
     .routes(routes!(get_run))
     .routes(routes!(run_context))
+    .routes(routes!(run_tests))
     .routes(routes!(network))
     .routes(routes!(artifact))
     .routes(routes!(artifact_entry))
@@ -259,6 +261,32 @@ async fn fetch_run(state: &AppState, org: Uuid, projects: Option<&[Uuid]>, id: U
       span_id,
     }),
   })
+}
+
+/// A browser check run's tests, each with its attempts across the run's
+/// retry chain and the files kept for each. Empty for other kinds and for
+/// runs recorded before tests were.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs/{id}/tests", tag = "runs",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<SuiteTest>)))]
+async fn run_tests(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<SuiteTest>>> {
+  let (_, id) = path;
+  let visible = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM runs r JOIN checks c ON c.id = r.check_id
+                      WHERE r.id = $1 AND r.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))) AS "e!""#,
+    id,
+    access.org_id,
+    access.visible(),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !visible {
+    return Err(ApiError::NotFound("run"));
+  }
+  Ok(Json(chain_tests(&state, id).await?))
 }
 
 async fn artifact_row(state: &AppState, access: &OrgAccess, run: Uuid, name: &str) -> ApiResult<Artifact> {

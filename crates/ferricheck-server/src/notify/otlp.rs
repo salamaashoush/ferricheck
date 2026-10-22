@@ -220,6 +220,7 @@ mod tests {
         state: None,
       }),
       browser: None,
+      results: None,
     };
     let body = export_request(&RunSpan {
       organization: "acme",

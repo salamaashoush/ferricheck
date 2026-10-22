@@ -53,7 +53,9 @@ pub fn router() -> Router<AppState> {
     .route("/runner/v1/jobs/{job}/artifacts", post(upload_target))
     .route(
       "/runner/v1/jobs/{job}/report",
-      post(report).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+      // A browser check's report carries every test's steps, as a suite
+      // unit's event batches do.
+      post(report).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
     )
     .route(
       "/runner/v1/jobs/{job}/progress",
@@ -735,6 +737,7 @@ async fn unrunnable(state: &AppState, row: &Claimed, error: &anyhow::Error) -> A
     artifacts: Vec::new(),
     trace: None,
     browser: None,
+    results: None,
   };
   if let (Ok(JobKind::Run), Some(check_id)) = (row.kind.parse::<JobKind>(), row.check_id) {
     record_run(

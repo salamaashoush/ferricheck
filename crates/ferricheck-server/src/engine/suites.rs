@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ferricheck_core::suite::{
-  AttachedArtifact, EventAck, EventBatch, ForwardedEvent, ListedTest, SuiteTask, UnitOutcome, UnitTest, exit,
+  EventAck, EventBatch, ForwardedEvent, ListedTest, SuiteTask, UnitOutcome, UnitTest, exit,
 };
 use ferricheck_core::{BrowserName, ErrorCause, SuiteMode};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::engine::results::{self, NewResult, Place, new_result};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
 use crate::state::AppState;
@@ -40,8 +41,6 @@ const QUEUE_LIMIT: Duration = Duration::from_hours(1);
 /// launching browsers, writing reports.
 const UNIT_GRACE_MS: u64 = 2 * 60 * 1000;
 const MAX_UNIT_TIMEOUT_MS: u64 = 6 * 60 * 60 * 1000;
-/// Steps kept per result; a test past this keeps the first ones.
-const MAX_STEPS: usize = 500;
 
 /// One unit of a plan: indices into the listing, and how long it should take.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,94 +337,6 @@ pub struct UnitJob {
   pub run: Uuid,
 }
 
-/// ferridriver's per-attempt status as the results table spells it.
-fn result_status(status: &str) -> Option<&'static str> {
-  Some(match status {
-    "passed" => "passed",
-    "failed" => "failed",
-    "timedOut" | "timed_out" | "timedout" => "timed_out",
-    "skipped" => "skipped",
-    "interrupted" => "interrupted",
-    _ => return None,
-  })
-}
-
-/// One result row taken from a `test-finished` event.
-struct NewResult {
-  test: Uuid,
-  attempt: i16,
-  is_final: bool,
-  status: &'static str,
-  duration_ms: i32,
-  started_at: Option<chrono::DateTime<chrono::Utc>>,
-  error: Option<String>,
-  stack: Option<String>,
-  steps: Value,
-  artifacts: Value,
-  worker: Option<i32>,
-}
-
-fn new_result(
-  test: Uuid,
-  outcome: &Value,
-  artifacts: &[AttachedArtifact],
-  prefix: &str,
-  attachments_kind: impl Fn(&str, &str) -> ferricheck_core::protocol::ArtifactKind,
-) -> Option<NewResult> {
-  let status = result_status(outcome["status"].as_str()?)?;
-  let attempt = outcome["attempt"].as_u64().unwrap_or(1).max(1) - 1;
-  let max_attempts = outcome["max_attempts"].as_u64().unwrap_or(1).max(1);
-  let is_final = matches!(status, "passed" | "skipped") || attempt + 1 >= max_attempts;
-  let mut steps = outcome["steps"].as_array().cloned().unwrap_or_default();
-  steps.truncate(MAX_STEPS);
-  let attachments = outcome["attachments"].as_array();
-  let kept: Vec<Value> = artifacts
-    .iter()
-    .filter(|attached| attached.artifact.key.starts_with(prefix))
-    .map(|attached| {
-      let mut artifact = attached.artifact.clone();
-      let source = attachments.and_then(|list| list.get(attached.attachment));
-      let name = source.and_then(|a| a["name"].as_str()).unwrap_or_default();
-      artifact.kind = Some(attachments_kind(name, &artifact.content_type));
-      let mut value = serde_json::to_value(&artifact).unwrap_or_default();
-      value["attachment"] = json!(name);
-      value
-    })
-    .collect();
-  Some(NewResult {
-    test,
-    attempt: i16::try_from(attempt).unwrap_or(i16::MAX),
-    is_final,
-    status,
-    duration_ms: outcome["duration_ms"]
-      .as_u64()
-      .and_then(|ms| i32::try_from(ms).ok())
-      .unwrap_or(0),
-    started_at: outcome["start_time_ms"]
-      .as_i64()
-      .and_then(chrono::DateTime::from_timestamp_millis),
-    error: outcome["error"]["message"].as_str().map(str::to_owned),
-    stack: outcome["error"]["stack"].as_str().map(str::to_owned),
-    steps: Value::Array(steps),
-    artifacts: Value::Array(kept),
-    worker: outcome["worker_index"].as_i64().and_then(|n| i32::try_from(n).ok()),
-  })
-}
-
-/// What an attachment is, from its name and type: ferridriver names traces
-/// `trace`, videos `video`, failure screenshots `screenshot-on-failure`.
-#[must_use]
-pub fn attachment_kind(name: &str, content_type: &str) -> ferricheck_core::protocol::ArtifactKind {
-  use ferricheck_core::protocol::ArtifactKind;
-  match (name, content_type) {
-    (_, "application/zip") => ArtifactKind::Trace,
-    (_, t) if t.starts_with("video/") => ArtifactKind::Video,
-    (_, t) if t.starts_with("image/") => ArtifactKind::Screenshot,
-    ("error-context", _) | (_, "text/markdown") => ArtifactKind::ErrorContext,
-    _ => ArtifactKind::Log,
-  }
-}
-
 /// A batch's events past what was recorded, ready to store.
 struct Recorded {
   /// The last event taken.
@@ -461,13 +372,7 @@ fn record(events: Vec<ForwardedEvent>, from: u64, tests: &BTreeMap<String, Uuid>
     }
     if kind == "test-finished"
       && let Some(test) = event.stable_id.as_ref().and_then(|id| tests.get(id))
-      && let Some(result) = new_result(
-        *test,
-        &event.event["outcome"],
-        &event.artifacts,
-        prefix,
-        attachment_kind,
-      )
+      && let Some(result) = new_result(*test, &event.event["outcome"], &event.artifacts, prefix)
     {
       recorded.results.push(result);
     }
@@ -496,39 +401,18 @@ async fn insert_results(conn: &mut PgConnection, job: UnitJob, ran: &Ran, result
   .await?;
   let first = last - i64::try_from(results.len()).unwrap_or(0) + 1;
   let numbers: Vec<i64> = (first..=last).collect();
-  sqlx::query!(
-    r#"INSERT INTO test_results (org_id, test_id, suite_run_id, suite_unit_id, seq, delivery, attempt, final, status,
-                                duration_ms, started_at, error, error_stack, steps, artifacts, worker_index,
-                                runner_id, runner_name, location_id)
-       SELECT $1, r.test, $2, $3, r.seq, $4, r.attempt, r.final, r.status, r.duration, r.started, r.error, r.stack,
-              r.steps, r.artifacts, r.worker, $5, $6, $7
-       FROM unnest($8::uuid[], $9::bigint[], $10::smallint[], $11::boolean[], $12::text[], $13::int[],
-                   $14::timestamptz[], $15::text[], $16::text[], $17::jsonb[], $18::jsonb[], $19::int[])
-            AS r(test, seq, attempt, final, status, duration, started, error, stack, steps, artifacts, worker)
-       ON CONFLICT (suite_unit_id, test_id, attempt) DO NOTHING"#,
-    job.org,
-    job.run,
-    job.unit,
-    ran.delivery,
-    ran.runner_id,
-    ran.runner_name,
-    ran.location,
-    &results.iter().map(|r| r.test).collect::<Vec<_>>(),
-    &numbers,
-    &results.iter().map(|r| r.attempt).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.is_final).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.status.to_owned()).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.duration_ms).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.started_at).collect::<Vec<_>>() as &[Option<chrono::DateTime<chrono::Utc>>],
-    &results.iter().map(|r| r.error.clone()).collect::<Vec<_>>() as &[Option<String>],
-    &results.iter().map(|r| r.stack.clone()).collect::<Vec<_>>() as &[Option<String>],
-    &results.iter().map(|r| r.steps.clone()).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.artifacts.clone()).collect::<Vec<_>>(),
-    &results.iter().map(|r| r.worker).collect::<Vec<_>>() as &[Option<i32>],
-  )
-  .execute(&mut *conn)
-  .await?;
-  Ok(())
+  let place = Place {
+    org: job.org,
+    suite_run: Some(job.run),
+    suite_unit: Some(job.unit),
+    run: None,
+    first_run: None,
+    delivery: ran.delivery,
+    runner_id: ran.runner_id,
+    runner_name: ran.runner_name.clone(),
+    location: Some(ran.location),
+  };
+  results::insert(conn, &place, results, &numbers).await
 }
 
 /// Stops the run once `limit` tests have failed for good.

@@ -10,6 +10,7 @@ use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::engine::results;
 use crate::events::{publish, wake_location};
 use crate::notify::alerts;
 use crate::notify::channels::WebhookEvent;
@@ -64,6 +65,7 @@ impl RunInput {
 struct CheckFacts {
   name: String,
   kind: String,
+  project_id: Uuid,
   retries: i16,
   degraded_ms: Option<i32>,
   failure_threshold: i16,
@@ -99,7 +101,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let mut tx = state.db.begin().await?;
   let Some(check) = sqlx::query_as!(
     CheckFacts,
-    r#"SELECT c.name, c.kind, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
+    r#"SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
               c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
               c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,
               EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
@@ -138,8 +140,12 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
 
   let run_id = Uuid::now_v7();
   let duration = i32::try_from(input.report.duration_ms).unwrap_or(i32::MAX);
+  let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
+  let platform = input.report.is_platform_error();
+  let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
   expire_artifacts(&mut tx, &mut input.report.artifacts, check.artifact_days()).await?;
-  let flaky = passed_after_failing(&mut tx, &input, status).await?;
+  let flaky_tests = record_tests(&mut tx, &input, &check, run_id, !retry_left).await?;
+  let flaky = (flaky_tests > 0 && !status.is_failure()) || passed_after_failing(&mut tx, &input, status).await?;
   let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
   if matches!(check.kind.as_str(), "browser" | "performance" | "accessibility") {
     note_capture(&mut tx, &input, status).await?;
@@ -151,9 +157,6 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
       .await?;
   }
 
-  let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
-  let platform = input.report.is_platform_error();
-  let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
   if retry_left || platform {
     // An attempt with retries left is shown but judged by its retry, which
     // waits out the backoff so a blip has time to clear. A platform error
@@ -344,10 +347,54 @@ async fn quorum_reached(
   .await
 }
 
-/// Inserts the run row; returns whether a maintenance window covers it.
+/// Records a browser check attempt's tests beside its run, and returns how
+/// many passed after failing in an earlier attempt of the same retry chain.
+/// A platform error's tests say nothing about the target, so they are not
+/// recorded.
+async fn record_tests(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+  is_final: bool,
+) -> sqlx::Result<i64> {
+  let Some(tests) = input
+    .report
+    .results
+    .as_ref()
+    .filter(|_| check.kind == "browser" && !input.report.is_platform_error())
+  else {
+    return Ok(0);
+  };
+  let first_run = match input.retry_of {
+    Some(previous) => results::chain_root(&mut **tx, previous).await?.unwrap_or(previous),
+    None => run_id,
+  };
+  let attempt = results::CheckAttempt {
+    org: input.org_id,
+    project: check.project_id,
+    check: input.check_id,
+    run: run_id,
+    first_run,
+    attempt: input.attempt,
+    delivery: input.delivery,
+    is_final,
+    runner: input.runner_id,
+    location: input.location_id,
+    artifacts: &input.report.artifacts,
+  };
+  let recorded = results::record_check(tx, &attempt, tests).await?;
+  if recorded == 0 || first_run == run_id {
+    return Ok(0);
+  }
+  results::flaky_tests(tx, first_run, run_id).await
+}
+
 /// Whether this attempt passes where the one it retries failed: the check
 /// ends up passing, but only because it was given a second chance. A retry
-/// of a platform error proves nothing about the target either way.
+/// of a platform error proves nothing about the target either way. Beside
+/// a test that flaked, this catches an attempt that failed as a whole, such
+/// as a script that ran out of time before any test finished.
 async fn passed_after_failing(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,

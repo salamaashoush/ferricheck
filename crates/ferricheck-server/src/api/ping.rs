@@ -107,6 +107,7 @@ async fn ping(state: &AppState, token: &str, status: RunStatus, from: Ping, body
         artifacts: Vec::new(),
         trace: None,
         browser: None,
+        results: None,
       },
     },
   )

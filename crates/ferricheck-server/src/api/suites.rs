@@ -30,6 +30,7 @@ use crate::api::types::{Cursor, Page};
 use crate::api::wait::{self, Wait};
 use crate::auth::{Actor, OrgAccess};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
+use crate::engine::results;
 use crate::engine::suites::{self, DEFAULT_UNIT_MS, RunQueue};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Event, publish, wake_location};
@@ -52,6 +53,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(result_artifact))
     .routes(routes!(unit_events))
     .routes(routes!(get_test))
+    .routes(routes!(check_tests))
 }
 
 /// Where a run came from in CI. `buildId` and `attempt` together name at
@@ -691,27 +693,7 @@ async fn queue_run(
   let Some(id) = id else {
     return Ok(None);
   };
-  let ids: HashMap<String, Uuid> = sqlx::query!(
-    r#"INSERT INTO tests (org_id, project_id, source, stable_id, title_path, file, line, config_project, repeat_index,
-                          tags)
-       SELECT $1, $2, $3, t."stableId", t."titlePath", t.file, t.line, coalesce(t.project, ''),
-              coalesce(t."repeatEachIndex", 0), coalesce(t.tags, '{}')
-       FROM jsonb_to_recordset($4) AS t("stableId" text, "titlePath" text[], file text, line int, project text,
-                                        "repeatEachIndex" int, tags text[])
-       ON CONFLICT (project_id, source, stable_id) DO UPDATE
-         SET title_path = EXCLUDED.title_path, file = EXCLUDED.file, line = EXCLUDED.line, tags = EXCLUDED.tags,
-             config_project = EXCLUDED.config_project, seen_at = now()
-       RETURNING id, stable_id"#,
-    access.org_id,
-    run.project,
-    run.source,
-    serde_json::to_value(&run.tests).map_err(anyhow::Error::from)?,
-  )
-  .fetch_all(&mut *conn)
-  .await?
-  .into_iter()
-  .map(|row| (row.stable_id, row.id))
-  .collect();
+  let ids = results::upsert_tests(conn, access.org_id, run.project, &run.source, None, &run.tests).await?;
   let durations = suites::expected_durations(conn, run.project, &run.source, &run.tests).await?;
   let items: Vec<(Option<&str>, u64)> = run
     .tests
@@ -1209,12 +1191,21 @@ async fn suite_run_results(
   Ok(Json(results))
 }
 
+/// One attempt of a test, in a suite run or in a monitor's retry chain.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SuiteAttempt {
   pub result_id: Uuid,
-  pub unit: i32,
+  /// The suite unit's ordinal; absent for a browser check's attempt.
+  pub unit: Option<i32>,
+  /// The browser check run this attempt was recorded with, whose artifact
+  /// route serves its files; absent in a suite run.
+  pub run_id: Option<Uuid>,
+  /// Where it ran: a suite's pool, or the check's location.
+  pub location_id: Option<Uuid>,
   pub delivery: i16,
+  /// 0 for the first try, then each retry: ferridriver's in a suite, the
+  /// check's own for a browser check.
   pub attempt: i16,
   pub status: String,
   pub duration_ms: i32,
@@ -1251,7 +1242,8 @@ pub struct TestsQuery {
   pub outcome: Option<String>,
 }
 
-/// How a test ended in a run, from its attempts in order.
+/// How a test ended in a run, from its attempts in order: the one
+/// definition of flaky, for suites and monitors alike.
 fn outcome(attempts: &[SuiteAttempt], finals: &[bool]) -> &'static str {
   let Some(latest) = attempts.last() else {
     return "pending";
@@ -1268,6 +1260,61 @@ fn outcome(attempts: &[SuiteAttempt], finals: &[bool]) -> &'static str {
   }
 }
 
+/// A test's identity as a run lists it.
+pub(crate) struct ListedRow {
+  pub id: Uuid,
+  pub stable_id: String,
+  pub title_path: Vec<String>,
+  pub file: String,
+  pub line: Option<i32>,
+  pub tags: Vec<String>,
+  pub config_project: String,
+}
+
+/// One attempt of one test, and whether a retry follows it.
+pub(crate) struct AttemptRow {
+  pub test_id: Uuid,
+  pub r#final: bool,
+  pub attempt: SuiteAttempt,
+}
+
+/// Every test with its attempts, given in order, folded into how it ended;
+/// only the outcomes `wanted` when given.
+pub(crate) fn fold_tests(
+  tests: Vec<ListedRow>,
+  attempts: Vec<AttemptRow>,
+  wanted: Option<&BTreeSet<&str>>,
+) -> Vec<SuiteTest> {
+  let mut by_test: HashMap<Uuid, (Vec<SuiteAttempt>, Vec<bool>)> = HashMap::new();
+  for row in attempts {
+    let entry = by_test.entry(row.test_id).or_default();
+    entry.1.push(row.r#final);
+    entry.0.push(row.attempt);
+  }
+  let mut out = Vec::with_capacity(tests.len());
+  for test in tests {
+    let (attempts, finals) = by_test.remove(&test.id).unwrap_or_default();
+    let outcome = outcome(&attempts, &finals);
+    if wanted.is_some_and(|wanted| !wanted.contains(outcome)) {
+      continue;
+    }
+    out.push(SuiteTest {
+      test_id: test.id,
+      stable_id: test.stable_id,
+      title_path: test.title_path,
+      file: test.file,
+      line: test.line,
+      tags: test.tags,
+      config_project: test.config_project,
+      outcome: outcome.to_owned(),
+      duration_ms: attempts.last().map(|a| a.duration_ms),
+      error: attempts.iter().rev().find_map(|a| a.error.clone()),
+      attempts,
+    });
+  }
+  out
+}
+
 /// Every test of a run with its attempts, folded into how it ended.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs/{id}/tests", tag = "suites",
   params(("org" = String, Path), ("id" = Uuid, Path), TestsQuery), responses((status = 200, body = Vec<SuiteTest>)))]
@@ -1279,7 +1326,8 @@ async fn suite_run_tests(
 ) -> ApiResult<Json<Vec<SuiteTest>>> {
   let (_, id) = path;
   visible_run(&state, &access, id).await?;
-  let tests = sqlx::query!(
+  let tests = sqlx::query_as!(
+    ListedRow,
     r#"SELECT t.id, t.stable_id, t.title_path, t.file, t.line, t.tags, t.config_project
        FROM tests t
        WHERE t.id IN (SELECT DISTINCT unnest(tests) FROM suite_units WHERE suite_run_id = $1)
@@ -1288,22 +1336,24 @@ async fn suite_run_tests(
   )
   .fetch_all(&state.db)
   .await?;
-  let results = sqlx::query!(
-    r#"SELECT r.id, r.test_id, u.ordinal, r.delivery, r.attempt, r.final, r.status, r.duration_ms, r.error,
-              r.artifacts, r.runner_name
+  let attempts = sqlx::query!(
+    r#"SELECT r.id, r.test_id, u.ordinal, r.location_id, r.delivery, r.attempt, r.final, r.status, r.duration_ms,
+              r.error, r.artifacts, r.runner_name
        FROM test_results r JOIN suite_units u ON u.id = r.suite_unit_id
        WHERE r.suite_run_id = $1 ORDER BY r.delivery, r.attempt, r.seq"#,
     id,
   )
   .fetch_all(&state.db)
-  .await?;
-  let mut by_test: HashMap<Uuid, (Vec<SuiteAttempt>, Vec<bool>)> = HashMap::new();
-  for row in results {
-    let entry = by_test.entry(row.test_id).or_default();
-    entry.1.push(row.r#final);
-    entry.0.push(SuiteAttempt {
+  .await?
+  .into_iter()
+  .map(|row| AttemptRow {
+    test_id: row.test_id,
+    r#final: row.r#final,
+    attempt: SuiteAttempt {
       result_id: row.id,
-      unit: row.ordinal,
+      unit: Some(row.ordinal),
+      run_id: None,
+      location_id: row.location_id,
       delivery: row.delivery,
       attempt: row.attempt,
       status: row.status,
@@ -1311,37 +1361,60 @@ async fn suite_run_tests(
       error: row.error,
       artifacts: artifacts_of(row.artifacts),
       runner: row.runner_name,
-    });
-  }
+    },
+  })
+  .collect();
   let wanted: Option<BTreeSet<&str>> = query
     .outcome
     .as_deref()
     .map(|list| list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect());
-  let mut out = Vec::with_capacity(tests.len());
-  for test in tests {
-    let (attempts, finals) = by_test.remove(&test.id).unwrap_or_default();
-    let outcome = outcome(&attempts, &finals);
-    if wanted.as_ref().is_some_and(|wanted| !wanted.contains(outcome)) {
-      continue;
-    }
-    let latest = attempts.last();
-    out.push(SuiteTest {
-      test_id: test.id,
-      stable_id: test.stable_id,
-      title_path: test.title_path,
-      file: test.file,
-      line: test.line,
-      tags: test.tags,
-      config_project: test.config_project,
-      outcome: outcome.to_owned(),
-      duration_ms: latest.map(|a| a.duration_ms),
-      error: attempts.iter().rev().find_map(|a| a.error.clone()),
-      attempts,
-    });
-  }
-  Ok(Json(out))
+  Ok(Json(fold_tests(tests, attempts, wanted.as_ref())))
 }
 
+/// Every test of a browser check run, with its attempts across the run's
+/// retry chain: each of a check's attempts is a run of its own.
+pub(crate) async fn chain_tests(state: &AppState, run: Uuid) -> ApiResult<Vec<SuiteTest>> {
+  let first = results::chain_root(&state.db, run).await?.unwrap_or(run);
+  let tests = sqlx::query_as!(
+    ListedRow,
+    r#"SELECT t.id, t.stable_id, t.title_path, t.file, t.line, t.tags, t.config_project
+       FROM tests t
+       WHERE t.id IN (SELECT test_id FROM test_results WHERE first_run_id = $1)
+       ORDER BY t.file, t.line NULLS LAST, t.title_path"#,
+    first,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let attempts = sqlx::query!(
+    r#"SELECT r.id, r.test_id, r.run_id AS "run_id!", r.location_id, r.delivery, r.attempt, r.final, r.status,
+              r.duration_ms, r.error, r.artifacts, r.runner_name
+       FROM test_results r
+       WHERE r.first_run_id = $1 ORDER BY r.attempt, r.delivery, r.run_id, r.seq"#,
+    first,
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|row| AttemptRow {
+    test_id: row.test_id,
+    r#final: row.r#final,
+    attempt: SuiteAttempt {
+      result_id: row.id,
+      unit: None,
+      run_id: Some(row.run_id),
+      location_id: row.location_id,
+      delivery: row.delivery,
+      attempt: row.attempt,
+      status: row.status,
+      duration_ms: row.duration_ms,
+      error: row.error,
+      artifacts: artifacts_of(row.artifacts),
+      runner: row.runner_name,
+    },
+  })
+  .collect();
+  Ok(fold_tests(tests, attempts, None))
+}
 /// The run's project, checked against the caller's.
 async fn visible_run(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Uuid> {
   let project = sqlx::query_scalar!(
@@ -1497,10 +1570,18 @@ pub struct TestStats {
   pub median_ms: Option<i32>,
 }
 
+/// How a test went in one run: a suite run, or a browser check's retry
+/// chain, linked by its last attempt's run.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TestRun {
-  pub suite_run_id: Uuid,
+  /// The suite run, for a suite's test.
+  pub suite_run_id: Option<Uuid>,
+  /// The last attempt's run, for a browser check's test.
+  pub run_id: Option<Uuid>,
+  /// Where a browser check's last attempt ran.
+  pub location_id: Option<Uuid>,
+  /// The suite run's verdict, or the last attempt run's status.
   pub run_status: String,
   pub branch: Option<String>,
   pub commit: Option<String>,
@@ -1523,6 +1604,9 @@ pub struct TestDetail {
   pub line: Option<i32>,
   pub tags: Vec<String>,
   pub config_project: String,
+  /// The browser check whose script holds the test; absent for a suite's.
+  pub check_id: Option<Uuid>,
+  pub check_name: Option<String>,
   pub stats: TestStats,
   /// The test's recent runs, newest first.
   pub history: Vec<TestRun>,
@@ -1530,48 +1614,38 @@ pub struct TestDetail {
 
 const HISTORY_RUNS: usize = 50;
 
-/// A test's history across runs: how each ended, how long it took, and how
-/// often it was flaky.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/tests/{id}", tag = "suites",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TestDetail)))]
-async fn get_test(
-  State(state): State<AppState>,
-  access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<TestDetail>> {
-  let (_, id) = path;
-  let test = sqlx::query!(
-    "SELECT id, project_id, source, stable_id, title_path, file, line, tags, config_project
-     FROM tests WHERE id = $1 AND org_id = $2",
-    id,
-    access.org_id
-  )
-  .fetch_optional(&state.db)
-  .await?
-  .ok_or(ApiError::NotFound("test"))?;
-  access.read_in(test.project_id, "test")?;
-  let rows = sqlx::query!(
-    r#"SELECT r.suite_run_id AS "run!", s.status AS run_status, s.branch, s.commit_sha, s.created_at, r.delivery,
-              r.attempt, r.final, r.status, r.duration_ms, r.error
-       FROM test_results r JOIN suite_runs s ON s.id = r.suite_run_id
-       WHERE r.test_id = $1 AND r.suite_run_id IN (
-         SELECT DISTINCT suite_run_id FROM test_results WHERE test_id = $1 AND suite_run_id IS NOT NULL
-         ORDER BY suite_run_id DESC LIMIT $2)
-       ORDER BY r.suite_run_id DESC, r.delivery, r.attempt"#,
-    id,
-    i64::try_from(HISTORY_RUNS).unwrap_or(50),
-  )
-  .fetch_all(&state.db)
-  .await?;
+/// One attempt as a test's history reads it.
+struct HistoryRow {
+  /// The suite run, or a monitor's first run of the chain.
+  group: Uuid,
+  run: Uuid,
+  location: Option<Uuid>,
+  created_at: DateTime<Utc>,
+  delivery: i16,
+  attempt: i16,
+  r#final: bool,
+  status: String,
+  duration_ms: i32,
+  error: Option<String>,
+}
+
+/// Each run's attempts, newest run first, attempts in order, folded into how
+/// the test went in it; `fill` adds what the kind of run knows about itself.
+fn history_of(
+  rows: Vec<HistoryRow>,
+  mut fill: impl FnMut(&mut TestRun, &HistoryRow),
+) -> Vec<(TestRun, Vec<SuiteAttempt>)> {
   let mut runs: BTreeMap<std::cmp::Reverse<Uuid>, (TestRun, Vec<SuiteAttempt>, Vec<bool>)> = BTreeMap::new();
   for row in rows {
-    let entry = runs.entry(std::cmp::Reverse(row.run)).or_insert_with(|| {
+    let entry = runs.entry(std::cmp::Reverse(row.group)).or_insert_with(|| {
       (
         TestRun {
-          suite_run_id: row.run,
-          run_status: row.run_status.clone(),
-          branch: row.branch.clone(),
-          commit: row.commit_sha.clone(),
+          suite_run_id: None,
+          run_id: None,
+          location_id: None,
+          run_status: String::new(),
+          branch: None,
+          commit: None,
           created_at: row.created_at,
           outcome: String::new(),
           duration_ms: None,
@@ -1582,10 +1656,13 @@ async fn get_test(
         Vec::new(),
       )
     });
+    fill(&mut entry.0, &row);
     entry.2.push(row.r#final);
     entry.1.push(SuiteAttempt {
       result_id: Uuid::nil(),
-      unit: 0,
+      unit: None,
+      run_id: None,
+      location_id: row.location,
       delivery: row.delivery,
       attempt: row.attempt,
       status: row.status,
@@ -1595,22 +1672,159 @@ async fn get_test(
       runner: None,
     });
   }
-  let mut history = Vec::with_capacity(runs.len());
-  let mut passing = Vec::new();
-  for (_, (mut run, attempts, finals)) in runs {
-    outcome(&attempts, &finals).clone_into(&mut run.outcome);
-    run.duration_ms = attempts.last().map(|a| a.duration_ms);
-    run.attempts = attempts.len();
-    run.error = attempts.iter().rev().find_map(|a| a.error.clone());
-    passing.extend(attempts.iter().filter(|a| a.status == "passed").map(|a| a.duration_ms));
-    history.push(run);
-  }
-  let count = |outcome: &str| history.iter().filter(|run| run.outcome == outcome).count();
+  runs
+    .into_values()
+    .map(|(mut run, attempts, finals)| {
+      outcome(&attempts, &finals).clone_into(&mut run.outcome);
+      run.duration_ms = attempts.last().map(|a| a.duration_ms);
+      run.attempts = attempts.len();
+      run.error = attempts.iter().rev().find_map(|a| a.error.clone());
+      (run, attempts)
+    })
+    .collect()
+}
+
+/// How often a test passed, failed and flaked over `history`, and how long
+/// its passing attempts took.
+fn stats_of(history: &[(TestRun, Vec<SuiteAttempt>)]) -> TestStats {
+  let count = |outcome: &str| history.iter().filter(|(run, _)| run.outcome == outcome).count();
   let (passed, failed, flaky) = (count("passed"), count("failed"), count("flaky"));
   let judged = passed + failed + flaky;
+  let mut passing: Vec<i32> = history
+    .iter()
+    .flat_map(|(_, attempts)| attempts.iter())
+    .filter(|a| a.status == "passed")
+    .map(|a| a.duration_ms)
+    .collect();
   passing.sort_unstable();
   let ratio = |n: usize| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
-  let flake_rate = if judged == 0 { 0.0 } else { ratio(flaky) / ratio(judged) };
+  TestStats {
+    runs: history.len(),
+    passed,
+    failed,
+    flaky,
+    flake_rate: if judged == 0 { 0.0 } else { ratio(flaky) / ratio(judged) },
+    median_ms: passing.get(passing.len() / 2).copied(),
+  }
+}
+
+/// A suite test's attempts in its latest runs.
+async fn suite_history(state: &AppState, test: Uuid) -> ApiResult<Vec<(TestRun, Vec<SuiteAttempt>)>> {
+  let rows = sqlx::query!(
+    r#"SELECT r.suite_run_id AS "run!", s.status AS run_status, s.branch, s.commit_sha, s.created_at, r.location_id,
+              r.delivery, r.attempt, r.final, r.status, r.duration_ms, r.error
+       FROM test_results r JOIN suite_runs s ON s.id = r.suite_run_id
+       WHERE r.test_id = $1 AND r.suite_run_id IN (
+         SELECT DISTINCT suite_run_id FROM test_results WHERE test_id = $1 AND suite_run_id IS NOT NULL
+         ORDER BY suite_run_id DESC LIMIT $2)
+       ORDER BY r.suite_run_id DESC, r.delivery, r.attempt"#,
+    test,
+    i64::try_from(HISTORY_RUNS).unwrap_or(50),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut about: HashMap<Uuid, (String, Option<String>, Option<String>)> = HashMap::new();
+  let rows = rows
+    .into_iter()
+    .map(|row| {
+      about
+        .entry(row.run)
+        .or_insert_with(|| (row.run_status, row.branch, row.commit_sha));
+      HistoryRow {
+        group: row.run,
+        run: row.run,
+        location: row.location_id,
+        created_at: row.created_at,
+        delivery: row.delivery,
+        attempt: row.attempt,
+        r#final: row.r#final,
+        status: row.status,
+        duration_ms: row.duration_ms,
+        error: row.error,
+      }
+    })
+    .collect();
+  Ok(history_of(rows, |run, row| {
+    run.suite_run_id = Some(row.run);
+    if let Some((status, branch, commit)) = about.get(&row.run) {
+      run.run_status.clone_from(status);
+      run.branch.clone_from(branch);
+      run.commit.clone_from(commit);
+    }
+  }))
+}
+
+/// A browser check test's attempts in its latest retry chains, each linked
+/// by its last attempt's run.
+async fn monitor_history(state: &AppState, test: Uuid) -> ApiResult<Vec<(TestRun, Vec<SuiteAttempt>)>> {
+  let rows: Vec<HistoryRow> = sqlx::query!(
+    r#"SELECT r.first_run_id AS "chain!", r.run_id AS "run!", r.location_id, r.created_at, r.delivery, r.attempt,
+              r.final, r.status, r.duration_ms, r.error
+       FROM test_results r
+       WHERE r.test_id = $1 AND r.first_run_id IN (
+         SELECT DISTINCT first_run_id FROM test_results WHERE test_id = $1 AND first_run_id IS NOT NULL
+         ORDER BY first_run_id DESC LIMIT $2)
+       ORDER BY r.first_run_id DESC, r.attempt, r.delivery"#,
+    test,
+    i64::try_from(HISTORY_RUNS).unwrap_or(50),
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .map(|row| HistoryRow {
+    group: row.chain,
+    run: row.run,
+    location: row.location_id,
+    created_at: row.created_at,
+    delivery: row.delivery,
+    attempt: row.attempt,
+    r#final: row.r#final,
+    status: row.status,
+    duration_ms: row.duration_ms,
+    error: row.error,
+  })
+  .collect();
+  let last: Vec<Uuid> = rows.iter().map(|row| row.run).collect();
+  let statuses: HashMap<Uuid, String> = sqlx::query!("SELECT id, status FROM runs WHERE id = ANY($1)", &last)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|row| (row.id, row.status))
+    .collect();
+  Ok(history_of(rows, |run, row| {
+    run.run_id = Some(row.run);
+    run.location_id = row.location;
+    run.run_status = statuses.get(&row.run).cloned().unwrap_or_default();
+  }))
+}
+
+/// A test's history across runs: how each ended, how long it took, and how
+/// often it was flaky. A browser check's tests read the same way, each of
+/// its retry chains one run.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/tests/{id}", tag = "suites",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = TestDetail)))]
+async fn get_test(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<TestDetail>> {
+  let (_, id) = path;
+  let test = sqlx::query!(
+    r#"SELECT id, project_id, source, stable_id, title_path, file, line, tags, config_project, check_id,
+              (SELECT c.name FROM checks c WHERE c.id = tests.check_id) AS "check_name?"
+       FROM tests WHERE id = $1 AND org_id = $2"#,
+    id,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("test"))?;
+  access.read_in(test.project_id, "test")?;
+  let runs = if test.check_id.is_some() {
+    monitor_history(&state, id).await?
+  } else {
+    suite_history(&state, id).await?
+  };
   Ok(Json(TestDetail {
     id: test.id,
     project_id: test.project_id,
@@ -1621,14 +1835,96 @@ async fn get_test(
     line: test.line,
     tags: test.tags,
     config_project: test.config_project,
-    stats: TestStats {
-      runs: history.len(),
-      passed,
-      failed,
-      flaky,
-      flake_rate,
-      median_ms: passing.get(passing.len() / 2).copied(),
-    },
-    history,
+    check_id: test.check_id,
+    check_name: test.check_name,
+    stats: stats_of(&runs),
+    history: runs.into_iter().map(|(run, _)| run).collect(),
   }))
+}
+
+/// A browser check's test with how it has gone lately.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckTest {
+  pub test_id: Uuid,
+  pub title_path: Vec<String>,
+  pub file: String,
+  pub line: Option<i32>,
+  /// How it went in the latest run that ran it.
+  pub latest: String,
+  /// Over the check's latest runs that ran it, by retry chain, at every
+  /// location.
+  pub stats: TestStats,
+}
+
+/// The tests of a browser check's script, each with its flake rate and
+/// duration over the check's latest 50 runs.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/tests", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<CheckTest>)))]
+async fn check_tests(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<CheckTest>>> {
+  let (_, check) = path;
+  let project = sqlx::query_scalar!(
+    "SELECT project_id FROM checks WHERE id = $1 AND org_id = $2",
+    check,
+    access.org_id
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("check"))?;
+  access.read_in(project, "check")?;
+  let tests = sqlx::query!(
+    "SELECT id, title_path, file, line FROM tests WHERE check_id = $1 ORDER BY file, line NULLS LAST, title_path",
+    check,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let rows = sqlx::query!(
+    r#"SELECT r.test_id, r.first_run_id AS "chain!", r.run_id AS "run!", r.location_id, r.created_at, r.delivery,
+              r.attempt, r.final, r.status, r.duration_ms, r.error
+       FROM test_results r JOIN tests t ON t.id = r.test_id
+       WHERE t.check_id = $1 AND r.first_run_id IN (
+         SELECT DISTINCT r2.first_run_id FROM test_results r2 JOIN tests t2 ON t2.id = r2.test_id
+         WHERE t2.check_id = $1 AND r2.first_run_id IS NOT NULL
+         ORDER BY r2.first_run_id DESC LIMIT $2)
+       ORDER BY r.first_run_id DESC, r.attempt, r.delivery"#,
+    check,
+    i64::try_from(HISTORY_RUNS).unwrap_or(50),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut by_test: HashMap<Uuid, Vec<HistoryRow>> = HashMap::new();
+  for row in rows {
+    by_test.entry(row.test_id).or_default().push(HistoryRow {
+      group: row.chain,
+      run: row.run,
+      location: row.location_id,
+      created_at: row.created_at,
+      delivery: row.delivery,
+      attempt: row.attempt,
+      r#final: row.r#final,
+      status: row.status,
+      duration_ms: row.duration_ms,
+      error: row.error,
+    });
+  }
+  Ok(Json(
+    tests
+      .into_iter()
+      .filter_map(|test| {
+        let history = history_of(by_test.remove(&test.id)?, |_, _| {});
+        Some(CheckTest {
+          test_id: test.id,
+          title_path: test.title_path,
+          file: test.file,
+          line: test.line,
+          latest: history.first().map(|(run, _)| run.outcome.clone()).unwrap_or_default(),
+          stats: stats_of(&history),
+        })
+      })
+      .collect(),
+  ))
 }

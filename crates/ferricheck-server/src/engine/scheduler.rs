@@ -167,6 +167,7 @@ pub async fn missed_heartbeats(state: &AppState) -> anyhow::Result<usize> {
           artifacts: Vec::new(),
           trace: None,
           browser: None,
+          results: None,
         },
       },
     )
@@ -442,6 +443,7 @@ fn platform_error(error: String) -> RunReport {
     artifacts: Vec::new(),
     trace: None,
     browser: None,
+    results: None,
   }
 }
 

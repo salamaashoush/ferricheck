@@ -119,21 +119,25 @@ pub async fn delete_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Ut
   let mut deleted = 0;
   loop {
     let mut tx = state.db.begin().await?;
-    let manifests = sqlx::query_scalar!(
+    let runs = sqlx::query!(
       "DELETE FROM runs WHERE id IN (
          SELECT id FROM runs WHERE org_id = $1 AND id < uuid_floor($2) LIMIT 1000 FOR UPDATE SKIP LOCKED
-       ) RETURNING artifacts",
+       ) RETURNING id, artifacts",
       org,
       cutoff,
     )
     .fetch_all(&mut *tx)
     .await?;
-    if manifests.is_empty() {
+    if runs.is_empty() {
       return Ok(deleted);
     }
-    let keys: Vec<String> = manifests
+    let ids: Vec<Uuid> = runs.iter().map(|run| run.id).collect();
+    sqlx::query!("DELETE FROM test_results WHERE run_id = ANY($1)", &ids)
+      .execute(&mut *tx)
+      .await?;
+    let keys: Vec<String> = runs
       .iter()
-      .filter_map(serde_json::Value::as_array)
+      .filter_map(|run| run.artifacts.as_array())
       .flatten()
       .filter_map(|artifact| artifact["key"].as_str().map(str::to_owned))
       .collect();
@@ -146,7 +150,7 @@ pub async fn delete_runs_before(state: &AppState, org: Uuid, cutoff: DateTime<Ut
       .execute(&mut *tx)
       .await?;
     tx.commit().await?;
-    deleted += manifests.len();
+    deleted += runs.len();
   }
 }
 
@@ -332,6 +336,13 @@ async fn drop_expired_partitions(state: &AppState) -> anyhow::Result<()> {
         tracing::warn!(%error, key, "artifact delete failed");
       }
     }
+    sqlx::query!(
+      "DELETE FROM test_results WHERE run_id >= uuid_floor($1::date) AND run_id < uuid_floor($2::date)",
+      month,
+      add_months(month, 1),
+    )
+    .execute(&state.db)
+    .await?;
     // Rebuilt from the parsed date rather than the catalog string, so the
     // statement can only ever name a runs partition.
     let table = format!("runs_{:04}_{:02}", month.year(), month.month());

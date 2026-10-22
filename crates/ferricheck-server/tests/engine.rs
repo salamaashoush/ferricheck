@@ -93,6 +93,7 @@ async fn report_at(setup: &Setup, location: Uuid, status: RunStatus, retry: Opti
         artifacts: Vec::new(),
         trace: None,
         browser: None,
+        results: None,
       },
     },
   )
@@ -134,6 +135,7 @@ async fn error_at(setup: &Setup, location: Uuid, cause: ErrorCause, retry_of: Op
         artifacts: Vec::new(),
         trace: None,
         browser: None,
+        results: None,
       },
     },
   )
@@ -821,6 +823,7 @@ async fn attempt(setup: &Setup, status: RunStatus, attempt: u16, retry_of: Optio
         cause: None,
         trace: None,
         browser: None,
+        results: None,
         detail: RunDetail::default(),
         artifacts: Vec::new(),
       },
@@ -976,6 +979,7 @@ async fn an_accessibility_run_that_kept_its_trace_is_the_baseline(pool: PgPool) 
         cause: None,
         trace: None,
         browser: None,
+        results: None,
         detail: RunDetail::default(),
         artifacts: vec![ferricheck_core::protocol::Artifact {
           name: "trace.zip".into(),
