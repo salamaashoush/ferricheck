@@ -24,10 +24,10 @@
 //!   it through the control plane.
 //! - `PUT /runner/v1/jobs/{job}/progress` with [`LiveStep`]s.
 //! - `POST /runner/v1/jobs/{job}/report` with [`RunReport`].
-//! - For a [`Task::Record`] job, a WebSocket at
-//!   `/runner/v1/recordings/{job}/socket` while it runs, and
-//!   `POST /runner/v1/recordings/{job}/finish` with
-//!   [`crate::recording::RecordingOutcome`] at the end, instead of a report.
+//! - For a [`Task::Session`] job, a WebSocket at
+//!   `/runner/v1/sessions/{job}/socket` while it runs (see
+//!   [`crate::session`]), and `POST /runner/v1/sessions/{job}/finish` with
+//!   [`crate::session::SessionOutcome`] at the end, instead of a report.
 //! - For a [`Task::Suite`] job, `GET /runner/v1/jobs/{job}/manifest` for its
 //!   [`crate::suite::Manifest`] and `POST /runner/v1/jobs/{job}/blobs` with
 //!   [`crate::suite::BlobRequest`] for the files the worker lacks, answered
@@ -349,9 +349,9 @@ pub enum Task {
   },
   /// Open a page and report what is on it, for the AI author.
   Explore { url: String, browser: BrowserName },
-  /// Open a page for a person to record a check on, relayed through the
-  /// control plane (see [`crate::recording`]).
-  Record(crate::recording::RecordTask),
+  /// Keep a browser for someone elsewhere to drive, relayed through the
+  /// control plane (see [`crate::session`]).
+  Session(crate::session::SessionTask),
   /// Run a unit of a suite run (see [`crate::suite`]).
   Suite(Box<crate::suite::SuiteTask>),
 }

@@ -12,6 +12,7 @@ pub mod net;
 pub mod policy;
 pub mod protocol;
 pub mod recording;
+pub mod session;
 pub mod stats;
 pub mod suite;
 pub mod tls;
@@ -26,7 +27,7 @@ pub use check::{
 };
 pub use model::{
   ChannelKind, CheckKind, ErrorCause, IncidentStatus, Isolation, JobKind, Resource, RetryBackoff, Role, RunStatus,
-  RunStrategy, Severity, SuiteMode, Trigger,
+  RunStrategy, SessionKind, Severity, SuiteMode, Trigger,
 };
 pub use policy::RunPolicy;
 pub use tls::TlsOptions;

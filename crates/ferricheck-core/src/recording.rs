@@ -1,19 +1,19 @@
-//! Recording a browser check by hand. A person drives a headless browser on
-//! a runner from the web app; the runner's recorder turns what they do into
-//! a spec. Three parties speak these messages:
+//! Watching and driving a session's browser, and recording a browser check
+//! by hand on it. A person drives a headless browser on a runner from the
+//! web app; with the recorder on, ferridriver turns what they do into a
+//! spec. Two pairs of parties speak these messages:
 //!
-//! - the web app and the control plane, over the recording's socket:
+//! - the web app and the control plane, over the session's socket:
 //!   [`RecorderCommand`] up, [`RecorderUpdate`] and binary frames down;
 //! - the control plane and the runner, over the runner's socket:
-//!   [`RecorderCommand`] down, [`RunnerEvent`] and binary frames up;
-//! - the runner and the control plane at the end, as a [`RecordingOutcome`].
+//!   [`RecorderCommand`] down, [`RunnerEvent`] and frames up, beside the
+//!   byte streams of `crate::session`.
 //!
-//! A binary message is one screencast frame: [`FRAME_HEADER`] bytes holding
-//! the CSS-pixel viewport it depicts (two big-endian `u32`s, width then
+//! A frame is one screencast image: [`FRAME_HEADER`] bytes holding the
+//! CSS-pixel viewport it depicts (two big-endian `u32`s, width then
 //! height), then the JPEG. Input coordinates are in that viewport.
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::check::Viewport;
 
@@ -43,26 +43,6 @@ pub fn decode_frame(message: &[u8]) -> Option<(Viewport, &[u8])> {
     },
     jpeg,
   ))
-}
-
-/// What the runner needs to open a recording.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct RecordTask {
-  pub recording_id: Uuid,
-  pub url: String,
-  /// The test's title in the spec.
-  pub title: String,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub viewport: Option<Viewport>,
-  /// The emulated device's user agent, when a device was chosen.
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub user_agent: Option<String>,
-  /// The longest the recording may run.
-  pub max_seconds: u32,
-  /// How long it may go without input from the person recording.
-  pub idle_seconds: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -315,60 +295,6 @@ pub enum RecorderUpdate {
   Notice {
     message: String,
   },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum RecordingEnd {
-  /// The person stopped it.
-  Stopped,
-  /// It reached its maximum length.
-  TimeLimit,
-  /// Nobody sent input for its idle timeout.
-  Idle,
-  /// The browser could not be started or the page not opened.
-  Error,
-  Cancelled,
-  /// The runner stopped calling in.
-  RunnerLost,
-  /// No runner at the location took it.
-  NoRunner,
-}
-
-impl RecordingEnd {
-  #[must_use]
-  pub const fn as_str(self) -> &'static str {
-    match self {
-      Self::Stopped => "stopped",
-      Self::TimeLimit => "time_limit",
-      Self::Idle => "idle",
-      Self::Error => "error",
-      Self::Cancelled => "cancelled",
-      Self::RunnerLost => "runner_lost",
-      Self::NoRunner => "no_runner",
-    }
-  }
-
-  /// Whether the recording kept a spec: it ran and ended on its own terms.
-  #[must_use]
-  pub const fn keeps_spec(self) -> bool {
-    matches!(self, Self::Stopped | Self::TimeLimit | Self::Idle)
-  }
-}
-
-/// How a recording ended, as the runner reports it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordingOutcome {
-  pub end: RecordingEnd,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub spec: Option<String>,
-  /// ferridriver's actions, in order.
-  #[serde(default)]
-  pub actions: Vec<serde_json::Value>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub error: Option<String>,
 }
 
 #[cfg(feature = "websocket")]

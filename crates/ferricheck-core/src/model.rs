@@ -116,16 +116,32 @@ text_enum!(JobKind {
   Run = "run",
   Trial = "trial",
   Explore = "explore",
+  /// What runners from before sessions advertise for recordings. Nothing
+  /// is queued as this kind any more; it is read so their claims parse.
   Recording = "recording",
   /// One unit of a suite run: a group of a CI suite's tests.
   Suite = "suite",
+  /// A browser kept alive for someone elsewhere to drive (see
+  /// `crate::session`).
+  Session = "session",
 });
 
 impl JobKind {
   /// What a runner of the first protocol, which advertises nothing, can
   /// run: everything that existed before it stopped being current.
   pub const FIRST_PROTOCOL: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Recording];
+  /// What a current runner runs.
+  pub const CURRENT: &'static [Self] = &[Self::Run, Self::Trial, Self::Explore, Self::Suite, Self::Session];
 }
+
+text_enum!(
+  /// What a session offers whoever drives it: ferridriver's session
+  /// protocol (screencast, input and the recorder, through the session's
+  /// socket), a Chrome `DevTools` Protocol endpoint for Playwright-compatible
+  /// clients and agent frameworks, or ferridriver's MCP server over HTTP.
+  #[derive(Default)]
+  SessionKind { #[default] Ferridriver = "ferridriver", Cdp = "cdp", Mcp = "mcp" }
+);
 
 text_enum!(
   /// Which ferridriver command runs a suite: `test` for JS/TS specs, `bdd`
