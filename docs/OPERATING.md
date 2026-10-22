@@ -38,8 +38,148 @@
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept; hourly rollups are kept 400 days |
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
-settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`
-and `FERRICHECK_ALLOW_PRIVATE_TARGETS`.
+settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
+`FERRICHECK_ALLOW_PRIVATE_TARGETS`, `FERRICHECK_CA_FILE` and
+`FERRICHECK_RUNNER_LISTEN`; see the private location guide below.
+
+The control plane's own traces go to an OpenTelemetry collector when the
+binary is built with `cargo build --release -p ferricheck --features otel`
+and `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`)
+is set. It speaks OTLP/HTTP with protobuf and reads the other standard
+variables, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` (default
+`ferricheck`) and `OTEL_RESOURCE_ATTRIBUTES`. Without the feature, or
+without an endpoint, nothing is exported.
+
+## Private locations inside a company network
+
+A private location is a set of runners you run; they only call out to the
+control plane, over HTTPS, so nothing needs to be opened inbound.
+
+1. Create the location under Settings, Locations, add a runner and copy its
+   token.
+2. Start the runner where it can reach the services to watch:
+
+   ```bash
+   FERRICHECK_URL=https://ferricheck.example.com \
+   FERRICHECK_RUNNER_TOKEN=fcr_... \
+   FERRICHECK_ALLOW_PRIVATE_TARGETS=true \
+   FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \
+   ferricheck runner
+   ```
+
+3. Point your platform's probes at it: `/healthz` answers 200 while the
+   runner's claim loop is turning (a liveness probe), `/readyz` while the
+   control plane has answered a claim in the last two minutes (a readiness
+   probe). `/metrics` is Prometheus text:
+   `ferricheck_runner_queued_jobs` (jobs due at the location that no runner
+   has taken, the gauge to autoscale on), `ferricheck_runner_running_jobs`,
+   `ferricheck_runner_slots`, `ferricheck_runner_running_browsers`,
+   `ferricheck_runner_browser_slots`,
+   `ferricheck_runner_last_poll_timestamp_seconds`,
+   `ferricheck_runner_claim_failures_total`, and `ferricheck_runner_info` and
+   `ferricheck_runner_browser_info` with the versions as labels. Like the
+   control plane's, these are unauthenticated; keep the port off the
+   internet.
+
+### Proxies
+
+The runner reads `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (or
+their lowercase forms) once, at start, for two kinds of traffic:
+
+- Its own connection to the control plane.
+- HTTP, multistep and SSL checks. A TLS target is reached through a
+  `CONNECT` tunnel, so certificates and client certificates work end to end;
+  a plain HTTP target is requested from the proxy in absolute form. Only
+  `http://` proxy URLs are supported for checks; credentials in the URL
+  (`http://user:password@proxy:3128`) are sent as `Proxy-Authorization`.
+
+`NO_PROXY` takes host names (matching subdomains too), IP addresses and
+CIDR ranges, comma separated, and `*` for everything. Both kinds of traffic
+read the same variables, so a runner that reaches the control plane
+through the proxy but internal services directly lists those services in
+`NO_PROXY`:
+
+```bash
+HTTPS_PROXY=http://proxy.corp.example.com:3128 \
+NO_PROXY=.corp.example.com,10.0.0.0/8 \
+ferricheck runner
+```
+
+TCP and DNS checks connect directly. A check going through the proxy shows
+the proxy's address as the remote address on the run page. A runner left
+on the default, refusing private targets, resolves a target's name itself
+before using the proxy and refuses it if any address is private, so such a
+runner needs DNS that resolves public names. Browser checks do not use these
+settings yet.
+
+### Certificate authorities and client certificates
+
+- A proxy that inspects TLS, or internal services signed by a company CA:
+  give the runner the CA's certificates in PEM with
+  `FERRICHECK_CA_FILE=/etc/ssl/corp-ca.pem` (`--ca-file`). They are trusted
+  beside the public roots for the control plane connection and for every
+  HTTP, multistep and SSL check.
+- One location's services: set the location's Network defaults (a trusted
+  CA, a client certificate and its key) on the Locations page. Checks at
+  the location use them unless they set their own.
+- One check: its Options (HTTP), its certificate fields (SSL) or the
+  section under its steps (multistep). A multistep step may also carry its
+  own `tls` through the API.
+
+CA bundles and client certificates are public and can be pasted as PEM; the
+private key must be a secret, referenced as `{{NAME}}` (add it under
+Secrets with "Several lines" on, so its line breaks survive). Like every
+secret, it is decrypted only into the job that references it. A runner
+whose check cannot use its material (a secret not found, PEM that does not
+parse) records an error the check is to blame for.
+
+Through the API and `deploy`, the same options are a `tls` object:
+
+```toml
+[[check]]
+key = "intranet"
+name = "Intranet"
+kind = "http"
+config = { url = "https://intranet.corp.example.com/health", tls = {
+  caBundle = "{{CORP_CA}}", clientCert = "{{CLIENT_CERT}}", clientKey = "{{CLIENT_KEY}}",
+} }
+```
+
+### When a location loses its runners
+
+A private location whose runners have all been silent for its alert delay
+(10 minutes by default, set per location on the Locations page, or off) is
+reported once, and again when a runner is back. A runner older than the
+control plane is reported once per version. The reports go to the channels
+chosen under Settings, Observability, Location alerts; with none chosen,
+the organization's owners and admins are emailed. PagerDuty and other
+incident tools receive an offline report and its recovery under one
+deduplication key, so the recovery resolves the page.
+
+## Trace correlation and OpenTelemetry export
+
+Under Settings, Observability:
+
+- Trace propagation (on by default) sends a W3C `traceparent` with a fresh
+  trace id per run on every request of HTTP and multistep checks, with an
+  optional `tracestate`. A check that sets its own `traceparent` header
+  keeps it. The run page shows the trace id, linked through the trace link
+  template you set (`https://tracing.example.com/trace/{traceId}`).
+- OpenTelemetry export sends one span per run to an OTLP/HTTP endpoint,
+  JSON encoded, with `ferricheck.check.*`, `ferricheck.location.*`,
+  `ferricheck.run.*` and `ferricheck.timing.*_ms` attributes and the run's
+  own trace and span ids, so the target's spans appear under it. A base URL
+  gets `/v1/traces` added. Headers (an API key) are stored encrypted and
+  never shown again. Spans travel the notification outbox, so a collector
+  that is down receives them once it is back; one that refuses a span with
+  a 4xx other than 408 or 429 is not retried. The page shows how the last
+  export went. The endpoint must be HTTPS (or HTTP to localhost) and, like
+  webhooks, may not be a private address unless
+  `FERRICHECK_ALLOW_PRIVATE_EGRESS` is set.
+
+Every run also records the runner, its version, its ferridriver build and,
+for browser and performance checks, the browser and its version, and keeps
+them after the run's job is deleted.
 
 ## Security notes
 

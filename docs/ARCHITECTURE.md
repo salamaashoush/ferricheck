@@ -29,7 +29,9 @@ MCP endpoint keeps no session either: each tool call forwards to the API
 in-process with the caller's key, so any replica answers it.
 
 Runners only make outbound HTTPS requests to the control plane, so a private
-location is a runner inside a customer's network with nothing exposed.
+location is a runner inside a customer's network with nothing exposed. A
+runner can serve `/healthz`, `/readyz` and `/metrics` on a port of its own
+for the platform it is deployed on; the control plane never calls it.
 
 ## Hot paths and what keeps them fast
 
@@ -141,6 +143,59 @@ compared and restored. A test of an unsaved definition is a `trial` job: its
 report and artifacts live on the job, it keeps its trace whatever the
 capture policy, and it is called off with a reason if no runner takes it
 within two minutes.
+
+## Provenance and tracing
+
+Every claim carries the runner's version, its `ferridriver --version`, its
+slots and its jobs in flight; the runner asks each browser for its version
+the first time a check needs it (`ferridriver run` launching it once) and
+again hourly. The run row copies the runner's id, name and versions and the
+browser's name and version when it is recorded, rather than joining
+through its job: jobs are deleted two days after they finish and runners
+can be revoked.
+
+When an organization leaves trace propagation on (the default), the
+control plane gives each job of an HTTP, multistep or browser check fresh
+W3C trace and span ids. The runner sends `traceparent` (and the
+organization's `tracestate`, if any) with every request the check makes,
+unless the check sets its own, and reports the ids back once a request went
+out; the run keeps them, and the run page links them through the
+organization's trace URL template. The span id stands for the run itself,
+so the target's spans become its children.
+
+With an OTLP endpoint configured, recording a run also queues one span for
+it in the notification outbox, in the run's transaction: the run's trace
+and span ids when it has them, check, location, status, error cause and
+phase timings as attributes. The notifier posts it with the OTLP/HTTP JSON
+encoding through the egress client, retries like any alert, and gives up
+at once on a 4xx other than 408 and 429. Sent spans are deleted after a
+day. The control plane's own traces go out over OTLP when the binary is
+built with the `otel` feature and `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+## Private locations
+
+A private location can hold TLS defaults: a CA bundle and a client
+certificate and key, each usually a secret reference. When a runner takes a
+job, the location's values fill in whatever the check's own `tls` leaves
+unset, before the job's secrets are chosen, so the material travels only
+inside the jobs that use it. HTTP, multistep and SSL checks build a rustls
+config for the run with the extra roots and the client identity; the
+runner's own `--ca-file` adds roots to every check and to its connection to
+the control plane. HTTP, multistep and SSL checks reach their targets
+through the proxy `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` name (a
+`CONNECT` tunnel for TLS, the absolute request form for plain HTTP); a
+runner that may not reach private addresses checks every address the
+target's name has before handing it to the proxy.
+
+The location health loop runs every 30 seconds, after a two-minute grace at
+startup so an outage of the control plane is not read as one of every
+location. It claims locations and runners with `FOR UPDATE SKIP LOCKED`. A
+location whose runners have all been silent for its `offline_alert_minutes`
+is marked and reported once; a runner calling in again clears it with a
+recovery message sharing the alert's deduplication key. A runner older than
+the control plane is reported once per pair of versions. These alerts go
+through the outbox to the channels the organization picked for them, or by
+email to its owners and admins.
 
 ## Alerting
 
