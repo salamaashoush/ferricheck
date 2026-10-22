@@ -49,8 +49,9 @@
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
 settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
-`FERRICHECK_ALLOW_PRIVATE_TARGETS`, `FERRICHECK_CA_FILE` and
-`FERRICHECK_RUNNER_LISTEN`; see the private location guide below.
+`FERRICHECK_RUNNER_LABELS`, `FERRICHECK_ALLOW_PRIVATE_TARGETS`,
+`FERRICHECK_CA_FILE` and `FERRICHECK_RUNNER_LISTEN`; see the private location
+guide and the runners section below.
 
 The control plane's own traces go to an OpenTelemetry collector when the
 binary is built with `cargo build --release -p ferricheck --features otel`
@@ -79,8 +80,8 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
 
 3. Point your platform's probes at it: `/healthz` answers 200 while the
    runner's claim loop is turning (a liveness probe), `/readyz` while the
-   control plane has answered a claim in the last two minutes (a readiness
-   probe). `/metrics` is Prometheus text:
+   control plane has answered a claim or heartbeat in the last two minutes
+   (a readiness probe). `/metrics` is Prometheus text:
    `ferricheck_runner_queued_jobs` (jobs due at the location that no runner
    has taken, the gauge to autoscale on), `ferricheck_runner_running_jobs`,
    `ferricheck_runner_slots`, `ferricheck_runner_running_browsers`,
@@ -90,6 +91,58 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
    `ferricheck_runner_browser_info` with the versions as labels. Like the
    control plane's, these are unauthenticated; keep the port off the
    internet.
+
+## Runners, slots and the queue
+
+A runner tells the control plane what it can do on every claim and
+heartbeat, and the Locations page shows it: the browsers that launched
+(each is started once when the runner starts, and hourly), its OS and
+architecture, how many of its job and browser slots are busy, and its
+labels. It is offered only work it can start now, so a runner with every
+browser slot busy takes HTTP work but no browser checks until one frees.
+
+- `FERRICHECK_RUNNER_LABELS=gpu,region:eu` labels a runner: lowercase
+  letters, digits and `:._-/`, at most 32. Work that asks for labels goes
+  only to runners carrying all of them. Nothing asks for labels yet; suites
+  will.
+- Work is taken in priority order: scheduled runs and their retries first,
+  then work a person waits on (Run now, tests, drafts, recordings), then runs
+  triggered through the API from CI. Within a priority the organization with
+  the fewest jobs running at the location goes first, so one tenant's burst
+  shares a public location with everyone's monitors.
+- A scheduled run that no runner starts within the check's interval is
+  skipped and recorded as not run (shown as not judged), rather than run
+  late; the next one is queued on time.
+- Work that no runner at its location can run, such as a Firefox check
+  where every runner reports only Chromium, is settled 30 seconds after it
+  falls due with what it needs, rather than waiting until it expires.
+- A job taken away while it runs (its check deleted, its recording
+  cancelled) stops within seconds: the runner's heartbeat hears at once and
+  the runner asks ferridriver to stop, killing it after five seconds.
+- A runner that loses touch keeps its jobs for 90 seconds; work is handed
+  to another runner at most three times, and that never spends one of the
+  check's retries.
+- Artifacts upload as streams, four at a time. With `s3://` storage the
+  runner puts them straight into the bucket through presigned URLs, so
+  runners need to reach the bucket; one that cannot falls back to streaming
+  through the control plane. A file over 512 MiB is not kept, and the run
+  says so.
+
+`GET /api/v1/orgs/{org}/locations/{id}/queue` lists due work waiting at a
+location by what it needs (kind, resource, browser, labels, isolation,
+priority), with how long the oldest has waited and whether any runner
+there can run it. The control plane's `/metrics` has the same as
+`ferricheck_queue_depth{location,kind,resource,browser,labels,isolation,priority}`,
+the gauge to autoscale a pool on, beside `ferricheck_offers_expired_total`
+(offers a runner did not acknowledge in time) and
+`ferricheck_jobs_unrunnable_total`.
+
+Upgrade the control plane before its runners. A runner from before
+capabilities keeps working against a newer control plane for at least one
+release: it is handed jobs as before and treated as able to run anything,
+so it is never offered labelled work. A newer runner against an older
+control plane logs that the control plane must be upgraded and takes no
+work.
 
 ### Proxies
 
@@ -309,12 +362,14 @@ within a few minutes.
 
 A run that ends in `error` because of ferricheck itself (a runner that
 stopped responding, a job that could not be prepared, ferridriver unable to
-start) is shown as not judged. It is retried at once from another of the
+start, no runner at the location able to run it) is shown as not judged. It is retried at once from another of the
 check's locations when one has a runner online, and never opens or holds an
 incident, notifies anyone, or counts against uptime. A script that does not
 compile or defines no tests is the check's own error and counts like a
-failure. `ferricheck_platform_errors_total` counts the first kind; a rising
-rate points at a runner or location to look after.
+failure. A scheduled run no runner started within its interval is
+recorded the same way, as not run, and is not retried. `ferricheck_platform_errors_total`
+counts the first kind; a rising rate points at a runner or location to look
+after.
 
 ## Variables, secrets and environments
 

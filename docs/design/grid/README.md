@@ -64,7 +64,9 @@ query hands a worker only jobs whose requirements it satisfies and for which
 it has a free slot of the right resource, so a worker never takes browser
 work it cannot start (today it does, and the lease runs while the job waits
 locally). A requirement no worker in the pool has ever advertised fails the
-job at creation instead of leaving it queued.
+job shortly after it falls due instead of leaving it queued: 30 seconds
+later, so a worker restarting has time to advertise again, and in one sweep
+rather than in every path that queues work.
 
 ### Jobs
 

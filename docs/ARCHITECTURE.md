@@ -17,8 +17,8 @@ they fail, but never sits in the run path: a scheduled run is a plain script.
                                               | Postgres (state, queue, LISTEN/NOTIFY)
                                               | object store (artifacts: fs or S3)
             +---------------------------------+----------------------------------------+
-            | runner (ferricheck runner), one per location, any number per location     |
-            | long-poll claim -> execute (http, tcp, browser via ferridriver) -> report |
+            | runner (ferricheck runner), any number per location                      |
+            | claim offers -> ack -> execute -> stream artifacts -> report; heartbeat  |
             +--------------------------------------------------------------------------+
 ```
 
@@ -36,10 +36,19 @@ for the platform it is deployed on; the control plane never calls it.
 
 ## Hot paths and what keeps them fast
 
-- **Claiming a job.** One `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP
-  LOCKED)` against a partial index over queued rows. A runner with nothing to
-  do long-polls; the API parks it on a per-location `Notify` that the
-  scheduler's `NOTIFY` wakes, so idle runners cost no queries.
+- **Claiming a job.** One statement: rank the location's due, queued jobs
+  the runner fits (priority, then the organization holding fewest jobs
+  there counting the ones this claim hands it, then whichever must start
+  soonest), lock down that ranking with `FOR UPDATE SKIP LOCKED` up to the
+  runner's free CPU and browser slots, and mark them offered. Matching
+  compares plain arrays (`job_matches`), and ranking reads every due job at
+  the location, so a claim costs a sort over that location's backlog:
+  nothing while runners keep up, about 70 ms with 20,000 jobs waiting at
+  one location. Locking walks only a window of the ranking (four times the
+  room, plus 64) by primary key and skips rows another claim holds, so
+  concurrent claims share the head of the queue rather than collide on it. A runner with nothing to do long-polls; the API parks it
+  on a per-location `Notify` that the scheduler's `NOTIFY` wakes, so idle
+  runners cost no queries.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
   rollup, update the check's state, open or resolve an incident, enqueue
   notifications. No read-modify-write outside it.
@@ -264,6 +273,87 @@ report and artifacts live on the job, it keeps its trace whatever the
 capture policy, and it is called off with a reason if no runner takes it
 within two minutes.
 
+## Executing work
+
+Every kind of work (a scheduled or manual run, a test of an unsaved
+definition, a draft's exploration, a recording) is a row in `jobs`, and a
+runner is a worker in the pool its location stands for.
+
+- **Capabilities.** On every claim and heartbeat a runner sends what it can
+  do: the job kinds it runs, the browsers that launched when asked (each is
+  launched once at startup and hourly), its ferridriver build, OS and
+  architecture, free and total slots per resource (CPU slots for every job,
+  browser slots for browser work), the labels its operator gave it
+  (`--labels gpu,region:eu`) and its isolation (`process`; `sandbox` is the
+  public pools' later). `runners.capabilities` keeps the latest.
+- **Requirements and priority.** A `BEFORE INSERT` trigger fills each job's
+  `resource`, `browser` and `priority` from the work, so every path that
+  queues one gets them: browser checks need the browser they name,
+  performance, accessibility, exploring and recording need Chromium; `labels`
+  and `isolation` default to none and `process`. Scheduled runs and their
+  retries are priority 30, work a person waits on 20, runs triggered through
+  the API 10. A test pins the trigger to `CheckKind::uses_browser`.
+- **Matching.** The claim hands a runner only jobs `job_fits` its
+  capabilities (kind, browser, labels it carries all of, isolation) and no
+  more browser jobs than it has free browser slots, so a browser job never
+  waits on a runner holding a lease. Due work no runner at its location has
+  ever said it can run is settled 30 seconds after it fell due, with what it
+  needs: a run as a platform error, anything else called off. Settling at
+  enqueue instead would mean nine queueing paths, one of them a bulk
+  `INSERT ... SELECT`, each reading every runner's advertisement, and would
+  fail work while a runner restarts.
+- **Deadline.** A scheduled run must start within one interval of being
+  queued. One that cannot is never offered, a late acknowledgement is
+  refused with `410`, and the reaper records it as not run: a platform
+  error, so unjudged, and not retried, since a retry would start later
+  still. It does not hold up the next scheduled run.
+- **Offer, acknowledge, lease.** A claim marks jobs `offered` with a 15
+  second expiry and returns each with a job token. The runner reserves the
+  slots, then acknowledges with `POST /runner/v1/jobs/{job}/ack`, which turns
+  the offer into a 90 second lease and answers with the job itself, secrets
+  included; an offer the runner has no room for is released at once, and
+  one nobody acknowledges goes back to the queue within two seconds of
+  expiring.
+- **Heartbeats and cancellation.** `POST /runner/v1/heartbeat` renews the
+  leases of the jobs the runner lists and long-polls for up to 20 seconds.
+  A trigger on `jobs` notifies `fc_cancel` whenever a held job is
+  cancelled, requeued or deleted (a cascade from its check, project or
+  location included); the replica holding the runner's heartbeat answers at
+  once with the job, and the runner sends its ferridriver child SIGTERM and
+  SIGKILL five seconds later. A job the runner lists whose lease is gone is
+  in the answer too, which is the pull fallback.
+- **Attempts and deliveries.** `attempt` counts the check's own retries;
+  `delivery` counts how often the platform handed the work to a runner that
+  started it. A lost lease requeues the same attempt, and a platform error is
+  retried elsewhere as the same attempt with its delivery count carried, so
+  neither spends a retry or changes what an `on_retry` capture keeps. Work
+  is delivered at most three times.
+- **Job tokens.** A job's token is minted with its offer and stored hashed;
+  it can acknowledge, release, upload, post progress, report and drive the
+  recording socket for that job alone, while it is offered or leased. The
+  runner token claims and sends heartbeats. A per-process session token
+  rotated on heartbeat is left for when workers run code from more than one
+  tenant.
+- **Artifacts.** The runner uploads a job's files four at a time, each
+  streamed from disk. `POST /runner/v1/jobs/{job}/artifacts` answers with a
+  presigned `PUT` when the store is S3, or none, and then the file streams
+  through `PUT .../artifacts/{name}`, which writes it to the store as it
+  arrives, outside the API's 60 second timeout. Anything declared over
+  512 MiB is refused with a reason. The report keeps only artifacts the
+  store holds, at the size it holds: S3 will not sign the size into a
+  presigned URL, so an object over the limit is deleted then, and one that
+  never arrived is named in the run's capture note.
+- **Queue depth.** `GET /api/v1/orgs/{org}/locations/{id}/queue` and the
+  `ferricheck_queue_depth` gauge count due jobs per location and
+  requirement, read from the database at each scrape.
+
+The protocol is versioned. A runner of the first protocol advertises
+nothing; the control plane leases it jobs at once as before (matching it as
+able to run anything with no labels), renews them from its claims, and
+accepts its runner token on the job routes for jobs leased without a
+token. A current runner refuses to work against a control plane that
+answers without a protocol version, so upgrade the control plane first.
+
 ## Variables, secrets and environments
 
 A check reads `{{NAME}}` in its HTTP, multistep, TCP, DNS and SSL fields
@@ -372,10 +462,10 @@ from it.
 
 ## Provenance and tracing
 
-Every claim carries the runner's version, its `ferridriver --version`, its
-slots and its jobs in flight; the runner asks each browser for its version
-the first time a check needs it (`ferridriver run` launching it once) and
-again hourly. The run row copies the runner's id, name and versions and the
+Every claim and heartbeat carries the runner's version and capabilities,
+its `ferridriver --version` and browser builds among them; the runner asks
+each browser for its version at startup (`ferridriver run` launching it
+once) and again hourly. The run row copies the runner's id, name and versions and the
 browser's name and version when it is recorded, rather than joining
 through its job: jobs are deleted two days after they finish and runners
 can be revoked.
