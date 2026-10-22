@@ -1,0 +1,488 @@
+#![cfg(test)]
+
+//! `ferricheck run` end to end, on real sockets: the control plane with
+//! its background loops, a runner, ferridriver, and the CLI binary shipping
+//! a spec suite and a feature suite from a directory and following them to
+//! their verdicts.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ferricheck_runner::RunnerConfig;
+use ferricheck_server::config::{Role, ServerConfig, Signup};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tokio_util::sync::CancellationToken;
+
+const ORIGIN: &str = "http://localhost:3000";
+
+fn config(storage: &Path) -> ServerConfig {
+  ServerConfig {
+    database_url: "postgres://unused".to_owned(),
+    database_pool: 8,
+    bind: "127.0.0.1:0".parse().unwrap(),
+    public_url: ORIGIN.parse().unwrap(),
+    secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    storage: format!("file://{}", storage.display()),
+    smtp_url: None,
+    mail_from: "ferricheck <alerts@example.com>".to_owned(),
+    anthropic_api_key: None,
+    ai_model: "test".to_owned(),
+    ai_url: "https://api.anthropic.com".parse().unwrap(),
+    retention_days: 90,
+    github_client_id: None,
+    github_client_secret: None,
+    google_client_id: None,
+    google_client_secret: None,
+    oauth_test_base: None,
+    vendor_test_base: None,
+    stripe_secret_key: None,
+    stripe_webhook_secret: None,
+    stripe_team_price: None,
+    stripe_api_base: "https://api.stripe.com".parse().unwrap(),
+    signup: Signup::Open,
+    trust_proxy: false,
+    auth_attempts: 20,
+    allow_private_egress: true,
+    dns_resolver: None,
+    internal_url: None,
+    recording_max_minutes: 15,
+    recording_idle_seconds: 300,
+    role: Role::All,
+  }
+}
+
+/// A pool of the test's own: the listener, the runner and the background
+/// loops each hold a connection, more than sqlx's shared test pools allow.
+async fn system<F, Fut>(connect: PgConnectOptions, test: F)
+where
+  F: FnOnce(PgPool) -> Fut,
+  Fut: Future<Output = ()>,
+{
+  let pool = PgPoolOptions::new()
+    .max_connections(10)
+    .connect_with(connect)
+    .await
+    .expect("connecting to the test database");
+  test(pool.clone()).await;
+  pool.close().await;
+}
+
+fn ferridriver() -> PathBuf {
+  std::env::var_os("FERRICHECK_FERRIDRIVER").map_or_else(|| "ferridriver".into(), Into::into)
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+  let path = root.join(path);
+  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+  std::fs::write(path, text).unwrap();
+}
+
+/// A spec suite: a serial group, a test that fails once and passes on its
+/// retry, one reading a secret, and one that fails for good, kept apart so
+/// a run can leave it out.
+fn spec_suite(root: &Path) {
+  write(root, "ferridriver.toml", "[test]\ntestDir = \"tests\"\nretries = 1\n");
+  write(root, "tests/helper.ts", "export const double = (n: number) => n * 2;\n");
+  write(
+    root,
+    "tests/math.spec.ts",
+    r"import { test, expect } from '@ferridriver/test';
+import { double } from './helper';
+
+test('doubles', async () => {
+  expect(double(2)).toBe(4);
+});
+
+test('passes on its retry', async ({}, info) => {
+  expect(info.retry).toBe(1);
+});
+
+test('reads its secret', async () => {
+  console.log('greeting is ' + process.env.GREETING);
+  expect(process.env.GREETING).toBe('hello-secret-value');
+});
+
+test.describe.serial('checkout', () => {
+  test('adds to cart', async () => {});
+  test('pays', async () => {});
+});
+",
+  );
+  write(
+    root,
+    "tests/broken.spec.ts",
+    r"import { test, expect } from '@ferridriver/test';
+
+test('is broken', async () => {
+  expect(1).toBe(2);
+});
+",
+  );
+}
+
+/// A feature suite with a scenario outline.
+fn feature_suite(root: &Path) {
+  write(
+    root,
+    "ferridriver.toml",
+    "[test]\nfeatures = [\"features/**/*.feature\"]\nsteps = [\"features/steps/**/*.ts\"]\n",
+  );
+  write(
+    root,
+    "features/math.feature",
+    "Feature: Math
+
+  Scenario: adding
+    Given the number 1
+    When I add 1
+    Then the result is 2
+
+  Scenario Outline: doubling
+    Given the number <n>
+    When I add <n>
+    Then the result is <r>
+
+    Examples:
+      | n | r |
+      | 1 | 2 |
+      | 2 | 4 |
+",
+  );
+  write(
+    root,
+    "features/steps/math.ts",
+    r"Given('the number {int}', (world, n) => {
+  world.value = n;
+});
+When('I add {int}', (world, n) => {
+  world.value += n;
+});
+Then('the result is {int}', (world, r) => {
+  if (world.value !== r) throw new Error(`expected ${r}, got ${world.value}`);
+});
+",
+  );
+}
+
+struct Cli {
+  url: String,
+  org: String,
+  key: String,
+}
+
+struct Ran {
+  code: i32,
+  stdout: String,
+  stderr: String,
+}
+
+impl Cli {
+  async fn run(&self, dir: &Path, args: &[&str]) -> Ran {
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
+      .arg("run")
+      .args(args)
+      .current_dir(dir)
+      .env("FERRICHECK_URL", &self.url)
+      .env("FERRICHECK_ORG", &self.org)
+      .env("FERRICHECK_API_KEY", &self.key)
+      .env("FERRICHECK_PROJECT", "default")
+      .env("FERRICHECK_FERRIDRIVER", ferridriver())
+      .env_remove("GITHUB_ACTIONS")
+      .env_remove("GITLAB_CI")
+      .env_remove("BUILDKITE")
+      .output()
+      .await
+      .expect("running ferricheck run");
+    Ran {
+      code: output.status.code().unwrap_or(-1),
+      stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+      stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+  }
+}
+
+/// The run id `ferricheck run` printed.
+fn run_id(ran: &Ran) -> String {
+  let line = ran
+    .stdout
+    .lines()
+    .find(|line| line.starts_with("suite run "))
+    .unwrap_or_else(|| panic!("no suite run in:\n{}\n{}", ran.stdout, ran.stderr));
+  line["suite run ".len()..].split(':').next().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgConnectOptions) {
+  system(connect, |pool| async move {
+    let scratch = std::env::temp_dir().join(format!("ferricheck-run-e2e-{}", uuid::Uuid::now_v7()));
+    let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+    ferricheck_server::engine::spawn_hub(&state);
+    ferricheck_server::engine::spawn_all(&state);
+    let router = ferricheck_server::api::router(state.clone(), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .unwrap();
+    });
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let api = |path: &str| format!("{base}/api/v1{path}");
+    let signup = http
+      .post(api("/auth/signup"))
+      .header("origin", ORIGIN)
+      .json(
+        &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                     "organization": "Acme" }),
+      )
+      .send()
+      .await
+      .unwrap();
+    assert!(signup.status().is_success());
+    let cookie = signup.headers()["set-cookie"]
+      .to_str()
+      .unwrap()
+      .split(';')
+      .next()
+      .unwrap()
+      .to_owned();
+    let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let post = |path: String, body: Value| {
+      let (http, cookie) = (http.clone(), cookie.clone());
+      async move {
+        let response = http
+          .post(path)
+          .header("origin", ORIGIN)
+          .header("cookie", cookie)
+          .json(&body)
+          .send()
+          .await
+          .unwrap();
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        assert!(status.is_success(), "{status}: {body}");
+        body
+      }
+    };
+    let location = post(api(&format!("/orgs/{org}/locations")), json!({ "name": "Office" })).await;
+    let location = location["id"].as_str().unwrap().to_owned();
+    let runner = post(
+      api(&format!("/orgs/{org}/locations/{location}/runners")),
+      json!({ "name": "grid-1" }),
+    )
+    .await;
+    let key = post(
+      api(&format!("/orgs/{org}/api-keys")),
+      json!({ "name": "ci", "scopes": ["suites:run"] }),
+    )
+    .await;
+    post(
+      api(&format!("/orgs/{org}/secrets")),
+      json!({ "name": "GREETING", "value": "hello-secret-value" }),
+    )
+    .await;
+
+    let shutdown = CancellationToken::new();
+    let worker = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: base.parse().unwrap(),
+        token: runner["token"].as_str().unwrap().to_owned(),
+        concurrency: 4,
+        browsers: 4,
+        ferridriver: ferridriver(),
+        work_dir: Some(scratch.join("worker")),
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+      },
+      shutdown.clone(),
+    ));
+
+    let cli = Cli {
+      url: base.clone(),
+      org: org.clone(),
+      key: key["token"].as_str().unwrap().to_owned(),
+    };
+    let get = |path: String| {
+      let (http, cookie) = (http.clone(), cookie.clone());
+      async move {
+        http
+          .get(path)
+          .header("cookie", cookie)
+          .send()
+          .await
+          .unwrap()
+          .json::<Value>()
+          .await
+          .unwrap()
+      }
+    };
+
+    // The specs, leaving the broken file out: the flaky test passes on its
+    // retry, so the verdict is a pass.
+    let specs = scratch.join("specs");
+    spec_suite(&specs);
+    let junit = scratch.join("reports/specs.xml");
+    let ran = cli
+      .run(
+        &specs,
+        &[
+          "--location",
+          "office",
+          "--unit-seconds",
+          "1",
+          "--env",
+          "GREETING",
+          "--timeout",
+          "120",
+          "--reporter",
+          &format!("junit={}", junit.display()),
+          // A file filter is a glob under the config's testDir, as for
+          // `ferridriver test` itself.
+          "--",
+          "math.spec.ts",
+        ],
+      )
+      .await;
+    assert_eq!(ran.code, 0, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(
+      ran.stdout.contains("listed 5 tests with ferridriver test"),
+      "{}",
+      ran.stdout
+    );
+    assert!(
+      ran.stdout.contains("retry    tests/math.spec.ts › passes on its retry"),
+      "{}",
+      ran.stdout
+    );
+    assert!(
+      ran.stdout.contains("flaky    tests/math.spec.ts › passes on its retry"),
+      "{}",
+      ran.stdout
+    );
+    assert!(
+      ran.stdout.contains("passed: 5 tests: 4 passed, 1 flaky, 0 failed"),
+      "{}",
+      ran.stdout
+    );
+    let id = run_id(&ran);
+    let run = get(api(&format!("/orgs/{org}/suite-runs/{id}"))).await;
+    assert_eq!(run["status"], "passed", "{run}");
+    let units = run["units"].as_array().unwrap();
+    assert_eq!(units.len(), 4, "three tests alone and the serial group whole: {run}");
+    assert!(units.iter().all(|unit| unit["status"] == "passed"), "{run}");
+    assert!(units.iter().any(|unit| unit["tests"] == 2));
+    let tests = get(api(&format!("/orgs/{org}/suite-runs/{id}/tests"))).await;
+    let flaky: Vec<&Value> = tests
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|t| t["outcome"] == "flaky")
+      .collect();
+    assert_eq!(flaky.len(), 1, "{tests}");
+    assert_eq!(
+      flaky[0]["attempts"].as_array().unwrap().len(),
+      2,
+      "both attempts are kept"
+    );
+    let report = std::fs::read_to_string(&junit).unwrap();
+    assert!(report.contains("<testsuites"), "{report}");
+    assert_eq!(report.matches("<testcase").count(), 5, "{report}");
+    let mut events = String::new();
+    for unit in units {
+      let lines = http
+        .get(api(&format!(
+          "/orgs/{org}/suite-runs/{id}/units/{}/events",
+          unit["id"].as_str().unwrap()
+        )))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+      events.push_str(&lines);
+    }
+    assert!(
+      !events.contains("hello-secret-value"),
+      "the secret reached the control plane: {events}"
+    );
+    assert!(events.contains("greeting is <secret>GREETING</secret>"), "{events}");
+
+    // The broken test fails for good: exit 1, and a run of the whole
+    // suite again ships nothing it already has.
+    let ran = cli
+      .run(
+        &specs,
+        &["--location", "office", "--env", "GREETING", "--timeout", "120"],
+      )
+      .await;
+    assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(
+      ran.stdout.contains("failed   tests/broken.spec.ts › is broken"),
+      "{}",
+      ran.stdout
+    );
+    assert!(
+      ran.stdout.contains("(1 new,"),
+      "only the listing is new: {}",
+      ran.stdout
+    );
+    assert!(
+      ran.stderr.contains("failed: 6 tests: 4 passed, 1 flaky, 1 failed"),
+      "{}",
+      ran.stderr
+    );
+
+    // Features, found without --bdd since the directory has no specs.
+    let features = scratch.join("features");
+    feature_suite(&features);
+    let ran = cli
+      .run(
+        &features,
+        &[
+          "--location",
+          "office",
+          "--timeout",
+          "120",
+          "--reporter",
+          "junit=bdd.xml",
+        ],
+      )
+      .await;
+    assert_eq!(ran.code, 0, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(
+      ran.stdout.contains("listed 3 tests with ferridriver bdd"),
+      "{}",
+      ran.stdout
+    );
+    assert!(ran.stdout.contains("Math › doubling › Example #2"), "{}", ran.stdout);
+    let report = std::fs::read_to_string(features.join("bdd.xml")).unwrap();
+    assert_eq!(report.matches("<testcase").count(), 3, "{report}");
+
+    // A suite that does not list cleanly ships nothing.
+    write(
+      &features,
+      "features/broken.feature",
+      "Feature: Broken\n\n  Scenario: flies\n    Given I can fly\n",
+    );
+    let ran = cli.run(&features, &["--bdd", "--location", "office"]).await;
+    assert_eq!(ran.code, 1, "{}", ran.stderr);
+    assert!(ran.stderr.contains("does not list cleanly"), "{}", ran.stderr);
+
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(30), worker).await;
+    state.shutdown.cancel();
+    std::fs::remove_dir_all(&scratch).ok();
+  })
+  .await;
+}

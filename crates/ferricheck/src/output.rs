@@ -8,7 +8,8 @@
 //! ```
 //!
 //! The exit code is 0 on success, 2 when the command needs confirming
-//! (`--yes`), and 1 for anything else.
+//! (`--yes`), 3 when `run` has no verdict (the platform could not run the
+//! suite, or it was cancelled), and 1 for anything else.
 
 use std::process::ExitCode;
 
@@ -60,6 +61,9 @@ impl std::fmt::Display for Failure {
 impl std::error::Error for Failure {}
 
 pub const CONFIRMATION_EXIT: u8 = 2;
+/// A suite run without a verdict, so CI can tell "the grid failed" from
+/// "your tests failed".
+pub const NOT_JUDGED_EXIT: u8 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Output {

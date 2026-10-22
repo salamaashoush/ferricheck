@@ -1,8 +1,11 @@
 //! `ferricheck`: the control plane, the runner, and their tooling in one binary.
 
+mod ci;
 mod deploy;
+mod files;
 mod output;
 mod remote;
+mod run;
 mod skills;
 mod telemetry;
 mod trial;
@@ -78,6 +81,15 @@ enum Command {
   ferricheck test 'checks/*.test.ts' --env BASE_URL=https://staging.example.com
   ferricheck test --tag smoke --reporter junit > ferricheck.xml")]
   Test(trial::TestArgs),
+  /// Run a ferridriver suite (JS/TS specs or Cucumber features) on a pool's
+  /// workers: list it here, ship its files, follow its results, and exit
+  /// with its verdict. Exit status: 0 passed, 1 tests failed, 3 not judged
+  /// (the platform could not run every test) or cancelled.
+  #[command(after_help = "Examples:
+  ferricheck run --project web
+  ferricheck run --project web --bdd --location office --reporter junit=results.xml
+  ferricheck run --project web --max-failures 5 --retries 1 -- tests/checkout.spec.ts --grep smoke")]
+  Run(Box<run::RunArgs>),
   /// Run checks now, by tag or id; with `--wait`, fail when any run fails.
   #[command(after_help = "Examples:
   ferricheck trigger --tag smoke --wait --timeout 300
@@ -168,6 +180,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Export(args) => deploy::export(args, out).await,
     Command::Test(args) => trial::run(args, out).await,
     Command::Trigger(args) => trigger::run(args, out).await,
+    Command::Run(args) => run::run(*args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();
       if out.human() {

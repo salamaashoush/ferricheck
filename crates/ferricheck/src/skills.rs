@@ -53,7 +53,8 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
 - Output: with `--output json` every command prints one document on stdout,
   `{ \"ok\": true, \"data\": ..., \"error\": null }` or
   `{ \"ok\": false, \"data\": ..., \"error\": { \"code\": \"...\", \"message\": \"...\" } }`.
-  The exit code is 0 on success, 2 when the command needs confirming, 1 otherwise.
+  The exit code is 0 on success, 2 when the command needs confirming, 1 otherwise; `ferricheck run` exits 3
+  when its suite run has no verdict (the platform could not run every test, or it was cancelled).
 - Retries: requests that start work carry an idempotency key. The CLI makes one per invocation and retries
   with it; pass `--idempotency-key` (or `FERRICHECK_IDEMPOTENCY_KEY`) to keep it the same across reruns of a CI
   step. MCP tools that start work take `idempotency_key`: send the same value when retrying a call that timed
@@ -64,10 +65,10 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
   plan and exits with code 2 (`data.plan` under `--output json`); run it again with `--yes` once the plan is
   approved. The MCP tool returns the plan and token as an error; pass the token back as `confirmation` only
   after the user approves.
-- Waiting: never poll in a tight loop. `ferricheck trigger --wait` and `ferricheck test` wait on the server.
-  The MCP tools `wait_for_job` and `wait_for_batch` hold the call until the work settles (up to 120 seconds;
-  call again if it is still running). Over HTTP, add `?waitSeconds=25` to `GET .../jobs/{id}` or
-  `GET .../batches/{id}`.
+- Waiting: never poll in a tight loop. `ferricheck trigger --wait`, `ferricheck test` and `ferricheck run` wait
+  on the server. The MCP tools `wait_for_job`, `wait_for_batch` and `wait_for_suite_run` hold the call until
+  the work settles (up to 120 seconds; call again if it is still running). Over HTTP, add `?waitSeconds=25` to
+  `GET .../jobs/{id}`, `GET .../batches/{id}` or `GET .../suite-runs/{id}`.
 - Evidence: runs and tests keep traces, videos, screenshots and a network log. MCP results link to them; fetch
   a link with the same API key.
 ";
@@ -105,6 +106,15 @@ const WORKFLOWS: &str = "\
 1. `ferricheck trigger --tag smoke --wait --timeout 300` runs every check tagged `smoke` and fails the step
    if any run fails. Give `--idempotency-key` the pipeline's run id so rerunning the step reuses the batch.
 2. Through MCP, `trigger_checks` starts the batch and `wait_for_batch` returns its verdict.
+
+### Run a test suite from CI
+
+1. `ferricheck run --project <slug>` in the suite's directory lists it with ferridriver, ships its files, runs
+   it across a pool's workers and prints results as they arrive; `--bdd` runs Cucumber features. It exits 0
+   passed, 1 failed, 3 not judged, and `--reporter junit=results.xml` writes a report for the CI's test tab.
+2. Through MCP, `list_suite_runs` finds a run, `wait_for_suite_run` returns its verdict, `list_failing_tests`
+   says what failed with each attempt's error, and `start_suite_run` with `rerun_of` and `only_failed` runs just
+   those again.
 ";
 
 pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
