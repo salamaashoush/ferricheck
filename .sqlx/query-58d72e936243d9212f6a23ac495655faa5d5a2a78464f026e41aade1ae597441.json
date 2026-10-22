@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT default_role FROM sso_connections WHERE org_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "default_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "default_role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "58d72e936243d9212f6a23ac495655faa5d5a2a78464f026e41aade1ae597441"
+}

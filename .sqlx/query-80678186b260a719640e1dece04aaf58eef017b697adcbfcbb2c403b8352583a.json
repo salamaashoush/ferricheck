@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO memberships (org_id, user_id, role, scim_external_id, suspended_at)\n     VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN NULL ELSE now() END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80678186b260a719640e1dece04aaf58eef017b697adcbfcbb2c403b8352583a"
+}

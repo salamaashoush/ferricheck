@@ -1,0 +1,118 @@
+{
+  "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-a151c5636009fc05099fcfb399a47a4f8243b1b07ac9a7c0e2617fb84137e67b.json
+  "query": "SELECT k.id, k.org_id, k.role, k.last_used_at, o.plan FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())",
+|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-55cd425f16a9e8ea8c1b4d125990c69cb3233f8bb292b98d378f63ad0bfad21b.json
+  "query": "SELECT id, org_id, role, last_used_at FROM api_keys\n       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
+========
+  "query": "SELECT id, org_id, role, scopes, project_ids, last_used_at FROM api_keys\n       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
+>>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-7c4b13ee8751654df867cfc6ef465620b44d3d5a86ab226d26bcdef8302179d9.json
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "project_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "project_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+<<<<<<<< HEAD:.sqlx/query-a151c5636009fc05099fcfb399a47a4f8243b1b07ac9a7c0e2617fb84137e67b.json
+      true,
+      false
+|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-55cd425f16a9e8ea8c1b4d125990c69cb3233f8bb292b98d378f63ad0bfad21b.json
+      true
+========
+      true,
+      true,
+      true
+>>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-7c4b13ee8751654df867cfc6ef465620b44d3d5a86ab226d26bcdef8302179d9.json
+    ]
+  },
+<<<<<<<< HEAD:.sqlx/query-a151c5636009fc05099fcfb399a47a4f8243b1b07ac9a7c0e2617fb84137e67b.json
+  "hash": "a151c5636009fc05099fcfb399a47a4f8243b1b07ac9a7c0e2617fb84137e67b"
+|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-55cd425f16a9e8ea8c1b4d125990c69cb3233f8bb292b98d378f63ad0bfad21b.json
+  "hash": "55cd425f16a9e8ea8c1b4d125990c69cb3233f8bb292b98d378f63ad0bfad21b"
+========
+  "hash": "7c4b13ee8751654df867cfc6ef465620b44d3d5a86ab226d26bcdef8302179d9"
+>>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-7c4b13ee8751654df867cfc6ef465620b44d3d5a86ab226d26bcdef8302179d9.json
+}

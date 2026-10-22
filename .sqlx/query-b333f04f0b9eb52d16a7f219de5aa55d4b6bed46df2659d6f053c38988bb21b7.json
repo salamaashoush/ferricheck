@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM incidents i WHERE i.org_id = $1 AND i.status <> 'resolved'\n         AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2)))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b333f04f0b9eb52d16a7f219de5aa55d4b6bed46df2659d6f053c38988bb21b7"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, $2, $3, $4, $5)\n     ON CONFLICT (org_id, subject) DO UPDATE SET email = $4, groups = $5, last_login_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        {
+          "Custom": {
+            "name": "citext",
+            "kind": "Simple"
+          }
+        },
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "41fcf5471ac2475b7f9fbd03a9a9520b4dd17ba75a2b842af20814197e5df5f7"
+}

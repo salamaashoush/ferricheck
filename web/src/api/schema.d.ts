@@ -62,6 +62,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Signs in, or, for an account with a second factor, leaves a challenge
+         *     to answer and starts no session yet.
+         */
         post: operations["auth_login"];
         delete?: never;
         options?: never;
@@ -79,6 +83,26 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["auth_logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answers the challenge a sign-in left: a code from the authenticator or a
+         *     recovery code. Starts the session.
+         */
+        post: operations["auth_verify"];
         delete?: never;
         options?: never;
         head?: never;
@@ -163,6 +187,57 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["auth_signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the provider sends the browser back. */
+        get: operations["auth_sso_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finds the identity provider for an address by its domain. */
+        post: operations["auth_sso_discover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/{org}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sends the browser to the organization's provider. */
+        get: operations["auth_sso_start"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -269,6 +344,83 @@ export interface paths {
         patch: operations["auth_update_me"];
         trace?: never;
     };
+    "/api/v1/me/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auth_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A fresh set of recovery codes; the old ones stop working. */
+        post: operations["auth_regenerate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts enrolling an authenticator. Nothing changes for sign-in until a
+         *     code from it is confirmed.
+         */
+        post: operations["auth_setup"];
+        /**
+         * Turns two-factor authentication off, given a current code or a recovery
+         *     code. Refused while an organization you belong to requires it.
+         */
+        delete: operations["auth_disable"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turns two-factor authentication on with the first code from the
+         *     authenticator just enrolled, and signs out every other session.
+         */
+        post: operations["auth_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/password": {
         parameters: {
             query?: never;
@@ -360,14 +512,7 @@ export interface paths {
         get: operations["organizations_get_org"];
         put?: never;
         post?: never;
-        /**
-         * Deletes the organization and everything in it, artifacts included. It
-         *     disappears at once: members lose access, keys and runner tokens stop
-         *     working, nothing more runs, public status pages go dark and the slug is
-         *     free. The maintenance loop then removes its artifacts from storage and
-         *     its rows, once the audit stream has carried this request out (or after
-         *     an hour, if that stream is failing).
-         */
+        /** Deletes the organization and everything in it, artifacts included. */
         delete: operations["organizations_delete_org"];
         options?: never;
         head?: never;
@@ -458,26 +603,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/audit/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The log as JSON Lines, oldest first, one entry per line in the shape the
-         *     audit stream delivers. Takes the same filters as the list.
-         */
-        get: operations["audit_export"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/batches": {
         parameters: {
             query?: never;
@@ -505,10 +630,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The batch's verdict so far. With `waitSeconds` the answer waits until
-         *     every run has settled.
-         */
         get: operations["runs_get_batch"];
         put?: never;
         post?: never;
@@ -584,27 +705,6 @@ export interface paths {
         patch: operations["alerting_update"];
         trace?: never;
     };
-    "/api/v1/orgs/{org}/channels/{id}/rotate-secret": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Replaces a webhook's signing secret with a new Standard Webhooks one.
-         *     Until the overlap ends, every request carries a signature with each, so
-         *     receivers can switch over without dropping a delivery.
-         */
-        post: operations["alerting_rotate_secret"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/channels/{id}/test": {
         parameters: {
             query?: never;
@@ -614,10 +714,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sends a sample alert now and reports what the channel answered. The
-         *     attempt is kept in the delivery log like any other.
-         */
+        /** Sends a sample alert now and reports what the channel answered. */
         post: operations["alerting_test"];
         delete?: never;
         options?: never;
@@ -650,11 +747,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * One action over many checks, in one transaction: all of them or none.
-         *     With an API key, `delete` and a `pause` of more than ten checks first
-         *     answer 428 with the checks they would change and a confirmation token.
-         */
+        /** One action over many checks, in one transaction: all of them or none. */
         post: operations["checks_bulk"];
         delete?: never;
         options?: never;
@@ -812,50 +905,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/data-controls": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["organizations_get_controls"];
-        /**
-         * Replaces the organization's data controls. A shorter artifact retention
-         *     also brings forward the expiry of artifacts already kept, counted from
-         *     the run that kept them; shorter run and audit retention apply at the
-         *     next hourly maintenance.
-         */
-        put: operations["organizations_set_controls"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/data-export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Everything the organization holds, as JSON Lines: one record per line,
-         *     each with a `type` and the columns it is stored with. Credentials stay
-         *     out: channel configurations, secret values, key and runner token hashes,
-         *     heartbeat tokens. Artifacts are listed on their runs, not included.
-         */
-        get: operations["organizations_export"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/deploy": {
         parameters: {
             query?: never;
@@ -865,12 +914,60 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Syncs the project to the declaration. With an API key, a deploy that
-         *     would delete checks first answers 428 with the plan and a confirmation
-         *     token, and changes nothing.
-         */
         post: operations["checks_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sso_list_domains"];
+        put?: never;
+        /**
+         * Claims a domain; it counts once the TXT record it names is published and
+         *     verified.
+         */
+        post: operations["sso_add_domain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/domains/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["sso_remove_domain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/domains/{id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Looks the TXT record up and, when it is there, marks the domain proven. */
+        post: operations["sso_verify_domain"];
         delete?: never;
         options?: never;
         head?: never;
@@ -982,6 +1079,42 @@ export interface paths {
          */
         post: operations["checks_export"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/group-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sso_list_group_roles"];
+        put?: never;
+        /**
+         * Maps an identity-provider group to a role. Members' access follows at
+         *     their next sign-in or provisioning update.
+         */
+        post: operations["sso_add_group_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/group-roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["sso_remove_group_role"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1119,10 +1252,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * A job's state. With `waitSeconds` the answer waits until the job is done
-         *     or cancelled, so a client waiting on a test need not poll.
-         */
         get: operations["jobs_get_job"];
         put?: never;
         post?: never;
@@ -1233,7 +1362,7 @@ export interface paths {
         delete: operations["locations_delete"];
         options?: never;
         head?: never;
-        patch: operations["locations_update"];
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/locations/{id}/runners": {
@@ -1321,6 +1450,26 @@ export interface paths {
         patch: operations["organizations_update_member"];
         trace?: never;
     };
+    "/api/v1/orgs/{org}/members/{user}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limits a member or viewer to some projects, or lifts the limit. Admins
+         *     and owners always reach every project.
+         */
+        put: operations["organizations_set_member_projects"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/notices/{id}": {
         parameters: {
             query?: never;
@@ -1344,48 +1493,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The delivery log: what was sent where, what the far end answered, and
-         *     what failed.
-         */
+        /** The delivery log: what was sent where, and what failed. */
         get: operations["alerting_deliveries"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/notifications/{id}/replay": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sends a delivery again, as a new entry in the log under the same
-         *     `webhook-id`, so a receiver that deduplicates sees one message.
-         */
-        post: operations["alerting_replay"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/observability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["organizations_get_settings"];
-        put: operations["organizations_put_settings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1618,6 +1728,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/scim-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["scim_list_tokens"];
+        put?: never;
+        post: operations["scim_create_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/scim-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["scim_revoke_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/secrets": {
         parameters: {
             query?: never;
@@ -1645,6 +1787,26 @@ export interface paths {
         put: operations["secrets_update"];
         post?: never;
         delete: operations["secrets_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sso_get_connection"];
+        /**
+         * Sets the organization's provider. Turning it on reads the provider's
+         *     discovery document first, so a typo fails here rather than at sign-in.
+         */
+        put: operations["sso_put_connection"];
+        post?: never;
+        delete: operations["sso_delete_connection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1764,7 +1926,7 @@ export interface paths {
         };
         /**
          * Who the credentials belong to; lets a tool holding only an API key find
-         *     its organization.
+         *     its organization and what it may do there.
          */
         get: operations["auth_whoami"];
         put?: never;
@@ -1787,20 +1949,10 @@ export interface components {
             /** Format: int64 */
             degraded: number;
             /**
-             * Format: int64
-             * @description Runs that passed only on a retry after a failed attempt.
-             */
-            flaky: number;
-            /**
              * Format: double
              * @description Percent of runs that did not fail; `null` with no runs.
              */
             uptime?: number | null;
-            /**
-             * Format: double
-             * @description Percent of runs that were flaky; `null` with no runs.
-             */
-            flakeRate?: number | null;
             /** Format: double */
             avgMs?: number | null;
             /** Format: double */
@@ -1821,7 +1973,20 @@ export interface components {
             name: string;
             /** @description The first characters, to tell keys apart. */
             prefix: string;
+            /**
+             * @description The role handlers check: the one the key was made with, or what its
+             *     scopes amount to.
+             */
             role: string;
+            /**
+             * @description Every scope the key holds, those its role or other scopes imply
+             *     included.
+             */
+            scopes: components["schemas"]["Scope"][];
+            /** @description The key was made with explicit scopes rather than a role. */
+            scoped: boolean;
+            /** @description The projects the key reaches; `null` for every project. */
+            projectIds?: string[] | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -1879,26 +2044,12 @@ export interface components {
             /** Format: uuid */
             id: string;
             action: string;
-            /** @description The id or name of what was acted on. */
             target: string;
             data: unknown;
-            /** @description `user`, `api_key` or `system`. */
-            actorKind: string;
-            /**
-             * Format: uuid
-             * @description The user's or the key's id, kept after either is deleted.
-             */
-            actorId?: string | null;
-            /** @description The user's name, or the key's, when the entry was written. */
             actorName?: string | null;
             actorEmail?: string | null;
             actorKey?: string | null;
-            /** @description `session`, `api_key`, `mcp`, `password`, `github`, `google` or `system`. */
-            authMethod: string;
-            /** @description The MCP client's name, for changes an agent made through `/mcp`. */
-            mcpClient?: string | null;
             ip?: string | null;
-            userAgent?: string | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -1953,24 +2104,12 @@ export interface components {
             durationMs?: number | null;
             error?: string | null;
         };
-        /** @description A browser and the version it reported when launched. */
-        BrowserBuild: {
-            name: components["schemas"]["BrowserName"];
-            version: string;
-        };
         BrowserConfig: {
             /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
             script: string;
             browser?: components["schemas"]["BrowserName"];
             capture?: components["schemas"]["CapturePolicy"];
             context?: components["schemas"]["BrowserContext"];
-            /** @description A private CA the browser trusts and a client certificate it presents. */
-            tls?: components["schemas"]["TlsOptions"];
-            /**
-             * @description Hosts whose requests carry the run's `traceparent`; `*.example.com`
-             *     covers subdomains. Third-party hosts never receive it.
-             */
-            traceHosts?: string[];
         };
         /**
          * @description The browser context a browser check's page opens in: Playwright's `use`
@@ -1998,12 +2137,6 @@ export interface components {
             extraHeaders?: components["schemas"]["Header"][];
             httpCredentials?: components["schemas"]["Credentials"] | null;
             ignoreHttpsErrors?: boolean;
-            network?: components["schemas"]["Network"] | null;
-            /**
-             * Format: int32
-             * @description How many times slower the page's CPU runs, from 2 to 20. Chromium only.
-             */
-            cpuSlowdown?: number | null;
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -2027,13 +2160,6 @@ export interface components {
              * @description `mute`: when the mute ends.
              */
             until?: string | null;
-            /** @description `mute`: why, shown on each check while it is muted. */
-            reason?: string | null;
-            /**
-             * @description The token from a `confirmation_required` answer. With an API key,
-             *     `delete`, and `pause` of more than ten checks, need it.
-             */
-            confirmation?: string | null;
         };
         BulkResult: {
             /** @description The checks the action changed; ones it would not change are left out. */
@@ -2073,10 +2199,6 @@ export interface components {
             /** @description The non-secret description, e.g. the webhook's host. */
             summary: string;
             enabled: boolean;
-            /** @description Events a webhook receives beyond its routes' incidents. */
-            events: string[];
-            /** @description Why ferricheck switched the channel off itself. */
-            disabledReason?: string | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -2106,37 +2228,6 @@ export interface components {
             routingKey: string;
             /** @enum {string} */
             kind: "pagerduty";
-        } | {
-            apiKey: string;
-            /** @enum {string} */
-            kind: "jsm";
-        } | {
-            alertSourceConfigId: string;
-            /** @description The alert source's secret. */
-            token: string;
-            /** @enum {string} */
-            kind: "incident_io";
-        } | {
-            /** @description `https://<instance>.service-now.com`. */
-            instanceUrl: string;
-            username: string;
-            password: string;
-            /** @enum {string} */
-            kind: "servicenow";
-        } | {
-            /** @description `https://<site>.atlassian.net`. */
-            siteUrl: string;
-            email: string;
-            apiToken: string;
-            projectKey: string;
-            issueType?: string;
-            /**
-             * @description The workflow transition that closes an issue when its incident
-             *     resolves; without it the issue is only commented on.
-             */
-            resolveTransitionId?: string | null;
-            /** @enum {string} */
-            kind: "jira";
         };
         ChannelDetail: components["schemas"]["Channel"] & {
             /** @description The configuration without its credentials. */
@@ -2148,8 +2239,6 @@ export interface components {
             enabled?: boolean;
             /** @description Route every check in the organization here on creation. */
             routeAll?: boolean;
-            /** @description For a webhook: the events it subscribes to. */
-            events?: components["schemas"]["WebhookEvent"][];
         };
         /**
          * @description A new configuration for a stored channel. A credential left out keeps
@@ -2181,36 +2270,11 @@ export interface components {
             routingKey?: string | null;
             /** @enum {string} */
             kind: "pagerduty";
-        } | {
-            apiKey?: string | null;
-            /** @enum {string} */
-            kind: "jsm";
-        } | {
-            alertSourceConfigId?: string | null;
-            token?: string | null;
-            /** @enum {string} */
-            kind: "incident_io";
-        } | {
-            instanceUrl?: string | null;
-            username?: string | null;
-            password?: string | null;
-            /** @enum {string} */
-            kind: "servicenow";
-        } | {
-            siteUrl?: string | null;
-            email?: string | null;
-            apiToken?: string | null;
-            projectKey?: string | null;
-            issueType?: string | null;
-            /** @description Omit to keep; `null` stops transitioning issues on resolution. */
-            resolveTransitionId?: string | null;
-            /** @enum {string} */
-            kind: "jira";
         };
         /**
          * @description The part of a stored configuration the browser may see. Webhook URLs
-         *     carry their credential in the path or query, so like keys, tokens and
-         *     signing secrets they are write-only once stored.
+         *     carry their credential in the path or query, so like keys and signing
+         *     secrets they are write-only once stored.
          */
         ChannelSettings: {
             to: string[];
@@ -2227,45 +2291,16 @@ export interface components {
             kind: "teams";
         } | {
             signed: boolean;
-            /**
-             * Format: date-time
-             * @description While a rotation's overlap lasts, requests carry a signature with
-             *     the previous secret too.
-             */
-            rotatingUntil?: string | null;
             /** @enum {string} */
             kind: "webhook";
         } | {
             /** @enum {string} */
             kind: "pagerduty";
-        } | {
-            /** @enum {string} */
-            kind: "jsm";
-        } | {
-            alertSourceConfigId: string;
-            /** @enum {string} */
-            kind: "incident_io";
-        } | {
-            instanceUrl: string;
-            username: string;
-            /** @enum {string} */
-            kind: "servicenow";
-        } | {
-            siteUrl: string;
-            email: string;
-            projectKey: string;
-            issueType: string;
-            resolveTransitionId?: string | null;
-            /** @enum {string} */
-            kind: "jira";
         };
         ChannelUpdate: {
             name?: string | null;
             config?: components["schemas"]["ChannelPatch"] | null;
-            /** @description Turning a channel back on clears why it was switched off. */
             enabled?: boolean | null;
-            /** @description For a webhook: the events it subscribes to, replacing the list. */
-            events?: components["schemas"]["WebhookEvent"][] | null;
         };
         Check: components["schemas"]["CheckConfig"] & components["schemas"]["RunPolicy"] & {
             /** Format: uuid */
@@ -2291,10 +2326,6 @@ export interface components {
             tags: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
-            /** @description Who muted the check, by name, while it is muted. */
-            mutedBy?: string | null;
-            /** @description Why it was muted, as whoever muted it said. */
-            muteReason?: string | null;
             locations: string[];
             /** @description Heartbeat checks: where the monitored job reports in. */
             pingUrl?: string | null;
@@ -2308,11 +2339,6 @@ export interface components {
             openIncident?: string | null;
             /** Format: double */
             uptime24h?: number | null;
-            /**
-             * Format: double
-             * @description Percent of the last 7 days' runs that passed only on a retry.
-             */
-            flakeRate7d?: number | null;
             /** Format: int32 */
             version: number;
             /**
@@ -2464,6 +2490,10 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        CodeRequest: {
+            /** @description A code from the authenticator, or (where it says so) a recovery code. */
+            code: string;
+        };
         /** @enum {string} */
         ColorScheme: "light" | "dark";
         CommentRequest: {
@@ -2477,13 +2507,17 @@ export interface components {
             name: string;
             groupName?: string;
         };
-        Confirmation: {
-            /** @description Sent back as the request's `confirmation` field. */
-            token: string;
-            /** Format: date-time */
-            expiresAt: string;
-            /** @description What the request would change, in the shape of its normal result. */
-            plan: Record<string, never>;
+        ConnectionInput: {
+            /** @description The issuer URL; its `/.well-known/openid-configuration` must name it. */
+            issuer: string;
+            clientId: string;
+            /** @description Required the first time; left out, the stored secret stays. */
+            clientSecret?: string | null;
+            enabled?: boolean;
+            requireSso?: boolean;
+            jit?: boolean;
+            defaultRole?: components["schemas"]["Role"];
+            groupsClaim?: string | null;
         };
         ConsoleEntry: {
             /** Format: int32 */
@@ -2522,40 +2556,6 @@ export interface components {
             /** @description Usually `{{SECRET_NAME}}`. */
             password: string;
         };
-        /**
-         * @description What an organization chose to keep, each at most what its plan allows.
-         *     `None` takes the plan's own limit.
-         */
-        DataControls: {
-            /**
-             * Format: int32
-             * @description Days raw runs are kept.
-             */
-            runRetentionDays?: number | null;
-            /**
-             * Format: int32
-             * @description Days traces, videos and screenshots are kept.
-             */
-            artifactRetentionDays?: number | null;
-            /**
-             * Format: int32
-             * @description Days the audit log is kept.
-             */
-            auditRetentionDays?: number | null;
-            traceCapture?: components["schemas"]["Allowance"] | null;
-            videoCapture?: components["schemas"]["Allowance"] | null;
-        };
-        DataSettings: {
-            /** @description What the organization chose; `null` fields take the plan's limit. */
-            controls: components["schemas"]["DataControls"];
-            /** @description What the plan allows at most. */
-            plan: components["schemas"]["Limits"];
-            /**
-             * @description What applies: the plan narrowed by the controls, and runs by the
-             *     server's own retention too.
-             */
-            effective: components["schemas"]["Limits"];
-        };
         DayUptime: {
             /** Format: date */
             day: string;
@@ -2575,32 +2575,11 @@ export interface components {
             channelName: string;
             /** Format: uuid */
             incidentId?: string | null;
-            /**
-             * @description An incident event (`opened`, `resolved`, ...), `test`, or a webhook
-             *     event type (`check.updated`, `audit.recorded`, ...).
-             */
             event: string;
-            /** @description `pending`, `sent` or `failed`. */
             status: string;
             /** Format: int32 */
             attempts: number;
             lastError?: string | null;
-            /**
-             * Format: int32
-             * @description The HTTP status of the latest attempt.
-             */
-            responseStatus?: number | null;
-            /** Format: int32 */
-            latencyMs?: number | null;
-            /** @description The start of the latest response body. */
-            responseExcerpt?: string | null;
-            /** Format: date-time */
-            attemptedAt?: string | null;
-            /**
-             * Format: uuid
-             * @description The delivery this one replays; both carry the same `webhook-id`.
-             */
-            replayOf?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2636,11 +2615,6 @@ export interface components {
             dryRun?: boolean;
             /** @description Delete key-managed checks the declaration no longer lists. */
             prune?: boolean;
-            /**
-             * @description The token from a `confirmation_required` answer. A deploy made with an
-             *     API key that would delete checks needs it.
-             */
-            confirmation?: string | null;
         };
         DeployResult: {
             created: string[];
@@ -2674,6 +2648,15 @@ export interface components {
             repairedScript?: string | null;
             model?: string;
         };
+        DiscoverRequest: {
+            email: string;
+            /** @description A path in the web app to land on afterwards. */
+            redirect?: string | null;
+        };
+        Discovered: {
+            /** @description Where to send the browser to sign in. */
+            url: string;
+        };
         DnsAnswer: {
             /** @description The server asked; absent when the runner's own resolver answered. */
             nameserver?: string | null;
@@ -2696,6 +2679,21 @@ export interface components {
             value: string;
             /** Format: int32 */
             ttl: number;
+        };
+        DomainClaim: {
+            /** Format: uuid */
+            id: string;
+            domain: string;
+            /** Format: date-time */
+            verifiedAt?: string | null;
+            /** @description The TXT record to publish: its name and value. */
+            recordName: string;
+            recordValue: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        DomainInput: {
+            domain: string;
         };
         Draft: {
             /** Format: uuid */
@@ -2739,9 +2737,6 @@ export interface components {
             name: string;
             value: string;
         };
-        ErrorBody: {
-            error: components["schemas"]["ErrorDetail"];
-        };
         /**
          * @description Why a run ended in `error`. The check's own definition (a script with
          *     no tests, one that does not compile) counts against it like a failure;
@@ -2751,14 +2746,6 @@ export interface components {
          * @enum {string}
          */
         ErrorCause: "check" | "platform";
-        ErrorDetail: {
-            /** @description Stable machine-readable code. */
-            code: string;
-            message: string;
-            /** @description The input field at fault, as a dotted path (`config.assertions.2`). */
-            field?: string | null;
-            confirmation?: components["schemas"]["Confirmation"] | null;
-        };
         EscalationPolicy: {
             /** Format: uuid */
             id: string;
@@ -2779,15 +2766,6 @@ export interface components {
              */
             delayMinutes: number;
             channelIds: string[];
-        };
-        Export: {
-            /** @description `pending`, `sent` or `failed`. */
-            status: string;
-            /** Format: int32 */
-            attempts: number;
-            lastError?: string | null;
-            /** Format: date-time */
-            createdAt: string;
         };
         ExportRequest: {
             /** @description The project's slug. */
@@ -2872,6 +2850,27 @@ export interface components {
              */
             accuracy?: number | null;
         };
+        GroupRole: {
+            /** Format: uuid */
+            id: string;
+            groupName: string;
+            role: string;
+            /**
+             * Format: uuid
+             * @description Set: the role in this project only. Unset: the organization role.
+             */
+            projectId?: string | null;
+        };
+        GroupRoleInput: {
+            /**
+             * @description As the provider names it: the groups claim's value or the SCIM
+             *     group's display name.
+             */
+            groupName: string;
+            role: components["schemas"]["Role"];
+            /** Format: uuid */
+            projectId?: string | null;
+        };
         Header: {
             name: string;
             value: string;
@@ -2902,11 +2901,6 @@ export interface components {
             followRedirects?: boolean;
             verifyTls?: boolean;
             assertions?: components["schemas"]["Assertion"][];
-            /**
-             * @description A private CA to trust and a client certificate to present. In a
-             *     multistep check, a step's own options win over the check's.
-             */
-            tls?: components["schemas"]["TlsOptions"];
         };
         HttpDiff: {
             /** Format: int32 */
@@ -3101,9 +3095,16 @@ export interface components {
             /** @description Shown once. */
             token: string;
         };
+        /**
+         * @description A key holds either a role (and every scope it implies) or explicit
+         *     scopes; with scopes, its role is what they amount to.
+         */
         KeyInput: {
             name: string;
-            role: components["schemas"]["Role"];
+            role?: components["schemas"]["Role"] | null;
+            scopes?: components["schemas"]["Scope"][] | null;
+            /** @description Limits the key to these projects; omit for every project. */
+            projectIds?: string[] | null;
             /** Format: date-time */
             expiresAt?: string | null;
         };
@@ -3127,21 +3128,6 @@ export interface components {
              *     as long as the run.
              */
             artifactDays: number;
-            /**
-             * Format: int32
-             * @description Days the audit log is kept.
-             */
-            auditDays: number;
-            /**
-             * Format: int32
-             * @description API requests per minute for one key.
-             */
-            keyRequestsPerMinute: number;
-            /**
-             * Format: int32
-             * @description API requests per minute for all of the organization's keys together.
-             */
-            orgRequestsPerMinute: number;
             trace: components["schemas"]["Allowance"];
             video: components["schemas"]["Allowance"];
             ai: boolean;
@@ -3177,49 +3163,9 @@ export interface components {
             runnersOnline: number;
             /**
              * Format: int64
-             * @description Runners not revoked, online or not.
-             */
-            runnersTotal: number;
-            /**
-             * Format: int64
              * @description Jobs waiting for a runner right now.
              */
             queued: number;
-            /**
-             * Format: int64
-             * @description Jobs the online runners run at once, and how many they are running.
-             */
-            slots: number;
-            /** Format: int64 */
-            inFlight: number;
-            /**
-             * Format: date-time
-             * @description When a runner here last called in.
-             */
-            lastSeenAt?: string | null;
-            /** @description The ferricheck versions the online runners run, oldest first. */
-            versions: string[];
-            /**
-             * Format: int64
-             * @description Online runners older than the control plane.
-             */
-            outdatedRunners: number;
-            /**
-             * @description Private locations: the CA bundle and client certificate checks here
-             *     use when they set none of their own.
-             */
-            tls: components["schemas"]["TlsOptions"];
-            /**
-             * Format: int32
-             * @description Private locations: minutes without a runner online before admins are
-             *     told; absent when they are not.
-             */
-            offlineAlertMinutes?: number | null;
-            /**
-             * Format: date-time
-             * @description Since when the location has been reported offline.
-             */
-            offlineSince?: string | null;
         };
         LocationInput: {
             name: string;
@@ -3227,17 +3173,6 @@ export interface components {
             region?: string;
             /** @description Staff only: a location every organization can use. */
             public?: boolean;
-        };
-        LocationPatch: {
-            name?: string | null;
-            region?: string | null;
-            tls?: components["schemas"]["TlsOptions"] | null;
-            /**
-             * Format: int32
-             * @description Private locations: minutes without a runner online before admins are
-             *     told, 2 to 1440; `null` turns the alert off.
-             */
-            offlineAlertMinutes?: number | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
@@ -3257,22 +3192,56 @@ export interface components {
             name: string;
             email: string;
             role: string;
+            /** @description Reaches only the projects listed in `projects`. */
+            restricted: boolean;
+            projects: components["schemas"]["ProjectRole"][];
+            /** @description Deactivated by the identity provider: still listed, no access. */
+            suspended: boolean;
+            /** @description Has a second factor enrolled. */
+            mfaEnabled: boolean;
             /** Format: date-time */
             joinedAt: string;
+        };
+        MemberProjects: {
+            /**
+             * @description The projects the member reaches and their role in each; `null` lifts
+             *     the restriction, so the member reaches every project with their
+             *     organization role.
+             */
+            projects?: components["schemas"]["ProjectRole"][] | null;
         };
         /**
          * @description A page-load measurement a budget can cap.
          * @enum {string}
          */
         Metric: "lcp" | "fcp" | "cls" | "ttfb" | "load" | "requests" | "transfer_bytes";
+        MfaChallenge: {
+            /**
+             * @description The password was right; answer `POST /api/v1/auth/mfa` with a code to
+             *     finish signing in.
+             */
+            mfaRequired: boolean;
+        };
+        MfaPassed: {
+            /** @description Where in the web app to go now. */
+            redirect: string;
+        };
+        MfaStatus: {
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Recovery codes not yet used.
+             */
+            recoveryCodesLeft: number;
+            /** @description Organizations of yours that require a second factor. */
+            requiredBy: string[];
+        };
         /**
          * @description HTTP requests in order, each able to use values earlier ones returned:
          *     sign in, then call the API with the token.
          */
         MultistepConfig: {
             steps: components["schemas"]["ApiStep"][];
-            /** @description Applies to every step that sets none of its own. */
-            tls?: components["schemas"]["TlsOptions"];
         };
         Mute: {
             /**
@@ -3280,27 +3249,6 @@ export interface components {
              * @description `null` unmutes.
              */
             until?: string | null;
-            /**
-             * @description Why, shown on the check while it is muted: a known flaky dependency,
-             *     a migration, who is fixing it.
-             */
-            reason?: string | null;
-        };
-        /**
-         * @description The network a browser check's page is throttled to: a preset, or added
-         *     latency and bandwidth caps.
-         */
-        Network: {
-            preset?: components["schemas"]["NetworkPreset"] | null;
-            /** Format: int32 */
-            latencyMs?: number | null;
-            /**
-             * Format: int32
-             * @description Kilobits per second.
-             */
-            downloadKbps?: number | null;
-            /** Format: int32 */
-            uploadKbps?: number | null;
         };
         /** @description One request a browser made. */
         NetworkEntry: {
@@ -3343,12 +3291,6 @@ export interface components {
             /** @description The film strip, for a run whose trace was kept. */
             frames?: components["schemas"]["Frame"][];
         };
-        /**
-         * @description The throttling presets Chrome's developer tools offer, with their
-         *     numbers, so a slow run here is one a developer can reproduce there.
-         * @enum {string}
-         */
-        NetworkPreset: "slow-3g" | "slow-4g" | "fast-4g";
         Notice: {
             /** Format: uuid */
             id: string;
@@ -3370,34 +3312,6 @@ export interface components {
             status: string;
             impact: string;
             body?: string;
-        };
-        ObservabilityInput: {
-            tracePropagation: boolean;
-            traceState?: string | null;
-            traceUrlTemplate?: string | null;
-            otlp?: components["schemas"]["OtlpInput"] | null;
-            platformAlertChannelIds?: string[];
-        };
-        ObservabilitySettings: {
-            /**
-             * @description HTTP and multistep checks send a W3C `traceparent` with every request,
-             *     with a fresh trace id per run.
-             */
-            tracePropagation: boolean;
-            /** @description Sent as `tracestate` beside it. */
-            traceState?: string | null;
-            /**
-             * @description The run page links a run's trace here, `{traceId}` replaced:
-             *     `https://tracing.example.com/trace/{traceId}`.
-             */
-            traceUrlTemplate?: string | null;
-            otlp?: components["schemas"]["OtlpSettings"] | null;
-            /**
-             * @description Channels told when a private location loses its runners or a runner
-             *     is outdated; with none, the organization's owners and admins are
-             *     emailed.
-             */
-            platformAlertChannelIds: string[];
         };
         OrgRow: {
             /** Format: uuid */
@@ -3430,25 +3344,15 @@ export interface components {
             name: string;
             plan: string;
             role: string;
+            /** @description The caller reaches only some projects. */
+            restricted: boolean;
+            /**
+             * @description Members without a second factor are refused, except in sessions from
+             *     the organization's own identity provider.
+             */
+            requireMfa: boolean;
             /** Format: date-time */
             createdAt: string;
-        };
-        OtlpInput: {
-            endpoint: string;
-            /** @description Replaces the stored headers; omit it to keep them. */
-            headers?: {
-                [key: string]: string;
-            } | null;
-        };
-        OtlpSettings: {
-            /**
-             * @description An OTLP/HTTP endpoint: a base URL, to which `/v1/traces` is added, or
-             *     the full traces URL.
-             */
-            endpoint: string;
-            /** @description The headers sent with each export; their values are write-only. */
-            headerNames: string[];
-            lastExport?: components["schemas"]["Export"] | null;
         };
         Overview: {
             checks: components["schemas"]["StatusCounts"];
@@ -3478,26 +3382,12 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 action: string;
-                /** @description The id or name of what was acted on. */
                 target: string;
                 data: unknown;
-                /** @description `user`, `api_key` or `system`. */
-                actorKind: string;
-                /**
-                 * Format: uuid
-                 * @description The user's or the key's id, kept after either is deleted.
-                 */
-                actorId?: string | null;
-                /** @description The user's name, or the key's, when the entry was written. */
                 actorName?: string | null;
                 actorEmail?: string | null;
                 actorKey?: string | null;
-                /** @description `session`, `api_key`, `mcp`, `password`, `github`, `google` or `system`. */
-                authMethod: string;
-                /** @description The MCP client's name, for changes an agent made through `/mcp`. */
-                mcpClient?: string | null;
                 ip?: string | null;
-                userAgent?: string | null;
                 /** Format: date-time */
                 createdAt: string;
             }[];
@@ -3513,32 +3403,11 @@ export interface components {
                 channelName: string;
                 /** Format: uuid */
                 incidentId?: string | null;
-                /**
-                 * @description An incident event (`opened`, `resolved`, ...), `test`, or a webhook
-                 *     event type (`check.updated`, `audit.recorded`, ...).
-                 */
                 event: string;
-                /** @description `pending`, `sent` or `failed`. */
                 status: string;
                 /** Format: int32 */
                 attempts: number;
                 lastError?: string | null;
-                /**
-                 * Format: int32
-                 * @description The HTTP status of the latest attempt.
-                 */
-                responseStatus?: number | null;
-                /** Format: int32 */
-                latencyMs?: number | null;
-                /** @description The start of the latest response body. */
-                responseExcerpt?: string | null;
-                /** Format: date-time */
-                attemptedAt?: string | null;
-                /**
-                 * Format: uuid
-                 * @description The delivery this one replays; both carry the same `webhook-id`.
-                 */
-                replayOf?: string | null;
                 /** Format: date-time */
                 createdAt: string;
                 /** Format: date-time */
@@ -3637,8 +3506,6 @@ export interface components {
                  */
                 errorCause?: string | null;
                 inMaintenance: boolean;
-                /** @description Passed only on a retry after a failed attempt. */
-                flaky: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -3689,6 +3556,11 @@ export interface components {
             name: string;
             slug?: string | null;
         };
+        ProjectRole: {
+            /** Format: uuid */
+            projectId: string;
+            role: components["schemas"]["Role"];
+        };
         /** @enum {string} */
         Provider: "github" | "google";
         PublicComponent: {
@@ -3715,6 +3587,10 @@ export interface components {
         };
         /** @enum {string} */
         RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "CAA" | "SOA" | "SRV";
+        RecoveryCodes: {
+            /** @description Shown once. Each signs in once in place of a code. */
+            recoveryCodes: string[];
+        };
         /** @enum {string} */
         Recurrence: "none" | "daily" | "weekly";
         Redirect: {
@@ -3780,23 +3656,6 @@ export interface components {
          * @enum {string}
          */
         Role: "owner" | "admin" | "member" | "viewer";
-        RotatedSecret: {
-            /** @description The new signing secret, shown this once. */
-            secret: string;
-            /**
-             * Format: date-time
-             * @description Until when requests also carry a signature with the previous secret.
-             */
-            previousValidUntil?: string | null;
-        };
-        Rotation: {
-            /**
-             * Format: int32
-             * @description How long the previous secret keeps signing beside the new one; a day
-             *     unless given, at most a week.
-             */
-            overlapMinutes?: number | null;
-        };
         Route: {
             /** Format: uuid */
             id: string;
@@ -3852,12 +3711,6 @@ export interface components {
             detail: components["schemas"]["RunDetail"];
             artifacts: components["schemas"]["Artifact"][];
             diagnosis?: components["schemas"]["Diagnosis"] | null;
-            /**
-             * @description What ran it. Absent parts were not known: runs from before this was
-             *     recorded, and runs no runner took part in.
-             */
-            provenance: components["schemas"]["RunProvenance"];
-            trace?: components["schemas"]["RunTrace"] | null;
         };
         /**
          * @description Where this run sits: what came before it at its location, what else ran
@@ -3961,15 +3814,6 @@ export interface components {
             locationQuorum?: number;
             runStrategy?: components["schemas"]["RunStrategy"];
         };
-        RunProvenance: {
-            /** Format: uuid */
-            runnerId?: string | null;
-            runnerName?: string | null;
-            runnerVersion?: string | null;
-            ferridriverVersion?: string | null;
-            browserName?: string | null;
-            browserVersion?: string | null;
-        };
         RunRef: {
             /** Format: uuid */
             id: string;
@@ -3996,8 +3840,6 @@ export interface components {
             cause?: components["schemas"]["ErrorCause"] | null;
             detail?: components["schemas"]["RunDetail"];
             artifacts?: components["schemas"]["Artifact"][];
-            trace?: components["schemas"]["TraceContext"] | null;
-            browser?: components["schemas"]["BrowserBuild"] | null;
         };
         /** @enum {string} */
         RunStatus: "passed" | "degraded" | "failed" | "error";
@@ -4030,38 +3872,14 @@ export interface components {
              */
             errorCause?: string | null;
             inMaintenance: boolean;
-            /** @description Passed only on a retry after a failed attempt. */
-            flaky: boolean;
-        };
-        RunTrace: {
-            traceId: string;
-            spanId: string;
-            /** @description The organization's tracing backend, when it set a link template. */
-            url?: string | null;
         };
         Runner: {
             /** Format: uuid */
             id: string;
             name: string;
             version?: string | null;
-            /** @description Older than the control plane. */
-            outdated: boolean;
-            /** @description What `ferridriver --version` printed on the runner. */
-            ferridriverVersion?: string | null;
-            /** @description The browsers ferridriver can launch there, with their versions. */
-            browsers: components["schemas"]["BrowserBuild"][];
-            /**
-             * Format: int32
-             * @description Jobs it would take now.
-             */
-            capacity: number;
-            /**
-             * Format: int32
-             * @description Jobs it runs at once, and how many it was running when it last called in.
-             */
-            slots: number;
             /** Format: int32 */
-            inFlight: number;
+            capacity: number;
             online: boolean;
             /** Format: date-time */
             lastSeenAt?: string | null;
@@ -4076,6 +3894,28 @@ export interface components {
         RunnerInput: {
             name: string;
         };
+        ScimToken: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            prefix: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+        };
+        ScimTokenCreated: {
+            token: components["schemas"]["ScimToken"];
+            /** @description Shown once. */
+            secret: string;
+            /** @description The SCIM base URL to give the identity provider. */
+            baseUrl: string;
+        };
+        ScimTokenInput: {
+            name: string;
+        };
+        /** @enum {string} */
+        Scope: "checks:read" | "checks:write" | "runs:trigger" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "admin";
         Secret: {
             /** Format: uuid */
             id: string;
@@ -4110,6 +3950,14 @@ export interface components {
             /** Format: date-time */
             lastSeenAt: string;
             current: boolean;
+        };
+        SetupRequest: {
+            /**
+             * @description The account's password, when it has one: a borrowed session alone must
+             *     not be able to bind someone else's authenticator to the account. An
+             *     account without one needs a session started in the last 15 minutes.
+             */
+            password?: string;
         };
         /**
          * @description How bad an incident is: a check's setting, carried by the incidents it
@@ -4164,11 +4012,30 @@ export interface components {
             serverName?: string | null;
             /** @description Defaults to two weeks' warning before expiry. */
             assertions?: components["schemas"]["Assertion"][];
+        };
+        SsoConnection: {
+            issuer: string;
+            clientId: string;
+            enabled: boolean;
             /**
-             * @description A private CA the certificate is verified against, and a client
-             *     certificate for servers that ask for one.
+             * @description Members whose address is in a verified domain sign in only through the
+             *     provider; the organization's owners keep their password as a way back
+             *     in.
              */
-            tls?: components["schemas"]["TlsOptions"];
+            requireSso: boolean;
+            /** @description Creates an account and membership on first sign-in. */
+            jit: boolean;
+            /** @description The role of a member no mapped group places. */
+            defaultRole: string;
+            /** @description The ID token claim holding the person's groups. */
+            groupsClaim: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SsoSettings: {
+            connection?: components["schemas"]["SsoConnection"] | null;
+            /** @description The redirect URI to register with the provider. */
+            callbackUrl: string;
         };
         StatusCounts: {
             /** Format: int64 */
@@ -4338,37 +4205,16 @@ export interface components {
             /** Format: date-time */
             validTo: string;
         };
-        /**
-         * @description Each field is PEM text or, usually, a secret reference such as
-         *     `{{CORP_CA}}`, so the material reaches a runner only inside the job that
-         *     uses it. The private key must be a secret reference.
-         */
-        TlsOptions: {
-            /** @description Certificates trusted in addition to the public roots. */
-            caBundle?: string | null;
-            /**
-             * @description The certificate chain presented when the server asks for a client
-             *     certificate, leaf first.
-             */
-            clientCert?: string | null;
-            /** @description The client certificate's private key, as `{{SECRET_NAME}}`. */
-            clientKey?: string | null;
-        };
         TokenRequest: {
             token: string;
         };
-        /**
-         * @description The trace a run's requests belong to. The control plane picks fresh ids
-         *     for every job; `span_id` stands for the run itself, so the target's own
-         *     spans become its children.
-         */
-        TraceContext: {
-            /** @description 32 lowercase hex digits. */
-            traceId: string;
-            /** @description 16 lowercase hex digits. */
-            spanId: string;
-            /** @description Sent as `tracestate` when set. */
-            state?: string | null;
+        TotpSetup: {
+            /** @description Base32, for typing into an authenticator by hand. */
+            secret: string;
+            /** @description `otpauth://` URI. */
+            uri: string;
+            /** @description The URI as a QR code (an SVG data URI). */
+            qr?: string | null;
         };
         TypesFile: {
             /**
@@ -4388,6 +4234,7 @@ export interface components {
         UpdateOrg: {
             name?: string | null;
             slug?: string | null;
+            requireMfa?: boolean | null;
         };
         Usage: {
             plan: string;
@@ -4487,19 +4334,16 @@ export interface components {
              */
             transferBytes: number;
         };
-        /**
-         * @description The events a webhook can subscribe to beyond the incidents its routes
-         *     send it. Incident events reach a subscribed webhook for every check, as
-         *     a route covering the whole organization would.
-         * @enum {string}
-         */
-        WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "audit.recorded";
         WhoAmI: {
             /** @description `user` or `api_key`. */
             kind: string;
             /** @description For an API key: the organization it belongs to. */
             org?: string | null;
             role?: string | null;
+            /** @description For an API key: every scope it holds. */
+            scopes?: components["schemas"]["Scope"][] | null;
+            /** @description For an API key limited to some projects: their ids. */
+            projectIds?: string[] | null;
         };
         Window: {
             /** Format: uuid */
@@ -4626,8 +4470,23 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaChallenge"];
+                };
+            };
             /** @description Wrong email or password */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The address must sign in with SSO */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4645,6 +4504,36 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaPassed"];
+                };
+            };
+            /** @description Wrong code */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4762,6 +4651,83 @@ export interface operations {
             };
             /** @description Email taken */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_sso_callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+                error_description?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Into the app, signed in */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_sso_discover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Discovered"];
+                };
+            };
+            /** @description No SSO for that domain */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_sso_start: {
+        parameters: {
+            query?: {
+                redirect?: string;
+                /** @description Passed to the provider as `login_hint`. */
+                email?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the identity provider */
+            303: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4911,6 +4877,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    auth_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaStatus"];
+                };
+            };
+        };
+    };
+    auth_regenerate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+        };
+    };
+    auth_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpSetup"];
+                };
+            };
+            /** @description Already enabled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_disable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An organization requires it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
                 };
             };
         };
@@ -5065,7 +5154,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            202: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5261,16 +5350,6 @@ export interface operations {
             query?: {
                 before?: string;
                 limit?: number;
-                /** @description A user's or key's id, or `system`. */
-                actor?: string;
-                /** @description An action (`check.updated`), or every action under a prefix (`check.*`). */
-                action?: string;
-                /** @description What was acted on: the entry's `target`. */
-                target?: string;
-                /** @description Entries at or after this time. */
-                from?: string;
-                /** @description Entries before this time. */
-                to?: string;
             };
             header?: never;
             path: {
@@ -5290,45 +5369,10 @@ export interface operations {
             };
         };
     };
-    audit_export: {
-        parameters: {
-            query?: {
-                /** @description A user's or key's id, or `system`. */
-                actor?: string;
-                /** @description An action (`check.updated`), or every action under a prefix (`check.*`). */
-                action?: string;
-                /** @description What was acted on: the entry's `target`. */
-                target?: string;
-                /** @description Entries at or after this time. */
-                from?: string;
-                /** @description Entries before this time. */
-                to?: string;
-            };
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/x-ndjson": string;
-                };
-            };
-        };
-    };
     runs_create_batch: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
             };
@@ -5352,13 +5396,7 @@ export interface operations {
     };
     runs_get_batch: {
         parameters: {
-            query?: {
-                /**
-                 * @description Hold the request until it has settled, for up to this many seconds
-                 *     (at most 25), instead of answering at once.
-                 */
-                waitSeconds?: number;
-            };
+            query?: never;
             header?: never;
             path: {
                 org: string;
@@ -5534,32 +5572,6 @@ export interface operations {
             };
         };
     };
-    alerting_rotate_secret: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Rotation"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RotatedSecret"];
-                };
-            };
-        };
-    };
     alerting_test: {
         parameters: {
             query?: never;
@@ -5619,10 +5631,7 @@ export interface operations {
     checks_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
             };
@@ -5667,24 +5676,12 @@ export interface operations {
                     "application/json": components["schemas"]["BulkResult"];
                 };
             };
-            /** @description The action needs confirming; resend it with `confirmation` */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
         };
     };
     checks_test_config: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
             };
@@ -5849,10 +5846,7 @@ export interface operations {
     checks_run_now: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
                 id: string;
@@ -5883,8 +5877,6 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
-                /** @description Only runs that passed on a retry after a failed attempt. */
-                flaky?: boolean;
             };
             header?: never;
             path: {
@@ -5977,80 +5969,10 @@ export interface operations {
             };
         };
     };
-    organizations_get_controls: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataSettings"];
-                };
-            };
-        };
-    };
-    organizations_set_controls: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DataControls"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataSettings"];
-                };
-            };
-        };
-    };
-    organizations_export: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/x-ndjson": string;
-                };
-            };
-        };
-    };
     checks_deploy: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
             };
@@ -6070,14 +5992,100 @@ export interface operations {
                     "application/json": components["schemas"]["DeployResult"];
                 };
             };
-            /** @description The deploy deletes checks; resend it with `confirmation` */
-            428: {
+        };
+    };
+    sso_list_domains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorBody"];
+                    "application/json": components["schemas"]["DomainClaim"][];
                 };
+            };
+        };
+    };
+    sso_add_domain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainClaim"];
+                };
+            };
+        };
+    };
+    sso_remove_domain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sso_verify_domain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainClaim"];
+                };
+            };
+            /** @description The record is not there yet */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -6108,10 +6116,7 @@ export interface operations {
     drafts_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
             };
@@ -6323,6 +6328,72 @@ export interface operations {
             };
         };
     };
+    sso_list_group_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupRole"][];
+                };
+            };
+        };
+    };
+    sso_add_group_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupRoleInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupRole"];
+                };
+            };
+        };
+    };
+    sso_remove_group_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     incidents_list: {
         parameters: {
             query?: {
@@ -6356,10 +6427,7 @@ export interface operations {
     incidents_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
-                "Idempotency-Key"?: string;
-            };
+            header?: never;
             path: {
                 org: string;
             };
@@ -6571,13 +6639,7 @@ export interface operations {
     };
     jobs_get_job: {
         parameters: {
-            query?: {
-                /**
-                 * @description Hold the request until it has settled, for up to this many seconds
-                 *     (at most 25), instead of answering at once.
-                 */
-                waitSeconds?: number;
-            };
+            query?: never;
             header?: never;
             path: {
                 org: string;
@@ -6763,32 +6825,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    locations_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LocationPatch"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Location"];
-                };
             };
         };
     };
@@ -7019,6 +7055,30 @@ export interface operations {
             };
         };
     };
+    organizations_set_member_projects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                user: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberProjects"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     status_pages_update_notice: {
         parameters: {
             query?: never;
@@ -7070,10 +7130,6 @@ export interface operations {
             query?: {
                 before?: string;
                 limit?: number;
-                /** @description Only this channel's deliveries. */
-                channel?: string;
-                /** @description `pending`, `sent` or `failed`. */
-                status?: string;
             };
             header?: never;
             path: {
@@ -7089,74 +7145,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_Delivery"];
-                };
-            };
-        };
-    };
-    alerting_replay: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Delivery"];
-                };
-            };
-        };
-    };
-    organizations_get_settings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ObservabilitySettings"];
-                };
-            };
-        };
-    };
-    organizations_put_settings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ObservabilityInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ObservabilitySettings"];
                 };
             };
         };
@@ -7374,8 +7362,6 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
-                /** @description Only runs that passed on a retry after a failed attempt. */
-                flaky?: boolean;
             };
             header?: never;
             path: {
@@ -7538,6 +7524,72 @@ export interface operations {
             };
         };
     };
+    scim_list_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimToken"][];
+                };
+            };
+        };
+    };
+    scim_create_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScimTokenInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenCreated"];
+                };
+            };
+        };
+    };
+    scim_revoke_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     secrets_list: {
         parameters: {
             query?: never;
@@ -7615,6 +7667,71 @@ export interface operations {
             path: {
                 org: string;
                 id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sso_get_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoSettings"];
+                };
+            };
+        };
+    };
+    sso_put_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoSettings"];
+                };
+            };
+        };
+    };
+    sso_delete_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
             };
             cookie?: never;
         };

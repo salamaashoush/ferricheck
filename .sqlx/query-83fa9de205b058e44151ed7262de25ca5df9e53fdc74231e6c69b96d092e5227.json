@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM memberships m JOIN users u ON u.id = m.user_id\n       WHERE m.org_id = $1 AND ($2::uuid IS NULL OR u.id = $2)\n         AND ($3::text IS NULL\n              OR ($3 IN ('userName', 'emails.value') AND u.email = $4::text::citext)\n              OR ($3 = 'externalId' AND m.scim_external_id = $4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "83fa9de205b058e44151ed7262de25ca5df9e53fdc74231e6c69b96d092e5227"
+}

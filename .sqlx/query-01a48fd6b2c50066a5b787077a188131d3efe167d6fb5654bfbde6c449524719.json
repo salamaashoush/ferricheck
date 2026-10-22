@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM scim_groups g\n       WHERE g.org_id = $1 AND ($2::uuid IS NULL OR g.id = $2)\n         AND ($3::text IS NULL OR ($3 = 'displayName' AND g.display_name = $4) OR ($3 = 'externalId' AND g.external_id = $4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "01a48fd6b2c50066a5b787077a188131d3efe167d6fb5654bfbde6c449524719"
+}

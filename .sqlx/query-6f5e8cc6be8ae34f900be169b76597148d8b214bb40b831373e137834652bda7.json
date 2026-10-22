@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a AS \"a!\" FROM runs r JOIN checks c ON c.id = r.check_id, jsonb_array_elements(r.artifacts) AS a\n       WHERE r.id = $1 AND r.org_id = $2 AND a->>'name' = $3 AND ($4::uuid[] IS NULL OR c.project_id = ANY($4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "a!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6f5e8cc6be8ae34f900be169b76597148d8b214bb40b831373e137834652bda7"
+}

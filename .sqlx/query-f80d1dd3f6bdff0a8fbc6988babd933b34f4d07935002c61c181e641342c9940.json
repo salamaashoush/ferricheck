@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a AS \"a!\"\n       FROM jobs j\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN check_drafts d ON d.id = j.draft_id\n       CROSS JOIN jsonb_array_elements(j.result->'artifacts') AS a\n       WHERE j.id = $1 AND j.org_id = $2 AND a->>'name' = $3\n         AND ($4::uuid[] IS NULL OR coalesce(c.project_id, (j.payload->>'projectId')::uuid, d.project_id) = ANY($4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "a!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f80d1dd3f6bdff0a8fbc6988babd933b34f4d07935002c61c181e641342c9940"
+}

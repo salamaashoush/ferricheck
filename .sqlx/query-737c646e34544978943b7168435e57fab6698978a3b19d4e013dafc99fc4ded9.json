@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT issuer, client_id, enabled, require_sso, jit, default_role, groups_claim, updated_at\n       FROM sso_connections WHERE org_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issuer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "issuer"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "require_sso",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "require_sso"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "jit",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "jit"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "default_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "default_role"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "groups_claim",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "groups_claim"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sso_connections",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "737c646e34544978943b7168435e57fab6698978a3b19d4e013dafc99fc4ded9"
+}

@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id, u.email::text AS \"email!\", u.name, m.scim_external_id AS external_id,\n              m.suspended_at IS NOT NULL AS \"suspended!\", m.created_at,\n              coalesce((SELECT jsonb_agg(jsonb_build_object('value', g.id, 'display', g.display_name) ORDER BY g.display_name)\n                        FROM scim_groups g JOIN scim_group_members gm ON gm.group_id = g.id\n                        WHERE g.org_id = m.org_id AND gm.user_id = u.id), '[]') AS \"groups!\"\n       FROM memberships m JOIN users u ON u.id = m.user_id\n       WHERE m.org_id = $1 AND ($2::uuid IS NULL OR u.id = $2)\n         AND ($3::text IS NULL\n              OR ($3 IN ('userName', 'emails.value') AND u.email = $4::text::citext)\n              OR ($3 = 'externalId' AND m.scim_external_id = $4))\n       ORDER BY m.created_at, u.id OFFSET $5 LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "scim_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "suspended!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "groups!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      true,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "f8392a528d21a062938348facca683080d260954f78e1a18575a13e317a3fa21"
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sso_logins (org_id, state_hash, browser_hash, nonce, verifier, redirect, expires_at)\n     VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Text",
+        "Text",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "94089ddd636f399e3a65a1ae6ec6d92a575eae8a5bae2aaef8cb0ef3f41a276b"
+}

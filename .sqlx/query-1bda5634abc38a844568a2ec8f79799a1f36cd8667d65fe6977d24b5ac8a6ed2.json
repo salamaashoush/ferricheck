@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scim_group_members (group_id, user_id)\n     SELECT $2, m.user_id FROM memberships m WHERE m.org_id = $1 AND m.user_id = ANY($3)\n     ON CONFLICT DO NOTHING RETURNING user_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scim_group_members",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1bda5634abc38a844568a2ec8f79799a1f36cd8667d65fe6977d24b5ac8a6ed2"
+}

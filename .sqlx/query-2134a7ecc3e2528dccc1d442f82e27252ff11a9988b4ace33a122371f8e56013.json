@@ -1,0 +1,197 @@
+{
+  "db_name": "PostgreSQL",
+<<<<<<<< HEAD:.sqlx/query-122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310.json
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.check_id = $1 AND c.org_id = $2 AND r.id < $3\n         AND ($4::text[] IS NULL OR r.status = ANY($4))\n         AND ($5::uuid IS NULL OR r.location_id = $5)\n         AND ($7::bool IS NULL OR r.flaky = $7)\n       ORDER BY r.id DESC LIMIT $6",
+|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5.json
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n       ORDER BY r.id DESC LIMIT $5",
+========
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, r.location_id, r.trigger, r.status, r.attempt, r.started_at,\n              r.duration_ms, r.error, r.error_cause, r.in_maintenance\n       FROM runs r JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND ($6::uuid[] IS NULL OR c.project_id = ANY($6))\n       ORDER BY r.id DESC LIMIT $5",
+>>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013.json
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "trigger",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "trigger"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "attempt",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "duration_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "error_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error_cause"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "in_maintenance",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "in_maintenance"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "flaky",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "flaky"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Uuid",
+<<<<<<<< HEAD:.sqlx/query-122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310.json
+        "Int8",
+        "Bool"
+|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5.json
+        "Int8"
+========
+        "Int8",
+        "UuidArray"
+>>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013.json
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+<<<<<<<< HEAD:.sqlx/query-122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310.json
+  "hash": "122d2b1f41aaaf1cdd9ca4fc3fac91070b05ee08116c9ef58165fbbf3fac2310"
+|||||||| parent of d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5.json
+  "hash": "2d8030a5a526c5bdcd937d2cf5f76e42398ef592ae3b56be39e047c271aa9bc5"
+========
+  "hash": "2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013"
+>>>>>>>> d1b46ac (build: regenerate query metadata and API types for identity):.sqlx/query-2134a7ecc3e2528dccc1d442f82e27252ff11a9988b4ace33a122371f8e56013.json
+}

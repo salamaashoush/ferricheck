@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checks SET muted_until = $3 WHERE id = $1 AND org_id = $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a82b3978265c77267d29fd9a2b3ff35869de96ee0d0ff35ff0ea37f73d94040"
+}
