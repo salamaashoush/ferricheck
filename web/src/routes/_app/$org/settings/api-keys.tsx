@@ -4,7 +4,13 @@ import { useEffect, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { apiKeysQuery, keys } from "#/api/queries";
+import { cn } from "cn";
+import { apiKeysQuery, keys, projectsQuery } from "#/api/queries";
+import { SCOPE_GROUPS, scopeSummary } from "#/lib/scopes";
+import type { Scope } from "#/lib/scopes";
+import { SegmentedControl } from "#/components/app/toolbar";
+import { Checkbox } from "#/components/ui/checkbox";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { Errors } from "#/components/app/check-form/shared";
 import { Confirm } from "#/components/app/confirm";
 import { CodeBlock } from "#/components/app/code-block";
@@ -19,11 +25,15 @@ import { statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 export const Route = createFileRoute("/_app/$org/settings/api-keys")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(apiKeysQuery(params.org)),
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(apiKeysQuery(params.org)),
+      context.queryClient.ensureQueryData(projectsQuery(params.org)),
+    ]),
   staticData: { crumb: "API keys" },
   head: () => ({ meta: [{ title: "API keys · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -38,7 +48,14 @@ const EXPIRY = [
   { value: "never", label: "Never" },
 ] as const;
 
-type KeyValues = { name: string; role: Schemas["Role"]; expiry: (typeof EXPIRY)[number]["value"] };
+type KeyValues = {
+  name: string;
+  grant: "role" | "scopes";
+  role: Schemas["Role"];
+  scopes: Scope[];
+  projectIds: string[];
+  expiry: (typeof EXPIRY)[number]["value"];
+};
 
 function expiresAt(expiry: KeyValues["expiry"]): string | null {
   return expiry === "never" ? null : new Date(Date.now() + Number(expiry) * 86_400_000).toISOString();
@@ -55,10 +72,41 @@ function Expiry({ iso }: { iso: string | null | undefined }) {
   return <Timestamp iso={iso} className="text-muted-foreground" />;
 }
 
+/** A key's role, or its scopes in short, and the projects it is limited to. */
+function Access({ apiKey, projectName }: { apiKey: Schemas["ApiKey"]; projectName: (id: string) => string }) {
+  const shown = apiKey.scoped ? scopeSummary(apiKey.scopes) : [];
+  const label = apiKey.scoped
+    ? shown.length <= 2
+      ? shown.join(", ")
+      : `${shown.slice(0, 2).join(", ")} +${shown.length - 2}`
+    : statusLabel(apiKey.role);
+  const limited = apiKey.projectIds?.map(projectName);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex min-w-0 flex-col">
+          <span className={cn("truncate text-muted-foreground", apiKey.scoped && "font-mono type-meta")}>{label}</span>
+          {limited && (
+            <span className="truncate type-meta text-faint">
+              {limited.length === 1 ? limited[0] : `${limited.length} projects`}
+            </span>
+          )}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">
+        {apiKey.scoped ? apiKey.scopes.join(", ") : `Every scope a ${apiKey.role} holds`}
+        {limited ? `. Only in ${limited.join(", ")}.` : ". Every project."}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function ApiKeys() {
   const { org } = Route.useParams();
   const queryClient = useQueryClient();
   const { data: apiKeys } = useSuspenseQuery(apiKeysQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Deleted project";
   const [token, setToken] = useState<string>();
   const [error, setError] = useState<string>();
   const invalidates = [[...keys.org(org), "api-keys"]];
@@ -66,11 +114,22 @@ function ApiKeys() {
   const [origin, setOrigin] = useState("https://ferricheck.example.com");
   useEffect(() => setOrigin(window.location.origin), []);
   const form = useAppForm({
-    defaultValues: { name: "", role: "member", expiry: "90" } as KeyValues,
+    defaultValues: {
+      name: "",
+      grant: "scopes",
+      role: "member",
+      scopes: ["checks:read"],
+      projectIds: [],
+      expiry: "90",
+    } as KeyValues,
     listeners: { onChange: retireServerError },
     validators: {
-      onSubmit: ({ value }) =>
-        value.name.trim() ? undefined : { fields: { name: "Name the key after what uses it." } },
+      onSubmit: ({ value }) => {
+        const fields: Partial<Record<keyof KeyValues, string>> = {};
+        if (!value.name.trim()) fields.name = "Name the key after what uses it.";
+        if (value.grant === "scopes" && value.scopes.length === 0) fields.scopes = "Pick at least one scope.";
+        return Object.keys(fields).length > 0 ? { fields } : undefined;
+      },
     },
     onSubmit: async ({ value }) => {
       setError(undefined);
@@ -78,7 +137,12 @@ function ApiKeys() {
         const created = await unwrap(
           api.POST("/api/v1/orgs/{org}/api-keys", {
             params: { path: { org } },
-            body: { name: value.name, role: value.role, expiresAt: expiresAt(value.expiry) },
+            body: {
+              name: value.name,
+              ...(value.grant === "role" ? { role: value.role } : { scopes: value.scopes }),
+              projectIds: value.projectIds.length > 0 ? value.projectIds : undefined,
+              expiresAt: expiresAt(value.expiry),
+            },
           }),
         );
         await queryClient.invalidateQueries({ queryKey: invalidates[0] });
@@ -122,7 +186,7 @@ function ApiKeys() {
       >
         <FormSection
           title="Create a key"
-          description="A key acts with its role in this organization only, until it expires or you revoke it."
+          description="A key acts in this organization only, with its scopes or role, until it expires or you revoke it."
           actions={
             <form.AppForm>
               <form.SubmitButton size="sm">
@@ -140,24 +204,131 @@ function ApiKeys() {
           <form.AppField name="name">
             {(field) => <field.TextField label="Name" placeholder="GitHub Actions" autoComplete="off" />}
           </form.AppField>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <form.Field name="role">
+          <form.Field name="grant">
+            {(field) => (
+              <Field>
+                <FieldLabel>Access</FieldLabel>
+                <SegmentedControl
+                  label="Access"
+                  value={field.state.value}
+                  onChange={field.handleChange}
+                  items={[
+                    { value: "scopes", label: "Scopes" },
+                    { value: "role", label: "Role" },
+                  ]}
+                />
+                <FieldDescription>
+                  {field.state.value === "scopes"
+                    ? "Only the routes and MCP tools the scopes cover; writing a resource includes reading it."
+                    : "Everything the role can do, as a person with it would."}
+                </FieldDescription>
+              </Field>
+            )}
+          </form.Field>
+          <form.Subscribe selector={(state) => state.values.grant}>
+            {(grant) =>
+              grant === "role" ? (
+                <form.Field name="role">
+                  {(field) => (
+                    <Field>
+                      <FieldLabel>Role</FieldLabel>
+                      <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
+                        <SelectTrigger aria-label="Role" className="sm:w-48">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="admin">Admin</SelectItem>
+                          <SelectItem value="member">Member</SelectItem>
+                          <SelectItem value="viewer">Viewer</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  )}
+                </form.Field>
+              ) : (
+                <form.Field name="scopes">
+                  {(field) => (
+                    <FieldSet data-invalid={field.state.meta.errors.length > 0 || undefined}>
+                      <FieldLegend variant="label">Scopes</FieldLegend>
+                      <div className="divide-y rounded-md border">
+                        {SCOPE_GROUPS.map((group) => (
+                          <div key={group.label} className="grid gap-x-4 gap-y-2 px-3 py-2.5 sm:grid-cols-[112px_1fr]">
+                            <span className="type-label text-faint sm:pt-0.5">{group.label}</span>
+                            <div className="flex flex-col gap-2">
+                              {group.scopes.map((scope) => (
+                                <div key={scope.value} className="flex items-start gap-3">
+                                  <Checkbox
+                                    id={`scope-${scope.value}`}
+                                    aria-describedby={`scope-${scope.value}-description`}
+                                    className="mt-0.5"
+                                    checked={field.state.value.includes(scope.value)}
+                                    onCheckedChange={(checked) =>
+                                      field.handleChange(
+                                        checked
+                                          ? [...field.state.value, scope.value]
+                                          : field.state.value.filter((s) => s !== scope.value),
+                                      )
+                                    }
+                                  />
+                                  <div className="flex min-w-0 flex-col gap-0.5">
+                                    <label
+                                      htmlFor={`scope-${scope.value}`}
+                                      className="cursor-pointer font-mono type-meta"
+                                    >
+                                      {scope.value}
+                                    </label>
+                                    <span id={`scope-${scope.value}-description`} className="text-muted-foreground">
+                                      {scope.description}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <Errors meta={field.state.meta} />
+                    </FieldSet>
+                  )}
+                </form.Field>
+              )
+            }
+          </form.Subscribe>
+          {projects.length > 1 && (
+            <form.Field name="projectIds">
               {(field) => (
-                <Field>
-                  <FieldLabel>Role</FieldLabel>
-                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
-                    <SelectTrigger aria-label="Role">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="member">Member</SelectItem>
-                      <SelectItem value="viewer">Viewer</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
+                <FieldSet>
+                  <FieldLegend variant="label">Projects</FieldLegend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {projects.map((project) => (
+                      <FieldLabel key={project.id} htmlFor={`project-${project.id}`} className="cursor-pointer">
+                        <Field orientation="horizontal">
+                          <Checkbox
+                            id={`project-${project.id}`}
+                            checked={field.state.value.includes(project.id)}
+                            onCheckedChange={(checked) =>
+                              field.handleChange(
+                                checked
+                                  ? [...field.state.value, project.id]
+                                  : field.state.value.filter((id) => id !== project.id),
+                              )
+                            }
+                          />
+                          <span className="flex-1 font-normal">{project.name}</span>
+                        </Field>
+                      </FieldLabel>
+                    ))}
+                  </div>
+                  <FieldDescription>
+                    {field.state.value.length === 0
+                      ? "None picked: the key reaches every project."
+                      : "The key sees and changes nothing outside these, and no organization-wide settings."}
+                  </FieldDescription>
+                </FieldSet>
               )}
             </form.Field>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
             <form.Field name="expiry">
               {(field) => (
                 <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
@@ -239,9 +410,9 @@ function ApiKeys() {
               cell: (key) => <span className="font-mono type-meta text-faint">{key.prefix}…</span>,
             },
             {
-              id: "role",
-              header: "Role",
-              cell: (key) => <span className="text-muted-foreground">{statusLabel(key.role)}</span>,
+              id: "access",
+              header: "Access",
+              cell: (key) => <Access apiKey={key} projectName={projectName} />,
             },
             {
               id: "used",

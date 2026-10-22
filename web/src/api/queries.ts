@@ -387,6 +387,35 @@ export const sessionsQuery = queryOptions({
   queryFn: () => load(api.GET("/api/v1/me/sessions")),
 });
 
+export const mfaQuery = queryOptions({
+  queryKey: ["me", "mfa"],
+  queryFn: () => load(api.GET("/api/v1/me/mfa")),
+});
+
+export const ssoQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "sso"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/sso", { params: { path: { org } } })),
+  });
+
+export const domainsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "domains"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/domains", { params: { path: { org } } })),
+  });
+
+export const groupRolesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "group-roles"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/group-roles", { params: { path: { org } } })),
+  });
+
+export const scimTokensQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "scim-tokens"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/scim-tokens", { params: { path: { org } } })),
+  });
+
 export const publicStatusQuery = (slug: string) =>
   queryOptions({
     queryKey: ["public-status", slug],

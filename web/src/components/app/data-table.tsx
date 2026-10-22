@@ -55,6 +55,7 @@ export function DataTable<T>({
   sort,
   onSort,
   footer,
+  footerWhenEmpty = false,
   skeletonRows = 5,
   selection,
 }: {
@@ -72,6 +73,8 @@ export function DataTable<T>({
   sort?: Sort;
   onSort?: (sort: Sort) => void;
   footer?: ReactNode;
+  /** Keeps the footer under the empty state: an add form, not a pager. */
+  footerWhenEmpty?: boolean;
   skeletonRows?: number;
   /** Adds a checkbox to every row, for actions on several at once. */
   selection?: Selection;
@@ -96,7 +99,12 @@ export function DataTable<T>({
     );
   }
   if (!loading && rows && rows.length === 0 && empty) {
-    return <div className="rounded-lg border bg-card">{empty}</div>;
+    return (
+      <div className="overflow-hidden rounded-lg border bg-card">
+        {empty}
+        {footerWhenEmpty && footer}
+      </div>
+    );
   }
   return (
     <div className="overflow-hidden rounded-lg border bg-card">

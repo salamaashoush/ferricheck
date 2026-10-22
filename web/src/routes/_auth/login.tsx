@@ -1,12 +1,15 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { KeyRound } from "lucide-react";
 import { z } from "zod";
-import { api, errorMessage, unwrap } from "#/api/client";
+import { ApiError, api, errorMessage, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
 import { useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { Button } from "#/components/ui/button";
 import { FieldGroup } from "#/components/ui/field";
+import { Spinner } from "#/components/ui/spinner";
 import { ProviderButtons } from "#/components/app/providers";
 import { landing, remember } from "#/lib/session";
 
@@ -16,11 +19,16 @@ export const Route = createFileRoute("/_auth/login")({
   component: Login,
 });
 
+type Failure = { title: string; message: string; sso?: boolean };
+
 function Login() {
   const { redirect, error: providerError } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string | undefined>(providerError);
+  const [failure, setFailure] = useState<Failure | undefined>(
+    providerError ? { title: "Couldn't sign in", message: providerError } : undefined,
+  );
+  const [finding, setFinding] = useState(false);
   const form = useAppForm({
     defaultValues: { email: "", password: "" },
     validators: {
@@ -30,16 +38,56 @@ function Login() {
       }),
     },
     onSubmit: async ({ value }) => {
-      setError(undefined);
+      setFailure(undefined);
       try {
-        const me = await unwrap(api.POST("/api/v1/auth/login", { body: value }));
-        remember(queryClient, me);
-        await navigate({ to: landing(me, redirect) });
+        const answer = await unwrap(api.POST("/api/v1/auth/login", { body: value }));
+        if ("mfaRequired" in answer) {
+          await navigate({ to: "/login/mfa", search: { redirect } });
+          return;
+        }
+        remember(queryClient, answer);
+        await navigate({ to: landing(answer, redirect) });
       } catch (cause) {
-        setError(errorMessage(cause) === "authentication required" ? "Wrong email or password" : errorMessage(cause));
+        if (cause instanceof ApiError && cause.code === "sso_required") {
+          setFailure({
+            title: "Sign in with SSO",
+            message: "Your organization signs you in through its identity provider.",
+            sso: true,
+          });
+        } else {
+          setFailure({
+            title: "Couldn't sign in",
+            message:
+              errorMessage(cause) === "authentication required" ? "Wrong email or password" : errorMessage(cause),
+          });
+        }
       }
     },
   });
+
+  async function continueWithSso() {
+    const email = form.getFieldValue("email").trim();
+    if (!z.email().safeParse(email).success) {
+      setFailure({ title: "Enter your work email", message: "Single sign-on is found by your address's domain." });
+      return;
+    }
+    setFailure(undefined);
+    setFinding(true);
+    try {
+      const found = await unwrap(api.POST("/api/v1/auth/sso/discover", { body: { email, redirect } }));
+      window.location.assign(found.url);
+    } catch (cause) {
+      setFinding(false);
+      setFailure({
+        title: "Couldn't sign in with SSO",
+        message:
+          cause instanceof ApiError && cause.status === 404
+            ? "No single sign-on is set up for that address."
+            : errorMessage(cause),
+      });
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
@@ -54,9 +102,9 @@ function Login() {
         }}
       >
         <FieldGroup className="gap-5">
-          {error && (
-            <InlineAlert tone="bad" title="Couldn't sign in">
-              {error}
+          {failure && (
+            <InlineAlert tone={failure.sso ? "info" : "bad"} title={failure.title}>
+              {failure.message}
             </InlineAlert>
           )}
           <ProviderButtons redirect={redirect} />
@@ -87,9 +135,21 @@ function Login() {
               />
             )}
           </form.AppField>
-          <form.AppForm>
-            <form.SubmitButton className="w-full">Sign in</form.SubmitButton>
-          </form.AppForm>
+          <div className="flex flex-col gap-2">
+            <form.AppForm>
+              <form.SubmitButton className="w-full">Sign in</form.SubmitButton>
+            </form.AppForm>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={finding}
+              onClick={() => void continueWithSso()}
+            >
+              {finding ? <Spinner /> : <KeyRound />}
+              Continue with SSO
+            </Button>
+          </div>
         </FieldGroup>
       </form>
       <p className="text-center text-muted-foreground">

@@ -13,6 +13,7 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/")({
   loader: ({ context, params }) =>
@@ -45,6 +46,14 @@ function General() {
       onSuccess: (updated) => {
         if (updated.slug !== org) void navigate({ to: "/$org/settings", params: { org: updated.slug } });
       },
+    },
+  );
+  const requireMfa = useAction(
+    (on: boolean) => unwrap(api.PATCH("/api/v1/orgs/{org}", { params: { path: { org } }, body: { requireMfa: on } })),
+    {
+      success: (updated) =>
+        updated.requireMfa ? "Two-factor authentication is now required" : "Two-factor authentication is optional",
+      invalidates: [[...keys.org(org), "detail"]],
     },
   );
   const addProject = useAction(
@@ -96,6 +105,27 @@ function General() {
           <FieldLabel htmlFor="org-slug">URL</FieldLabel>
           <Input id="org-slug" value={slug} onChange={(e) => setSlug(e.target.value)} disabled={!admin} />
           <FieldDescription>Links in alerts and bookmarks change with it.</FieldDescription>
+        </Field>
+      </FormSection>
+
+      <FormSection
+        title="Security"
+        description={admin ? "Rules every member signs in under." : "Only owners and admins can change these."}
+      >
+        <Field orientation="horizontal" className="justify-between">
+          <div className="flex flex-col gap-1">
+            <FieldLabel htmlFor="require-mfa">Require two-factor authentication</FieldLabel>
+            <FieldDescription>
+              Members without an authenticator app are turned away until they set one up. Sessions from your single
+              sign-on provider count, since it asks for its own factors.
+            </FieldDescription>
+          </div>
+          <Switch
+            id="require-mfa"
+            checked={organization.requireMfa}
+            disabled={!admin || requireMfa.isPending}
+            onCheckedChange={(on) => requireMfa.mutate(on)}
+          />
         </Field>
       </FormSection>
 

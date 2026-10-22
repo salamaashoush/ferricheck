@@ -1,6 +1,6 @@
-import { Link, useRouter } from "@tanstack/react-router";
+import { Link, useParams, useRouter } from "@tanstack/react-router";
 import type { ErrorComponentProps } from "@tanstack/react-router";
-import { CircleAlert, SearchX } from "lucide-react";
+import { CircleAlert, SearchX, ShieldAlert } from "lucide-react";
 import { ApiError } from "#/api/client";
 import { EmptyState } from "#/components/app/empty-state";
 import { Button } from "#/components/ui/button";
@@ -23,9 +23,38 @@ export function NotFound() {
 }
 
 /** What a failed loader or render shows instead of a blank page. */
+/** An organization that requires a second factor the account does not have. */
+function MfaRequired() {
+  const params = useParams({ strict: false });
+  return (
+    <div className="flex min-h-[60svh] items-center justify-center p-6">
+      <EmptyState
+        icon={ShieldAlert}
+        title="Two-factor authentication required"
+        description="This organization requires a second factor. Set up an authenticator app on your account to continue."
+        action={
+          params.org ? (
+            <Button asChild>
+              <Link to="/$org/account" params={{ org: params.org }} hash="two-factor">
+                Set up two-factor authentication
+              </Link>
+            </Button>
+          ) : undefined
+        }
+      />
+    </div>
+  );
+}
+
 export function RouteError({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
   if (error instanceof ApiError && error.status === 404) return <NotFound />;
+  // After server rendering the error is a plain Error carrying only the message.
+  if (
+    (error instanceof ApiError && error.code === "mfa_required") ||
+    /requires two-factor authentication/i.test(error instanceof Error ? error.message : "")
+  )
+    return <MfaRequired />;
   // After server rendering the error arrives as a plain Error, so the
   // gateway case is recognised by its message too.
   const unreachable =

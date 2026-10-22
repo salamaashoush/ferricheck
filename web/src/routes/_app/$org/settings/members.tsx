@@ -1,10 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { FolderLock, ShieldCheck, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { invitationsQuery, keys, meQuery, membersQuery } from "#/api/queries";
+import { invitationsQuery, keys, meQuery, membersQuery, projectsQuery } from "#/api/queries";
+import { StatusBadge } from "#/components/app/status";
+import { Checkbox } from "#/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "#/components/ui/dialog";
 import { Confirm } from "#/components/app/confirm";
 import { DataTable } from "#/components/app/data-table";
 import { FormSection } from "#/components/app/form";
@@ -20,7 +30,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 type Role = Schemas["Role"];
 
 export const Route = createFileRoute("/_app/$org/settings/members")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(membersQuery(params.org)),
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(membersQuery(params.org)),
+      context.queryClient.ensureQueryData(projectsQuery(params.org)),
+    ]),
   staticData: { crumb: "Members" },
   head: () => ({ meta: [{ title: "Members · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -39,6 +53,9 @@ function Members() {
   const { role } = Route.useRouteContext();
   const { data: members } = useSuspenseQuery(membersQuery(org));
   const { data: me } = useSuspenseQuery(meQuery);
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const [limiting, setLimiting] = useState<Schemas["Member"]>();
+  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Deleted project";
   const admin = role === "owner" || role === "admin";
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("member");
@@ -191,13 +208,36 @@ function Members() {
               grow: true,
               cell: (member) => (
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate font-medium">
-                    {member.name}{" "}
-                    {member.userId === me.user.id && <span className="font-normal text-muted-foreground">(you)</span>}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-medium">
+                      {member.name}{" "}
+                      {member.userId === me.user.id && <span className="font-normal text-muted-foreground">(you)</span>}
+                    </span>
+                    {member.suspended && <StatusBadge status="suspended" className="type-meta" />}
                   </span>
                   <span className="truncate type-meta text-faint">{member.email}</span>
+                  {member.restricted && (
+                    <span className="truncate type-meta text-muted-foreground">
+                      {member.projects.length === 0
+                        ? "No projects"
+                        : `Only ${member.projects.map((p) => `${projectName(p.projectId)} (${roleText(p.role)})`).join(", ")}`}
+                    </span>
+                  )}
                 </div>
               ),
+            },
+            {
+              id: "mfa",
+              header: "2FA",
+              hideBelow: "md",
+              cell: (member) =>
+                member.mfaEnabled ? (
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <ShieldCheck aria-hidden className="size-4 text-ok-foreground" /> On
+                  </span>
+                ) : (
+                  <span className="text-faint">Off</span>
+                ),
             },
             {
               id: "role",
@@ -231,6 +271,23 @@ function Members() {
               cell: (member) => <Timestamp iso={member.joinedAt} className="text-muted-foreground" />,
             },
             {
+              id: "projects",
+              header: <span className="sr-only">Projects</span>,
+              align: "end",
+              cell: (member) =>
+                admin &&
+                (member.role === "member" || member.role === "viewer") && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Projects ${member.name} reaches`}
+                    onClick={() => setLimiting(member)}
+                  >
+                    <FolderLock /> Projects
+                  </Button>
+                ),
+            },
+            {
               id: "remove",
               header: <span className="sr-only">Remove</span>,
               width: "w-10",
@@ -261,6 +318,123 @@ function Members() {
           ]}
         />
       </Section>
+      <Dialog open={limiting !== undefined} onOpenChange={(open) => !open && setLimiting(undefined)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Projects {limiting?.name} reaches</DialogTitle>
+            <DialogDescription>
+              Limited to some projects, they see and change only those, with the role given for each, and read
+              organization settings without changing them.
+            </DialogDescription>
+          </DialogHeader>
+          {limiting && (
+            <ProjectAccess
+              key={limiting.userId}
+              org={org}
+              member={limiting}
+              projects={projects}
+              onDone={() => setLimiting(undefined)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </Narrow>
+  );
+}
+
+const PROJECT_ROLES: { value: Role; text: string }[] = [
+  { value: "admin", text: "Admin" },
+  { value: "member", text: "Member" },
+  { value: "viewer", text: "Viewer" },
+];
+
+function ProjectAccess({
+  org,
+  member,
+  projects,
+  onDone,
+}: {
+  org: string;
+  member: Schemas["Member"];
+  projects: Schemas["Project"][];
+  onDone: () => void;
+}) {
+  const [picked, setPicked] = useState<Map<string, Role>>(
+    () => new Map(member.projects.map((p) => [p.projectId, p.role])),
+  );
+  const save = useAction(
+    (limit: Schemas["ProjectRole"][] | null) =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/members/{user}/projects", {
+          params: { path: { org, user: member.userId } },
+          body: { projects: limit },
+        }),
+      ),
+    {
+      success: "Project access saved",
+      invalidates: [[...keys.org(org), "members"]],
+      onSuccess: onDone,
+    },
+  );
+  const toggle = (id: string, on: boolean) =>
+    setPicked((current) => {
+      const next = new Map(current);
+      if (on) next.set(id, member.role === "viewer" ? "viewer" : "member");
+      else next.delete(id);
+      return next;
+    });
+  return (
+    <>
+      <div className="flex flex-col divide-y rounded-md border">
+        {projects.map((project) => {
+          const role = picked.get(project.id);
+          return (
+            <div key={project.id} className="flex h-11 items-center gap-3 px-3">
+              <Checkbox
+                id={`limit-${project.id}`}
+                checked={role !== undefined}
+                onCheckedChange={(checked) => toggle(project.id, checked === true)}
+              />
+              <label htmlFor={`limit-${project.id}`} className="flex-1 cursor-pointer truncate">
+                {project.name}
+              </label>
+              {role !== undefined && (
+                <Select
+                  value={role}
+                  onValueChange={(value) => setPicked((current) => new Map(current).set(project.id, value as Role))}
+                >
+                  <SelectTrigger size="sm" aria-label={`Role in ${project.name}`} className="w-28">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROJECT_ROLES.map((r) => (
+                      <SelectItem key={r.value} value={r.value}>
+                        {r.text}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <DialogFooter className="mt-2 sm:justify-between">
+        <Button variant="ghost" disabled={!member.restricted || save.isPending} onClick={() => save.mutate(null)}>
+          Reach every project
+        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={onDone}>
+            Cancel
+          </Button>
+          <Button
+            disabled={picked.size === 0 || save.isPending}
+            onClick={() => save.mutate([...picked].map(([projectId, role]) => ({ projectId, role })))}
+          >
+            Limit to {picked.size === 1 ? "1 project" : `${picked.size} projects`}
+          </Button>
+        </div>
+      </DialogFooter>
+    </>
   );
 }

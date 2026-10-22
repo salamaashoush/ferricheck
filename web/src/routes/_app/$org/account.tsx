@@ -11,6 +11,7 @@ import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { SettingsLayout } from "#/components/app/settings-nav";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { Timestamp } from "#/components/app/time";
+import { TwoFactor } from "#/components/app/two-factor";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -130,6 +131,9 @@ function Account() {
             <FieldDescription>At least 10 characters.</FieldDescription>
           </Field>
         </FormSection>
+        <div id="two-factor" className="mt-8 scroll-mt-16">
+          <TwoFactor hasPassword={me.user.hasPassword} />
+        </div>
         <FormSection title="Email" description="What ferricheck sends you besides alerts.">
           <Field orientation="horizontal" className="justify-between">
             <div className="flex flex-col gap-1">

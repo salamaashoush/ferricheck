@@ -33,6 +33,7 @@ import { Route as AppOrgReportsRouteImport } from './routes/_app/$org/reports'
 import { Route as AppOrgRunsRouteRouteImport } from './routes/_app/$org/runs/route'
 import { Route as AppOrgSettingsRouteRouteImport } from './routes/_app/$org/settings/route'
 import { Route as AppOrgStatusPagesRouteRouteImport } from './routes/_app/$org/status-pages/route'
+import { Route as AuthLoginMfaRouteImport } from './routes/_auth/login_.mfa'
 import { Route as AppOrgChecksIndexRouteImport } from './routes/_app/$org/checks/index'
 import { Route as AppOrgChecksCheckIdRouteRouteImport } from './routes/_app/$org/checks/$checkId/route'
 import { Route as AppOrgChecksNewRouteImport } from './routes/_app/$org/checks/new'
@@ -53,6 +54,7 @@ import { Route as AppOrgSettingsLocationsRouteImport } from './routes/_app/$org/
 import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/settings/members'
 import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$org/settings/observability'
 import { Route as AppOrgSettingsSecretsRouteImport } from './routes/_app/$org/settings/secrets'
+import { Route as AppOrgSettingsSsoRouteImport } from './routes/_app/$org/settings/sso'
 import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/settings/usage'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
 import { Route as AppOrgStatusPagesPageIdRouteImport } from './routes/_app/$org/status-pages/$pageId'
@@ -177,6 +179,11 @@ const AppOrgStatusPagesRouteRoute = AppOrgStatusPagesRouteRouteImport.update({
   path: '/status-pages',
   getParentRoute: () => AppOrgRoute,
 } as any)
+const AuthLoginMfaRoute = AuthLoginMfaRouteImport.update({
+  id: '/login_/mfa',
+  path: '/login/mfa',
+  getParentRoute: () => AuthRoute,
+} as any)
 const AppOrgChecksIndexRoute = AppOrgChecksIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -281,6 +288,11 @@ const AppOrgSettingsSecretsRoute = AppOrgSettingsSecretsRouteImport.update({
   path: '/secrets',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsSsoRoute = AppOrgSettingsSsoRouteImport.update({
+  id: '/sso',
+  path: '/sso',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
 const AppOrgSettingsUsageRoute = AppOrgSettingsUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
@@ -330,6 +342,7 @@ export interface FileRoutesByFullPath {
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
+  '/login/mfa': typeof AuthLoginMfaRoute
   '/$org/': typeof AppOrgIndexRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
   '/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -345,6 +358,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
+  '/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -371,6 +385,7 @@ export interface FileRoutesByTo {
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
+  '/login/mfa': typeof AuthLoginMfaRoute
   '/$org': typeof AppOrgIndexRoute
   '/$org/checks/new': typeof AppOrgChecksNewRoute
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
@@ -385,6 +400,7 @@ export interface FileRoutesByTo {
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
+  '/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
@@ -422,6 +438,7 @@ export interface FileRoutesById {
   '/_app/$org/account': typeof AppOrgAccountRoute
   '/_app/$org/admin': typeof AppOrgAdminRoute
   '/_app/$org/reports': typeof AppOrgReportsRoute
+  '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
@@ -437,6 +454,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/_app/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/_app/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
+  '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -473,6 +491,7 @@ export interface FileRouteTypes {
     | '/$org/account'
     | '/$org/admin'
     | '/$org/reports'
+    | '/login/mfa'
     | '/$org/'
     | '/$org/checks/$checkId'
     | '/$org/checks/new'
@@ -488,6 +507,7 @@ export interface FileRouteTypes {
     | '/$org/settings/members'
     | '/$org/settings/observability'
     | '/$org/settings/secrets'
+    | '/$org/settings/sso'
     | '/$org/settings/usage'
     | '/$org/status-pages/$pageId'
     | '/$org/checks/'
@@ -514,6 +534,7 @@ export interface FileRouteTypes {
     | '/$org/account'
     | '/$org/admin'
     | '/$org/reports'
+    | '/login/mfa'
     | '/$org'
     | '/$org/checks/new'
     | '/$org/drafts/$draftId'
@@ -528,6 +549,7 @@ export interface FileRouteTypes {
     | '/$org/settings/members'
     | '/$org/settings/observability'
     | '/$org/settings/secrets'
+    | '/$org/settings/sso'
     | '/$org/settings/usage'
     | '/$org/status-pages/$pageId'
     | '/$org/checks'
@@ -564,6 +586,7 @@ export interface FileRouteTypes {
     | '/_app/$org/account'
     | '/_app/$org/admin'
     | '/_app/$org/reports'
+    | '/_auth/login_/mfa'
     | '/_app/$org/'
     | '/_app/$org/checks/$checkId'
     | '/_app/$org/checks/new'
@@ -579,6 +602,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/members'
     | '/_app/$org/settings/observability'
     | '/_app/$org/settings/secrets'
+    | '/_app/$org/settings/sso'
     | '/_app/$org/settings/usage'
     | '/_app/$org/status-pages/$pageId'
     | '/_app/$org/checks/'
@@ -770,6 +794,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgStatusPagesRouteRouteImport
       parentRoute: typeof AppOrgRoute
     }
+    '/_auth/login_/mfa': {
+      id: '/_auth/login_/mfa'
+      path: '/login/mfa'
+      fullPath: '/login/mfa'
+      preLoaderRoute: typeof AuthLoginMfaRouteImport
+      parentRoute: typeof AuthRoute
+    }
     '/_app/$org/checks/': {
       id: '/_app/$org/checks/'
       path: '/'
@@ -910,6 +941,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsSecretsRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/sso': {
+      id: '/_app/$org/settings/sso'
+      path: '/sso'
+      fullPath: '/$org/settings/sso'
+      preLoaderRoute: typeof AppOrgSettingsSsoRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/usage': {
       id: '/_app/$org/settings/usage'
       path: '/usage'
@@ -1044,6 +1082,7 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
   AppOrgSettingsObservabilityRoute: typeof AppOrgSettingsObservabilityRoute
   AppOrgSettingsSecretsRoute: typeof AppOrgSettingsSecretsRoute
+  AppOrgSettingsSsoRoute: typeof AppOrgSettingsSsoRoute
   AppOrgSettingsUsageRoute: typeof AppOrgSettingsUsageRoute
   AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
 }
@@ -1057,6 +1096,7 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
   AppOrgSettingsObservabilityRoute: AppOrgSettingsObservabilityRoute,
   AppOrgSettingsSecretsRoute: AppOrgSettingsSecretsRoute,
+  AppOrgSettingsSsoRoute: AppOrgSettingsSsoRoute,
   AppOrgSettingsUsageRoute: AppOrgSettingsUsageRoute,
   AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,
 }
@@ -1130,6 +1170,7 @@ interface AuthRouteChildren {
   AuthResetPasswordRoute: typeof AuthResetPasswordRoute
   AuthSignupRoute: typeof AuthSignupRoute
   AuthVerifyEmailRoute: typeof AuthVerifyEmailRoute
+  AuthLoginMfaRoute: typeof AuthLoginMfaRoute
 }
 
 const AuthRouteChildren: AuthRouteChildren = {
@@ -1139,6 +1180,7 @@ const AuthRouteChildren: AuthRouteChildren = {
   AuthResetPasswordRoute: AuthResetPasswordRoute,
   AuthSignupRoute: AuthSignupRoute,
   AuthVerifyEmailRoute: AuthVerifyEmailRoute,
+  AuthLoginMfaRoute: AuthLoginMfaRoute,
 }
 
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
