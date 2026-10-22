@@ -2,6 +2,7 @@
 
 mod deploy;
 mod remote;
+mod trial;
 mod trigger;
 
 use anyhow::Context;
@@ -52,6 +53,9 @@ enum Command {
   Deploy(deploy::DeployArgs),
   /// Print a project's checks as a file `deploy` takes.
   Export(deploy::ExportArgs),
+  /// Run the checks a declaration describes once, without deploying them;
+  /// fail when any fails.
+  Test(trial::TestArgs),
   /// Run checks now, by tag or id; with `--wait`, fail when any run fails.
   Trigger(trigger::TriggerArgs),
   /// Print the API's `OpenAPI` document.
@@ -130,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
     },
     Command::Deploy(args) => deploy::run(args).await,
     Command::Export(args) => deploy::export(args).await,
+    Command::Test(args) => trial::run(args).await,
     Command::Trigger(args) => trigger::run(args).await,
     Command::Openapi => {
       println!("{}", serde_json::to_string_pretty(&ferricheck_server::api::openapi())?);

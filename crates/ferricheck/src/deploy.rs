@@ -23,7 +23,8 @@
 //! ```
 //!
 //! A browser check's `scriptFile` is read relative to the declaration and
-//! sent as `script`. `ferricheck export` writes this file from a project.
+//! sent as `script`. `ferricheck export` writes this file from a project, and
+//! `ferricheck test` runs it without deploying.
 
 use std::path::{Path, PathBuf};
 
@@ -48,8 +49,21 @@ pub struct DeployArgs {
   no_prune: bool,
 }
 
+/// A declaration with its script files read.
+pub struct Declaration {
+  pub project: String,
+  pub checks: Vec<Declared>,
+}
+
+pub struct Declared {
+  /// The check in the API's shape, its script inlined.
+  pub check: Value,
+  /// The `scriptFile` it was read from, as the declaration wrote it.
+  pub script_file: Option<String>,
+}
+
 /// Reads the declaration and inlines script files.
-pub fn load(file: &Path) -> anyhow::Result<Value> {
+pub fn read(file: &Path) -> anyhow::Result<Declaration> {
   let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
   let table: toml::Table = toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
   let mut declaration = serde_json::to_value(table)?;
@@ -61,21 +75,33 @@ pub fn load(file: &Path) -> anyhow::Result<Value> {
     .unwrap_or_default();
   let mut resolved = Vec::with_capacity(checks.len());
   for mut check in checks {
+    let mut script_file = None;
     if let Some(config) = check.get_mut("config").and_then(Value::as_object_mut)
       && let Some(path) = config.remove("scriptFile")
     {
       let path = path.as_str().context("scriptFile must be a path")?;
       let script = std::fs::read_to_string(base.join(path)).with_context(|| format!("reading the script {path}"))?;
       config.insert("script".to_owned(), Value::String(script));
+      script_file = Some(path.to_owned());
     }
-    resolved.push(check);
+    resolved.push(Declared { check, script_file });
   }
   let project = declaration
     .get("project")
     .and_then(Value::as_str)
     .unwrap_or("default")
     .to_owned();
-  Ok(serde_json::json!({ "project": project, "checks": resolved }))
+  Ok(Declaration {
+    project,
+    checks: resolved,
+  })
+}
+
+/// The declaration as the deploy endpoint takes it.
+pub fn load(file: &Path) -> anyhow::Result<Value> {
+  let declaration = read(file)?;
+  let checks: Vec<Value> = declaration.checks.into_iter().map(|declared| declared.check).collect();
+  Ok(serde_json::json!({ "project": declaration.project, "checks": checks }))
 }
 
 pub async fn run(args: DeployArgs) -> anyhow::Result<()> {
