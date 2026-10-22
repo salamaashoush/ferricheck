@@ -281,7 +281,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Sets the password, verifies the email (the link reached it) and signs out\nevery session.",
+        "summary": "Sets the password, verifies the email (the link reached it), signs out\nevery session and disconnects every agent the account authorized, since\na reset may follow a stolen password.",
         "operationId": "auth_reset_password",
         "requestBody": {
           "content": {
@@ -827,6 +827,107 @@
         }
       }
     },
+    "/api/v1/oauth/requests/{id}": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "agents_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/requests/{id}/approve": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Grants the client what the person picked, in one organization, and\nsends the browser back to it with a single-use code.",
+        "operationId": "agents_approve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentAnswer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/requests/{id}/deny": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "agents_deny",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentAnswer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs": {
       "get": {
         "tags": [
@@ -959,6 +1060,70 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/agents": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Admins see every agent connected to the organization; anyone else sees\ntheir own.",
+        "operationId": "agents_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectedAgent"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/agents/{id}": {
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Disconnects an agent at once: its tokens stop working on the next\nrequest. Anyone may disconnect their own; an admin, anyone's.",
+        "operationId": "agents_revoke",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -6539,7 +6704,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Who the credentials belong to; lets a tool holding only an API key find\nits organization and what it may do there.",
+        "summary": "Who the credentials belong to; lets a tool holding only an API key or an\nagent's token find its organization and what it may do there.",
         "operationId": "auth_whoami",
         "responses": {
           "200": {
@@ -6843,6 +7008,26 @@
           }
         }
       },
+      "AgentUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
       "Aggregate": {
         "type": "object",
         "required": [
@@ -7078,6 +7263,25 @@
           }
         }
       },
+      "Approval": {
+        "type": "object",
+        "required": [
+          "org",
+          "scopes"
+        ],
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "The organization's slug."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          }
+        }
+      },
       "Artifact": {
         "type": "object",
         "required": [
@@ -7264,6 +7468,57 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AuthorizationRequest": {
+        "type": "object",
+        "description": "An agent asking for access, as the consent screen shows it.",
+        "required": [
+          "id",
+          "client",
+          "redirectUri",
+          "redirectHost",
+          "local",
+          "scopes",
+          "expiresAt",
+          "organizations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client": {
+            "$ref": "#/components/schemas/ConsentClient"
+          },
+          "redirectUri": {
+            "type": "string"
+          },
+          "redirectHost": {
+            "type": "string",
+            "description": "Where the browser goes back to."
+          },
+          "local": {
+            "type": "boolean",
+            "description": "The redirect stays on this computer (a loopback address or an app's\nown scheme), which any program there could be listening on."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "What the client asked for."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsentOrganization"
+            }
           }
         }
       },
@@ -9436,6 +9691,65 @@
           }
         }
       },
+      "ConnectedAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "clientId",
+          "clientName",
+          "redirectHost",
+          "scopes",
+          "user",
+          "mine",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientName": {
+            "type": "string"
+          },
+          "clientHost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As for [`ConsentClient::host`]."
+          },
+          "redirectHost": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "user": {
+            "$ref": "#/components/schemas/AgentUser",
+            "description": "Who authorized it."
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "ConnectionInput": {
         "type": "object",
         "required": [
@@ -9474,6 +9788,73 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ConsentAnswer": {
+        "type": "object",
+        "description": "Where the browser goes next: back to the client.",
+        "required": [
+          "redirectTo"
+        ],
+        "properties": {
+          "redirectTo": {
+            "type": "string"
+          }
+        }
+      },
+      "ConsentClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host serving the client's metadata document, which vouches for\nits name; `null` for a client that registered itself, whose name is\nonly its own claim."
+          }
+        }
+      },
+      "ConsentOrganization": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "role",
+          "allowed"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "allowed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "The scopes the person may grant here: no more than their role holds."
           }
         }
       },
@@ -16549,14 +16930,14 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`user` or `api_key`."
+            "description": "`user`, `api_key`, or `agent` for an MCP client's OAuth token."
           },
           "org": {
             "type": [
               "string",
               "null"
             ],
-            "description": "For an API key: the organization it belongs to."
+            "description": "For an API key or agent: the organization it acts in."
           },
           "role": {
             "type": [
@@ -16572,7 +16953,7 @@
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "For an API key: every scope it holds."
+            "description": "For an API key or agent: every scope it holds."
           },
           "projectIds": {
             "type": [
@@ -16583,7 +16964,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "For an API key limited to some projects: their ids."
+            "description": "For an API key or agent limited to some projects: their ids."
           }
         }
       },
@@ -16743,6 +17124,9 @@
     },
     {
       "name": "api-keys"
+    },
+    {
+      "name": "agents"
     },
     {
       "name": "status-pages"

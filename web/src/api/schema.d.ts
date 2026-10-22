@@ -167,8 +167,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sets the password, verifies the email (the link reached it) and signs out
-         *     every session.
+         * Sets the password, verifies the email (the link reached it), signs out
+         *     every session and disconnects every agent the account authorized, since
+         *     a reset may follow a stolen password.
          */
         post: operations["auth_reset_password"];
         delete?: never;
@@ -486,6 +487,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oauth/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["agents_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grants the client what the person picked, in one organization, and
+         *     sends the browser back to it with a single-use code.
+         */
+        post: operations["agents_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/requests/{id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["agents_deny"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs": {
         parameters: {
             query?: never;
@@ -524,6 +577,46 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["organizations_update_org"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admins see every agent connected to the organization; anyone else sees
+         *     their own.
+         */
+        get: operations["agents_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnects an agent at once: its tokens stop working on the next
+         *     request. Anyone may disconnect their own; an admin, anyone's.
+         */
+        delete: operations["agents_revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/alert-routes": {
@@ -2149,8 +2242,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Who the credentials belong to; lets a tool holding only an API key find
-         *     its organization and what it may do there.
+         * Who the credentials belong to; lets a tool holding only an API key or an
+         *     agent's token find its organization and what it may do there.
          */
         get: operations["auth_whoami"];
         put?: never;
@@ -2254,6 +2347,12 @@ export interface components {
             nodeCount: number;
             nodes: components["schemas"]["AccessibilityNode"][];
         };
+        AgentUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            email: string;
+        };
         Aggregate: {
             /** Format: int64 */
             runs: number;
@@ -2337,6 +2436,11 @@ export interface components {
              */
             extracted?: string[];
         };
+        Approval: {
+            /** @description The organization's slug. */
+            org: string;
+            scopes: components["schemas"]["Scope"][];
+        };
         Artifact: {
             name: string;
             key: string;
@@ -2389,6 +2493,25 @@ export interface components {
             userAgent?: string | null;
             /** Format: date-time */
             createdAt: string;
+        };
+        /** @description An agent asking for access, as the consent screen shows it. */
+        AuthorizationRequest: {
+            /** Format: uuid */
+            id: string;
+            client: components["schemas"]["ConsentClient"];
+            redirectUri: string;
+            /** @description Where the browser goes back to. */
+            redirectHost: string;
+            /**
+             * @description The redirect stays on this computer (a loopback address or an app's
+             *     own scheme), which any program there could be listening on.
+             */
+            local: boolean;
+            /** @description What the client asked for. */
+            scopes: components["schemas"]["Scope"][];
+            /** Format: date-time */
+            expiresAt: string;
+            organizations: components["schemas"]["ConsentOrganization"][];
         };
         Batch: {
             /** Format: uuid */
@@ -3018,6 +3141,23 @@ export interface components {
             /** @description What the request would change, in the shape of its normal result. */
             plan: Record<string, never>;
         };
+        ConnectedAgent: {
+            /** Format: uuid */
+            id: string;
+            clientId: string;
+            clientName: string;
+            /** @description As for [`ConsentClient::host`]. */
+            clientHost?: string | null;
+            redirectHost: string;
+            scopes: components["schemas"]["Scope"][];
+            /** @description Who authorized it. */
+            user: components["schemas"]["AgentUser"];
+            mine: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+        };
         ConnectionInput: {
             /** @description The issuer URL; its `/.well-known/openid-configuration` must name it. */
             issuer: string;
@@ -3029,6 +3169,28 @@ export interface components {
             jit?: boolean;
             defaultRole?: components["schemas"]["Role"];
             groupsClaim?: string | null;
+        };
+        /** @description Where the browser goes next: back to the client. */
+        ConsentAnswer: {
+            redirectTo: string;
+        };
+        ConsentClient: {
+            id: string;
+            name: string;
+            uri?: string | null;
+            /**
+             * @description The host serving the client's metadata document, which vouches for
+             *     its name; `null` for a client that registered itself, whose name is
+             *     only its own claim.
+             */
+            host?: string | null;
+        };
+        ConsentOrganization: {
+            slug: string;
+            name: string;
+            role: string;
+            /** @description The scopes the person may grant here: no more than their role holds. */
+            allowed: components["schemas"]["Scope"][];
         };
         ConsoleEntry: {
             /** Format: int32 */
@@ -5419,14 +5581,14 @@ export interface components {
          */
         WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "audit.recorded";
         WhoAmI: {
-            /** @description `user` or `api_key`. */
+            /** @description `user`, `api_key`, or `agent` for an MCP client's OAuth token. */
             kind: string;
-            /** @description For an API key: the organization it belongs to. */
+            /** @description For an API key or agent: the organization it acts in. */
             org?: string | null;
             role?: string | null;
-            /** @description For an API key: every scope it holds. */
+            /** @description For an API key or agent: every scope it holds. */
             scopes?: components["schemas"]["Scope"][] | null;
-            /** @description For an API key limited to some projects: their ids. */
+            /** @description For an API key or agent limited to some projects: their ids. */
             projectIds?: string[] | null;
         };
         Window: {
@@ -6164,6 +6326,73 @@ export interface operations {
             };
         };
     };
+    agents_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationRequest"];
+                };
+            };
+        };
+    };
+    agents_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Approval"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentAnswer"];
+                };
+            };
+        };
+    };
+    agents_deny: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentAnswer"];
+                };
+            };
+        };
+    };
     organizations_list_orgs: {
         parameters: {
             query?: never;
@@ -6268,6 +6497,47 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Organization"];
                 };
+            };
+        };
+    };
+    agents_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAgent"][];
+                };
+            };
+        };
+    };
+    agents_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

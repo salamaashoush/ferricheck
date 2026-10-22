@@ -1,5 +1,5 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
-import { api, load } from "./client";
+import { api, load, unwrap } from "./client";
 import type { Schemas } from "./client";
 
 type Window = "24h" | "7d" | "30d" | "90d";
@@ -317,6 +317,19 @@ export const apiKeysQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "api-keys"],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/api-keys", { params: { path: { org } } })),
+  });
+
+export const agentsQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "agents"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/agents", { params: { path: { org } } })),
+  });
+
+export const authorizationRequestQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["oauth-request", id],
+    queryFn: () => unwrap(api.GET("/api/v1/oauth/requests/{id}", { params: { path: { id } } })),
+    retry: false,
   });
 
 export const membersQuery = (org: string) =>

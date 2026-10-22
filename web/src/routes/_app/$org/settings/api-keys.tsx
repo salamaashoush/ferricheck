@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
@@ -6,8 +6,9 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { cn } from "cn";
 import { apiKeysQuery, keys, projectsQuery } from "#/api/queries";
-import { SCOPE_GROUPS, scopeSummary } from "#/lib/scopes";
+import { scopeSummary } from "#/lib/scopes";
 import type { Scope } from "#/lib/scopes";
+import { ScopePicker } from "#/components/app/scope-picker";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
@@ -250,43 +251,7 @@ function ApiKeys() {
                   {(field) => (
                     <FieldSet data-invalid={field.state.meta.errors.length > 0 || undefined}>
                       <FieldLegend variant="label">Scopes</FieldLegend>
-                      <div className="divide-y rounded-md border">
-                        {SCOPE_GROUPS.map((group) => (
-                          <div key={group.label} className="grid gap-x-4 gap-y-2 px-3 py-2.5 sm:grid-cols-[112px_1fr]">
-                            <span className="type-label text-faint sm:pt-0.5">{group.label}</span>
-                            <div className="flex flex-col gap-2">
-                              {group.scopes.map((scope) => (
-                                <div key={scope.value} className="flex items-start gap-3">
-                                  <Checkbox
-                                    id={`scope-${scope.value}`}
-                                    aria-describedby={`scope-${scope.value}-description`}
-                                    className="mt-0.5"
-                                    checked={field.state.value.includes(scope.value)}
-                                    onCheckedChange={(checked) =>
-                                      field.handleChange(
-                                        checked
-                                          ? [...field.state.value, scope.value]
-                                          : field.state.value.filter((s) => s !== scope.value),
-                                      )
-                                    }
-                                  />
-                                  <div className="flex min-w-0 flex-col gap-0.5">
-                                    <label
-                                      htmlFor={`scope-${scope.value}`}
-                                      className="cursor-pointer font-mono type-meta"
-                                    >
-                                      {scope.value}
-                                    </label>
-                                    <span id={`scope-${scope.value}-description`} className="text-muted-foreground">
-                                      {scope.description}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                      <ScopePicker value={field.state.value} onChange={field.handleChange} />
                       <Errors meta={field.state.meta} />
                     </FieldSet>
                   )}
@@ -366,8 +331,13 @@ function ApiKeys() {
         title="Coding agents and CI"
         description={
           <>
-            Agents reach ferricheck over MCP at <code className="font-mono type-meta">/mcp</code> with a key; CI syncs
-            checks declared in a repository with <code className="font-mono type-meta">ferricheck deploy</code>.
+            Agents reach ferricheck over MCP at <code className="font-mono type-meta">/mcp</code> with a key, or without
+            one by signing in when the agent asks (see{" "}
+            <Link to="/$org/settings/agents" params={{ org }} className="text-link hover:underline">
+              Connected agents
+            </Link>
+            ); CI syncs checks declared in a repository with{" "}
+            <code className="font-mono type-meta">ferricheck deploy</code>.
           </>
         }
       >

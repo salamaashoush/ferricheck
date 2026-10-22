@@ -14,6 +14,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as DesignRouteImport } from './routes/[_]design'
 import { Route as AppOrgRouteImport } from './routes/_app/$org'
+import { Route as AppAuthorizeRouteImport } from './routes/_app/authorize'
 import { Route as AppOnboardingRouteImport } from './routes/_app/onboarding'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
 import { Route as AuthInviteRouteImport } from './routes/_auth/invite'
@@ -46,6 +47,7 @@ import { Route as AppOrgMaintenanceWindowIdRouteImport } from './routes/_app/$or
 import { Route as AppOrgRunsIndexRouteImport } from './routes/_app/$org/runs/index'
 import { Route as AppOrgRunsRunIdRouteImport } from './routes/_app/$org/runs/$runId'
 import { Route as AppOrgSettingsIndexRouteImport } from './routes/_app/$org/settings/index'
+import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/settings/agents'
 import { Route as AppOrgSettingsAlertsRouteImport } from './routes/_app/$org/settings/alerts'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
@@ -84,6 +86,11 @@ const DesignRoute = DesignRouteImport.update({
 const AppOrgRoute = AppOrgRouteImport.update({
   id: '/$org',
   path: '/$org',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAuthorizeRoute = AppAuthorizeRouteImport.update({
+  id: '/authorize',
+  path: '/authorize',
   getParentRoute: () => AppRoute,
 } as any)
 const AppOnboardingRoute = AppOnboardingRouteImport.update({
@@ -249,6 +256,11 @@ const AppOrgSettingsIndexRoute = AppOrgSettingsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsAgentsRoute = AppOrgSettingsAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => AppOrgSettingsRouteRoute,
+} as any)
 const AppOrgSettingsAlertsRoute = AppOrgSettingsAlertsRouteImport.update({
   id: '/alerts',
   path: '/alerts',
@@ -337,6 +349,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/_design': typeof DesignRoute
   '/$org': typeof AppOrgRouteWithChildren
+  '/authorize': typeof AppAuthorizeRoute
   '/onboarding': typeof AppOnboardingRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
@@ -363,6 +376,7 @@ export interface FileRoutesByFullPath {
   '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/runs/$runId': typeof AppOrgRunsRunIdRoute
+  '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
@@ -389,6 +403,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/_design': typeof DesignRoute
+  '/authorize': typeof AppAuthorizeRoute
   '/onboarding': typeof AppOnboardingRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/invite': typeof AuthInviteRoute
@@ -407,6 +422,7 @@ export interface FileRoutesByTo {
   '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/$org/runs/$runId': typeof AppOrgRunsRunIdRoute
+  '/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
@@ -437,6 +453,7 @@ export interface FileRoutesById {
   '/_auth': typeof AuthRouteWithChildren
   '/_design': typeof DesignRoute
   '/_app/$org': typeof AppOrgRouteWithChildren
+  '/_app/authorize': typeof AppAuthorizeRoute
   '/_app/onboarding': typeof AppOnboardingRoute
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/invite': typeof AuthInviteRoute
@@ -463,6 +480,7 @@ export interface FileRoutesById {
   '/_app/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/_app/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
   '/_app/$org/runs/$runId': typeof AppOrgRunsRunIdRoute
+  '/_app/$org/settings/agents': typeof AppOrgSettingsAgentsRoute
   '/_app/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
@@ -492,6 +510,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_design'
     | '/$org'
+    | '/authorize'
     | '/onboarding'
     | '/forgot-password'
     | '/invite'
@@ -518,6 +537,7 @@ export interface FileRouteTypes {
     | '/$org/incidents/$incidentId'
     | '/$org/maintenance/$windowId'
     | '/$org/runs/$runId'
+    | '/$org/settings/agents'
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
@@ -544,6 +564,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/_design'
+    | '/authorize'
     | '/onboarding'
     | '/forgot-password'
     | '/invite'
@@ -562,6 +583,7 @@ export interface FileRouteTypes {
     | '/$org/incidents/$incidentId'
     | '/$org/maintenance/$windowId'
     | '/$org/runs/$runId'
+    | '/$org/settings/agents'
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
@@ -591,6 +613,7 @@ export interface FileRouteTypes {
     | '/_auth'
     | '/_design'
     | '/_app/$org'
+    | '/_app/authorize'
     | '/_app/onboarding'
     | '/_auth/forgot-password'
     | '/_auth/invite'
@@ -617,6 +640,7 @@ export interface FileRouteTypes {
     | '/_app/$org/incidents/$incidentId'
     | '/_app/$org/maintenance/$windowId'
     | '/_app/$org/runs/$runId'
+    | '/_app/$org/settings/agents'
     | '/_app/$org/settings/alerts'
     | '/_app/$org/settings/api-keys'
     | '/_app/$org/settings/audit'
@@ -684,6 +708,13 @@ declare module '@tanstack/react-router' {
       path: '/$org'
       fullPath: '/$org'
       preLoaderRoute: typeof AppOrgRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/authorize': {
+      id: '/_app/authorize'
+      path: '/authorize'
+      fullPath: '/authorize'
+      preLoaderRoute: typeof AppAuthorizeRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/onboarding': {
@@ -910,6 +941,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsIndexRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/agents': {
+      id: '/_app/$org/settings/agents'
+      path: '/agents'
+      fullPath: '/$org/settings/agents'
+      preLoaderRoute: typeof AppOrgSettingsAgentsRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/alerts': {
       id: '/_app/$org/settings/alerts'
       path: '/alerts'
@@ -1113,6 +1151,7 @@ const AppOrgRunsRouteRouteWithChildren = AppOrgRunsRouteRoute._addFileChildren(
 )
 
 interface AppOrgSettingsRouteRouteChildren {
+  AppOrgSettingsAgentsRoute: typeof AppOrgSettingsAgentsRoute
   AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
@@ -1129,6 +1168,7 @@ interface AppOrgSettingsRouteRouteChildren {
 }
 
 const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
+  AppOrgSettingsAgentsRoute: AppOrgSettingsAgentsRoute,
   AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
@@ -1196,11 +1236,13 @@ const AppOrgRouteWithChildren =
 
 interface AppRouteChildren {
   AppOrgRoute: typeof AppOrgRouteWithChildren
+  AppAuthorizeRoute: typeof AppAuthorizeRoute
   AppOnboardingRoute: typeof AppOnboardingRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppOrgRoute: AppOrgRouteWithChildren,
+  AppAuthorizeRoute: AppAuthorizeRoute,
   AppOnboardingRoute: AppOnboardingRoute,
 }
 
