@@ -6,6 +6,7 @@ mod files;
 mod output;
 mod remote;
 mod run;
+mod session;
 mod skills;
 mod telemetry;
 mod trial;
@@ -90,6 +91,13 @@ enum Command {
   ferricheck run --project web --bdd --location office --reporter junit=results.xml
   ferricheck run --project web --max-failures 5 --retries 1 -- tests/checkout.spec.ts --grep smoke")]
   Run(Box<run::RunArgs>),
+  /// Open or close a browser session on a location's runners: a remote
+  /// browser for a suite run where CI runs (`ferridriver test --connect`),
+  /// or for an agent.
+  #[command(after_help = "Examples:
+  ferricheck session open --kind cdp --location eu-west
+  ferricheck session close 0192a3b4-0000-7000-8000-000000000000")]
+  Session(session::SessionArgs),
   /// Run checks now, by tag or id; with `--wait`, fail when any run fails.
   #[command(after_help = "Examples:
   ferricheck trigger --tag smoke --wait --timeout 300
@@ -181,6 +189,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Test(args) => trial::run(args, out).await,
     Command::Trigger(args) => trigger::run(args, out).await,
     Command::Run(args) => run::run(*args, out).await,
+    Command::Session(args) => session::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();
       if out.human() {

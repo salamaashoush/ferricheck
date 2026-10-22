@@ -115,6 +115,16 @@ const WORKFLOWS: &str = "\
 2. Through MCP, `list_suite_runs` finds a run, `wait_for_suite_run` returns its verdict, `list_failing_tests`
    says what failed with each attempt's error, and `start_suite_run` with `rerun_of` and `only_failed` runs just
    those again.
+
+### Drive a browser on a runner
+
+1. `create_session` with `kind: cdp` opens a browser at a location and answers with `connect.url`, a CDP
+   WebSocket any CDP client dials without other credentials (Playwright's `connectOverCDP`, ferridriver's
+   `connectUrl`); `kind: mcp` answers with an MCP endpoint for ferridriver's own browser tools. A 429 means the
+   plan's sessions are all in use or no runner has room: wait and retry, or pick another location.
+2. `end_session` frees the browser when the work is done; an unused session also ends on its own.
+3. From CI, `ferricheck session open --kind cdp --location <slug>` prints the URL and keeps the session alive
+   until it is stopped; `ferridriver test --connect <url>` runs a local suite on that browser.
 ";
 
 pub fn run(args: &SkillsArgs, cli: &Command, out: Output) -> Value {
@@ -171,16 +181,17 @@ fn commands(out: &mut String, cli: &Command) {
     if let Some(about) = command.get_long_about().or_else(|| command.get_about()) {
       let _ = writeln!(out, "{about}\n");
     }
-    let options: Vec<String> = command
-      .get_arguments()
-      .filter(|arg| !arg.is_hide_set() && !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help"))
-      .map(option_line)
-      .collect();
-    if !options.is_empty() {
-      let _ = writeln!(out, "{}\n", options.join("\n"));
+    let nested: Vec<&Command> = subcommands(command).collect();
+    if nested.is_empty() {
+      command_body(out, command);
+      continue;
     }
-    if let Some(examples) = command.get_after_help() {
-      let _ = writeln!(out, "```\n{}\n```\n", examples.to_string().trim());
+    for sub in nested {
+      let _ = writeln!(out, "#### `ferricheck {} {}`\n", command.get_name(), sub.get_name());
+      if let Some(about) = sub.get_long_about().or_else(|| sub.get_about()) {
+        let _ = writeln!(out, "{about}\n");
+      }
+      command_body(out, sub);
     }
   }
   let operating: Vec<String> = cli
@@ -199,6 +210,26 @@ fn commands(out: &mut String, cli: &Command) {
     "Running ferricheck itself (see `--help` for their options):\n\n{}\n",
     operating.join("\n")
   );
+}
+
+/// A command's own subcommands (`session open`), clap's `help` aside.
+fn subcommands(command: &Command) -> impl Iterator<Item = &Command> {
+  command.get_subcommands().filter(|sub| sub.get_name() != "help")
+}
+
+/// A command's options and examples.
+fn command_body(out: &mut String, command: &Command) {
+  let options: Vec<String> = command
+    .get_arguments()
+    .filter(|arg| !arg.is_hide_set() && !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help"))
+    .map(option_line)
+    .collect();
+  if !options.is_empty() {
+    let _ = writeln!(out, "{}\n", options.join("\n"));
+  }
+  if let Some(examples) = command.get_after_help() {
+    let _ = writeln!(out, "```\n{}\n```\n", examples.to_string().trim());
+  }
 }
 
 /// `` - `--file <FILE>` (`-f`): The declaration. Default `ferricheck.toml`. ``
@@ -318,12 +349,17 @@ fn command_json(command: &Command) -> Value {
       })
     })
     .collect();
-  json!({
+  let mut described = json!({
     "name": command.get_name(),
     "about": command.get_about().map(ToString::to_string),
     "options": options,
     "examples": command.get_after_help().map(ToString::to_string),
-  })
+  });
+  let nested: Vec<Value> = subcommands(command).map(command_json).collect();
+  if !nested.is_empty() {
+    described["subcommands"] = Value::Array(nested);
+  }
+  described
 }
 
 fn tool_json(tool: &Tool) -> Value {
@@ -359,6 +395,7 @@ mod tests {
       .collect();
     let flags: Vec<String> = std::iter::once(&cli)
       .chain(cli.get_subcommands())
+      .chain(cli.get_subcommands().flat_map(clap::Command::get_subcommands))
       .flat_map(clap::Command::get_arguments)
       .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
       .collect();
