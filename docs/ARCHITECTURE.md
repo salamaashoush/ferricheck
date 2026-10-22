@@ -24,7 +24,9 @@ they fail, but never sits in the run path: a scheduled run is a plain script.
 
 Every control-plane loop is safe to run in every replica: work is claimed with
 `FOR UPDATE SKIP LOCKED`, so replicas share it rather than duplicate it, and a
-replica that dies mid-claim leaves a lease that expires and is retaken.
+replica that dies mid-claim leaves a lease that expires and is retaken. The
+MCP endpoint keeps no session either: each tool call forwards to the API
+in-process with the caller's key, so any replica answers it.
 
 Runners only make outbound HTTPS requests to the control plane, so a private
 location is a runner inside a customer's network with nothing exposed.
@@ -47,6 +49,12 @@ location is a runner inside a customer's network with nothing exposed.
   rows.
 - **Live updates.** One `LISTEN` connection per replica fans out through a
   broadcast channel to SSE clients, filtered by organization.
+- **Waiting on work.** `GET` on a job or batch with `waitSeconds` holds the
+  request on the same broadcast channel. It reads again only when a
+  `job.completed` or `run.completed` event names one of its jobs, or every
+  five seconds in case the listener was reconnecting. An agent or CI job
+  waiting on a test costs no queries while it waits; the MCP wait tools and
+  the CLI use it.
 
 ## Tenancy and auth
 
@@ -60,6 +68,19 @@ passwords as Argon2id. Cookie-authenticated writes must carry a matching
 Secrets (check environment variables, alert channel credentials) are
 encrypted with AES-256-GCM under `FERRICHECK_SECRET_KEY` and decrypted only
 into the job a runner has claimed.
+
+Automation gets two guards. The first is `Idempotency-Key` on the `POST`
+routes that start work or create something. One route layer claims the key
+in `idempotency_keys`, scoped to the organization and the API key or user.
+It runs the request on its own task, so a client hanging up cannot strand
+it, and keeps a successful answer for 24 hours to replay. The maintenance
+loop sweeps expired keys.
+
+The second holds destructive or wide changes made with an API key: a
+deploy that deletes, a bulk delete, a pause of more than ten checks. The
+first request answers `428` with its plan and a token sealed under the
+secret key. The token names the organization, the API key, the request and
+the plan, and only the same request carrying it goes ahead, on any replica.
 
 ## Checks
 
@@ -145,6 +166,8 @@ mean of its checks.
   protocol, assertion evaluation.
 - `ferricheck-server`: database, API, scheduler, engine, notifier, storage, AI.
 - `ferricheck-runner`: the runner agent and its executors.
-- `ferricheck`: the binary (`serve`, `runner`, `migrate`).
+- `ferricheck`: the binary (`serve`, `runner`, `migrate`) and the CLI that
+  drives a control plane (`deploy`, `export`, `test`, `trigger`, `skills`),
+  each with `--output json`.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.

@@ -97,6 +97,13 @@ FERRICHECK_URL=https://ferricheck.example.com FERRICHECK_ORG=acme \
 FERRICHECK_API_KEY=fck_... ferricheck deploy --dry-run
 ```
 
+A deploy that would delete checks changes nothing when made with an API
+key: it prints what it would delete and exits with code 2. Run it again
+with `--yes` once that is what you want; a CI job that prunes on purpose
+passes `--yes` every time. Over HTTP the first answer is `428
+confirmation_required` with the plan and a token valid for ten minutes, and
+the same request with the token as `confirmation` goes ahead.
+
 To start from checks that already exist, `ferricheck export --project
 default > ferricheck.toml` writes the project in that format. Exporting hands
 the project to code: a check without a key gets one made from its name, and
@@ -173,13 +180,18 @@ smoke:
       run: >
         docker run --rm -v "$PWD:/work" -w /work
         -e FERRICHECK_URL -e FERRICHECK_ORG -e FERRICHECK_API_KEY
-        registry.example.com/ferricheck:latest deploy
+        registry.example.com/ferricheck:latest deploy --yes
     - name: Smoke test
       run: >
         docker run --rm
         -e FERRICHECK_URL -e FERRICHECK_ORG -e FERRICHECK_API_KEY
         registry.example.com/ferricheck:latest trigger --tag smoke --wait --timeout 300
+        --idempotency-key smoke-${{ github.run_id }}
 ```
+
+The declaration was reviewed in the pull request, so the deploy step passes
+`--yes` to let it delete checks the file dropped. The smoke step's key makes
+a rerun of the job return the same batch instead of starting another.
 
 The key needs the member role. A failing run prints its error and run id:
 
@@ -192,7 +204,37 @@ Error: 1 of 2 runs failed
 
 The same batch is `POST /api/v1/orgs/{org}/batches` with `tags`, `checks`,
 `project` and `locations`, and `GET /api/v1/orgs/{org}/batches/{id}` reports
-`pending`, `passed` or `failed` with every run's status and error.
+`pending`, `passed` or `failed` with every run's status and error. Add
+`?waitSeconds=25` to hold the request until the batch settles (at most 25
+seconds a request) instead of polling; `GET .../jobs/{id}` takes it too.
+
+## Retries, confirmation and scripting
+
+- `POST` requests that start work or create something (run a check,
+  batches, tests of unsaved definitions, create a check, drafts, deploy,
+  open an incident) take an `Idempotency-Key` header. The same key and body
+  within 24 hours returns the first answer, marked `Idempotent-Replayed:
+  true`, without doing the work again; the same key with a different body is
+  refused with 422 (`idempotency_key_reused`), and one sent while the first
+  is still running with 409 (`idempotency_key_in_flight`). A request that
+  fails keeps no answer, so it can be retried with its key. Keys belong to
+  one API key, or one user's sessions, in one organization; maintenance
+  deletes them after 24 hours.
+- `ferricheck trigger`, `deploy` and `test` send a key made for each
+  invocation and retry with it when the control plane cannot be reached or
+  fails on its side. `--idempotency-key` (or `FERRICHECK_IDEMPOTENCY_KEY`)
+  sets it instead: give it the pipeline's run id and a rerun of the step
+  returns the first batch rather than starting another.
+- With an API key, a deploy that deletes checks, a bulk delete, and a bulk
+  pause of more than ten checks answer `428 confirmation_required` with the
+  plan and a token, and change nothing until the same request comes back
+  with the token as `confirmation`. Requests from the web app are not held:
+  its dialogs are the confirmation.
+- Every command takes `--output json` (or `FERRICHECK_OUTPUT=json`) and then
+  prints one document on stdout, `{ "ok": true, "data": ..., "error": null }`
+  or `{ "ok": false, "data": ..., "error": { "code": "...", "message": "..." } }`,
+  with logs on stderr. The exit code is 0 on success, 2 when a deploy needs
+  `--yes`, and 1 otherwise.
 
 ## Agents
 
@@ -205,3 +247,25 @@ resolve incidents and run checks in batches.
 claude mcp add --transport http ferricheck https://ferricheck.example.com/mcp \
   --header "Authorization: Bearer fck_..."
 ```
+
+- The endpoint keeps no session, so any replica answers any call and no
+  sticky routing is needed. Clients on protocols before 2026-07-28 still
+  send `initialize` and get no session id back; their later calls need none.
+- Results carry `structuredContent` matching each tool's `outputSchema`, with
+  the same JSON as text. API failures come back as tool results with
+  `isError` and a message saying what to change, not as protocol errors.
+  Tools declare `readOnlyHint`, `destructiveHint` and `idempotentHint`.
+- Artifacts (trace, video, screenshots, network log) come as links the agent
+  fetches with the same API key, and long inline text is cut.
+- `run_check`, `create_check`, `test_check`, `trigger_checks` and `deploy`
+  take an optional `idempotency_key`. `deploy` answers a deletion with the
+  plan and a token as an error result; the agent passes the token back as
+  `confirmation` once the user approves.
+- `wait_for_job` and `wait_for_batch` hold the call until the work settles,
+  up to `timeout_seconds` (30 by default, at most 120), woken by the same
+  events as the web app's live updates. An agent waiting on a test or a batch
+  calls them in a loop instead of polling `get_job` or `get_batch`.
+
+`ferricheck skills` prints all of this for an agent, with every command's
+options and every tool's arguments read from the binary itself; `ferricheck
+skills > FERRICHECK.md` gives a coding agent the context in a repository.
