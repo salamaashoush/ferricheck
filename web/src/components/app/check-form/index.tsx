@@ -27,7 +27,7 @@ import {
   useAppForm,
 } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { KindIcon, kindLabel } from "#/components/app/status";
+import { KindIcon, SEVERITIES, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -503,6 +503,31 @@ export function CheckForm({
               <form.AppField name="recoveryThreshold">
                 {(field) => <field.NumberField label="Resolve after" min={1} max={10} description="Passes in a row." />}
               </form.AppField>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              <form.Field name="severity">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Incident severity</FieldLabel>
+                    <Select
+                      value={field.state.value}
+                      onValueChange={(v) => field.handleChange(v as CheckValues["severity"])}
+                    >
+                      <SelectTrigger aria-label="Incident severity">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SEVERITIES.map((s) => (
+                          <SelectItem key={s.value} value={s.value}>
+                            {s.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>Where its incidents start.</FieldDescription>
+                  </Field>
+                )}
+              </form.Field>
             </div>
             <form.AppField name="enabled">
               {(field) => (

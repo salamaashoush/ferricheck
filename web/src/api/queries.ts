@@ -236,6 +236,27 @@ export const routesQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/alert-routes", { params: { path: { org } } })),
   });
 
+export const escalationPoliciesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "escalation-policies"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/escalation-policies", { params: { path: { org } } })),
+  });
+
+/** What the SLA report covers: a month (`2026-10`) or a range, against a target. */
+export type SlaParams = {
+  month?: string;
+  from?: string;
+  to?: string;
+  target?: number;
+  timezone?: string;
+};
+
+export const slaReportQuery = (org: string, query: SlaParams) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "reports", "sla", query],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/reports/sla", { params: { path: { org }, query } })),
+  });
+
 export const deliveriesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "notifications"],
@@ -357,4 +378,6 @@ export type NetworkLog = NonNullable<Awaited<ReturnType<typeof fetchRunNetwork>>
 export type RunSummary = Schemas["RunSummary"];
 export type Job = Awaited<ReturnType<typeof fetchJob>>;
 export type Incident = Schemas["Incident"];
+export type SlaReport = Schemas["SlaReport"];
+export type EscalationPolicy = Schemas["EscalationPolicy"];
 export type Location = Schemas["Location"];

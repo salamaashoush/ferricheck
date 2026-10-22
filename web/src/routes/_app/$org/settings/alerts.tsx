@@ -9,6 +9,7 @@ import {
   channelsQuery,
   checksQuery,
   deliveriesQuery,
+  escalationPoliciesQuery,
   keys,
   projectsQuery,
   routesQuery,
@@ -17,6 +18,7 @@ import { Errors } from "#/components/app/check-form/shared";
 import { Confirm } from "#/components/app/confirm";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
+import { EscalationPolicies } from "#/components/app/escalation-policies";
 import { clearServerErrors, placeError, retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader, Section } from "#/components/app/page";
@@ -34,7 +36,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Switch } from "#/components/ui/switch";
@@ -50,6 +52,7 @@ export const Route = createFileRoute("/_app/$org/settings/alerts")({
       context.queryClient.ensureQueryData(routesQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(checksQuery(params.org)),
+      context.queryClient.ensureQueryData(escalationPoliciesQuery(params.org)),
     ]),
   staticData: { crumb: "Alerts" },
   head: () => ({ meta: [{ title: "Alerts · ferricheck" }] }),
@@ -431,16 +434,36 @@ function ChannelDialog({
   );
 }
 
-type RouteValues = { channelId: string; scope: string; events: string[] };
+type RouteValues = { target: string; scope: string; tags: string; events: string[]; remind: string };
+
+const REMINDERS = [
+  { value: "off", label: "Never" },
+  { value: "15", label: "Every 15 minutes" },
+  { value: "30", label: "Every 30 minutes" },
+  { value: "60", label: "Every hour" },
+  { value: "120", label: "Every 2 hours" },
+];
+
+function tagList(value: string): string[] {
+  return value
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+/** Only the tags input shows its own error; the rest go to the form's alert. */
+const routeField = (field: string) => (field === "tags" ? "tags" : undefined);
 
 function RouteForm({
   org,
   channels,
+  policies,
   route,
   onDone,
 }: {
   org: string;
   channels: Schemas["Channel"][];
+  policies: Schemas["EscalationPolicy"][];
   route?: Schemas["Route"];
   onDone: () => void;
 }) {
@@ -448,20 +471,36 @@ function RouteForm({
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
   const [error, setError] = useState<string>();
+  const firstTarget = channels[0] ? `channel:${channels[0].id}` : policies[0] ? `policy:${policies[0].id}` : "";
   const form = useAppForm({
     defaultValues: {
-      channelId: route?.channelId ?? channels[0]?.id ?? "",
-      scope: route?.checkId ? `check:${route.checkId}` : route?.projectId ? `project:${route.projectId}` : "all",
+      target: route?.policyId
+        ? `policy:${route.policyId}`
+        : route?.channelId
+          ? `channel:${route.channelId}`
+          : firstTarget,
+      scope: route?.checkId
+        ? `check:${route.checkId}`
+        : route?.projectId
+          ? `project:${route.projectId}`
+          : route?.tags.length
+            ? "tags"
+            : "all",
+      tags: route?.tags.join(", ") ?? "",
       events: route?.events ?? ["opened", "resolved"],
+      remind: route?.remindMinutes ? String(route.remindMinutes) : "off",
     } satisfies RouteValues as RouteValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
       setError(undefined);
       const body = {
-        channelId: value.channelId,
+        channelId: value.target.startsWith("channel:") ? value.target.slice(8) : null,
+        policyId: value.target.startsWith("policy:") ? value.target.slice(7) : null,
         projectId: value.scope.startsWith("project:") ? value.scope.slice(8) : null,
         checkId: value.scope.startsWith("check:") ? value.scope.slice(6) : null,
+        tags: value.scope === "tags" ? tagList(value.tags) : [],
         events: value.events,
+        remindMinutes: value.remind === "off" ? null : Number(value.remind),
       };
       try {
         await unwrap(
@@ -472,7 +511,7 @@ function RouteForm({
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "alert-routes"] });
         onDone();
       } catch (cause) {
-        setError(placeError(form, cause));
+        setError(placeError(form, cause, routeField));
       }
     },
   });
@@ -492,18 +531,23 @@ function RouteForm({
             {error}
           </InlineAlert>
         )}
-        <form.Field name="channelId">
+        <form.Field name="target">
           {(field) => (
             <Field>
-              <FieldLabel>Channel</FieldLabel>
+              <FieldLabel>Send to</FieldLabel>
               <Select value={field.state.value} onValueChange={field.handleChange}>
-                <SelectTrigger aria-label="Channel">
+                <SelectTrigger aria-label="Send to">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {channels.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
+                    <SelectItem key={c.id} value={`channel:${c.id}`}>
                       {c.name}
+                    </SelectItem>
+                  ))}
+                  {policies.map((p) => (
+                    <SelectItem key={p.id} value={`policy:${p.id}`}>
+                      Escalation: {p.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -521,6 +565,7 @@ function RouteForm({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Every check</SelectItem>
+                  <SelectItem value="tags">Checks with a tag</SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={`project:${p.id}`}>
                       Project: {p.name}
@@ -536,6 +581,24 @@ function RouteForm({
             </Field>
           )}
         </form.Field>
+        <form.Subscribe selector={(state) => state.values.scope}>
+          {(scope) =>
+            scope === "tags" && (
+              <form.AppField
+                name="tags"
+                validators={{ onSubmit: ({ value }) => (tagList(value).length ? undefined : "Name at least one tag.") }}
+              >
+                {(field) => (
+                  <field.TextField
+                    label="Tags"
+                    placeholder="payments, billing"
+                    description="Checks carrying any of these. Comma separated."
+                  />
+                )}
+              </form.AppField>
+            )
+          }
+        </form.Subscribe>
         <form.Field
           name="events"
           validators={{ onSubmit: ({ value }) => (value.length === 0 ? "Pick at least one event." : undefined) }}
@@ -562,6 +625,28 @@ function RouteForm({
             </FieldSet>
           )}
         </form.Field>
+        <form.Field name="remind">
+          {(field) => (
+            <Field>
+              <FieldLabel>Remind</FieldLabel>
+              <Select value={field.state.value} onValueChange={field.handleChange}>
+                <SelectTrigger aria-label="Remind">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {REMINDERS.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                Repeats the alert while the incident is open and nobody has acknowledged it.
+              </FieldDescription>
+            </Field>
+          )}
+        </form.Field>
       </FieldGroup>
       <DialogFooter className="mt-6">
         <Button type="button" variant="outline" onClick={onDone}>
@@ -578,12 +663,14 @@ function RouteForm({
 function RouteDialog({
   org,
   channels,
+  policies,
   route,
   open,
   onOpenChange,
 }: {
   org: string;
   channels: Schemas["Channel"][];
+  policies: Schemas["EscalationPolicy"][];
   route?: Schemas["Route"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -592,13 +679,16 @@ function RouteDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{route ? "Edit route" : "Route incidents to a channel"}</DialogTitle>
-          <DialogDescription>Which checks' incidents the channel hears about, and when.</DialogDescription>
+          <DialogTitle>{route ? "Edit route" : "Route incidents"}</DialogTitle>
+          <DialogDescription>
+            Which checks' incidents go to a channel or an escalation policy, and when.
+          </DialogDescription>
         </DialogHeader>
         <RouteForm
           key={route?.id ?? "new"}
           org={org}
           channels={channels}
+          policies={policies}
           route={route}
           onDone={() => onOpenChange(false)}
         />
@@ -619,6 +709,7 @@ function Alerts() {
   const { data: routes } = useSuspenseQuery(routesQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
+  const { data: policies } = useSuspenseQuery(escalationPoliciesQuery(org));
   const deliveries = useQuery(deliveriesQuery(org));
   const [channelDialog, setChannelDialog] = useState<Editing<Schemas["Channel"]>>({ open: false });
   const [routeDialog, setRouteDialog] = useState<Editing<Schemas["Route"]>>({ open: false });
@@ -652,18 +743,28 @@ function Alerts() {
     { invalidates },
   );
   const channelName = new Map(channels.map((c) => [c.id, c.name]));
+  const policyName = new Map(policies.map((p) => [p.id, p.name]));
+  const targetOf = (route: Schemas["Route"]) =>
+    route.policyId
+      ? `Escalation: ${policyName.get(route.policyId) ?? "deleted policy"}`
+      : ((route.channelId && channelName.get(route.channelId)) ?? "Deleted channel");
   const scopeOf = (route: Schemas["Route"]) =>
     route.checkId
       ? `Check: ${checks.find((c) => c.id === route.checkId)?.name ?? "?"}`
       : route.projectId
         ? `Project: ${projects.find((p) => p.id === route.projectId)?.name ?? "?"}`
-        : "Every check";
+        : route.tags.length
+          ? `Tagged ${route.tags.join(", ")}`
+          : "Every check";
+  const whenOf = (route: Schemas["Route"]) =>
+    route.events.map(statusLabel).join(", ") +
+    (route.remindMinutes ? `; reminds every ${route.remindMinutes} min` : "");
 
   return (
     <>
       <PageHeader
         title="Alerts"
-        description="Channels say where incidents are announced; routes say which checks go where."
+        description="Channels say where incidents are announced, escalation policies who is paged when, and routes which checks go where."
         actions={
           <Button onClick={() => setChannelDialog({ open: true })}>
             <Plus /> Add channel
@@ -679,6 +780,7 @@ function Alerts() {
       <RouteDialog
         org={org}
         channels={channels}
+        policies={policies}
         route={routeDialog.item}
         open={routeDialog.open}
         onOpenChange={(open) => setRouteDialog((dialog) => ({ ...dialog, open }))}
@@ -757,15 +859,17 @@ function Alerts() {
         />
       </Section>
 
+      <EscalationPolicies org={org} channels={channels} policies={policies} />
+
       <Section
         id="routes"
         title="Routes"
-        description="A check's incidents go to every channel whose route covers it."
+        description="A check's incidents go to every channel and escalation policy whose route covers it."
         actions={
           <Button
             variant="outline"
             size="sm"
-            disabled={channels.length === 0}
+            disabled={channels.length === 0 && policies.length === 0}
             onClick={() => setRouteDialog({ open: true })}
           >
             <Plus /> Add route
@@ -785,11 +889,9 @@ function Alerts() {
           }
           columns={[
             {
-              id: "channel",
-              header: "Channel",
-              cell: (route) => (
-                <span className="font-medium">{channelName.get(route.channelId) ?? "Deleted channel"}</span>
-              ),
+              id: "target",
+              header: "Sends to",
+              cell: (route) => <span className="font-medium">{targetOf(route)}</span>,
             },
             {
               id: "for",
@@ -801,9 +903,7 @@ function Alerts() {
               id: "when",
               header: "When",
               hideBelow: "sm",
-              cell: (route) => (
-                <span className="text-muted-foreground">{route.events.map(statusLabel).join(", ")}</span>
-              ),
+              cell: (route) => <span className="text-muted-foreground">{whenOf(route)}</span>,
             },
             {
               id: "actions",
@@ -813,14 +913,14 @@ function Alerts() {
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Edit the route to ${channelName.get(route.channelId) ?? "a deleted channel"}`}
+                    aria-label={`Edit the route to ${targetOf(route)}`}
                     onClick={() => setRouteDialog({ open: true, item: route })}
                   >
                     <Pencil />
                   </Button>
                   <Confirm
                     title="Delete this route?"
-                    description={`${channelName.get(route.channelId) ?? "The channel"} stops hearing about ${scopeOf(route).toLowerCase()}.`}
+                    description={`${targetOf(route)} stops hearing about ${scopeOf(route).toLowerCase()}.`}
                     action="Delete route"
                     onConfirm={() => removeRoute.mutate(route.id)}
                   >

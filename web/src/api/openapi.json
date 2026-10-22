@@ -733,7 +733,7 @@
         "tags": [
           "alerting"
         ],
-        "summary": "Replaces where a route sends and what it covers.",
+        "summary": "Replaces where a route sends and what it covers. Open incidents keep the\nescalation they started with until they are acknowledged or resolved.",
         "operationId": "alerting_update_route",
         "parameters": [
           {
@@ -2203,6 +2203,188 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/escalation-policies": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_list_policies",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EscalationPolicy"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_create_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EscalationPolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscalationPolicy"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/escalation-policies/{id}": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_get_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscalationPolicy"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Replaces the policy's name and steps. Open incidents carry on from the\nstep they reached.",
+        "operationId": "alerting_update_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EscalationPolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscalationPolicy"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_delete_policy",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/export": {
       "post": {
         "tags": [
@@ -2294,6 +2476,24 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Severity"
+            }
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "description": "The assignee's user id.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -2302,6 +2502,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_Incident"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Opens an incident by hand, for a problem no check caught or one a check\nis about to. It alerts like any other and stays open until resolved.",
+        "operationId": "incidents_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
                 }
               }
             }
@@ -2345,6 +2583,53 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "incidents"
+        ],
+        "summary": "Changes the title, severity or assignee; each change lands on the timeline.",
+        "operationId": "incidents_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
@@ -2352,7 +2637,7 @@
         "tags": [
           "incidents"
         ],
-        "summary": "Tells everyone (and `PagerDuty`) that someone is on it.",
+        "summary": "Tells everyone (and `PagerDuty`) that someone is on it, and stops the\nescalation and reminders.",
         "operationId": "incidents_acknowledge",
         "parameters": [
           {
@@ -3549,6 +3834,196 @@
         },
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/reports/sla": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Uptime per check and per tag over a month or a range, with the error\nbudget left against a target.",
+        "operationId": "reports_sla",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "description": "A calendar month, `2026-10`, from midnight on the first in `timezone`.\nWithout it or a range, the current month.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "A custom range instead of a month; both ends are needed.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "timezone",
+            "in": "query",
+            "description": "The IANA time zone months start in; UTC when omitted.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "The availability target in percent; 99.9 when omitted.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only checks carrying this tag.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlaReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/reports/sla.csv": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "The same report as CSV: one row per check, then one per tag, then the\noverall figures.",
+        "operationId": "reports_sla_csv",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "description": "A calendar month, `2026-10`, from midnight on the first in `timezone`.\nWithout it or a range, the current month.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "A custom range instead of a month; both ends are needed.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "timezone",
+            "in": "query",
+            "description": "The IANA time zone months start in; UTC when omitted.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "The availability target in percent; 99.9 when omitted.",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only checks carrying this tag.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -5658,6 +6133,7 @@
               "retries",
               "failureThreshold",
               "recoveryThreshold",
+              "severity",
               "tags",
               "locations",
               "status",
@@ -5707,6 +6183,10 @@
               "recoveryThreshold": {
                 "type": "integer",
                 "format": "int32"
+              },
+              "severity": {
+                "$ref": "#/components/schemas/Severity",
+                "description": "The severity of the incidents this check opens."
               },
               "tags": {
                 "type": "array",
@@ -5998,6 +6478,9 @@
                 "format": "int32",
                 "minimum": 0
               },
+              "severity": {
+                "$ref": "#/components/schemas/Severity"
+              },
               "tags": {
                 "type": "array",
                 "items": {
@@ -6152,6 +6635,16 @@
               }
             ]
           },
+          "severity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Severity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tags": {
             "type": [
               "array",
@@ -6180,6 +6673,49 @@
             "description": "As on `PUT`: the version the change started from."
           }
         }
+      },
+      "CheckSla": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Figures"
+          },
+          {
+            "type": "object",
+            "required": [
+              "checkId",
+              "name",
+              "kind",
+              "projectId",
+              "project",
+              "tags"
+            ],
+            "properties": {
+              "checkId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "project": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
       },
       "CheckState": {
         "type": "object",
@@ -6603,6 +7139,9 @@
                 "format": "int32",
                 "minimum": 0
               },
+              "severity": {
+                "$ref": "#/components/schemas/Severity"
+              },
               "tags": {
                 "type": "array",
                 "items": {
@@ -6931,6 +7470,75 @@
           }
         }
       },
+      "EscalationPolicy": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "steps",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EscalationStep"
+            },
+            "description": "In order; acknowledging the incident stops the steps not yet reached."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EscalationPolicyInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "steps"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EscalationStep"
+            }
+          }
+        }
+      },
+      "EscalationStep": {
+        "type": "object",
+        "required": [
+          "delayMinutes",
+          "channelIds"
+        ],
+        "properties": {
+          "delayMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes after the incident opens; never less than the step before.",
+            "minimum": 0
+          },
+          "channelIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "ExportRequest": {
         "type": "object",
         "required": [
@@ -6994,6 +7602,62 @@
           "heartbeat_missed",
           "runner"
         ]
+      },
+      "Figures": {
+        "type": "object",
+        "description": "Availability over a range, from the runs outside maintenance windows.",
+        "required": [
+          "runs",
+          "failures",
+          "maintenanceRuns"
+        ],
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs counted: every judged run except those in maintenance."
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maintenanceRuns": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs left out because a maintenance window covered them."
+          },
+          "availability": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent of counted runs that passed or were degraded; absent without\nruns. For a tag, the mean over its checks with runs."
+          },
+          "downtimeMinutes": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The failed share of the time elapsed in the range, in minutes."
+          },
+          "budgetRemaining": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The share of the error budget left: 1 untouched, 0 spent, negative\nwhen overspent."
+          },
+          "met": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether availability is at or above the target."
+          }
+        }
       },
       "ForgotPassword": {
         "type": "object",
@@ -7394,15 +8058,11 @@
         "type": "object",
         "required": [
           "id",
-          "checkId",
-          "checkName",
-          "checkKind",
-          "projectId",
           "status",
+          "severity",
           "title",
+          "manual",
           "openedAt",
-          "firstRunId",
-          "lastRunId",
           "failingLocations"
         ],
         "properties": {
@@ -7411,26 +8071,59 @@
             "format": "uuid"
           },
           "checkId": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent for an incident opened by hand without a check."
           },
           "checkName": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "checkKind": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "projectId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "status": {
             "type": "string"
           },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
           "title": {
             "type": "string"
           },
           "cause": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "Opened by a person rather than by a failing check, and resolved only\nby a person."
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "assignee": {
             "type": [
               "string",
               "null"
@@ -7461,11 +8154,17 @@
             "format": "date-time"
           },
           "firstRunId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "lastRunId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "failingLocations": {
@@ -7481,7 +8180,6 @@
         "type": "object",
         "required": [
           "id",
-          "checkId",
           "title",
           "status",
           "openedAt"
@@ -7492,7 +8190,10 @@
             "format": "uuid"
           },
           "checkId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "title": {
@@ -7550,7 +8251,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `location_failing`, `acknowledged`, `comment`, `resolved`."
+            "description": "`opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`, `resolved`."
           },
           "body": {
             "type": "string"
@@ -7571,6 +8272,79 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "IncidentInput": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "checkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The check it concerns; failures of that check join this incident."
+          },
+          "severity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Severity",
+                "description": "Defaults to the check's severity, or major without a check."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is known so far, the first entry on the timeline."
+          }
+        }
+      },
+      "IncidentUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Severity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Omit to keep the assignee; `null` unassigns."
           }
         }
       },
@@ -8690,15 +9464,11 @@
               "type": "object",
               "required": [
                 "id",
-                "checkId",
-                "checkName",
-                "checkKind",
-                "projectId",
                 "status",
+                "severity",
                 "title",
+                "manual",
                 "openedAt",
-                "firstRunId",
-                "lastRunId",
                 "failingLocations"
               ],
               "properties": {
@@ -8707,26 +9477,59 @@
                   "format": "uuid"
                 },
                 "checkId": {
-                  "type": "string",
-                  "format": "uuid"
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "Absent for an incident opened by hand without a check."
                 },
                 "checkName": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "checkKind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "projectId": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "uuid"
                 },
                 "status": {
                   "type": "string"
                 },
+                "severity": {
+                  "$ref": "#/components/schemas/Severity"
+                },
                 "title": {
                   "type": "string"
                 },
                 "cause": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "manual": {
+                  "type": "boolean",
+                  "description": "Opened by a person rather than by a failing check, and resolved only\nby a person."
+                },
+                "assigneeId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "assignee": {
                   "type": [
                     "string",
                     "null"
@@ -8757,11 +9560,17 @@
                   "format": "date-time"
                 },
                 "firstRunId": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "uuid"
                 },
                 "lastRunId": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "uuid"
                 },
                 "failingLocations": {
@@ -9235,7 +10044,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What fixed it, recorded on the timeline."
           }
         }
       },
@@ -9309,7 +10119,7 @@
         "type": "object",
         "required": [
           "id",
-          "channelId",
+          "tags",
           "events"
         ],
         "properties": {
@@ -9318,7 +10128,18 @@
             "format": "uuid"
           },
           "channelId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Exactly one of channel and policy is set."
+          },
+          "policyId": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "projectId": {
@@ -9327,7 +10148,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Neither set: every check in the organization."
+            "description": "At most one of project, check and tags is set; none covers every\ncheck in the organization."
           },
           "checkId": {
             "type": [
@@ -9336,23 +10157,45 @@
             ],
             "format": "uuid"
           },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Checks carrying any of these tags."
+          },
           "events": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Any of `opened`, `acknowledged`, `resolved`."
+          },
+          "remindMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Repeats the alert this often while the incident stays open and\nunacknowledged."
           }
         }
       },
       "RouteInput": {
         "type": "object",
-        "required": [
-          "channelId"
-        ],
         "properties": {
           "channelId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "policyId": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "projectId": {
@@ -9368,6 +10211,12 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "events": {
             "type": [
@@ -9377,6 +10226,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "remindMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -10115,6 +10972,15 @@
           }
         }
       },
+      "Severity": {
+        "type": "string",
+        "description": "How bad an incident is: a check's setting, carried by the incidents it\nopens and changeable on each.",
+        "enum": [
+          "critical",
+          "major",
+          "minor"
+        ]
+      },
       "SignupRequest": {
         "type": "object",
         "required": [
@@ -10164,6 +11030,57 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SlaReport": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "timezone",
+          "target",
+          "budgetMinutes",
+          "overall",
+          "checks",
+          "tags"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "target": {
+            "type": "number",
+            "format": "double"
+          },
+          "budgetMinutes": {
+            "type": "number",
+            "format": "double",
+            "description": "Minutes of failure the target allows over the whole range."
+          },
+          "overall": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "The mean over every check with runs."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckSla"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagSla"
+            }
           }
         }
       },
@@ -10488,6 +11405,30 @@
           "passed",
           "failed",
           "interrupted"
+        ]
+      },
+      "TagSla": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Figures"
+          },
+          {
+            "type": "object",
+            "required": [
+              "tag",
+              "checks"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "integer",
+                "description": "Checks carrying the tag, with runs in the range or not.",
+                "minimum": 0
+              }
+            }
+          }
         ]
       },
       "TcpConfig": {
@@ -11189,6 +12130,9 @@
     },
     {
       "name": "alerting"
+    },
+    {
+      "name": "reports"
     },
     {
       "name": "maintenance"

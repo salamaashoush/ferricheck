@@ -1,19 +1,42 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { CheckCheck, CircleAlert, CircleCheck, Hand, MapPin, MessageSquare, Sparkles } from "lucide-react";
+import {
+  BellRing,
+  CheckCheck,
+  CircleAlert,
+  CircleCheck,
+  Hand,
+  MapPin,
+  MessageSquare,
+  Pencil,
+  Siren,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { incidentQuery, keys, locationsQuery } from "#/api/queries";
+import type { Schemas } from "#/api/client";
+import { incidentQuery, keys, locationsQuery, membersQuery } from "#/api/queries";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
-import type { CheckKind, Tone } from "#/components/app/status";
+import { KindIcon, SEVERITIES, StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
+import type { CheckKind, Severity, Tone } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "#/components/ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
 
@@ -22,37 +45,120 @@ export const Route = createFileRoute("/_app/$org/incidents/$incidentId")({
     const [incident] = await Promise.all([
       context.queryClient.ensureQueryData(incidentQuery(params.org, params.incidentId)),
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(membersQuery(params.org)),
     ]);
-    return { crumb: incident.checkName };
+    return { crumb: incident.checkName ?? incident.title };
   },
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Incident"} incident · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: IncidentDetail,
 });
 
-const EVENTS: Record<string, { icon: typeof CircleAlert; verb: string; tone?: Tone }> = {
-  opened: { icon: CircleAlert, verb: "opened the incident", tone: "bad" },
-  location_failing: { icon: MapPin, verb: "saw another location start failing", tone: "bad" },
-  acknowledged: { icon: Hand, verb: "acknowledged", tone: "warn" },
-  comment: { icon: MessageSquare, verb: "commented" },
-  resolved: { icon: CircleCheck, verb: "resolved", tone: "ok" },
+type Event = Schemas["IncidentEvent"];
+
+/** What each kind of event says on the timeline; some carry their detail in the verb. */
+const EVENTS: Record<
+  string,
+  { icon: typeof CircleAlert; verb: (event: Event) => string; tone?: Tone; quiet?: boolean }
+> = {
+  opened: { icon: CircleAlert, verb: () => "opened the incident", tone: "bad" },
+  location_failing: { icon: MapPin, verb: () => "saw another location start failing", tone: "bad" },
+  escalated: { icon: Siren, verb: () => "escalated", tone: "bad" },
+  reminded: { icon: BellRing, verb: () => "sent a reminder" },
+  acknowledged: { icon: Hand, verb: () => "acknowledged", tone: "warn" },
+  assigned: {
+    icon: UserRound,
+    verb: (event) => (event.body ? `assigned ${event.body}` : "unassigned the incident"),
+    quiet: true,
+  },
+  severity: {
+    icon: CircleAlert,
+    verb: (event) => `set the severity to ${statusLabel(event.body).toLowerCase()}`,
+    quiet: true,
+  },
+  renamed: { icon: Pencil, verb: () => "renamed the incident" },
+  comment: { icon: MessageSquare, verb: () => "commented" },
+  resolved: { icon: CircleCheck, verb: () => "resolved", tone: "ok" },
 };
+
+const UNASSIGNED = "none";
+
+function ResolveDialog({
+  open,
+  onOpenChange,
+  onResolve,
+  pending,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onResolve: (note: string) => void;
+  pending: boolean;
+}) {
+  const [note, setNote] = useState("");
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Resolve this incident?</DialogTitle>
+          <DialogDescription>
+            Everyone who was alerted hears it is over. If the check is still failing, its next failure opens a new
+            incident.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          method="post"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onResolve(note.trim());
+          }}
+        >
+          <Field>
+            <FieldLabel htmlFor="resolution">What fixed it</FieldLabel>
+            <Textarea
+              id="resolution"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Rolled back the 14:02 deploy."
+            />
+            <FieldDescription>Optional. It goes on the timeline.</FieldDescription>
+          </Field>
+          <DialogFooter className="mt-6">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending && <Spinner />}
+              Resolve incident
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function IncidentDetail() {
   const { org, incidentId } = Route.useParams();
   const { data: incident } = useSuspenseQuery(incidentQuery(org, incidentId));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: members } = useSuspenseQuery(membersQuery(org));
   const [comment, setComment] = useState("");
+  const [resolving, setResolving] = useState(false);
   const params = { path: { org, id: incidentId } };
   const invalidates = [keys.incidents(org), keys.checks(org)];
   const acknowledge = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/incidents/{id}/acknowledge", { params })), {
-    success: "Acknowledged; your team and PagerDuty know",
+    success: "Acknowledged; escalation and reminders stop",
     invalidates,
   });
-  const resolve = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/incidents/{id}/resolve", { params, body: {} })), {
-    success: "Resolved",
-    invalidates,
-  });
+  const resolve = useAction(
+    (note: string) =>
+      unwrap(api.POST("/api/v1/orgs/{org}/incidents/{id}/resolve", { params, body: { note: note || null } })),
+    { success: "Resolved", invalidates, onSuccess: () => setResolving(false) },
+  );
+  const update = useAction(
+    (body: Schemas["IncidentUpdate"]) => unwrap(api.PATCH("/api/v1/orgs/{org}/incidents/{id}", { params, body })),
+    { invalidates },
+  );
   const post = useAction(
     (body: string) => unwrap(api.POST("/api/v1/orgs/{org}/incidents/{id}/comments", { params, body: { body } })),
     { invalidates, onSuccess: () => setComment("") },
@@ -72,14 +178,19 @@ function IncidentDetail() {
         title={incident.title}
         meta={[
           <StatusBadge key="status" status={incident.status} />,
-          <Link
-            key="check"
-            to="/$org/checks/$checkId"
-            params={{ org, checkId: incident.checkId }}
-            className="inline-flex items-center gap-1.5 hover:text-foreground"
-          >
-            <KindIcon kind={incident.checkKind as CheckKind} /> {incident.checkName}
-          </Link>,
+          <StatusBadge key="severity" status={incident.severity} label={statusLabel(incident.severity)} />,
+          incident.checkId ? (
+            <Link
+              key="check"
+              to="/$org/checks/$checkId"
+              params={{ org, checkId: incident.checkId }}
+              className="inline-flex items-center gap-1.5 hover:text-foreground"
+            >
+              {incident.checkKind && <KindIcon kind={incident.checkKind as CheckKind} />} {incident.checkName}
+            </Link>
+          ) : (
+            <span key="check">Opened by hand</span>
+          ),
           <span key="for">
             {open ? "Ongoing for" : "Lasted"} <Elapsed from={incident.openedAt} to={incident.resolvedAt} />
           </span>,
@@ -96,12 +207,18 @@ function IncidentDetail() {
                   <Hand /> Acknowledge
                 </Button>
               )}
-              <Button onClick={() => resolve.mutate(undefined)} disabled={resolve.isPending}>
+              <Button onClick={() => setResolving(true)}>
                 <CheckCheck /> Resolve
               </Button>
             </>
           )
         }
+      />
+      <ResolveDialog
+        open={resolving}
+        onOpenChange={setResolving}
+        onResolve={(note) => resolve.mutate(note)}
+        pending={resolve.isPending}
       />
 
       <DetailLayout>
@@ -116,7 +233,10 @@ function IncidentDetail() {
             <Panel className="p-4">
               <Timeline
                 events={incident.events.map((event) => {
-                  const kind = EVENTS[event.kind] ?? { icon: MessageSquare, verb: event.kind.replaceAll("_", " ") };
+                  const kind = EVENTS[event.kind] ?? {
+                    icon: MessageSquare,
+                    verb: () => event.kind.replaceAll("_", " "),
+                  };
                   return {
                     id: event.id,
                     icon: kind.icon,
@@ -125,13 +245,13 @@ function IncidentDetail() {
                     title: (
                       <>
                         <span className="font-medium">{event.author ?? "ferricheck"}</span>{" "}
-                        <span className="text-muted-foreground">{kind.verb}</span>
+                        <span className="text-muted-foreground">{kind.verb(event)}</span>
                       </>
                     ),
                     body:
-                      event.body || event.runId ? (
+                      (event.body && !kind.quiet) || event.runId ? (
                         <>
-                          {event.body && <p className="whitespace-pre-wrap">{event.body}</p>}
+                          {event.body && !kind.quiet && <p className="whitespace-pre-wrap">{event.body}</p>}
                           {event.runId && <div className="mt-1 type-body">{runLink(event.runId, "View run")}</div>}
                         </>
                       ) : undefined,
@@ -162,6 +282,49 @@ function IncidentDetail() {
         </DetailMain>
 
         <DetailRail>
+          <Section id="ownership" title="Ownership">
+            <Panel className="flex flex-col gap-4 p-4">
+              <Field>
+                <FieldLabel>Severity</FieldLabel>
+                <Select
+                  value={incident.severity}
+                  onValueChange={(severity) => update.mutate({ severity: severity as Severity })}
+                  disabled={update.isPending}
+                >
+                  <SelectTrigger aria-label="Severity">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SEVERITIES.map((s) => (
+                      <SelectItem key={s.value} value={s.value}>
+                        {s.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field>
+                <FieldLabel>Assignee</FieldLabel>
+                <Select
+                  value={incident.assigneeId ?? UNASSIGNED}
+                  onValueChange={(user) => update.mutate({ assigneeId: user === UNASSIGNED ? null : user })}
+                  disabled={update.isPending}
+                >
+                  <SelectTrigger aria-label="Assignee">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={UNASSIGNED}>Nobody</SelectItem>
+                    {members.map((member) => (
+                      <SelectItem key={member.userId} value={member.userId}>
+                        {member.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </Panel>
+          </Section>
           <Section id="details" title="Details">
             <Panel className="p-4">
               <KeyValue
@@ -185,9 +348,15 @@ function IncidentDetail() {
                   ...(incident.resolvedAt
                     ? [{ label: "Resolved", value: <Timestamp iso={incident.resolvedAt} absolute /> }]
                     : []),
-                  { label: "Failing in", value: failing.length ? failing.join(", ") : "Nowhere now" },
-                  { label: "First failure", value: runLink(incident.firstRunId, "View run") },
-                  { label: "Latest run", value: runLink(incident.lastRunId, "View run") },
+                  ...(incident.checkId
+                    ? [{ label: "Failing in", value: failing.length ? failing.join(", ") : "Nowhere now" }]
+                    : []),
+                  ...(incident.firstRunId
+                    ? [{ label: "First failure", value: runLink(incident.firstRunId, "View run") }]
+                    : []),
+                  ...(incident.lastRunId
+                    ? [{ label: "Latest run", value: runLink(incident.lastRunId, "View run") }]
+                    : []),
                 ]}
               />
             </Panel>

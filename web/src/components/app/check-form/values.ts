@@ -39,6 +39,7 @@ export type CheckValues = {
   recoveryThreshold: number;
   locationQuorum: number;
   runStrategy: Schemas["RunStrategy"];
+  severity: Schemas["Severity"];
   tags: string;
   locations: string[];
   http: {
@@ -130,6 +131,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     recoveryThreshold: 1,
     locationQuorum: 1,
     runStrategy: "parallel",
+    severity: "major",
     tags: "",
     locations,
     http: {
@@ -215,6 +217,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     recoveryThreshold: check.recoveryThreshold,
     locationQuorum: check.locationQuorum ?? 1,
     runStrategy: check.runStrategy ?? "parallel",
+    severity: check.severity,
     tags: check.tags.join(", "),
   };
   if (check.kind === "http")
@@ -381,6 +384,7 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
     recoveryThreshold: values.recoveryThreshold,
     locationQuorum: Math.min(values.locationQuorum, Math.max(values.locations.length, 1)),
     runStrategy: values.runStrategy,
+    severity: values.severity,
     tags: values.tags
       .split(",")
       .map((tag) => tag.trim())

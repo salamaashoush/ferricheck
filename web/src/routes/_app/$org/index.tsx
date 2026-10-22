@@ -215,11 +215,13 @@ function incidentColumns(org: string, checks: { id: string; name: string }[]): C
       cell: (i) => (
         <div className="flex min-w-0 items-baseline gap-2">
           <Link to="/$org/incidents/$incidentId" params={{ org, incidentId: i.id }} className={`shrink-0 ${rowLink}`}>
-            {name.get(i.checkId) ?? "Deleted check"}
+            {i.checkId ? (name.get(i.checkId) ?? "Deleted check") : i.title}
           </Link>
-          <span className="hidden truncate text-muted-foreground md:inline">
-            {i.title.replace(/^.*? is failing: /, "")}
-          </span>
+          {i.checkId && (
+            <span className="hidden truncate text-muted-foreground md:inline">
+              {i.title.replace(/^.*? is failing: /, "")}
+            </span>
+          )}
         </div>
       ),
     },

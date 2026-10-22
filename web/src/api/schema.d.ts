@@ -391,7 +391,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replaces where a route sends and what it covers. */
+        /**
+         * Replaces where a route sends and what it covers. Open incidents keep the
+         *     escalation they started with until they are acknowledged or resolved.
+         */
         put: operations["alerting_update_route"];
         post?: never;
         delete: operations["alerting_delete_route"];
@@ -818,6 +821,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/escalation-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_list_policies"];
+        put?: never;
+        post: operations["alerting_create_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/escalation-policies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_get_policy"];
+        /**
+         * Replaces the policy's name and steps. Open incidents carry on from the
+         *     step they reached.
+         */
+        put: operations["alerting_update_policy"];
+        post?: never;
+        delete: operations["alerting_delete_policy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/export": {
         parameters: {
             query?: never;
@@ -849,7 +888,11 @@ export interface paths {
         };
         get: operations["incidents_list"];
         put?: never;
-        post?: never;
+        /**
+         * Opens an incident by hand, for a problem no check caught or one a check
+         *     is about to. It alerts like any other and stays open until resolved.
+         */
+        post: operations["incidents_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -869,7 +912,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Changes the title, severity or assignee; each change lands on the timeline. */
+        patch: operations["incidents_update"];
         trace?: never;
     };
     "/api/v1/orgs/{org}/incidents/{id}/acknowledge": {
@@ -881,7 +925,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Tells everyone (and `PagerDuty`) that someone is on it. */
+        /**
+         * Tells everyone (and `PagerDuty`) that someone is on it, and stops the
+         *     escalation and reminders.
+         */
         post: operations["incidents_acknowledge"];
         delete?: never;
         options?: never;
@@ -1242,6 +1289,46 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["projects_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/reports/sla": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Uptime per check and per tag over a month or a range, with the error
+         *     budget left against a target.
+         */
+        get: operations["reports_sla"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/reports/sla.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The same report as CSV: one row per check, then one per tag, then the
+         *     overall figures.
+         */
+        get: operations["reports_sla_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/runners/{id}": {
@@ -1908,6 +1995,8 @@ export interface components {
             failureThreshold: number;
             /** Format: int32 */
             recoveryThreshold: number;
+            /** @description The severity of the incidents this check opens. */
+            severity: components["schemas"]["Severity"];
             tags: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
@@ -1986,6 +2075,7 @@ export interface components {
             failureThreshold?: number | null;
             /** Format: int32 */
             recoveryThreshold?: number | null;
+            severity?: components["schemas"]["Severity"];
             tags?: string[];
             /** @description Where it runs; ignored for heartbeats. */
             locations?: string[];
@@ -2028,6 +2118,7 @@ export interface components {
             /** Format: int32 */
             locationQuorum?: number | null;
             runStrategy?: components["schemas"]["RunStrategy"] | null;
+            severity?: components["schemas"]["Severity"] | null;
             tags?: string[] | null;
             locations?: string[] | null;
             /**
@@ -2035,6 +2126,16 @@ export interface components {
              * @description As on `PUT`: the version the change started from.
              */
             version?: number | null;
+        };
+        CheckSla: components["schemas"]["Figures"] & {
+            /** Format: uuid */
+            checkId: string;
+            name: string;
+            kind: string;
+            /** Format: uuid */
+            projectId: string;
+            project: string;
+            tags: string[];
         };
         CheckState: {
             /** Format: uuid */
@@ -2158,6 +2259,7 @@ export interface components {
             failureThreshold?: number | null;
             /** Format: int32 */
             recoveryThreshold?: number | null;
+            severity?: components["schemas"]["Severity"];
             tags?: string[];
             /** @description Location slugs, so a declaration reads the same in every organization. */
             locations?: string[];
@@ -2264,6 +2366,27 @@ export interface components {
             version: string;
             files: components["schemas"]["TypesFile"][];
         };
+        EscalationPolicy: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description In order; acknowledging the incident stops the steps not yet reached. */
+            steps: components["schemas"]["EscalationStep"][];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EscalationPolicyInput: {
+            name: string;
+            steps: components["schemas"]["EscalationStep"][];
+        };
+        EscalationStep: {
+            /**
+             * Format: int32
+             * @description Minutes after the incident opens; never less than the step before.
+             */
+            delayMinutes: number;
+            channelIds: string[];
+        };
         ExportRequest: {
             /** @description The project's slug. */
             project: string;
@@ -2283,6 +2406,40 @@ export interface components {
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
         /** @enum {string} */
         FailureKind: "dns" | "connect" | "tls" | "timeout" | "http_status" | "assertion" | "element_not_found" | "navigation" | "script_error" | "page_crash" | "budget" | "heartbeat_missed" | "runner";
+        /** @description Availability over a range, from the runs outside maintenance windows. */
+        Figures: {
+            /**
+             * Format: int64
+             * @description Runs counted: every judged run except those in maintenance.
+             */
+            runs: number;
+            /** Format: int64 */
+            failures: number;
+            /**
+             * Format: int64
+             * @description Runs left out because a maintenance window covered them.
+             */
+            maintenanceRuns: number;
+            /**
+             * Format: double
+             * @description Percent of counted runs that passed or were degraded; absent without
+             *     runs. For a tag, the mean over its checks with runs.
+             */
+            availability?: number | null;
+            /**
+             * Format: double
+             * @description The failed share of the time elapsed in the range, in minutes.
+             */
+            downtimeMinutes?: number | null;
+            /**
+             * Format: double
+             * @description The share of the error budget left: 1 untouched, 0 spent, negative
+             *     when overspent.
+             */
+            budgetRemaining?: number | null;
+            /** @description Whether availability is at or above the target. */
+            met?: boolean | null;
+        };
         ForgotPassword: {
             email: string;
         };
@@ -2402,15 +2559,27 @@ export interface components {
         Incident: {
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description Absent for an incident opened by hand without a check.
+             */
+            checkId?: string | null;
+            checkName?: string | null;
+            checkKind?: string | null;
             /** Format: uuid */
-            checkId: string;
-            checkName: string;
-            checkKind: string;
-            /** Format: uuid */
-            projectId: string;
+            projectId?: string | null;
             status: string;
+            severity: components["schemas"]["Severity"];
             title: string;
             cause?: string | null;
+            /**
+             * @description Opened by a person rather than by a failing check, and resolved only
+             *     by a person.
+             */
+            manual: boolean;
+            /** Format: uuid */
+            assigneeId?: string | null;
+            assignee?: string | null;
             /** Format: date-time */
             openedAt: string;
             /** Format: date-time */
@@ -2419,16 +2588,16 @@ export interface components {
             /** Format: date-time */
             resolvedAt?: string | null;
             /** Format: uuid */
-            firstRunId: string;
+            firstRunId?: string | null;
             /** Format: uuid */
-            lastRunId: string;
+            lastRunId?: string | null;
             failingLocations: string[];
         };
         IncidentBrief: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            checkId: string;
+            checkId?: string | null;
             title: string;
             status: string;
             /** Format: date-time */
@@ -2442,7 +2611,11 @@ export interface components {
         IncidentEvent: {
             /** Format: uuid */
             id: string;
-            /** @description `opened`, `location_failing`, `acknowledged`, `comment`, `resolved`. */
+            /**
+             * @description `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
+             *     `assigned` (body: the assignee's name, empty when unassigned),
+             *     `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
+             */
             kind: string;
             body: string;
             author?: string | null;
@@ -2450,6 +2623,28 @@ export interface components {
             runId?: string | null;
             /** Format: date-time */
             createdAt: string;
+        };
+        IncidentInput: {
+            title: string;
+            /**
+             * Format: uuid
+             * @description The check it concerns; failures of that check join this incident.
+             */
+            checkId?: string | null;
+            severity?: components["schemas"]["Severity"] | null;
+            /** Format: uuid */
+            assigneeId?: string | null;
+            /** @description What is known so far, the first entry on the timeline. */
+            note?: string | null;
+        };
+        IncidentUpdate: {
+            title?: string | null;
+            severity?: components["schemas"]["Severity"] | null;
+            /**
+             * Format: uuid
+             * @description Omit to keep the assignee; `null` unassigns.
+             */
+            assigneeId?: string | null;
         };
         /** @description One `DevTools` insight about the page load. */
         InsightSummary: {
@@ -2798,15 +2993,27 @@ export interface components {
             items: {
                 /** Format: uuid */
                 id: string;
+                /**
+                 * Format: uuid
+                 * @description Absent for an incident opened by hand without a check.
+                 */
+                checkId?: string | null;
+                checkName?: string | null;
+                checkKind?: string | null;
                 /** Format: uuid */
-                checkId: string;
-                checkName: string;
-                checkKind: string;
-                /** Format: uuid */
-                projectId: string;
+                projectId?: string | null;
                 status: string;
+                severity: components["schemas"]["Severity"];
                 title: string;
                 cause?: string | null;
+                /**
+                 * @description Opened by a person rather than by a failing check, and resolved only
+                 *     by a person.
+                 */
+                manual: boolean;
+                /** Format: uuid */
+                assigneeId?: string | null;
+                assignee?: string | null;
                 /** Format: date-time */
                 openedAt: string;
                 /** Format: date-time */
@@ -2815,9 +3022,9 @@ export interface components {
                 /** Format: date-time */
                 resolvedAt?: string | null;
                 /** Format: uuid */
-                firstRunId: string;
+                firstRunId?: string | null;
                 /** Format: uuid */
-                lastRunId: string;
+                lastRunId?: string | null;
                 failingLocations: string[];
             }[];
             /** Format: uuid */
@@ -2956,6 +3163,7 @@ export interface components {
             password: string;
         };
         ResolveRequest: {
+            /** @description What fixed it, recorded on the timeline. */
             note?: string | null;
         };
         ResponseSummary: {
@@ -2985,26 +3193,45 @@ export interface components {
         Route: {
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            channelId: string;
             /**
              * Format: uuid
-             * @description Neither set: every check in the organization.
+             * @description Exactly one of channel and policy is set.
+             */
+            channelId?: string | null;
+            /** Format: uuid */
+            policyId?: string | null;
+            /**
+             * Format: uuid
+             * @description At most one of project, check and tags is set; none covers every
+             *     check in the organization.
              */
             projectId?: string | null;
             /** Format: uuid */
             checkId?: string | null;
+            /** @description Checks carrying any of these tags. */
+            tags: string[];
             /** @description Any of `opened`, `acknowledged`, `resolved`. */
             events: string[];
+            /**
+             * Format: int32
+             * @description Repeats the alert this often while the incident stays open and
+             *     unacknowledged.
+             */
+            remindMinutes?: number | null;
         };
         RouteInput: {
             /** Format: uuid */
-            channelId: string;
+            channelId?: string | null;
+            /** Format: uuid */
+            policyId?: string | null;
             /** Format: uuid */
             projectId?: string | null;
             /** Format: uuid */
             checkId?: string | null;
+            tags?: string[];
             events?: string[] | null;
+            /** Format: int32 */
+            remindMinutes?: number | null;
         };
         Run: components["schemas"]["RunSummary"] & {
             checkKind: string;
@@ -3218,6 +3445,12 @@ export interface components {
             lastSeenAt: string;
             current: boolean;
         };
+        /**
+         * @description How bad an incident is: a check's setting, carried by the incidents it
+         *     opens and changeable on each.
+         * @enum {string}
+         */
+        Severity: "critical" | "major" | "minor";
         SignupRequest: {
             name: string;
             email: string;
@@ -3232,6 +3465,24 @@ export interface components {
             width: number;
             /** Format: int32 */
             height: number;
+        };
+        SlaReport: {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            timezone: string;
+            /** Format: double */
+            target: number;
+            /**
+             * Format: double
+             * @description Minutes of failure the target allows over the whole range.
+             */
+            budgetMinutes: number;
+            /** @description The mean over every check with runs. */
+            overall: components["schemas"]["Figures"];
+            checks: components["schemas"]["CheckSla"][];
+            tags: components["schemas"]["TagSla"][];
         };
         /** @enum {string} */
         Source: "status_code" | "response_time" | "header" | "body" | "json_body" | "cert_expiry_days" | "records" | "record_count" | "cert_issuer" | "cert_subject" | "cert_names" | "tls_protocol";
@@ -3320,6 +3571,11 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "passed" | "failed" | "interrupted";
+        TagSla: components["schemas"]["Figures"] & {
+            tag: string;
+            /** @description Checks carrying the tag, with runs in the range or not. */
+            checks: number;
+        };
         TcpConfig: {
             host: string;
             /** Format: int32 */
@@ -5000,6 +5256,120 @@ export interface operations {
             };
         };
     };
+    alerting_list_policies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EscalationPolicy"][];
+                };
+            };
+        };
+    };
+    alerting_create_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EscalationPolicyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EscalationPolicy"];
+                };
+            };
+        };
+    };
+    alerting_get_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EscalationPolicy"];
+                };
+            };
+        };
+    };
+    alerting_update_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EscalationPolicyInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EscalationPolicy"];
+                };
+            };
+        };
+    };
+    alerting_delete_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     checks_export: {
         parameters: {
             query?: never;
@@ -5033,6 +5403,9 @@ export interface operations {
                 /** @description `open` (open or acknowledged), `resolved`, or omitted for all. */
                 status?: string;
                 check?: string;
+                severity?: components["schemas"]["Severity"];
+                /** @description The assignee's user id. */
+                assignee?: string;
             };
             header?: never;
             path: {
@@ -5052,6 +5425,31 @@ export interface operations {
             };
         };
     };
+    incidents_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncidentInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
     incidents_get_incident: {
         parameters: {
             query?: never;
@@ -5063,6 +5461,32 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetail"];
+                };
+            };
+        };
+    };
+    incidents_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncidentUpdate"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -5810,6 +6234,80 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    reports_sla: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A calendar month, `2026-10`, from midnight on the first in `timezone`.
+                 *     Without it or a range, the current month.
+                 */
+                month?: string;
+                /** @description A custom range instead of a month; both ends are needed. */
+                from?: string;
+                to?: string;
+                /** @description The IANA time zone months start in; UTC when omitted. */
+                timezone?: string;
+                /** @description The availability target in percent; 99.9 when omitted. */
+                target?: number;
+                project?: string;
+                /** @description Only checks carrying this tag. */
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlaReport"];
+                };
+            };
+        };
+    };
+    reports_sla_csv: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A calendar month, `2026-10`, from midnight on the first in `timezone`.
+                 *     Without it or a range, the current month.
+                 */
+                month?: string;
+                /** @description A custom range instead of a month; both ends are needed. */
+                from?: string;
+                to?: string;
+                /** @description The IANA time zone months start in; UTC when omitted. */
+                timezone?: string;
+                /** @description The availability target in percent; 99.9 when omitted. */
+                target?: number;
+                project?: string;
+                /** @description Only checks carrying this tag. */
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
             };
         };
     };

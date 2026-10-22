@@ -104,6 +104,14 @@ export function StatusBadge({ status, label, className }: { status: string; labe
   );
 }
 
+export type Severity = Schemas["Severity"];
+
+export const SEVERITIES: { value: Severity; label: string }[] = [
+  { value: "critical", label: "Critical" },
+  { value: "major", label: "Major" },
+  { value: "minor", label: "Minor" },
+];
+
 export type CheckKind = Schemas["CheckKind"];
 
 // Keyed by the API's own enum, so a new kind fails the typecheck here.
