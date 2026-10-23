@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce((SELECT coalesce(u.name, u.email) FROM users u WHERE u.id = $1),\n                       (SELECT k.name FROM api_keys k WHERE k.id = $2)) AS name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9ed90f8e26c8020971825efca44ab85b8da0450214b15aafa9b5d29e9fc28cf0"
+}

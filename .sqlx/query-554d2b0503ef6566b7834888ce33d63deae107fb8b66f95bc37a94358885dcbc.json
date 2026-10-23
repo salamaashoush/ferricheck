@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM visual_baselines WHERE project_id = $1 AND branch = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "554d2b0503ef6566b7834888ce33d63deae107fb8b66f95bc37a94358885dcbc"
+}

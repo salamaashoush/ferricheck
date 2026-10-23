@@ -5787,6 +5787,91 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{id}/visual": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_get_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Where a project keeps its baselines, its default branch, and what a\nscreenshot with no baseline does. Switching to managed baselines starts\nwith none: each screenshot is new until approved.",
+        "operationId": "projects_put_settings",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualSettings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/recordings": {
       "get": {
         "tags": [
@@ -8804,6 +8889,298 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/visual/baselines": {
+      "get": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "A project's baselines on one branch.",
+        "operationId": "visual_list_baselines",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A project's id or slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "Defaults to the project's default branch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Baseline"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/visual/baselines/merge": {
+      "post": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "Moves a branch's baselines onto the project's default branch, replacing\nthose of the same screenshots, and leaves the branch with none. CI calls\nit once the branch is merged; an agent confirms first.",
+        "operationId": "visual_merge_baselines",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeOutcome"
+                }
+              }
+            }
+          },
+          "428": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/visual/comparisons": {
+      "get": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "The screenshot comparisons of one suite run, one browser check (newest\nfirst) or one monitor run, with counts of all of them.",
+        "operationId": "visual_list_comparisons",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "suiteRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "description": "A browser check's comparisons, newest first.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run",
+            "in": "query",
+            "description": "One monitor run's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Comma-separated: `passed`, `changed`, `new`, `missing`. Defaults to\neverything but `passed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review",
+            "in": "query",
+            "description": "`unreviewed`, `approved` or `rejected`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualComparisons"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/visual/comparisons/{id}": {
+      "get": {
+        "tags": [
+          "visual"
+        ],
+        "operationId": "visual_get_comparison",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualComparison"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/visual/comparisons/{id}/images/{kind}": {
+      "get": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "One of a comparison's images: `actual` (the screenshot taken),\n`expected` (the baseline) or `diff`. Named by content, so it never\nchanges and a browser keeps it.",
+        "operationId": "visual_comparison_image",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            }
+          },
+          "304": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/visual/review": {
+      "post": {
+        "tags": [
+          "visual"
+        ],
+        "summary": "Approves or rejects screenshot comparisons. Approving makes each one's\nscreenshot the baseline for its branch (the newest, when two name one\nbaseline); rejecting keeps the baseline and marks the change as wrong.\nOther unreviewed comparisons of the same screenshot showing the very\nsame image take the decision too. An agent always confirms first, an API\nkey when it decides more than ten at once: the first answer is `428`\nwith the plan and a token.",
+        "operationId": "visual_review",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewOutcome"
+                }
+              }
+            }
+          },
+          "428": {}
+        }
+      }
+    },
     "/api/v1/public/status/{slug}": {
       "get": {
         "tags": [
@@ -9676,6 +10053,88 @@
           }
         }
       },
+      "Baseline": {
+        "type": "object",
+        "required": [
+          "id",
+          "testId",
+          "titlePath",
+          "file",
+          "name",
+          "browser",
+          "platform",
+          "branch",
+          "approvedVia",
+          "approvedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "approvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvedVia": {
+            "type": "string",
+            "description": "`session`, `api_key`, `oidc`, `mcp` or `system`."
+          },
+          "approvedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BaselineStore": {
+        "type": "string",
+        "description": "Where a project keeps its baselines.",
+        "enum": [
+          "repository",
+          "managed"
+        ]
+      },
       "Batch": {
         "type": "object",
         "required": [
@@ -9864,6 +10323,10 @@
               "type": "string"
             },
             "description": "Hosts whose requests carry the run's `traceparent`; `*.example.com`\ncovers subdomains. Third-party hosts never receive it."
+          },
+          "visual": {
+            "$ref": "#/components/schemas/VisualOptions",
+            "description": "Defaults for the script's `toHaveScreenshot` calls and what a visual\nchange does to the run."
           }
         }
       },
@@ -12101,6 +12564,26 @@
           "not_empty"
         ]
       },
+      "ComparisonImages": {
+        "type": "object",
+        "description": "Which images a comparison has.",
+        "required": [
+          "actual",
+          "expected",
+          "diff"
+        ],
+        "properties": {
+          "actual": {
+            "type": "boolean"
+          },
+          "expected": {
+            "type": "boolean"
+          },
+          "diff": {
+            "type": "boolean"
+          }
+        }
+      },
       "Component": {
         "type": "object",
         "required": [
@@ -12613,6 +13096,13 @@
             "format": "int32"
           }
         }
+      },
+      "Decision": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "reject"
+        ]
       },
       "Declaration": {
         "type": "object",
@@ -13799,6 +14289,13 @@
               "$ref": "#/components/schemas/AttachedArtifact"
             },
             "description": "For a finished test: the attachments already uploaded as artifacts."
+          },
+          "visual": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VisualRecord"
+            },
+            "description": "For a finished test: each screenshot it compared, its images already\nin the organization's blob store."
           }
         }
       },
@@ -15505,6 +16002,105 @@
           }
         }
       },
+      "MergeOutcome": {
+        "type": "object",
+        "required": [
+          "branch",
+          "into",
+          "added",
+          "replaced",
+          "dryRun",
+          "baselines"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "into": {
+            "type": "string"
+          },
+          "added": {
+            "type": "integer",
+            "description": "Baselines added to the default branch.",
+            "minimum": 0
+          },
+          "replaced": {
+            "type": "integer",
+            "description": "Baselines that replaced the default branch's.",
+            "minimum": 0
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "baselines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergedBaseline"
+            }
+          }
+        }
+      },
+      "MergeRequest": {
+        "type": "object",
+        "required": [
+          "project",
+          "branch"
+        ],
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "A project's id or slug."
+          },
+          "branch": {
+            "type": "string",
+            "description": "The branch whose baselines move onto the project's default branch."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Answer with what would move and change nothing."
+          },
+          "confirmation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MergedBaseline": {
+        "type": "object",
+        "description": "A baseline a merge would move.",
+        "required": [
+          "testId",
+          "title",
+          "name",
+          "browser",
+          "platform",
+          "replaces"
+        ],
+        "properties": {
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "replaces": {
+            "type": "boolean",
+            "description": "It replaces a baseline the default branch had."
+          }
+        }
+      },
       "MeteredUsage": {
         "type": "object",
         "required": [
@@ -15700,6 +16296,14 @@
             "minimum": 0
           }
         }
+      },
+      "MissingBaseline": {
+        "type": "string",
+        "description": "What a screenshot without a baseline does to its test.",
+        "enum": [
+          "new",
+          "fail"
+        ]
       },
       "MissingBlobs": {
         "type": "object",
@@ -18816,6 +19420,68 @@
           "exponential"
         ]
       },
+      "ReviewOutcome": {
+        "type": "object",
+        "description": "What a review changed.",
+        "required": [
+          "approved",
+          "rejected",
+          "baselines",
+          "followers"
+        ],
+        "properties": {
+          "approved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "baselines": {
+            "type": "integer",
+            "description": "Baselines written by approving.",
+            "minimum": 0
+          },
+          "followers": {
+            "type": "integer",
+            "description": "Other comparisons of the same screenshot that took the same decision.",
+            "minimum": 0
+          }
+        }
+      },
+      "ReviewRequest": {
+        "type": "object",
+        "required": [
+          "comparisons",
+          "decision"
+        ],
+        "properties": {
+          "comparisons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The token a previous answer's plan carried, when an API key decides\nmany at once or an agent decides any."
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "description": "Ordered from most to least privileged.",
@@ -19920,6 +20586,7 @@
           "status_pages:write",
           "secrets:write",
           "tunnels:write",
+          "visual:approve",
           "admin"
         ]
       },
@@ -21095,7 +21762,8 @@
               "browser",
               "workers",
               "env",
-              "units"
+              "units",
+              "visualUrl"
             ],
             "properties": {
               "manifest": {
@@ -21148,6 +21816,21 @@
                 "items": {
                   "$ref": "#/components/schemas/SuiteUnit"
                 }
+              },
+              "visual": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/VisualSummary",
+                    "description": "The run's screenshot comparisons, when it made any."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "visualUrl": {
+                "type": "string",
+                "description": "The page reviewing them in the web app."
               }
             }
           }
@@ -23025,6 +23708,483 @@
           }
         }
       },
+      "VisualComparison": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "testId",
+          "titlePath",
+          "file",
+          "configProject",
+          "name",
+          "browser",
+          "platform",
+          "branch",
+          "managed",
+          "status",
+          "failed",
+          "images",
+          "attempt",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "testId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The file, each enclosing `describe`, the test."
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "configProject": {
+            "type": "string",
+            "description": "ferridriver's own project, when the suite has several."
+          },
+          "name": {
+            "type": "string",
+            "description": "The screenshot's name, as the test gave it."
+          },
+          "browser": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string",
+            "description": "Where the browser rendered: `linux-x64`, `darwin-arm64`."
+          },
+          "branch": {
+            "type": "string",
+            "description": "The branch the run's baselines came from."
+          },
+          "baselineBranch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch the baseline compared against was found on."
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "Baselines live in ferricheck, so this can be approved."
+          },
+          "status": {
+            "type": "string",
+            "description": "`passed`, `changed`, `new` or `missing`."
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "The comparison failed its test."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diffPixels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "diffRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The share of pixels that differ."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The colour tolerance per pixel the comparison used, when set."
+          },
+          "maxDiffPixels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "maxDiffPixelRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "images": {
+            "$ref": "#/components/schemas/ComparisonImages"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`unreviewed`, `approved` or `rejected`; absent for a comparison\nnobody decides on."
+          },
+          "reviewVia": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`session`, `api_key`, `oidc`, `mcp` or `system`."
+          },
+          "reviewedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reviewComment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suiteRunId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "checkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The attempt the screenshot was taken in, from 1."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VisualComparisons": {
+        "type": "object",
+        "required": [
+          "items",
+          "summary"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VisualComparison"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/VisualSummary"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page reviewing them in the web app."
+          }
+        }
+      },
+      "VisualOptions": {
+        "type": "object",
+        "description": "A browser check's defaults for every screenshot its script takes. A\ncall's own options still win over the thresholds; masks add to the\ncall's.",
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/VisualPolicy"
+          },
+          "mask": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Selectors painted over before each screenshot: clocks, ads, avatars."
+          },
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How different one pixel's colour may be before it counts, 0 to 1\n(pixelmatch's YIQ distance). Anti-aliased pixels never count."
+          },
+          "maxDiffPixelRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The share of pixels that may differ, 0 to 1."
+          },
+          "maxDiffPixels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many pixels may differ.",
+            "minimum": 0
+          }
+        }
+      },
+      "VisualPolicy": {
+        "type": "string",
+        "description": "What a browser check does when a screenshot differs from its baseline.",
+        "enum": [
+          "alert",
+          "record"
+        ]
+      },
+      "VisualRecord": {
+        "type": "object",
+        "description": "One `toHaveScreenshot` of a finished test attempt, as the worker\nforwards it.",
+        "required": [
+          "name",
+          "status",
+          "platform"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The screenshot's name, as the test gave it (`hero.png`)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/VisualStatus"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the baseline sits under the job's baseline directory, when\nbaselines are managed."
+          },
+          "platform": {
+            "type": "string",
+            "description": "Where the browser rendered: `linux-x64`, `darwin-arm64`."
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "The comparison failed its test."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diffPixels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "diffRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "maxDiffPixels": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "maxDiffPixelRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "actual": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Blob digests of the screenshot taken, the baseline it was compared\nwith and the image marking their differences."
+          },
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diff": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "VisualSettings": {
+        "type": "object",
+        "description": "A project's visual testing settings.",
+        "required": [
+          "baselines",
+          "branch",
+          "missing"
+        ],
+        "properties": {
+          "baselines": {
+            "$ref": "#/components/schemas/BaselineStore"
+          },
+          "branch": {
+            "type": "string",
+            "description": "The branch every other branch falls back to and merges into."
+          },
+          "missing": {
+            "$ref": "#/components/schemas/MissingBaseline"
+          }
+        }
+      },
+      "VisualStatus": {
+        "type": "string",
+        "description": "What one screenshot comparison found.",
+        "enum": [
+          "passed",
+          "changed",
+          "new",
+          "missing"
+        ]
+      },
+      "VisualSummary": {
+        "type": "object",
+        "description": "Comparisons by what they found and what was decided.",
+        "required": [
+          "total",
+          "passed",
+          "changed",
+          "new",
+          "missing",
+          "unreviewed",
+          "approved",
+          "rejected"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "changed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "new": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unreviewed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "approved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "VitalsPoint": {
         "type": "object",
         "required": [
@@ -23351,6 +24511,9 @@
     },
     {
       "name": "suites"
+    },
+    {
+      "name": "visual"
     },
     {
       "name": "audit"

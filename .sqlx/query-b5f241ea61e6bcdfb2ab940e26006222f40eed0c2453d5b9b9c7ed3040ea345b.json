@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO visual_baselines (org_id, project_id, test_id, name, browser, platform, branch, path, digest, width,\n                                   height, comparison_id, approved_by, approved_by_name, approved_via)\n     SELECT org_id, project_id, test_id, name, browser, platform, $3, path, digest, width, height, comparison_id,\n            $4, $5, $6\n     FROM visual_baselines WHERE project_id = $1 AND branch = $2\n     ON CONFLICT (test_id, name, browser, platform, branch) DO UPDATE\n       SET path = EXCLUDED.path, digest = EXCLUDED.digest, width = EXCLUDED.width, height = EXCLUDED.height,\n           comparison_id = EXCLUDED.comparison_id, approved_by = EXCLUDED.approved_by,\n           approved_by_name = EXCLUDED.approved_by_name, approved_via = EXCLUDED.approved_via, approved_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5f241ea61e6bcdfb2ab940e26006222f40eed0c2453d5b9b9c7ed3040ea345b"
+}

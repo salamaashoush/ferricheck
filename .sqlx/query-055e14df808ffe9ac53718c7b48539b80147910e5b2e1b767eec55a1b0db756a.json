@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET visual_baselines = $2, visual_branch = $3, visual_missing = $4 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "055e14df808ffe9ac53718c7b48539b80147910e5b2e1b767eec55a1b0db756a"
+}

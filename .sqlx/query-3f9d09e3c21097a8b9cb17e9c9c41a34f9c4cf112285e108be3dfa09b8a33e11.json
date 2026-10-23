@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT visual_baselines, visual_branch, visual_missing FROM projects WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visual_baselines",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_baselines"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "visual_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "visual_missing",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_missing"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3f9d09e3c21097a8b9cb17e9c9c41a34f9c4cf112285e108be3dfa09b8a33e11"
+}

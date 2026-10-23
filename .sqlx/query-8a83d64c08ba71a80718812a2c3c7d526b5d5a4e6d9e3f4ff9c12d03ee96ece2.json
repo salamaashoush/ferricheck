@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.tests, r.browser, coalesce(nullif(r.branch, ''), p.visual_branch) AS \"branch!\", p.visual_branch,\n                p.visual_baselines = 'managed' AS \"managed!\"\n         FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id JOIN projects p ON p.id = r.project_id\n         WHERE u.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tests",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "suite_units",
+            "name": "tests"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "branch!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "visual_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "managed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "8a83d64c08ba71a80718812a2c3c7d526b5d5a4e6d9e3f4ff9c12d03ee96ece2"
+}

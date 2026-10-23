@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT visual_baselines, visual_branch, visual_missing FROM projects WHERE id = $1 AND org_id = $2 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visual_baselines",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_baselines"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "visual_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "visual_missing",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_missing"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "de6a8509c49818365bd16120d13e524b1ea3d8ff33a7f828193400872112b43c"
+}

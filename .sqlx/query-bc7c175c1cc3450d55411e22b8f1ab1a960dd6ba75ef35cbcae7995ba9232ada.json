@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.visual_branch, coalesce(c.config->>'browser', 'chromium') AS \"browser!\"\n         FROM checks c JOIN projects p ON p.id = c.project_id WHERE c.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visual_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browser!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "bc7c175c1cc3450d55411e22b8f1ab1a960dd6ba75ef35cbcae7995ba9232ada"
+}

@@ -1,0 +1,173 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id, b.test_id, t.title_path, t.file, b.name, b.browser, b.platform, b.branch, b.width, b.height,\n              b.approved_by_name AS approved_by, b.approved_via, b.approved_at\n       FROM visual_baselines b JOIN tests t ON t.id = b.test_id JOIN projects p ON p.id = b.project_id\n       WHERE b.project_id = $1 AND b.branch = coalesce($2, p.visual_branch)\n       ORDER BY t.file, t.title_path, b.name, b.browser, b.platform\n       LIMIT 5000",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title_path",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "title_path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "platform",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "platform"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "width",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "height",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "approved_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "approved_by_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "approved_via",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "approved_via"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "approved_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "approved_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "ef0de6863e02952a77a9d9299019c7f5e2b03db3423c109d34872335929bd340"
+}

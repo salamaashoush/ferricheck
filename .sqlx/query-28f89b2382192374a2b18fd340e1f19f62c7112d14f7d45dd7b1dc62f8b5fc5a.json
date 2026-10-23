@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT actual_digest, expected_digest, diff_digest FROM visual_comparisons\n     WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actual_digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "actual_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "expected_digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "expected_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "diff_digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "diff_digest"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "28f89b2382192374a2b18fd340e1f19f62c7112d14f7d45dd7b1dc62f8b5fc5a"
+}

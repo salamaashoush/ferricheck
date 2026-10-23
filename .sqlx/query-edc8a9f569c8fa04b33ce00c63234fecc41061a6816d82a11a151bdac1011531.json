@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT array(SELECT t.id FROM tests t WHERE t.check_id = c.id) AS \"tests!\",\n                coalesce(c.config->>'browser', 'chromium') AS \"browser!\", p.visual_branch\n         FROM checks c JOIN projects p ON p.id = c.project_id WHERE c.id = $1 AND c.kind = 'browser'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tests!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "browser!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "visual_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "visual_branch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "edc8a9f569c8fa04b33ce00c63234fecc41061a6816d82a11a151bdac1011531"
+}

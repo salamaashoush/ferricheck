@@ -2016,6 +2016,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{id}/visual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects_get_settings"];
+        /**
+         * Where a project keeps its baselines, its default branch, and what a
+         *     screenshot with no baseline does. Switching to managed baselines starts
+         *     with none: each screenshot is new until approved.
+         */
+        put: operations["projects_put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/recordings": {
         parameters: {
             query?: never;
@@ -3002,6 +3023,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/visual/baselines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's baselines on one branch. */
+        get: operations["visual_list_baselines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/visual/baselines/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves a branch's baselines onto the project's default branch, replacing
+         *     those of the same screenshots, and leaves the branch with none. CI calls
+         *     it once the branch is merged; an agent confirms first.
+         */
+        post: operations["visual_merge_baselines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/visual/comparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The screenshot comparisons of one suite run, one browser check (newest
+         *     first) or one monitor run, with counts of all of them.
+         */
+        get: operations["visual_list_comparisons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/visual/comparisons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["visual_get_comparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/visual/comparisons/{id}/images/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of a comparison's images: `actual` (the screenshot taken),
+         *     `expected` (the baseline) or `diff`. Named by content, so it never
+         *     changes and a browser keeps it.
+         */
+        get: operations["visual_comparison_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/visual/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approves or rejects screenshot comparisons. Approving makes each one's
+         *     screenshot the baseline for its branch (the newest, when two name one
+         *     baseline); rejecting keeps the baseline and marks the change as wrong.
+         *     Other unreviewed comparisons of the same screenshot showing the very
+         *     same image take the decision too. An agent always confirms first, an API
+         *     key when it decides more than ten at once: the first answer is `428`
+         *     with the plan and a token.
+         */
+        post: operations["visual_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/status/{slug}": {
         parameters: {
             query?: never;
@@ -3312,6 +3453,32 @@ export interface components {
             expiresAt: string;
             organizations: components["schemas"]["ConsentOrganization"][];
         };
+        Baseline: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            testId: string;
+            titlePath: string[];
+            file: string;
+            name: string;
+            browser: string;
+            platform: string;
+            branch: string;
+            /** Format: int32 */
+            width?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+            approvedBy?: string | null;
+            /** @description `session`, `api_key`, `oidc`, `mcp` or `system`. */
+            approvedVia: string;
+            /** Format: date-time */
+            approvedAt: string;
+        };
+        /**
+         * @description Where a project keeps its baselines.
+         * @enum {string}
+         */
+        BaselineStore: "repository" | "managed";
         Batch: {
             /** Format: uuid */
             id: string;
@@ -3385,6 +3552,11 @@ export interface components {
              *     covers subdomains. Third-party hosts never receive it.
              */
             traceHosts?: string[];
+            /**
+             * @description Defaults for the script's `toHaveScreenshot` calls and what a visual
+             *     change does to the run.
+             */
+            visual?: components["schemas"]["VisualOptions"];
         };
         /**
          * @description The browser context a browser check's page opens in: Playwright's `use`
@@ -4055,6 +4227,12 @@ export interface components {
         };
         /** @enum {string} */
         Comparison: "equals" | "not_equals" | "contains" | "not_contains" | "less_than" | "greater_than" | "matches" | "is_empty" | "not_empty";
+        /** @description Which images a comparison has. */
+        ComparisonImages: {
+            actual: boolean;
+            expected: boolean;
+            diff: boolean;
+        };
         Component: {
             /** Format: uuid */
             checkId: string;
@@ -4241,6 +4419,8 @@ export interface components {
             /** Format: int32 */
             peakSessions: number;
         };
+        /** @enum {string} */
+        Decision: "approve" | "reject";
         /** @description What `deploy` takes, without its options. */
         Declaration: {
             project: string;
@@ -4671,6 +4851,11 @@ export interface components {
             event: Record<string, never>;
             /** @description For a finished test: the attachments already uploaded as artifacts. */
             artifacts?: components["schemas"]["AttachedArtifact"][];
+            /**
+             * @description For a finished test: each screenshot it compared, its images already
+             *     in the organization's blob store.
+             */
+            visual?: components["schemas"]["VisualRecord"][];
         };
         /**
          * @description One frame of the run's film strip: a JPEG inside one of its trace
@@ -5276,6 +5461,36 @@ export interface components {
              */
             projects?: components["schemas"]["ProjectRole"][] | null;
         };
+        MergeOutcome: {
+            branch: string;
+            into: string;
+            /** @description Baselines added to the default branch. */
+            added: number;
+            /** @description Baselines that replaced the default branch's. */
+            replaced: number;
+            dryRun: boolean;
+            baselines: components["schemas"]["MergedBaseline"][];
+        };
+        MergeRequest: {
+            /** @description A project's id or slug. */
+            project: string;
+            /** @description The branch whose baselines move onto the project's default branch. */
+            branch: string;
+            /** @description Answer with what would move and change nothing. */
+            dryRun?: boolean;
+            confirmation?: string | null;
+        };
+        /** @description A baseline a merge would move. */
+        MergedBaseline: {
+            /** Format: uuid */
+            testId: string;
+            title: string;
+            name: string;
+            browser: string;
+            platform: string;
+            /** @description It replaces a baseline the default branch had. */
+            replaces: boolean;
+        };
         MeteredUsage: {
             /** Format: date */
             from: string;
@@ -5357,6 +5572,11 @@ export interface components {
             /** Format: int32 */
             workers: number;
         };
+        /**
+         * @description What a screenshot without a baseline does to its test.
+         * @enum {string}
+         */
+        MissingBaseline: "new" | "fail";
         MissingBlobs: {
             /** @description The digests asked about that the organization has no blob for. */
             missing: string[];
@@ -6429,6 +6649,25 @@ export interface components {
          * @enum {string}
          */
         RetryBackoff: "fixed" | "linear" | "exponential";
+        /** @description What a review changed. */
+        ReviewOutcome: {
+            approved: number;
+            rejected: number;
+            /** @description Baselines written by approving. */
+            baselines: number;
+            /** @description Other comparisons of the same screenshot that took the same decision. */
+            followers: number;
+        };
+        ReviewRequest: {
+            comparisons: string[];
+            decision: components["schemas"]["Decision"];
+            comment?: string | null;
+            /**
+             * @description The token a previous answer's plan carried, when an API key decides
+             *     many at once or an agent decides any.
+             */
+            confirmation?: string | null;
+        };
         /**
          * @description Ordered from most to least privileged.
          * @enum {string}
@@ -6760,7 +6999,7 @@ export interface components {
             name: string;
         };
         /** @enum {string} */
-        Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "sessions:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "tunnels:write" | "admin";
+        Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "sessions:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "tunnels:write" | "visual:approve" | "admin";
         Secret: {
             /** Format: uuid */
             id: string;
@@ -7199,6 +7438,9 @@ export interface components {
             workers: number;
             env: string[];
             units: components["schemas"]["SuiteUnit"][];
+            visual?: components["schemas"]["VisualSummary"] | null;
+            /** @description The page reviewing them in the web app. */
+            visualUrl: string;
         };
         SuiteRunRequest: {
             /** @description The project's id or slug. */
@@ -7918,6 +8160,190 @@ export interface components {
             width: number;
             /** Format: int32 */
             height: number;
+        };
+        VisualComparison: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            testId: string;
+            /** @description The file, each enclosing `describe`, the test. */
+            titlePath: string[];
+            file: string;
+            /** Format: int32 */
+            line?: number | null;
+            /** @description ferridriver's own project, when the suite has several. */
+            configProject: string;
+            /** @description The screenshot's name, as the test gave it. */
+            name: string;
+            browser: string;
+            /** @description Where the browser rendered: `linux-x64`, `darwin-arm64`. */
+            platform: string;
+            /** @description The branch the run's baselines came from. */
+            branch: string;
+            /** @description The branch the baseline compared against was found on. */
+            baselineBranch?: string | null;
+            /** @description Baselines live in ferricheck, so this can be approved. */
+            managed: boolean;
+            /** @description `passed`, `changed`, `new` or `missing`. */
+            status: string;
+            /** @description The comparison failed its test. */
+            failed: boolean;
+            message?: string | null;
+            /** Format: int64 */
+            diffPixels?: number | null;
+            /**
+             * Format: double
+             * @description The share of pixels that differ.
+             */
+            diffRatio?: number | null;
+            /** Format: int32 */
+            width?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+            /**
+             * Format: double
+             * @description The colour tolerance per pixel the comparison used, when set.
+             */
+            threshold?: number | null;
+            /** Format: int64 */
+            maxDiffPixels?: number | null;
+            /** Format: double */
+            maxDiffPixelRatio?: number | null;
+            images: components["schemas"]["ComparisonImages"];
+            /**
+             * @description `unreviewed`, `approved` or `rejected`; absent for a comparison
+             *     nobody decides on.
+             */
+            review?: string | null;
+            /** @description `session`, `api_key`, `oidc`, `mcp` or `system`. */
+            reviewVia?: string | null;
+            reviewedBy?: string | null;
+            /** Format: date-time */
+            reviewedAt?: string | null;
+            reviewComment?: string | null;
+            /** Format: uuid */
+            suiteRunId?: string | null;
+            /** Format: uuid */
+            runId?: string | null;
+            /** Format: uuid */
+            checkId?: string | null;
+            /**
+             * Format: int32
+             * @description The attempt the screenshot was taken in, from 1.
+             */
+            attempt: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        VisualComparisons: {
+            items: components["schemas"]["VisualComparison"][];
+            summary: components["schemas"]["VisualSummary"];
+            /** @description The page reviewing them in the web app. */
+            url?: string | null;
+        };
+        /**
+         * @description A browser check's defaults for every screenshot its script takes. A
+         *     call's own options still win over the thresholds; masks add to the
+         *     call's.
+         */
+        VisualOptions: {
+            policy?: components["schemas"]["VisualPolicy"];
+            /** @description Selectors painted over before each screenshot: clocks, ads, avatars. */
+            mask?: string[];
+            /**
+             * Format: double
+             * @description How different one pixel's colour may be before it counts, 0 to 1
+             *     (pixelmatch's YIQ distance). Anti-aliased pixels never count.
+             */
+            threshold?: number | null;
+            /**
+             * Format: double
+             * @description The share of pixels that may differ, 0 to 1.
+             */
+            maxDiffPixelRatio?: number | null;
+            /**
+             * Format: int64
+             * @description How many pixels may differ.
+             */
+            maxDiffPixels?: number | null;
+        };
+        /**
+         * @description What a browser check does when a screenshot differs from its baseline.
+         * @enum {string}
+         */
+        VisualPolicy: "alert" | "record";
+        /**
+         * @description One `toHaveScreenshot` of a finished test attempt, as the worker
+         *     forwards it.
+         */
+        VisualRecord: {
+            /** @description The screenshot's name, as the test gave it (`hero.png`). */
+            name: string;
+            status: components["schemas"]["VisualStatus"];
+            /**
+             * @description Where the baseline sits under the job's baseline directory, when
+             *     baselines are managed.
+             */
+            path?: string | null;
+            /** @description Where the browser rendered: `linux-x64`, `darwin-arm64`. */
+            platform: string;
+            /** @description The comparison failed its test. */
+            failed?: boolean;
+            message?: string | null;
+            /** Format: int64 */
+            diffPixels?: number | null;
+            /** Format: double */
+            diffRatio?: number | null;
+            /** Format: int32 */
+            width?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+            /** Format: double */
+            threshold?: number | null;
+            /** Format: int64 */
+            maxDiffPixels?: number | null;
+            /** Format: double */
+            maxDiffPixelRatio?: number | null;
+            /**
+             * @description Blob digests of the screenshot taken, the baseline it was compared
+             *     with and the image marking their differences.
+             */
+            actual?: string | null;
+            expected?: string | null;
+            diff?: string | null;
+        };
+        /** @description A project's visual testing settings. */
+        VisualSettings: {
+            baselines: components["schemas"]["BaselineStore"];
+            /** @description The branch every other branch falls back to and merges into. */
+            branch: string;
+            missing: components["schemas"]["MissingBaseline"];
+        };
+        /**
+         * @description What one screenshot comparison found.
+         * @enum {string}
+         */
+        VisualStatus: "passed" | "changed" | "new" | "missing";
+        /** @description Comparisons by what they found and what was decided. */
+        VisualSummary: {
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            passed: number;
+            /** Format: int64 */
+            changed: number;
+            /** Format: int64 */
+            new: number;
+            /** Format: int64 */
+            missing: number;
+            /** Format: int64 */
+            unreviewed: number;
+            /** Format: int64 */
+            approved: number;
+            /** Format: int64 */
+            rejected: number;
         };
         VitalsPoint: {
             /** Format: uuid */
@@ -11659,6 +12085,54 @@ export interface operations {
             };
         };
     };
+    projects_get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualSettings"];
+                };
+            };
+        };
+    };
+    projects_put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisualSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualSettings"];
+                };
+            };
+        };
+    };
     recordings_list: {
         parameters: {
             query?: {
@@ -13410,6 +13884,179 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_list_baselines: {
+        parameters: {
+            query: {
+                /** @description A project's id or slug. */
+                project: string;
+                /** @description Defaults to the project's default branch. */
+                branch?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Baseline"][];
+                };
+            };
+        };
+    };
+    visual_merge_baselines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeOutcome"];
+                };
+            };
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_list_comparisons: {
+        parameters: {
+            query?: {
+                suiteRun?: string;
+                /** @description A browser check's comparisons, newest first. */
+                check?: string;
+                /** @description One monitor run's. */
+                run?: string;
+                /**
+                 * @description Comma-separated: `passed`, `changed`, `new`, `missing`. Defaults to
+                 *     everything but `passed`.
+                 */
+                status?: string;
+                /** @description `unreviewed`, `approved` or `rejected`. */
+                review?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualComparisons"];
+                };
+            };
+        };
+    };
+    visual_get_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualComparison"];
+                };
+            };
+        };
+    };
+    visual_comparison_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    visual_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewOutcome"];
+                };
+            };
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

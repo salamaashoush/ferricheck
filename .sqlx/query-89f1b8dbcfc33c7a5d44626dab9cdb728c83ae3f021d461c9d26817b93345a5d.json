@@ -1,0 +1,217 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id, c.project_id, c.test_id, array_to_string(t.title_path[2:], ' › ') AS \"title!\", c.name,\n              c.browser, c.platform, c.branch, c.status, c.review, c.managed, c.path, c.actual_digest AS actual,\n              c.width, c.height, c.suite_run_id AS suite_run, c.check_id AS \"check\"\n       FROM visual_comparisons c JOIN tests t ON t.id = c.test_id\n       WHERE c.org_id = $1 AND c.id = ANY($2) AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))\n       ORDER BY c.id\n       FOR UPDATE OF c",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "platform",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "platform"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "review",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "review"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "managed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "managed"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "actual",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "actual_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "width",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "height",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "suite_run",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "suite_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "check",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_comparisons",
+            "name": "check_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "89f1b8dbcfc33c7a5d44626dab9cdb728c83ae3f021d461c9d26817b93345a5d"
+}

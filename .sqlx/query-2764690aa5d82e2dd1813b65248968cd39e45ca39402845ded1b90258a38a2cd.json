@@ -1,0 +1,80 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.test_id, array_to_string(t.title_path[2:], ' › ') AS \"title!\", b.name, b.browser, b.platform,\n              EXISTS (SELECT 1 FROM visual_baselines d\n                      WHERE d.test_id = b.test_id AND d.name = b.name AND d.browser = b.browser\n                        AND d.platform = b.platform AND d.branch = $3) AS \"replaces!\"\n       FROM visual_baselines b JOIN tests t ON t.id = b.test_id\n       WHERE b.project_id = $1 AND b.branch = $2\n       ORDER BY t.file, b.test_id, b.name, b.browser, b.platform",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "platform",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "visual_baselines",
+            "name": "platform"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "replaces!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "2764690aa5d82e2dd1813b65248968cd39e45ca39402845ded1b90258a38a2cd"
+}
