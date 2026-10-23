@@ -9,12 +9,7 @@ import { Hydrated } from "#/components/app/hydrated";
  * route, so the title's left edge never moves between pages.
  */
 export function Page({ children }: { children: ReactNode }) {
-  return (
-    <div className="mx-auto w-full max-w-[1200px] px-4 pt-6 pb-16 md:px-8">
-      {children}
-      <Hydrated />
-    </div>
-  );
+  return <div className="mx-auto w-full max-w-[1200px] px-4 pt-6 pb-16 md:px-8">{children}</div>;
 }
 
 /** Narrow column for forms, settings sections and timelines, left-aligned with the title. */
@@ -43,6 +38,9 @@ export function PageHeader({
   const facts = meta?.filter(Boolean);
   return (
     <header className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      {/* Here rather than in Page, which layouts such as settings render
+          around a child route that hydrates in a boundary of its own. */}
+      <Hydrated />
       <div className="min-w-0 flex-1 basis-80">
         <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1">
           <div className="flex min-w-0 items-start gap-2.5">
