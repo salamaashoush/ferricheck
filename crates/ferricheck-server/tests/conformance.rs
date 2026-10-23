@@ -652,6 +652,7 @@ test('opens the shop', async ({{ page, browserName }}) => {{
   await page.goto('http://{site}/');
   console.log('SEEN ' + browserName);
   await expect(page).toHaveTitle('Acme');
+  await expect(page.locator('h1')).toHaveScreenshot('heading.png');
 }});
 "
     );
@@ -703,6 +704,49 @@ test('opens the shop', async ({{ page, browserName }}) => {{
       "a test per browser: {}",
       tests.body
     );
+
+    // Each browser's screenshot is its own, adopted as that browser's
+    // baseline, and the next run compares each against its own.
+    let comparisons = stack
+      .app
+      .get(
+        &stack.url(&format!("visual/comparisons?check={check}&status=new,passed")),
+        &stack.cookie,
+      )
+      .await;
+    let mut browsers: Vec<&str> = comparisons.body["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|c| c["browser"].as_str().unwrap())
+      .collect();
+    browsers.sort_unstable();
+    assert_eq!(browsers, ["chromium", "firefox", "webkit"], "{}", comparisons.body);
+    let again = stack
+      .app
+      .post(&stack.url(&format!("checks/{check}/run")), &stack.cookie, json!({}))
+      .await;
+    assert!(again.status.is_success(), "{}", again.body);
+    let runs = stack.url(&format!("checks/{check}/runs"));
+    let second = eventually("the second run", || async {
+      let items = stack.app.get(&runs, &stack.cookie).await.body["items"]
+        .as_array()
+        .cloned()?;
+      (items.len() >= 2).then(|| items[0].clone())
+    })
+    .await;
+    assert_eq!(second["status"], "passed", "{second}");
+    let compared = stack
+      .app
+      .get(
+        &stack.url(&format!(
+          "visual/comparisons?run={}&status=passed",
+          second["id"].as_str().unwrap()
+        )),
+        &stack.cookie,
+      )
+      .await;
+    assert_eq!(compared.body["items"].as_array().unwrap().len(), 3, "{}", compared.body);
     stack.stop().await;
   })
   .await;
@@ -764,6 +808,26 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
     )
     .await;
     assert_eq!(init["result"]["serverInfo"]["name"], "ferricheck", "{init}");
+    // An agent finds the names of the project's files, never their content.
+    stack
+      .file(
+        "storage_state",
+        "agent-visible",
+        &json!({ "cookies": [{ "name": "sid", "value": "never-shown-to-agents", "domain": "example.com" }] }),
+      )
+      .await;
+    let files = mcp(
+      &stack.app,
+      &token,
+      json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_browser_files",
+              "arguments": { "project_id": stack.project } } }),
+    )
+    .await;
+    assert_eq!(
+      files["result"]["structuredContent"]["items"][0]["name"], "agent-visible",
+      "{files}"
+    );
+    assert!(!files.to_string().contains("never-shown-to-agents"));
     let created = mcp(
       &stack.app,
       &token,

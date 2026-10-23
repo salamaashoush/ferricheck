@@ -101,6 +101,12 @@ pub struct ListTunnels {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListBrowserFiles {
+  /// Only this project's, from `list_projects`.
+  pub project_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListSessions {
   /// Only sessions still open (queued, starting or active).
   #[serde(default)]
@@ -728,6 +734,7 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("create_session", Method::POST, "/api/v1/orgs/{org}/sessions"),
   ("list_tunnels", Method::GET, "/api/v1/orgs/{org}/tunnels"),
+  ("list_browser_files", Method::GET, "/api/v1/orgs/{org}/browser-files"),
   ("list_sessions", Method::GET, "/api/v1/orgs/{org}/sessions"),
   ("end_session", Method::POST, "/api/v1/orgs/{org}/sessions/{id}/end"),
   (
@@ -1875,6 +1882,29 @@ impl Mcp {
         let path = match &p.project_id {
           Some(project) => format!("/api/v1/orgs/{org}/tunnels?project={project}"),
           None => format!("/api/v1/orgs/{org}/tunnels"),
+        };
+        Ok(items(self.call(&parts, Method::GET, &path, None).await?))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "A project's browser files: storage states a browser check starts signed in with (`config.context.storageState`) and HAR archives it answers requests from (`config.context.har.archive`), by name, with what each holds and the checks using it. Their content never leaves the server; to add one, ask the user to upload it in the web app.",
+    output_schema = output_items("BrowserFile"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_browser_files(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListBrowserFiles>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let path = match &p.project_id {
+          Some(project) => format!("/api/v1/orgs/{org}/browser-files?projectId={project}"),
+          None => format!("/api/v1/orgs/{org}/browser-files"),
         };
         Ok(items(self.call(&parts, Method::GET, &path, None).await?))
       }

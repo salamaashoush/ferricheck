@@ -140,6 +140,8 @@ pub struct Context {
   pub suite_run: Option<Uuid>,
   pub run: Option<Uuid>,
   pub check: Option<Uuid>,
+  /// The browser the run launched; each test of a check on several
+  /// browsers is compared on the browser its project names.
   pub browser: String,
   /// The branch the run's baselines come from.
   pub branch: String,
@@ -274,7 +276,10 @@ pub async fn record(conn: &mut PgConnection, ctx: &Context, attempts: &[Attempt<
          SELECT i.*,
                 (SELECT i.actual WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.actual)) AS a,
                 (SELECT i.expected WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.expected)) AS e,
-                (SELECT i.diff WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.diff)) AS d
+                (SELECT i.diff WHERE EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND digest = i.diff)) AS d,
+                coalesce((SELECT t.config_project FROM tests t
+                          WHERE t.id = i.test AND $5::uuid IS NOT NULL
+                            AND t.config_project IN ('chromium', 'firefox', 'webkit')), $7) AS browser
          FROM input i
        )
        INSERT INTO visual_comparisons (org_id, project_id, test_id, test_result_id, suite_run_id, check_id, run_id,
@@ -282,8 +287,8 @@ pub async fn record(conn: &mut PgConnection, ctx: &Context, attempts: &[Attempt<
          height, threshold, max_diff_pixels, max_diff_pixel_ratio, actual_digest, expected_digest, diff_digest,
          baseline_id, baseline_branch, review, review_via, reviewed_by, reviewed_by_name, reviewed_at,
          review_comment)
-       SELECT $2, $3, h.test, h.result, $4, $5, $6, h.name, $7, h.platform, $8, $10, h.path, h.status, h.failed,
-              h.message, h.diff_pixels, h.diff_ratio, h.width, h.height, h.threshold, h.max_diff_pixels,
+       SELECT $2, $3, h.test, h.result, $4, $5, $6, h.name, h.browser, h.platform, $8, $10, h.path, h.status,
+              h.failed, h.message, h.diff_pixels, h.diff_ratio, h.width, h.height, h.threshold, h.max_diff_pixels,
               h.max_diff_pixel_ratio, h.a, h.e, h.d, b.id, b.branch,
               CASE WHEN h.status IN ('changed', 'new') AND h.a IS NOT NULL
                    THEN coalesce(p.review, 'unreviewed') END,
@@ -291,20 +296,20 @@ pub async fn record(conn: &mut PgConnection, ctx: &Context, attempts: &[Attempt<
        FROM held h
        LEFT JOIN LATERAL (
          SELECT vb.id, vb.branch FROM visual_baselines vb
-         WHERE vb.test_id = h.test AND vb.name = h.name AND vb.browser = $7 AND vb.platform = h.platform
+         WHERE vb.test_id = h.test AND vb.name = h.name AND vb.browser = h.browser AND vb.platform = h.platform
            AND vb.branch IN ($8, $9)
          ORDER BY vb.branch = $8 DESC LIMIT 1
        ) b ON true
        LEFT JOIN LATERAL (
          SELECT pc.review, pc.review_via, pc.reviewed_by, pc.reviewed_by_name, pc.reviewed_at, pc.review_comment
          FROM visual_comparisons pc
-         WHERE pc.test_id = h.test AND pc.name = h.name AND pc.browser = $7 AND pc.platform = h.platform
+         WHERE pc.test_id = h.test AND pc.name = h.name AND pc.browser = h.browser AND pc.platform = h.platform
            AND pc.branch = $8 AND pc.status <> 'passed' AND h.a IS NOT NULL AND pc.actual_digest = h.a
            AND pc.review IN ('approved', 'rejected')
          ORDER BY pc.id DESC LIMIT 1
        ) p ON true
        ON CONFLICT (test_result_id, name) DO NOTHING
-       RETURNING id, test_id, name, platform, path, status, actual_digest, width, height, review"#,
+       RETURNING id, test_id, name, browser, platform, path, status, actual_digest, width, height, review"#,
     Value::Array(rows),
     ctx.org,
     ctx.project,
@@ -330,6 +335,7 @@ pub async fn record(conn: &mut PgConnection, ctx: &Context, attempts: &[Attempt<
         comparison: row.id,
         test: row.test_id,
         name: &row.name,
+        browser: &row.browser,
         platform: &row.platform,
         path,
         digest,
@@ -347,6 +353,7 @@ struct Adoption<'a> {
   comparison: Uuid,
   test: Uuid,
   name: &'a str,
+  browser: &'a str,
   platform: &'a str,
   path: &'a str,
   digest: &'a str,
@@ -366,7 +373,7 @@ async fn adopt(conn: &mut PgConnection, ctx: &Context, new: &Adoption<'_>) -> sq
     ctx.project,
     new.test,
     new.name,
-    ctx.browser,
+    new.browser,
     new.platform,
     ctx.default_branch,
     new.path,
@@ -390,7 +397,8 @@ async fn adopt(conn: &mut PgConnection, ctx: &Context, new: &Adoption<'_>) -> sq
 }
 
 /// The baselines a job puts in place for `tests`: for each screenshot, the
-/// one on `branch`, else the one on `default_branch`.
+/// one on `branch`, else the one on `default_branch`. A check's test whose
+/// project names a browser takes that browser's.
 pub async fn baselines(
   conn: &mut PgConnection,
   tests: &[Uuid],
@@ -404,7 +412,9 @@ pub async fn baselines(
        FROM visual_baselines b
        JOIN tests t ON t.id = b.test_id
        JOIN blobs bl ON bl.org_id = b.org_id AND bl.digest = b.digest
-       WHERE b.test_id = ANY($1) AND b.browser = $2 AND b.platform = $3 AND b.branch IN ($4, $5)
+       WHERE b.test_id = ANY($1) AND b.platform = $3 AND b.branch IN ($4, $5)
+         AND b.browser = CASE WHEN t.check_id IS NOT NULL AND t.config_project IN ('chromium', 'firefox', 'webkit')
+                              THEN t.config_project ELSE $2 END
        ORDER BY b.test_id, b.name, b.branch = $4 DESC"#,
     tests,
     browser,
