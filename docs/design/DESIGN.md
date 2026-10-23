@@ -321,10 +321,28 @@ with, so a parent render or a live update never resets what the user typed.
 Editors made of independent parts (the status page editor) give each
 FormSection its own action instead of one ActionBar.
 
-**Settings** (general, members, alerts, locations, secrets, API keys, usage,
-audit, account): `SettingsLayout`, a 180px settings navigation on the left
-(Organization: General, Members, Alerts, Locations, Secrets, API keys,
-Connected agents, Usage, Audit log; You: Account) and the page on the right. Each page has its own
+A section with more options than most checks need (the browser check's
+context) keeps the common ones in the open and puts the rest in
+OptionGroups, collapsed by default, each a heading that names what the
+group changes and a one-line summary of what is set ("Locale de-DE, dark
+mode" or "Browser defaults"). A group never nests another. Every option
+inside has a sentence-case label naming its effect ("Pretend to be
+offline", not "Offline mode") and help text saying what it does to the
+page, so a reader never needs the documentation to choose. Defaults are
+the browser's own, so an untouched group changes nothing. A group holding
+a field the API rejected opens itself, so the error is on screen.
+
+**Settings** (general, members, alerts, locations, secrets, browser files,
+API keys, usage, audit, account): `SettingsLayout`, a 180px settings
+navigation on the left (Organization: General, Members, Alerts, Locations,
+Secrets, Browser files, API keys, Connected agents, Usage, Audit log; You:
+Account) and the page on the right. Browser files is a Create and list
+page: a FormSection to add a storage state or HAR archive to a project
+(pasted or uploaded JSON), then a DataTable of the files with what each
+holds (cookies and origins, or responses, and their hosts) and the checks
+that use it. Like secrets, a file's content is never shown again; it can
+be replaced, and deleting one a check uses is refused with the API's
+reason in a toast. Each page has its own
 PageHeader, so the title sits right of the navigation at the same x on every
 settings page, then FormSections and DataTables in the 720px column. Alerts
 and the audit log use the full content width for their tables. Below `md`
@@ -449,6 +467,19 @@ a primitive with layout or colour classes that a component prop could carry.
   (each step a segment sized by its duration, `border-strong`, `bad` when it
   failed, frame times as 1px `faint` ticks, a 2px `foreground` playhead)
   that is a keyboard slider, and play, previous and next step controls.
+- **VideoPlayer**: a recorded video in a bordered panel, at the video's
+  own aspect ratio on `sunken` (16:9 until it loads). Before playing it
+  shows a frame a second in (a quarter in, when shorter) as its poster,
+  since a recording starts on a blank page; playing starts from the
+  beginning. Under it one control row like the FramePlayer's: play or pause (`sm` icon button), a timeline that is a
+  keyboard `slider` (a 4px `border` track, the played part in
+  `foreground`, a 2px `foreground` playhead; arrows step 1 s, Page Up and
+  Page Down 10 s, Home and End), and the time as "1.84 s of 12.80 s" in
+  `type-meta` `faint` tabular figures. A meta row above the controls names
+  the file, its resolution ("1280 × 720") and size ("2.4 MB"), with an
+  outline `sm` Download button. Space toggles playback while the player
+  has focus. Under `prefers-reduced-motion` it never starts by itself.
+  An expired video is listed, not played.
 - **StepList**: one 44px row per step (status mark, frame thumbnail, title
   with action and request counts, a duration bar on the run's scale, the
   duration in tabular figures). The open step lists its actions with line
@@ -519,6 +550,19 @@ a primitive with layout or colour classes that a component prop could carry.
     `placeError`; only errors about no one field go to the form's InlineAlert.
   - A form whose edits a navigation would drop mounts `LeaveGuard`, which asks
     "Leave without saving?" first.
+  - **OptionGroup**: the progressive disclosure described under the Form
+    template. A full-width trigger row (12px padding, `type-label` heading
+    over a `muted-foreground` summary truncated to one line, a chevron that
+    turns when open) inside a bordered, `rounded-md` box; open, its fields
+    sit under a top line with 16px between them. Its content stays mounted
+    while collapsed so an API error can find its field.
+  - **BrowserPicker**: the browsers a check runs on, as a SegmentedControl
+    that allows several (`multiple`): one segment per browser, at the
+    height of the device picker beside it, pressed in `accent` with
+    `foreground` text, at least one always pressed. Help text under it
+    says that each browser runs every test and a failure on any fails the
+    run. Options a chosen browser cannot honour say so in their own help
+    text rather than disappearing.
   - A stored credential (webhook URL, signing secret, routing key) is
     write-only. Its field starts blank with a `••••` placeholder and help text
     saying it is set; blank keeps it, and removing it is a separate link
