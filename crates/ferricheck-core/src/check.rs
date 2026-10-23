@@ -12,7 +12,7 @@ pub const MAX_SCRIPT_BYTES: usize = 256 * 1024;
 pub enum CheckConfig {
   Http(HttpConfig),
   Tcp(TcpConfig),
-  Browser(BrowserConfig),
+  Browser(Box<BrowserConfig>),
   Performance(PerformanceConfig),
   Heartbeat(HeartbeatConfig),
   Dns(DnsConfig),
@@ -234,6 +234,10 @@ pub struct BrowserConfig {
   /// covers subdomains. Third-party hosts never receive it.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub trace_hosts: Vec<String>,
+  /// Defaults for the script's `toHaveScreenshot` calls and what a visual
+  /// change does to the run.
+  #[serde(default, skip_serializing_if = "crate::visual::VisualOptions::is_default")]
+  pub visual: crate::visual::VisualOptions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -980,6 +984,10 @@ impl CheckConfig {
         config.context.check_browser(config.browser)?;
         config.tls.validate("config.tls")?;
         validate_trace_hosts(&mut config.trace_hosts)?;
+        config
+          .visual
+          .validate()
+          .map_err(|(field, message)| ConfigError::Invalid { field, message })?;
       },
       Self::Performance(config) => {
         // Whether a placeholder names a variable rather than a secret, which

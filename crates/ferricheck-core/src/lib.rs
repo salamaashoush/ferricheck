@@ -20,6 +20,7 @@ pub mod suite;
 pub mod tls;
 pub mod trace;
 pub mod tunnel;
+pub mod visual;
 
 pub use accessibility::AccessibilityConfig;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};

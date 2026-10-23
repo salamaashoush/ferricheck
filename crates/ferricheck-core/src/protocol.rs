@@ -348,6 +348,10 @@ pub struct Job {
   /// over the job's tunnel socket (`/runner/v1/jobs/{job}/tunnel`).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tunnel: Option<crate::tunnel::JobTunnel>,
+  /// How the job's screenshots are compared; absent for work that takes
+  /// none, and from a control plane that predates visual comparisons.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub visual: Option<crate::visual::VisualJob>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -773,6 +777,7 @@ mod tests {
       capture: CaptureDirective::default(),
       trace: None,
       tunnel: None,
+      visual: None,
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");

@@ -458,6 +458,10 @@ pub struct ForwardedEvent {
   /// For a finished test: the attachments already uploaded as artifacts.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub artifacts: Vec<AttachedArtifact>,
+  /// For a finished test: each screenshot it compared, its images already
+  /// in the organization's blob store.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub visual: Vec<crate::visual::VisualRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
