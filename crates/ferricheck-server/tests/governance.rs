@@ -958,6 +958,96 @@ async fn data_controls_bound_retention_and_capture_by_the_plan(pool: PgPool) {
   assert_eq!(old, 0);
 }
 
+/// Videos are kept no longer than the organization's video retention:
+/// shortening it brings forward the expiry of videos already kept, counted
+/// from the job that made them, and maintenance deletes them while the
+/// same run's trace stays.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn videos_are_kept_for_their_own_retention_then_deleted(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  sqlx::query("UPDATE organizations SET plan = 'team' WHERE slug = $1")
+    .bind(&org)
+    .execute(&pool)
+    .await
+    .unwrap();
+  let controls = format!("/api/v1/orgs/{org}/data-controls");
+  let current = app.get(&controls, &cookie).await;
+  assert_eq!(current.body["plan"]["videoDays"], 14);
+  assert_eq!(current.body["plan"]["maxVideoMb"], 200);
+  let too_long = app
+    .request(
+      Method::PUT,
+      &controls,
+      Some(&cookie),
+      Some(json!({ "videoRetentionDays": 15 })),
+    )
+    .await;
+  assert_eq!(too_long.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", too_long.body);
+  assert_eq!(too_long.body["error"]["field"], "videoRetentionDays");
+
+  let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
+    .bind(&org)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let made = chrono::Utc::now() - chrono::Duration::days(3);
+  let job = Uuid::new_v7(uuid::Timestamp::from_unix(
+    uuid::NoContext,
+    u64::try_from(made.timestamp()).unwrap(),
+    0,
+  ));
+  let run = format!("orgs/{org_id}/checks/{}/{job}", Uuid::now_v7());
+  let (video, trace) = (format!("{run}/video.webm"), format!("{run}/trace.zip"));
+  for key in [&video, &trace] {
+    app.state.storage.put(key, b"kept".to_vec().into()).await.unwrap();
+    sqlx::query("INSERT INTO artifact_expiry (key, expires_at) VALUES ($1, now() + interval '11 days')")
+      .bind(key)
+      .execute(&pool)
+      .await
+      .unwrap();
+  }
+
+  let set = app
+    .request(
+      Method::PUT,
+      &controls,
+      Some(&cookie),
+      Some(json!({ "videoRetentionDays": 2 })),
+    )
+    .await;
+  assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+  assert_eq!(set.body["effective"]["videoDays"], 2);
+  assert_eq!(
+    set.body["effective"]["artifactDays"], 30,
+    "the trace keeps the artifacts' retention"
+  );
+  let expiry = |key: String| {
+    let pool = pool.clone();
+    async move {
+      sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>("SELECT expires_at FROM artifact_expiry WHERE key = $1")
+        .bind(key)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    }
+  };
+  let video_expires = expiry(video.clone()).await.unwrap();
+  assert!(
+    (video_expires - (made + chrono::Duration::days(2))).num_seconds().abs() < 5,
+    "{video_expires}"
+  );
+  assert!(expiry(trace.clone()).await.unwrap() > chrono::Utc::now() + chrono::Duration::days(10));
+
+  let deleted = ferricheck_server::engine::maintenance::delete_expired_artifacts(&app.state)
+    .await
+    .unwrap();
+  assert_eq!(deleted, 1);
+  assert!(app.state.storage.size(&video).await.is_err(), "the video is gone");
+  assert_eq!(app.state.storage.size(&trace).await.unwrap(), 4, "the trace stays");
+  assert!(expiry(video).await.is_none());
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn an_organization_exports_everything_and_deletes_with_its_artifacts(pool: PgPool) {
   let app = TestApp::new(pool.clone());

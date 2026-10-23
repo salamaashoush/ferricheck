@@ -2496,3 +2496,173 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     assert!(actions.contains(&action), "{action} not audited: {actions:?}");
   }
 }
+
+/// A project's storage states and HAR archives: checked for their shape,
+/// sealed at rest, shown only by what they hold, named by checks only when
+/// the project has them, and kept while a check names them.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPool) {
+  let app = TestApp::new(pool.clone());
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let project = app.project(&cookie, &org).await;
+  let (location, _) = app.location(&cookie, &org).await;
+  let files = format!("/api/v1/orgs/{org}/browser-files");
+  let state = json!({ "cookies": [{ "name": "session", "value": "s3cret-session-cookie", "domain": ".shop.example.com", "path": "/" }],
+                      "origins": [] })
+  .to_string();
+  let create = |kind: &str, name: &str, content: &str| {
+    app.post(
+      &files,
+      &cookie,
+      json!({ "projectId": project, "kind": kind, "name": name, "content": content }),
+    )
+  };
+
+  let not_json = create("storage_state", "signed-in", "cookies=1").await;
+  assert_eq!(not_json.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(not_json.body["error"]["field"], "content");
+  let not_a_har = create("har", "shop.har", &state).await;
+  assert_eq!(not_a_har.body["error"]["field"], "content", "{}", not_a_har.body);
+  let bad_name = create("storage_state", "signed in", &state).await;
+  assert_eq!(bad_name.body["error"]["field"], "name");
+
+  let created = create("storage_state", "signed-in", &state).await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["summary"]["cookies"], 1);
+  assert_eq!(created.body["summary"]["hosts"], json!(["shop.example.com"]));
+  assert_eq!(created.body["usedBy"], json!([]));
+  assert!(!created.body.to_string().contains("s3cret-session-cookie"));
+  let again = create("storage_state", "signed-in", &state).await;
+  assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+  let sealed: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM browser_files")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert!(
+    !String::from_utf8_lossy(&sealed).contains("s3cret-session-cookie"),
+    "sealed at rest"
+  );
+
+  let checks = format!("/api/v1/orgs/{org}/checks");
+  let check = |context: serde_json::Value| {
+    app.post(
+      &checks,
+      &cookie,
+      json!({ "projectId": project, "name": "Account", "kind": "browser", "intervalSeconds": 600,
+              "locations": [location], "config": { "script": "test('x', async () => {})", "context": context } }),
+    )
+  };
+  let unknown = check(json!({ "storageState": "signed-out" })).await;
+  assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(unknown.body["error"]["field"], "config.context.storageState");
+  assert!(
+    unknown.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("`signed-out`"),
+    "{}",
+    unknown.body
+  );
+  let archive = check(json!({ "har": { "archive": "shop.har" } })).await;
+  assert_eq!(archive.body["error"]["field"], "config.context.har.archive");
+  let firefox_dark = app
+    .post(
+      &checks,
+      &cookie,
+      json!({ "projectId": project, "name": "Dark", "kind": "browser", "intervalSeconds": 600, "locations": [location],
+              "config": { "script": "x", "browsers": ["chromium", "firefox"], "context": { "colorScheme": "dark" } } }),
+    )
+    .await;
+  assert_eq!(firefox_dark.body["error"]["field"], "config.context.colorScheme");
+  let tunnel = app
+    .post(
+      &format!("/api/v1/orgs/{org}/tunnels"),
+      &cookie,
+      json!({ "projectId": project, "name": "office", "allowlist": ["*.internal.example.com:443"] }),
+    )
+    .await;
+  assert_eq!(tunnel.status, StatusCode::CREATED, "{}", tunnel.body);
+  let proxied = app
+    .post(
+      &checks,
+      &cookie,
+      json!({ "projectId": project, "name": "Proxied", "kind": "browser", "intervalSeconds": 600, "locations": [location],
+              "tunnelId": tunnel.body["tunnel"]["id"],
+              "config": { "script": "x", "context": { "proxy": { "server": "http://proxy.example.com:3128" } } } }),
+    )
+    .await;
+  assert_eq!(
+    proxied.body["error"]["field"], "config.context.proxy",
+    "{}",
+    proxied.body
+  );
+
+  let named = check(json!({ "storageState": "signed-in", "permissions": ["notifications"], "offline": false })).await;
+  assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
+  let listed = app.get(&files, &cookie).await;
+  assert_eq!(listed.body[0]["usedBy"][0]["name"], "Account");
+  assert!(!listed.body.to_string().contains("s3cret-session-cookie"));
+
+  let id = created.body["id"].as_str().unwrap();
+  let replaced = app
+    .request(
+      Method::PUT,
+      &format!("{files}/{id}"),
+      Some(&cookie),
+      Some(json!({ "content": json!({ "cookies": [], "origins": [{ "origin": "https://app.example.com", "localStorage": [] }] }).to_string() })),
+    )
+    .await;
+  assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+  assert_eq!(replaced.body["summary"]["origins"], 1);
+  assert_eq!(replaced.body["summary"]["cookies"], 0);
+
+  let held = app
+    .request(Method::DELETE, &format!("{files}/{id}"), Some(&cookie), None)
+    .await;
+  assert_eq!(held.status, StatusCode::CONFLICT);
+  assert!(
+    held.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("Account still uses it"),
+    "{}",
+    held.body
+  );
+  let check_id = named.body["id"].as_str().unwrap();
+  app
+    .request(Method::DELETE, &format!("{checks}/{check_id}"), Some(&cookie), None)
+    .await;
+  let gone = app
+    .request(Method::DELETE, &format!("{files}/{id}"), Some(&cookie), None)
+    .await;
+  assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+
+  let viewer = app
+    .post(
+      &format!("/api/v1/orgs/{org}/api-keys"),
+      &cookie,
+      json!({ "name": "read only", "role": "viewer" }),
+    )
+    .await;
+  let token = viewer.body["token"].as_str().unwrap();
+  assert_eq!(app.get(&files, token).await.status, StatusCode::OK);
+  let refused = app
+    .post(
+      &files,
+      token,
+      json!({ "projectId": project, "kind": "storage_state", "name": "mine", "content": state }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+  let audit = app.get(&format!("/api/v1/orgs/{org}/audit"), &cookie).await;
+  let actions: Vec<&str> = audit.body["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|entry| entry["action"].as_str())
+    .collect();
+  for action in ["browser_file.created", "browser_file.updated", "browser_file.deleted"] {
+    assert!(actions.contains(&action), "{action} not audited: {actions:?}");
+  }
+}

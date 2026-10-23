@@ -419,6 +419,57 @@ config = { scriptFile = "checks/signup.test.ts" }
   }
 
   #[test]
+  fn every_browser_option_is_a_key_of_the_file() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-deploy-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+      dir.join("ferricheck.toml"),
+      r#"project = "web"
+[[check]]
+key = "account"
+name = "Account"
+kind = "browser"
+intervalSeconds = 600
+locations = ["office"]
+
+[check.config]
+script = "test('x', async () => {});"
+browsers = ["chromium", "webkit"]
+capture = { trace = "on_failure", video = "on_retry", screenshot = "always", har = "on_failure" }
+
+[check.config.context]
+locale = "de-DE"
+timezone = "Europe/Berlin"
+reducedMotion = "reduce"
+permissions = ["notifications", "clipboard-read"]
+offline = false
+userAgent = "AcmeBot/1.0"
+storageState = "signed-in"
+har = { archive = "checkout.har", notFound = "fallback", url = "**/api/**" }
+proxy = { server = "http://proxy.example.com:3128", username = "acme", password = "{{PROXY_PASSWORD}}" }
+"#,
+    )
+    .unwrap();
+    let body = load(&dir.join("ferricheck.toml")).unwrap();
+    let config = &body["checks"][0]["config"];
+    assert_eq!(config["browsers"], serde_json::json!(["chromium", "webkit"]));
+    assert_eq!(config["capture"]["har"], "on_failure");
+    let context = &config["context"];
+    assert_eq!(context["reducedMotion"], "reduce");
+    assert_eq!(
+      context["permissions"],
+      serde_json::json!(["notifications", "clipboard-read"])
+    );
+    assert_eq!(context["storageState"], "signed-in");
+    assert_eq!(context["har"]["notFound"], "fallback");
+    assert_eq!(context["proxy"]["password"], "{{PROXY_PASSWORD}}");
+    let mut parsed: ferricheck_core::CheckConfig =
+      serde_json::from_value(serde_json::json!({ "kind": "browser", "config": config })).unwrap();
+    parsed.validate().unwrap();
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
   fn exports_read_back_as_they_were() {
     let declaration = serde_json::json!({
       "project": "web",

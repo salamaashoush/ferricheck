@@ -830,12 +830,13 @@ async fn artifacts_stream_in_and_missing_or_oversize_ones_say_why(pool: PgPool) 
   let stored = app.state.storage.get(key).await.unwrap().bytes().await.unwrap();
   assert_eq!(stored.as_ref(), body.as_slice());
 
+  // Videos have a limit of their own, below this one (see the next test).
   let over = ferricheck_server::api::runner::MAX_ARTIFACT + 1;
   let refused = app
     .post(
       &format!("/runner/v1/jobs/{job}/artifacts"),
       &token,
-      json!({ "name": "video.webm", "contentType": "video/webm", "size": over }),
+      json!({ "name": "trace-2.zip", "contentType": "application/zip", "size": over }),
     )
     .await;
   assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", refused.body);
@@ -843,11 +844,11 @@ async fn artifacts_stream_in_and_missing_or_oversize_ones_say_why(pool: PgPool) 
     refused.body["error"]["message"]
       .as_str()
       .unwrap()
-      .contains("video.webm is over the 512 MiB"),
+      .contains("trace-2.zip is over the 512 MiB"),
     "{}",
     refused.body
   );
-  let (status, _) = upload(app, &token, job, "video.webm", b"tiny".to_vec(), Some(over)).await;
+  let (status, _) = upload(app, &token, job, "trace-2.zip", b"tiny".to_vec(), Some(over)).await;
   assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 
   let missing_key = key.replace("trace.zip", "missing.zip");
@@ -873,6 +874,99 @@ async fn artifacts_stream_in_and_missing_or_oversize_ones_say_why(pool: PgPool) 
     .collect();
   assert_eq!(names, ["trace.zip"]);
   assert_eq!(result["detail"]["captureNote"], "Not uploaded: missing.zip.");
+}
+
+/// A video is held to its organization's plan, at the presign, while it
+/// streams in, and when a presigned upload is reported.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn videos_past_the_plans_limit_are_refused_and_say_why(pool: PgPool) {
+  let p = place(pool).await;
+  let app = &p.app;
+  let job = trial(app, p.org, p.location, http(), None).await;
+  let offers = claim(app, &p.runner, &capabilities(&[], &[], 1, 0)).await;
+  let token = token_for(&offers, job);
+  app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
+  let limit = ferricheck_server::plans::limits("free").max_video_bytes();
+  assert!(limit < ferricheck_server::api::runner::MAX_ARTIFACT);
+
+  let artifacts = format!("/runner/v1/jobs/{job}/artifacts");
+  let declare = |name: &str, size: u64| {
+    app.post(
+      &artifacts,
+      &token,
+      json!({ "name": name, "contentType": "video/webm", "size": size }),
+    )
+  };
+  let refused = declare("video.webm", limit + 1).await;
+  assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", refused.body);
+  assert_eq!(
+    refused.body["error"]["message"],
+    "video.webm is over the 50 MiB video limit"
+  );
+  assert_eq!(declare("video.webm", limit).await.status, StatusCode::OK);
+  let trace = app
+    .post(
+      &format!("/runner/v1/jobs/{job}/artifacts"),
+      &token,
+      json!({ "name": "trace.zip", "contentType": "application/zip", "size": limit + 1 }),
+    )
+    .await;
+  assert_eq!(trace.status, StatusCode::OK, "other files keep the store's limit");
+
+  let stream = |declared: u64| {
+    let request = Request::builder()
+      .method(Method::PUT)
+      .uri(format!("/runner/v1/jobs/{job}/artifacts/video.webm"))
+      .header(header::AUTHORIZATION, format!("Bearer {token}"))
+      .header(header::CONTENT_TYPE, "video/webm")
+      .header(header::CONTENT_LENGTH, declared)
+      .body(Body::from(vec![0x1a_u8; usize::try_from(declared.min(64)).unwrap()]))
+      .unwrap();
+    app.router.clone().oneshot(request)
+  };
+  assert_eq!(stream(limit + 1).await.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+  let kept = stream(64).await.unwrap();
+  assert_eq!(kept.status(), StatusCode::OK);
+  let video: Value = serde_json::from_slice(&kept.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+  // A presigned upload never passes through here, so the report is held to
+  // the limit by the size the store holds.
+  let key = video["key"].as_str().unwrap().replace("video.webm", "video-2.webm");
+  app
+    .state
+    .storage
+    .put(&key, vec![0_u8; usize::try_from(limit + 1).unwrap()].into())
+    .await
+    .unwrap();
+  let reported = app
+    .post(
+      &format!("/runner/v1/jobs/{job}/report"),
+      &token,
+      json!({ "status": "passed", "startedAt": "2026-10-22T10:00:00Z", "durationMs": 5,
+              "artifacts": [video, { "name": "video-2.webm", "key": key, "contentType": "video/webm", "size": 1 }] }),
+    )
+    .await;
+  assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
+  let result: Value = sqlx::query_scalar("SELECT result FROM jobs WHERE id = $1")
+    .bind(job)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let names: Vec<&str> = result["artifacts"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|a| a["name"].as_str().unwrap())
+    .collect();
+  assert_eq!(names, ["video.webm"]);
+  assert_eq!(
+    result["detail"]["captureNote"],
+    "video-2.webm is over the 50 MiB video limit, so it was not kept."
+  );
+  assert!(
+    app.state.storage.size(&key).await.is_err(),
+    "the oversize video is deleted"
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
