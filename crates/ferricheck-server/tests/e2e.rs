@@ -4476,3 +4476,198 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
   })
   .await;
 }
+
+/// A TCP hop the test points at one replica and then another, dropping
+/// every connection it carried when it moves, as a load balancer does when
+/// the replica behind it goes away.
+struct Balancer {
+  address: SocketAddr,
+  target: Arc<std::sync::Mutex<(SocketAddr, CancellationToken)>>,
+}
+
+impl Balancer {
+  async fn start(target: SocketAddr) -> Self {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let target = Arc::new(std::sync::Mutex::new((target, CancellationToken::new())));
+    let routing = target.clone();
+    tokio::spawn(async move {
+      while let Ok((mut client, _)) = listener.accept().await {
+        let (upstream, cut) = routing.lock().unwrap().clone();
+        tokio::spawn(async move {
+          let Ok(mut server) = tokio::net::TcpStream::connect(upstream).await else {
+            return;
+          };
+          tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {},
+            () = cut.cancelled() => {},
+          }
+        });
+      }
+    });
+    Self { address, target }
+  }
+
+  fn point_at(&self, target: SocketAddr) {
+    let mut current = self.target.lock().unwrap();
+    current.1.cancel();
+    *current = (target, CancellationToken::new());
+  }
+}
+
+/// The ferridriver processes a session's runner started, by the pid file it
+/// keeps for them under its work directory.
+async fn session_processes(pool: &sqlx::PgPool, work_dir: &std::path::Path, session: &str) -> Vec<u32> {
+  let job: uuid::Uuid = sqlx::query_scalar("SELECT id FROM jobs WHERE browser_session_id = $1::uuid")
+    .bind(session)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+  let pids =
+    std::fs::read_to_string(work_dir.join("sessions").join(job.to_string()).join("children.pid")).unwrap_or_default();
+  pids.split_whitespace().filter_map(|pid| pid.parse().ok()).collect()
+}
+
+fn running(pid: u32) -> bool {
+  std::process::Command::new("kill")
+    .args(["-0", &pid.to_string()])
+    .stderr(std::process::Stdio::null())
+    .status()
+    .is_ok_and(|status| status.success())
+}
+
+async fn all_gone(what: &str, pids: &[u32]) {
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+  while pids.iter().any(|pid| running(*pid)) {
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "{what}: its processes {pids:?} outlived it"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+  }
+}
+
+/// No browser outlives its session: one ended by its owner, one that sat
+/// idle past its timeout, one that reached its hard limit, and one whose
+/// runner moved to another replica when the first went away and was ended
+/// there.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let (first_listener, first) = listen().await;
+    let (second_listener, second) = listen().await;
+    let replica = |address: SocketAddr| {
+      TestApp::with(pool.clone(), move |config| {
+        config.internal_url = Some(format!("http://{address}").parse().unwrap());
+      })
+    };
+    let app = replica(first);
+    let other = replica(second);
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    ferricheck_server::engine::spawn_hub(&other.state);
+    serve_on(first_listener, app.router.clone());
+    serve_on(second_listener, other.router.clone());
+    let balancer = Balancer::start(first).await;
+    let site = target(Arc::new(AtomicBool::new(true))).await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let work_dir = std::env::temp_dir().join(format!("ferricheck-sessions-{}", uuid::Uuid::now_v7()));
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{}", balancer.address).parse().unwrap(),
+        token,
+        concurrency: 6,
+        browsers: 4,
+        ferridriver: ferridriver(),
+        work_dir: Some(work_dir.clone()),
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let sessions = format!("/api/v1/orgs/{org}/sessions");
+    let (org_ref, project_ref, location_ref) = (&org, &project, &location);
+    let open = |extra: Value| {
+      let (app, cookie, sessions, org) = (&app, &cookie, &sessions, org_ref);
+      let mut body = json!({ "projectId": project_ref, "locationId": location_ref, "kind": "cdp",
+                             "url": format!("http://{site}/health") });
+      for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+      }
+      async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+          let created = app.post(sessions, cookie, body.clone()).await;
+          if created.status == StatusCode::CREATED {
+            let id = created.body["id"].as_str().unwrap().to_owned();
+            let active = settled(app, org, &id, cookie).await;
+            assert_eq!(active["status"], "active", "{active}");
+            return id;
+          }
+          // The runner has not said it hosts sessions yet.
+          assert_eq!(created.status, StatusCode::TOO_MANY_REQUESTS, "{}", created.body);
+          assert!(tokio::time::Instant::now() < deadline, "{}", created.body);
+          tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+      }
+    };
+
+    let owned = open(json!({ "name": "ended by its owner" })).await;
+    let idle = open(json!({ "name": "idle", "idleSeconds": 10 })).await;
+    let limited = open(json!({ "name": "limited", "maxSeconds": 10 })).await;
+    let moved = open(json!({ "name": "moved" })).await;
+    let mut processes = Vec::new();
+    for id in [&owned, &idle, &limited, &moved] {
+      let pids = session_processes(&pool, &work_dir, id).await;
+      assert!(
+        !pids.is_empty() && pids.iter().all(|pid| running(*pid)),
+        "{id}: {pids:?}"
+      );
+      processes.push(pids);
+    }
+
+    let end = app.post(&format!("{sessions}/{owned}/end"), &cookie, json!({})).await;
+    assert!(end.status.is_success(), "{}", end.body);
+    all_gone("a session its owner ended", &processes[0]).await;
+
+    // The first replica goes away: the runner reconnects to the second,
+    // the session moves with it, and ending it there ends its browser.
+    balancer.point_at(second);
+    eventually("the session held by the second replica", || async {
+      let held: (Option<uuid::Uuid>,) =
+        sqlx::query_as("SELECT relay_replica FROM browser_sessions WHERE id = $1::uuid")
+          .bind(&moved)
+          .fetch_one(&pool)
+          .await
+          .unwrap();
+      (held.0 == Some(other.state.relay.replica)).then_some(Value::Bool(true))
+    })
+    .await;
+    assert!(
+      processes[3].iter().all(|pid| running(*pid)),
+      "the browser stays while its session does"
+    );
+    let end = other.post(&format!("{sessions}/{moved}/end"), &cookie, json!({})).await;
+    assert!(end.status.is_success(), "{}", end.body);
+    all_gone("a session ended on the replica it moved to", &processes[3]).await;
+
+    all_gone("a session past its idle timeout", &processes[1]).await;
+    all_gone("a session past its hard limit", &processes[2]).await;
+    for id in [&idle, &limited] {
+      ended(&app, &org, id, &cookie).await;
+    }
+
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(30), runner).await;
+    std::fs::remove_dir_all(&work_dir).ok();
+  })
+  .await;
+}
