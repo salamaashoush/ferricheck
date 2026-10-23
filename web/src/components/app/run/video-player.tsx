@@ -5,7 +5,7 @@ import { Panel } from "#/components/app/page";
 import { PlayerButton } from "#/components/app/run/browser";
 import { size } from "#/components/app/run/common";
 import { Button } from "#/components/ui/button";
-import { ms } from "#/lib/format";
+import { playhead } from "#/lib/format";
 
 /**
  * A recorded video with its own controls: the first frame as its poster, a
@@ -179,7 +179,7 @@ export function VideoPlayer({
               aria-valuemin={0}
               aria-valuemax={Math.round((duration ?? 0) * 1000)}
               aria-valuenow={Math.round(current * 1000)}
-              aria-valuetext={`${ms(current * 1000)} of ${ms((duration ?? 0) * 1000)}`}
+              aria-valuetext={`${playhead(current, duration ?? 0)} of ${playhead(duration ?? 0, duration ?? 0)}`}
               aria-disabled={duration === undefined || undefined}
               onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -201,7 +201,9 @@ export function VideoPlayer({
               />
             </div>
             <span className="shrink-0 type-meta text-faint tabular-nums">
-              {duration === undefined ? "Loading…" : `${ms(current * 1000)} of ${ms(duration * 1000)}`}
+              {duration === undefined
+                ? "Loading…"
+                : `${playhead(current, duration)} of ${playhead(duration, duration)}`}
             </span>
           </div>
         </>

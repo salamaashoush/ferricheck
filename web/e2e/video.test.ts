@@ -17,7 +17,7 @@ test('banner', async ({ page }) => {
 async function scrubs(page: Page) {
   const slider = page.getByRole("slider", { name: /^Time in the recording/ });
   await expect(slider).toBeVisible({ timeout: 30000 });
-  await expect(slider).toHaveAttribute("aria-valuetext", /^0 ms of \d+(\.\d+)? s$/, { timeout: 30000 });
+  await expect(slider).toHaveAttribute("aria-valuetext", /^0\.00 s of \d+\.\d{2} s$/, { timeout: 30000 });
   await expect(page.getByRole("link", { name: "Download" })).toBeVisible();
   await expect(page.getByText(/\d+ × \d+, \d+(\.\d)? (KB|MB)/)).toBeVisible();
   await expect(slider).toHaveAttribute("aria-valuenow", "0");

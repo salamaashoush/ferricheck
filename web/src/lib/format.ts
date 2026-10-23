@@ -44,6 +44,15 @@ export function ms(value: number | null | undefined): string {
   return pair(Math.floor(value / 86_400_000), "d", Math.floor((value % 86_400_000) / 3_600_000), "h");
 }
 
+/** A position in a recording, in the unit its length is shown in, so the
+ * readout never mixes units as it plays: "0.00 s" of "3.08 s", "45 s" of
+ * "2 min 5 s". */
+export function playhead(seconds: number, length: number): string {
+  if (length < 60) return `${seconds.toFixed(2)} s`;
+  const whole = Math.floor(seconds);
+  return whole < 60 ? `${whole} s` : ms(whole * 1000);
+}
+
 /** 99.95%, keeping enough digits that 99.99 and 100 read differently, and
  * truncated, so 99.996 is never shown as 100. */
 export function percent(value: number | null | undefined): string {
