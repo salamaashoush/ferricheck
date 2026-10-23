@@ -13,7 +13,7 @@
 
 # Pinned to the commit the runner image and the trace crates use.
 FROM rust:1-bookworm AS ferridriver
-ARG FERRIDRIVER_REV=d6d924a324d706b31e3aeaa375b06e75cf4e8882
+ARG FERRIDRIVER_REV=f9d202187c8d894bfba8f2427591fcc1c0152062
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo install --locked --profile release-fast --root /tools \
       --git https://github.com/salamaashoush/ferridriver --rev "$FERRIDRIVER_REV" ferridriver-cli \
@@ -35,9 +35,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
 # libraries against.
 FROM ubuntu:24.04
-# ffmpeg encodes the video a browser check keeps.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+# ffmpeg encodes the video a browser check keeps. The fonts and their
+# rendering settings are part of what a screenshot baseline is valid for:
+# every job draws text with the same faces, hinting and antialiasing.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg fontconfig \
+      fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
+COPY docker/fonts.conf /etc/fonts/local.conf
 COPY --from=ferridriver /ferridriver /usr/local/bin/ferridriver
 # Installed as root, since the browsers' libraries come from apt, into a
 # directory every user reads and none writes: the container's root file

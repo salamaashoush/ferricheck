@@ -7,7 +7,7 @@ FROM rust:1-bookworm AS build
 # The runner drives `ferridriver test` and `ferridriver run` with options
 # (`--no-inherit`, `[scripting].allowEnv`) newer than the last crates.io
 # release, so it is built from a pinned commit.
-ARG FERRIDRIVER_REV=d6d924a324d706b31e3aeaa375b06e75cf4e8882
+ARG FERRIDRIVER_REV=f9d202187c8d894bfba8f2427591fcc1c0152062
 WORKDIR /src
 ENV SQLX_OFFLINE=true
 # ferridriver's `release` profile (fat LTO, one codegen unit) needs more
@@ -25,8 +25,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM ubuntu:24.04
 # ffmpeg encodes the video a browser check keeps; without it ferridriver
 # records none.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini ffmpeg && rm -rf /var/lib/apt/lists/* \
+# The fonts and their rendering settings are part of what a screenshot
+# baseline is valid for, the same as in the job image.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini ffmpeg fontconfig \
+      fonts-liberation fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 ferricheck
+COPY docker/fonts.conf /etc/fonts/local.conf
 COPY --from=build /ferricheck /usr/local/bin/ferricheck
 COPY --from=build /tools/bin/ferridriver /usr/local/bin/ferridriver
 # Browsers and their system libraries, for runners, and axe-core, the
