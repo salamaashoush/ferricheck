@@ -929,7 +929,13 @@ async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, j
     },
     None => None,
   };
-  let secrets = Secrets::new(job.env.clone());
+  let signed_in = job
+    .files
+    .iter()
+    .filter(|file| file.kind == ferricheck_core::browser::BrowserFileKind::StorageState)
+    .flat_map(|file| ferricheck_core::browser::storage_state_values(&file.content))
+    .collect();
+  let secrets = Secrets::new(job.env.clone()).redacting("STORAGE_STATE", signed_in);
   let started_at = chrono::Utc::now();
   let watched = job.kind == JobKind::Trial
     && matches!(&job.task, Task::Check { spec } if matches!(spec.config, CheckConfig::Browser(_)));
@@ -956,6 +962,7 @@ async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, j
         visual: visual.as_ref(),
         live,
         trace: job.trace.as_ref(),
+        files: &job.files,
       },
     ) => Some(outcome),
     // Executors without a child to stop end here; the others stop it and

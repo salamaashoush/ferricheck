@@ -10,6 +10,8 @@ use ferridriver_trace::redact::Redactor;
 pub struct Secrets {
   vars: Vec<EnvVar>,
   redactor: Redactor,
+  /// Whether anything at all is redacted.
+  hiding: bool,
 }
 
 impl Secrets {
@@ -21,7 +23,37 @@ impl Secrets {
         .filter(|var| var.secret)
         .map(|var| (var.name.clone(), var.value.clone())),
     );
-    Self { vars, redactor }
+    let hiding = vars.iter().any(|var| var.secret);
+    Self { vars, redactor, hiding }
+  }
+
+  /// Whether any value is redacted, so a report with none need not be
+  /// read for them.
+  #[must_use]
+  pub const fn hides_anything(&self) -> bool {
+    self.hiding
+  }
+
+  /// The same values, and `values` redacted as `name` too without being
+  /// handed to the child: what a storage state signs the page in with.
+  #[must_use]
+  pub fn redacting(self, name: &str, values: Vec<String>) -> Self {
+    if values.is_empty() {
+      return self;
+    }
+    let redactor = Redactor::new(
+      self
+        .vars
+        .iter()
+        .filter(|var| var.secret)
+        .map(|var| (var.name.clone(), var.value.clone()))
+        .chain(values.into_iter().map(|value| (name.to_owned(), value))),
+    );
+    Self {
+      vars: self.vars,
+      redactor,
+      hiding: true,
+    }
   }
 
   /// The redactor ferridriver's own `[secrets]` uses, so a trace the runner
@@ -92,6 +124,20 @@ mod tests {
     assert_eq!(s.render("{{ TOKEN }}/{{OTHER}}"), "s3cr3t-value/{{OTHER}}");
     assert_eq!(s.render("open {{ brace"), "open {{ brace");
     assert_eq!(s.render("plain"), "plain");
+  }
+
+  #[test]
+  fn a_storage_states_values_are_redacted_but_never_handed_to_the_child() {
+    let s = secrets().redacting("STORAGE_STATE", vec!["session-cookie-123".into()]);
+    assert_eq!(
+      s.redact("Cookie: sid=session-cookie-123; t=s3cr3t-value"),
+      "Cookie: sid=<secret>STORAGE_STATE</secret>; t=<secret>TOKEN</secret>"
+    );
+    assert_eq!(
+      s.vars().len(),
+      1,
+      "only the job's own values reach the child's environment"
+    );
   }
 
   #[test]

@@ -99,7 +99,7 @@ impl Events {
         .or_insert_with(|| test.stable_id.clone());
       keyed.insert(key, test.stable_id.clone());
     }
-    let redact = secrets.vars().iter().any(|var| var.secret);
+    let redact = secrets.hides_anything();
     Self {
       secrets,
       redact,

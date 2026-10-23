@@ -400,6 +400,8 @@ pub fn job_limit(task: &Task) -> Duration {
         // Audits load the page once more after their own timeout to read
         // what it left.
         CheckConfig::Performance(_) | CheckConfig::Accessibility(_) => timeout + Duration::from_secs(30),
+        // Each browser runs the script in turn.
+        CheckConfig::Browser(ref browser) => timeout * u32::try_from(browser.targets().len()).unwrap_or(1),
         _ => timeout,
       }
     },

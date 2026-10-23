@@ -18,12 +18,14 @@
 //! directive.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ferricheck_core::browser::{BrowserFileKind, JobFile};
 use ferricheck_core::capture::{CaptureDirective, Keep};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
@@ -76,14 +78,33 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
     .filter(|var| var.secret)
     .map(|var| var.name.as_str())
     .collect();
-  let mut browser = json!({
-    "headless": true,
-    "browser": config.browser.as_str(),
-  });
+  let targets = config.targets();
+  let mut browser = json!({ "headless": true });
   let mut context = context_options(&config.context, secrets);
-  if let Some(proxy) = &launch.proxy {
-    context.insert("proxy".to_owned(), proxy.clone());
+  if launch.storage_state.is_some() {
+    context.insert("storageState".to_owned(), json!(format!("./{STORAGE_STATE}")));
   }
+  // One browser takes the context's proxy beside its other options; each of
+  // several takes its own, since Chromium alone needs loopback through it.
+  let projects: Vec<serde_json::Value> = match targets.as_slice() {
+    [only] => {
+      browser["browser"] = json!(only.as_str());
+      if let Some(proxy) = launch.proxy_for(*only) {
+        context.insert("proxy".to_owned(), proxy.clone());
+      }
+      Vec::new()
+    },
+    several => several
+      .iter()
+      .map(|name| {
+        let mut project = json!({ "name": name.as_str(), "browser": { "browser": name.as_str() } });
+        if let Some(proxy) = launch.proxy_for(*name) {
+          project["use"] = json!({ "proxy": proxy });
+        }
+        project
+      })
+      .collect(),
+  };
   if !context.is_empty() {
     browser["use"] = serde_json::Value::Object(context);
   }
@@ -91,12 +112,15 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
     "testMatch": ["check.test.ts"],
     "outputDir": "out",
     "trace": "on",
-    "screenshot": "off",
+    "screenshot": if launch.screenshot { "on" } else { "off" },
     "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
     "workers": 1,
     "retries": 0,
     "browser": browser,
   });
+  if !projects.is_empty() {
+    test["projects"] = serde_json::Value::Array(projects);
+  }
   if launch.video {
     test["video"] = json!({ "mode": "on", "width": 1280, "height": 720 });
   }
@@ -117,8 +141,8 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
     },
     "secrets": { "env": redacted },
   });
-  if launch.trace {
-    settings["extensions"] = json!({ "paths": [format!("./{TRACE_EXTENSION}")] });
+  if launch.extension.is_some() {
+    settings["extensions"] = json!({ "paths": [format!("./{CONTEXT_EXTENSION}")] });
   }
   settings
 }
@@ -154,11 +178,25 @@ struct Launch<'a> {
   /// How its screenshots are compared, when the job compares any.
   visual: Option<&'a crate::exec::visual::Prepared>,
   video: bool,
-  /// Whether the trace extension beside the script is loaded.
-  trace: bool,
-  /// Playwright's `proxy` option: the job's egress proxy, or the runner's
-  /// own from its environment.
-  proxy: Option<serde_json::Value>,
+  /// Whether each test's page is photographed as it ends.
+  screenshot: bool,
+  /// The extension written beside the script and loaded, when the run
+  /// needs one.
+  extension: Option<String>,
+  /// The project's storage state, written beside the script.
+  storage_state: Option<&'a JobFile>,
+  /// Playwright's `proxy` option per browser: the job's egress proxy, the
+  /// check's own, or the runner's from its environment.
+  proxy: Vec<(BrowserName, serde_json::Value)>,
+}
+
+impl Launch<'_> {
+  fn proxy_for(&self, browser: BrowserName) -> Option<&serde_json::Value> {
+    self
+      .proxy
+      .iter()
+      .find_map(|(name, proxy)| (*name == browser).then_some(proxy))
+  }
 }
 
 /// The browser context's proxy for a job on `browser`.
@@ -169,7 +207,28 @@ pub(crate) fn browser_proxy(ctx: &Context, browser: BrowserName) -> Option<serde
   }
 }
 
-const TRACE_EXTENSION: &str = "ferricheck-trace.ts";
+/// The check's own proxy, its `{{NAME}}` placeholders filled in.
+fn check_proxy(proxy: &ferricheck_core::browser::Proxy, secrets: &Secrets) -> serde_json::Value {
+  let mut value = json!({ "server": secrets.render(&proxy.server) });
+  for (key, field) in [
+    ("bypass", &proxy.bypass),
+    ("username", &proxy.username),
+    ("password", &proxy.password),
+  ] {
+    if let Some(text) = field {
+      value[key] = json!(secrets.render(text));
+    }
+  }
+  value
+}
+
+const CONTEXT_EXTENSION: &str = "ferricheck-context.ts";
+/// The project files a check names, as the job writes them beside its
+/// script.
+const STORAGE_STATE: &str = "storage-state.json";
+const REPLAY: &str = "replay.har";
+/// Where each test records its HAR archive, in its own output directory.
+const RECORDED_HAR: &str = "network.har";
 
 /// The runner's proxy for the browser's traffic: `HTTPS_PROXY` (or
 /// `HTTP_PROXY`), bypassing `NO_PROXY`, as its own requests do.
@@ -187,21 +246,36 @@ fn proxy_from_env() -> Option<serde_json::Value> {
   Some(proxy)
 }
 
-/// A ferridriver extension adding the run's trace context to requests for
-/// the check's trace hosts, through an automatic fixture so the script
-/// needs no change. Third-party requests are left alone.
-fn trace_extension(trace: &TraceContext, hosts: &[String]) -> String {
+/// A ferridriver extension of automatic fixtures, so the script needs no
+/// change: the run's trace context on requests for the check's trace hosts
+/// (third-party requests are left alone), and the HAR archives a check
+/// replays and records.
+fn context_extension(
+  trace: Option<(&TraceContext, &[String])>,
+  replay: Option<&ferricheck_core::browser::HarReplay>,
+  record: bool,
+) -> Option<String> {
+  let mut fixtures = Vec::new();
+  if let Some((trace, hosts)) = trace {
+    fixtures.push(trace_fixture(trace, hosts));
+  }
+  if replay.is_some() || record {
+    fixtures.push(har_fixture(replay, record));
+  }
+  (!fixtures.is_empty()).then(|| format!("defineFixtures({{\n{}}});\n", fixtures.concat()))
+}
+
+fn trace_fixture(trace: &TraceContext, hosts: &[String]) -> String {
   let mut headers = json!({ "traceparent": trace.traceparent() });
   if let Some(state) = &trace.state {
     headers["tracestate"] = json!(state);
   }
   let patterns: Vec<String> = hosts.iter().map(|host| host_pattern(host)).collect();
   format!(
-    r"const headers = {headers};
-const hosts = {patterns}.map((source) => new RegExp(source));
-defineFixtures({{
-  ferricheckTrace: [
+    r"  ferricheckTrace: [
     async ({{ context }}, use) => {{
+      const headers = {headers};
+      const hosts = {patterns}.map((source) => new RegExp(source));
       await context.route(
         (url) => hosts.some((host) => host.test(url.toString())),
         (route) => route.continue({{ headers: {{ ...route.request().headers(), ...headers }} }}),
@@ -210,9 +284,37 @@ defineFixtures({{
     }},
     {{ auto: true }},
   ],
-}});
 ",
     patterns = serde_json::to_string(&patterns).unwrap_or_else(|_| "[]".to_owned()),
+  )
+}
+
+/// Records each test's traffic into its own output directory and answers
+/// from the project's archive. Routes added later are tried first, so the
+/// archive answers before the recorder sees a request.
+fn har_fixture(replay: Option<&ferricheck_core::browser::HarReplay>, record: bool) -> String {
+  let mut body = String::new();
+  if record {
+    let _ = writeln!(
+      body,
+      "      await context.routeFromHAR(testInfo.outputPath('{RECORDED_HAR}'), {{ update: true, updateContent: 'embed' }});"
+    );
+  }
+  if let Some(replay) = replay {
+    let mut options = json!({ "notFound": replay.not_found.as_str() });
+    if let Some(url) = &replay.url {
+      options["url"] = json!(url);
+    }
+    let _ = writeln!(body, "      await context.routeFromHAR('./{REPLAY}', {options});");
+  }
+  format!(
+    r"  ferricheckHar: [
+    async ({{ context, testInfo }}, use) => {{
+{body}      await use(undefined);
+    }},
+    {{ auto: true }},
+  ],
+"
   )
 }
 
@@ -248,13 +350,28 @@ fn context_options(context: &BrowserContext, secrets: &Secrets) -> serde_json::M
   if let Some(zone) = &context.timezone {
     set("timezoneId", json!(zone));
   }
+  let mut permissions: Vec<&str> = context.permissions.iter().map(|p| p.as_str()).collect();
   if let Some(geo) = context.geolocation {
     let mut position = json!({ "latitude": geo.latitude, "longitude": geo.longitude });
     if let Some(accuracy) = geo.accuracy {
       position["accuracy"] = json!(accuracy);
     }
     set("geolocation", position);
-    set("permissions", json!(["geolocation"]));
+    if !permissions.contains(&"geolocation") {
+      permissions.push("geolocation");
+    }
+  }
+  if !permissions.is_empty() {
+    set("permissions", json!(permissions));
+  }
+  if let Some(motion) = context.reduced_motion {
+    set("reducedMotion", json!(motion.as_str()));
+  }
+  if context.offline {
+    set("offline", json!(true));
+  }
+  if let Some(agent) = &context.user_agent {
+    set("userAgent", json!(secrets.render(agent)));
   }
   if let Some(scheme) = context.color_scheme {
     set("colorScheme", json!(scheme.as_str()));
@@ -521,6 +638,60 @@ pub struct Extras<'a> {
   /// Receives the steps as they run, for someone watching a test.
   pub live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
   pub trace: Option<&'a TraceContext>,
+  /// The project files the check names, decrypted for this job.
+  pub files: &'a [JobFile],
+}
+
+/// Why a check cannot run as it is set up here, before anything starts.
+fn unrunnable(config: &BrowserConfig, ctx: &Context, files: &[JobFile]) -> Option<Outcome> {
+  if config.context.proxy.is_some() && ctx.egress.is_some() {
+    return Some(Outcome::error(
+      0,
+      "this location sends browser traffic through its own proxy (a sandbox, a tunnel or an egress proxy), so the \
+       check's proxy cannot apply; run it from a location whose runners start browsers directly"
+        .to_owned(),
+    ));
+  }
+  let has = |kind: BrowserFileKind| files.iter().any(|file| file.kind == kind);
+  if (config.context.storage_state.is_some() && !has(BrowserFileKind::StorageState))
+    || (config.context.har.is_some() && !has(BrowserFileKind::Har))
+  {
+    return Some(Outcome::platform_error(
+      0,
+      "the job came without the project files the check names".to_owned(),
+    ));
+  }
+  None
+}
+
+/// What the child is started with beyond the definition.
+fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extras: &Extras<'a>) -> Launch<'a> {
+  let trace = extras
+    .trace
+    .filter(|_| !config.trace_hosts.is_empty())
+    .map(|trace| (trace, config.trace_hosts.as_slice()));
+  let proxy = config
+    .targets()
+    .into_iter()
+    .filter_map(|browser| {
+      let proxy = match &config.context.proxy {
+        Some(proxy) => Some(check_proxy(proxy, secrets)),
+        None => browser_proxy(ctx, browser),
+      };
+      proxy.map(|proxy| (browser, proxy))
+    })
+    .collect();
+  Launch {
+    visual: extras.visual,
+    video: extras.capture.video != Keep::Never,
+    screenshot: extras.capture.screenshot != Keep::Never,
+    extension: context_extension(trace, config.context.har.as_ref(), extras.capture.har != Keep::Never),
+    storage_state: extras
+      .files
+      .iter()
+      .find(|file| file.kind == BrowserFileKind::StorageState),
+    proxy,
+  }
 }
 
 pub async fn run(
@@ -531,24 +702,17 @@ pub async fn run(
   job: Uuid,
   extras: Extras<'_>,
 ) -> Outcome {
+  if let Some(outcome) = unrunnable(config, ctx, extras.files) {
+    return outcome;
+  }
+  let launch = launch_for(config, ctx, secrets, &extras);
   let Extras {
-    capture,
-    visual,
-    live,
-    trace,
+    capture, live, files, ..
   } = extras;
   let started = Instant::now();
   let dir = job_dir(ctx, job);
-  let trace = trace.filter(|_| !config.trace_hosts.is_empty());
-  let launch = Launch {
-    visual,
-    video: capture.video != Keep::Never,
-    trace: trace.is_some(),
-    proxy: browser_proxy(ctx, config.browser),
-  };
-  let settings = config_json(config, timeout, secrets, &launch);
-  let extension = trace.map(|trace| trace_extension(trace, &config.trace_hosts));
-  if let Err(error) = prepare(&dir, &config.script, &settings.to_string(), extension.as_deref()).await {
+  let settings = config_json(config, timeout, secrets, &launch).to_string();
+  if let Err(error) = prepare(&dir, &config.script, &settings, launch.extension.as_deref(), files).await {
     return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let listing = match list(ctx, &dir, secrets).await {
@@ -568,7 +732,9 @@ pub async fn run(
   let (done, finished) = tokio::sync::watch::channel(false);
   let events = Events::new(&tests, secrets.clone());
   let follower = tokio::spawn(follow(stream_file, events, secrets.clone(), live, finished));
-  let limit = (timeout + STARTUP_GRACE).saturating_sub(started.elapsed());
+  // Each browser runs the script in turn, each within the check's timeout.
+  let browsers = u32::try_from(config.targets().len()).unwrap_or(1);
+  let limit = (timeout * browsers + STARTUP_GRACE).saturating_sub(started.elapsed());
   let ended = run_child(command, limit, MAX_LOG).await;
   let _ = done.send(true);
   let streamed = follower.await.unwrap_or_default();
@@ -814,9 +980,14 @@ async fn assemble(
   }
 
   if capture.video.keeps(failed) {
-    keep_videos(collected, &mut outcome.files);
+    keep_each(collected, "video", Kept::Video, &mut outcome.files);
   }
-  if failed && evidence.frames.is_empty() {
+  let photographed =
+    capture.screenshot.keeps(failed) && keep_each(collected, SCREENSHOT, Kept::Screenshot, &mut outcome.files) > 0;
+  if capture.har.keeps(failed) {
+    keep_hars(collected, secrets, out, &mut outcome.files).await;
+  }
+  if failed && evidence.frames.is_empty() && !photographed && capture.screenshot != Keep::Never {
     if let Some(shot) = last_frame(collected, &traces, out).await {
       outcome.files.push(shot);
     }
@@ -841,32 +1012,109 @@ async fn assemble(
   outcome.detail.counts = Some(evidence.counts);
 }
 
-/// Every test's video, `video.webm` when only one test has one.
-fn keep_videos(collected: &[Collected], files: &mut Vec<LocalFile>) {
-  let videos: Vec<(usize, &Collected, &Attachment)> = collected
+/// ferridriver's name for the screenshot it takes as a test ends, whatever
+/// the test's outcome.
+const SCREENSHOT: &str = "screenshot-on-failure";
+
+/// What [`keep_each`] keeps of a test's attachments.
+#[derive(Clone, Copy)]
+enum Kept {
+  Video,
+  Screenshot,
+}
+
+impl Kept {
+  const fn stem(self) -> &'static str {
+    match self {
+      Self::Video => "video",
+      Self::Screenshot => "screenshot",
+    }
+  }
+
+  const fn default_ext(self) -> &'static str {
+    match self {
+      Self::Video => "webm",
+      Self::Screenshot => "png",
+    }
+  }
+
+  fn content_type(self, ext: &str) -> &'static str {
+    match (self, ext) {
+      (Self::Video, "mp4") => "video/mp4",
+      (Self::Video, _) => "video/webm",
+      (Self::Screenshot, "jpeg" | "jpg") => "image/jpeg",
+      (Self::Screenshot, _) => "image/png",
+    }
+  }
+
+  const fn kind(self) -> ArtifactKind {
+    match self {
+      Self::Video => ArtifactKind::Video,
+      Self::Screenshot => ArtifactKind::Screenshot,
+    }
+  }
+}
+
+/// Each test's attachment called `attachment`, named `video.webm` when only
+/// one test has one and `video-2.webm` among several, for the attempt it
+/// came from. Returns how many it kept.
+fn keep_each(collected: &[Collected], attachment: &str, kept: Kept, files: &mut Vec<LocalFile>) -> usize {
+  let found: Vec<(usize, &Collected, &Attachment)> = collected
     .iter()
     .enumerate()
-    .filter_map(|(index, test)| test.attachment("video").map(|video| (index, test, video)))
+    .filter_map(|(index, test)| test.attachment(attachment).map(|file| (index, test, file)))
     .collect();
-  let several = videos.len() > 1;
-  for (index, test, video) in videos {
-    let ext = video
+  let several = found.len() > 1;
+  for (index, test, file) in &found {
+    let ext = file
       .path
       .extension()
       .and_then(|e| e.to_str())
-      .unwrap_or("webm")
-      .to_owned();
+      .map_or_else(|| kept.default_ext().to_owned(), str::to_ascii_lowercase);
     files.push(LocalFile {
       name: if several {
-        format!("video-{}.{ext}", index + 1)
+        format!("{}-{}.{ext}", kept.stem(), index + 1)
       } else {
-        format!("video.{ext}")
+        format!("{}.{ext}", kept.stem())
       },
-      path: video.path.clone(),
-      content_type: if ext == "mp4" { "video/mp4" } else { "video/webm" },
-      kind: ArtifactKind::Video,
-      owner: Some(test.owner(Some(video))),
+      path: file.path.clone(),
+      content_type: kept.content_type(&ext),
+      kind: kept.kind(),
+      owner: Some(test.owner(Some(file))),
     });
+  }
+  found.len()
+}
+
+/// Each test's recorded HAR archive, with the job's secrets taken out of
+/// every request and response it holds.
+async fn keep_hars(collected: &[Collected], secrets: &Secrets, out: &Path, files: &mut Vec<LocalFile>) {
+  let mut archives = Vec::new();
+  for (index, test) in collected.iter().enumerate() {
+    let Some(dir) = test.attachments.iter().find_map(|a| a.path.parent()) else {
+      continue;
+    };
+    if let Ok(text) = tokio::fs::read_to_string(dir.join(RECORDED_HAR)).await {
+      archives.push((index, test, text));
+    }
+  }
+  let several = archives.len() > 1;
+  for (index, test, text) in archives {
+    let name = if several {
+      format!("network-{}.har", index + 1)
+    } else {
+      "network.har".to_owned()
+    };
+    let target = out.join(&name);
+    if tokio::fs::write(&target, secrets.redact(&text)).await.is_ok() {
+      files.push(LocalFile {
+        name,
+        path: target,
+        content_type: "application/json",
+        kind: ArtifactKind::Har,
+        owner: Some(test.owner(None)),
+      });
+    }
   }
 }
 
@@ -935,11 +1183,24 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
     .collect()
 }
 
-async fn prepare(dir: &Path, script: &str, config: &str, extension: Option<&str>) -> std::io::Result<()> {
+async fn prepare(
+  dir: &Path,
+  script: &str,
+  config: &str,
+  extension: Option<&str>,
+  files: &[JobFile],
+) -> std::io::Result<()> {
   tokio::fs::create_dir_all(dir).await?;
   tokio::fs::write(dir.join("check.test.ts"), script).await?;
   if let Some(extension) = extension {
-    tokio::fs::write(dir.join(TRACE_EXTENSION), extension).await?;
+    tokio::fs::write(dir.join(CONTEXT_EXTENSION), extension).await?;
+  }
+  for file in files {
+    let name = match file.kind {
+      BrowserFileKind::StorageState => STORAGE_STATE,
+      BrowserFileKind::Har => REPLAY,
+    };
+    tokio::fs::write(dir.join(name), &file.content).await?;
   }
   tokio::fs::write(dir.join("ferridriver.json"), config).await
 }
@@ -1052,18 +1313,24 @@ fn collect(listing: &Listing, finished: &[ForwardedEvent]) -> Vec<Collected> {
     .enumerate()
     .map(|(event, finished)| {
       let outcome = &finished.event["outcome"];
-      let titles: Vec<String> = finished
+      let listed = finished
         .stable_id
         .as_ref()
-        .and_then(|id| listing.tests.iter().find(|test| &test.stable_id == id))
+        .and_then(|id| listing.tests.iter().find(|test| &test.stable_id == id));
+      let titles: Vec<String> = listed
         .map(|test| test.title_path.iter().skip(1).cloned().collect())
         .or_else(|| TestKey::of_event(&outcome["test_id"], "").map(|key| key.titles))
         .unwrap_or_default();
+      // A check on several browsers runs each test once per browser.
+      let title = match listed.map(|test| test.project.as_str()).filter(|p| !p.is_empty()) {
+        Some(browser) => format!("[{browser}] {}", titles.join(" › ")),
+        None => titles.join(" › "),
+      };
       let error = outcome["error"]["message"].as_str().map(str::to_owned);
       Collected {
         event,
         outcome: TestOutcome {
-          title: titles.join(" › "),
+          title,
           status: outcome["status"].as_str().unwrap_or("failed").to_owned(),
           duration_ms: outcome["duration_ms"]
             .as_u64()
@@ -1347,29 +1614,142 @@ mod tests {
     let config = browser(&json!({}));
     let launch = Launch {
       video: false,
-      trace: true,
-      proxy: Some(json!({ "server": "http://proxy.internal:3128" })),
+      extension: Some(String::new()),
+      proxy: vec![(BrowserName::Chromium, json!({ "server": "http://proxy.internal:3128" }))],
       ..Launch::default()
     };
     let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
-    assert_eq!(settings["extensions"]["paths"], json!(["./ferricheck-trace.ts"]));
+    assert_eq!(settings["extensions"]["paths"], json!(["./ferricheck-context.ts"]));
     assert_eq!(
       settings["test"]["browser"]["use"]["proxy"]["server"],
       "http://proxy.internal:3128"
     );
-    let source = trace_extension(
-      &TraceContext {
-        trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
-        span_id: "00f067aa0ba902b7".into(),
-        state: None,
-      },
-      &["api.example.com".to_owned()],
-    );
+    let trace = TraceContext {
+      trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
+      span_id: "00f067aa0ba902b7".into(),
+      state: None,
+    };
+    let source = context_extension(Some((&trace, &["api.example.com".to_owned()])), None, false).unwrap();
     assert!(
       source.contains("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
       "{source}"
     );
     assert!(source.contains("auto: true"));
+    assert!(!source.contains("routeFromHAR"));
+    assert_eq!(context_extension(None, None, false), None);
+  }
+
+  #[test]
+  fn archives_are_replayed_before_the_recorder_sees_a_request() {
+    let replay = ferricheck_core::browser::HarReplay {
+      archive: "checkout.har".into(),
+      not_found: ferricheck_core::browser::HarNotFound::Fallback,
+      url: Some("**/api/'quoted'/**".into()),
+    };
+    let source = context_extension(None, Some(&replay), true).unwrap();
+    let record = source.find("update: true").unwrap();
+    let answer = source.find("'./replay.har'").unwrap();
+    assert!(
+      record < answer,
+      "the archive's route is added last, so it is tried first: {source}"
+    );
+    assert!(
+      source.contains(r#"{"notFound":"fallback","url":"**/api/'quoted'/**"}"#),
+      "{source}"
+    );
+    assert!(source.contains("testInfo.outputPath('network.har')"));
+    let only = context_extension(None, Some(&replay), false).unwrap();
+    assert!(!only.contains("update: true"));
+  }
+
+  #[test]
+  fn several_browsers_run_as_projects_each_with_its_proxy() {
+    let secrets = Secrets::default();
+    let mut config = browser(&json!({ "locale": "de-DE" }));
+    config.browsers = vec![BrowserName::Chromium, BrowserName::Firefox, BrowserName::Webkit];
+    let launch = Launch {
+      proxy: vec![
+        (
+          BrowserName::Chromium,
+          json!({ "server": "http://127.0.0.1:1", "bypass": "<-loopback>" }),
+        ),
+        (BrowserName::Firefox, json!({ "server": "http://127.0.0.1:1" })),
+      ],
+      ..Launch::default()
+    };
+    let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
+    let test = &settings["test"];
+    assert!(test["browser"].get("browser").is_none(), "each project names its own");
+    assert_eq!(
+      test["browser"]["use"]["locale"], "de-DE",
+      "every project shares the context"
+    );
+    assert!(test["browser"]["use"].get("proxy").is_none());
+    let projects = test["projects"].as_array().unwrap();
+    let names: Vec<&str> = projects.iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["chromium", "firefox", "webkit"]);
+    assert_eq!(projects[1]["browser"]["browser"], "firefox");
+    assert_eq!(projects[0]["use"]["proxy"]["bypass"], "<-loopback>");
+    assert!(projects[2].get("use").is_none());
+  }
+
+  #[test]
+  fn the_page_may_do_what_the_check_grants_and_starts_from_its_state() {
+    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
+      name: "BOT".into(),
+      value: "AcmeBot/2.0".into(),
+      secret: false,
+    }]);
+    let config = browser(&json!({
+      "permissions": ["notifications", "clipboard-read"],
+      "geolocation": { "latitude": 52.52, "longitude": 13.4 },
+      "reducedMotion": "reduce",
+      "offline": true,
+      "userAgent": "{{BOT}}",
+    }));
+    let state = JobFile {
+      kind: BrowserFileKind::StorageState,
+      name: "signed-in".into(),
+      content: r#"{"cookies":[],"origins":[]}"#.into(),
+    };
+    let launch = Launch {
+      storage_state: Some(&state),
+      screenshot: true,
+      ..Launch::default()
+    };
+    let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
+    let options = &settings["test"]["browser"]["use"];
+    assert_eq!(
+      options["permissions"],
+      json!(["notifications", "clipboard-read", "geolocation"])
+    );
+    assert_eq!(options["reducedMotion"], "reduce");
+    assert_eq!(options["offline"], true);
+    assert_eq!(options["userAgent"], "AcmeBot/2.0");
+    assert_eq!(options["storageState"], "./storage-state.json");
+    assert_eq!(settings["test"]["screenshot"], "on");
+    let plain = config_json(&browser(&json!({})), Duration::from_secs(30), &secrets, &video(false));
+    assert_eq!(plain["test"]["screenshot"], "off");
+  }
+
+  #[test]
+  fn a_checks_proxy_fills_in_its_secrets() {
+    let secrets = Secrets::new(vec![ferricheck_core::protocol::EnvVar {
+      name: "PROXY_PASSWORD".into(),
+      value: "hunter2-long".into(),
+      secret: true,
+    }]);
+    let proxy = ferricheck_core::browser::Proxy {
+      server: "http://proxy.example.com:3128".into(),
+      bypass: Some("localhost".into()),
+      username: Some("acme".into()),
+      password: Some("{{PROXY_PASSWORD}}".into()),
+    };
+    assert_eq!(
+      check_proxy(&proxy, &secrets),
+      json!({ "server": "http://proxy.example.com:3128", "bypass": "localhost", "username": "acme",
+              "password": "hunter2-long" })
+    );
   }
 
   fn browser(context: &serde_json::Value) -> BrowserConfig {
