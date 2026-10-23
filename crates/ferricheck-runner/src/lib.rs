@@ -453,10 +453,14 @@ async fn claim(
   // taken, while the runner asks again.
   let orphan = runner.clone();
   tokio::spawn(async move {
-    if let Ok(response) = claim.await {
-      for offer in response.offers {
-        take_offer(&orphan, &offer);
-      }
+    match claim.await {
+      Ok(response) => {
+        orphan.health.polled(response.queued);
+        for offer in response.offers {
+          take_offer(&orphan, &offer);
+        }
+      },
+      Err(_) => orphan.health.claim_failed(),
     }
   });
   None
