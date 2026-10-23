@@ -1,4 +1,5 @@
 import { defineWebSocketHandler } from "nitro";
+import { requireApiTarget } from "./api-target";
 
 // The production server's proxy for /api is fetch-based and cannot carry a
 // WebSocket, so a session's sockets are relayed here instead, one
@@ -9,8 +10,6 @@ import { defineWebSocketHandler } from "nitro";
 //   control plane checks;
 // - /sockets/sessions/{org}/{id}/cdp: a session's DevTools endpoint, for a
 //   CDP client with a connect URL's token or an API key.
-const api = process.env.FERRICHECK_API_URL ?? "http://localhost:8080";
-
 /** Past this much unsent to a slow browser, live view frames are dropped rather than queued. */
 const MAX_BUFFERED = 1024 * 1024;
 /** A CDP client this far behind is let go: its messages may not be dropped, and nothing queues without bound. */
@@ -46,7 +45,7 @@ export default defineWebSocketHandler({
       peer.close(1008, "no such socket");
       return;
     }
-    const upstreamUrl = new URL(found.path, api);
+    const upstreamUrl = new URL(found.path, requireApiTarget());
     upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
     const headers: Record<string, string> = {};
     for (const name of ["cookie", "origin", "user-agent", "authorization"]) {

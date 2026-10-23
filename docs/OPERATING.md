@@ -18,8 +18,9 @@
   under `/.well-known/`, and relays a browser session's live view and CDP
   socket from `/sockets/sessions/{org}/{id}` (and a recording's from
   `/sockets/recordings/{org}/{id}`), so put only the web app on the public
-  hostname. The `/api` proxy takes `FERRICHECK_API_URL` when the image is
-  built; the socket relay reads it when the server starts, so set it for both.
+  hostname. The server reads `FERRICHECK_API_URL` when it starts, not when
+  the image is built, so one image serves any control plane; it refuses to
+  start without it rather than guess one.
 - The image runs browser checks on `linux/amd64`. On `linux/arm64`,
   ferridriver installs the x86-64 Chrome for Testing build, which cannot run
   there, so arm64 runners handle HTTP, TCP and heartbeat work only until

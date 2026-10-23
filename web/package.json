@@ -10,6 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "bun .output/server/index.mjs",
+    "test:server": "bun scripts/api-target.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:e2e": "ferridriver ext types -o e2e/.types && tsc --noEmit -p e2e",
     "lint": "oxlint --deny-warnings src e2e scripts",

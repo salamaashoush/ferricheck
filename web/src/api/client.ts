@@ -2,6 +2,7 @@ import createClient from "openapi-fetch";
 import { notFound } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
+import { requireApiTarget } from "#/server/api-target";
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -24,7 +25,7 @@ export class ApiError extends Error {
 // rendering there is no origin, so calls go straight to the control plane
 // and carry the visitor's session cookie with them.
 const baseUrl = createIsomorphicFn()
-  .server(() => process.env.FERRICHECK_API_URL ?? "http://localhost:8080")
+  .server(() => requireApiTarget())
   .client(() => "");
 
 const forwardedCookie = createIsomorphicFn()
