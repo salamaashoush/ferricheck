@@ -471,6 +471,42 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     let report = std::fs::read_to_string(features.join("bdd.xml")).unwrap();
     assert_eq!(report.matches("<testcase").count(), 3, "{report}");
 
+    // A suite in a directory git ignores, such as generated specs, ships
+    // what it lists all the same, and what those files import.
+    let repository = scratch.join("repository");
+    write(&repository, ".gitignore", "generated/\n");
+    let status = std::process::Command::new("git")
+      .args(["init", "-q"])
+      .arg(&repository)
+      .status()
+      .unwrap();
+    assert!(status.success());
+    let generated = repository.join("generated/suite");
+    write(&generated, "ferridriver.toml", "[test]\ntestDir = \"tests\"\n");
+    write(&generated, "tests/helper.ts", "export const triple = (n: number) => n * 3;\n");
+    write(
+      &generated,
+      "tests/generated.spec.ts",
+      r"import { test, expect } from '@ferridriver/test';
+import { triple } from './helper';
+
+test('triples', async () => {
+  expect(triple(2)).toBe(6);
+});
+
+test('triples again', async () => {
+  expect(triple(3)).toBe(9);
+});
+",
+    );
+    let ran = cli.run(&generated, &["--location", "office", "--timeout", "120"]).await;
+    assert_eq!(ran.code, 0, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    assert!(
+      ran.stdout.contains("passed: 2 tests: 2 passed, 0 flaky, 0 failed"),
+      "{}",
+      ran.stdout
+    );
+
     // A suite that does not list cleanly ships nothing.
     write(
       &features,

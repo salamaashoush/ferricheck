@@ -7,7 +7,7 @@
 //! `ferricheck test` is something else: it tries the checks a declaration
 //! file describes, once, without deploying them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -384,10 +384,25 @@ async fn ship(
   args: &RunArgs,
   dir: &Path,
   config: Option<&Path>,
+  listed: &Listing,
   listing: Vec<u8>,
   out: Output,
 ) -> anyhow::Result<Shipped> {
-  let extra: Vec<PathBuf> = config.into_iter().map(Path::to_path_buf).collect();
+  // The files the listing names go whatever git says of them: a suite
+  // under an ignored directory listed here would otherwise reach workers
+  // without its specs, and every unit would end without results.
+  let base = config.and_then(Path::parent).unwrap_or(dir);
+  let extra: Vec<PathBuf> = config
+    .into_iter()
+    .map(Path::to_path_buf)
+    .chain(
+      listed
+        .tests
+        .iter()
+        .map(|test| base.join(&test.file))
+        .collect::<BTreeSet<_>>(),
+    )
+    .collect();
   let (tree, skipped) = tokio::task::spawn_blocking({
     let dir = dir.to_path_buf();
     move || crate::files::collect(&dir, &extra)
@@ -505,8 +520,8 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
       "a run's own tunnel closes when this command ends; leave out --no-wait, or name one of the project's tunnels"
     );
   }
-  let (mode, listing_bytes, _) = listed(&args, &dir, out).await?;
-  let shipped = ship(&args, &dir, config.as_deref(), listing_bytes, out).await?;
+  let (mode, listing_bytes, listing) = listed(&args, &dir, out).await?;
+  let shipped = ship(&args, &dir, config.as_deref(), &listing, listing_bytes, out).await?;
   let ephemeral = match args.tunnel.as_deref() {
     Some("") => {
       let scope = crate::ephemeral::scope(&args.ferridriver, &dir, config.as_deref(), &args.tunnel_allow).await?;
