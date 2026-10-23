@@ -1,0 +1,93 @@
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { api, unwrap } from "#/api/client";
+import { keys, orgQuery, suiteRunQuery, visualComparisonsQuery, visualSettingsQuery } from "#/api/queries";
+import { Confirm } from "#/components/app/confirm";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { suiteRunName } from "#/components/app/suites";
+import { Timestamp } from "#/components/app/time";
+import { VisualReview, reviewSearch } from "#/components/app/visual/review";
+import { Button } from "#/components/ui/button";
+import { useAction } from "#/hooks/use-action";
+import { count } from "#/lib/format";
+
+export const Route = createFileRoute("/_app/$org/suites/$runId/visual")({
+  validateSearch: reviewSearch,
+  loader: async ({ context, params }) => {
+    const [run] = await Promise.all([
+      context.queryClient.ensureQueryData(suiteRunQuery(params.org, params.runId)),
+      context.queryClient.ensureQueryData(orgQuery(params.org)),
+      context.queryClient.ensureQueryData(visualComparisonsQuery(params.org, { suiteRun: params.runId })),
+    ]);
+    await context.queryClient.ensureQueryData(visualSettingsQuery(params.org, run.projectId));
+    return { crumb: "Visual review", name: suiteRunName(run) };
+  },
+  head: ({ loaderData }) => ({ meta: [{ title: `Visual review · ${loaderData?.name ?? "Suite run"} · ferricheck` }] }),
+  pendingComponent: () => <PageSkeleton template="review" />,
+  component: SuiteVisualReview,
+});
+
+function SuiteVisualReview() {
+  const { org, runId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const queryClient = useQueryClient();
+  const { data: run } = useSuspenseQuery(suiteRunQuery(org, runId));
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: settings } = useSuspenseQuery(visualSettingsQuery(org, run.projectId));
+  const branch = run.ci.branch ?? settings.branch;
+  const mergeable = settings.baselines === "managed" && branch !== settings.branch;
+  const merge = useAction(
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/visual/baselines/merge", {
+          params: { path: { org } },
+          body: { project: run.projectId, branch },
+        }),
+      ),
+    {
+      success: (outcome) =>
+        `Moved ${count(outcome.added + outcome.replaced)} ${outcome.added + outcome.replaced === 1 ? "baseline" : "baselines"} onto ${outcome.into}`,
+      invalidates: [keys.visual(org)],
+      onSuccess: () => void queryClient.invalidateQueries({ queryKey: keys.visual(org) }),
+    },
+  );
+  return (
+    <VisualReview
+      org={org}
+      scope={{ suiteRun: runId }}
+      title="Visual review"
+      meta={[
+        <Link key="run" to="/$org/suites/$runId" params={{ org, runId }} className="text-link hover:underline">
+          {suiteRunName(run)}
+        </Link>,
+        run.project,
+        run.ci.commit && <span className="font-mono type-meta">{run.ci.commit.slice(0, 7)}</span>,
+        <span key="when">
+          Started <Timestamp iso={run.createdAt} />
+        </span>,
+      ]}
+      actions={
+        mergeable &&
+        organization.role !== "viewer" && (
+          <Confirm
+            title={`Merge ${branch}'s baselines into ${settings.branch}?`}
+            description={`Every baseline approved on ${branch} replaces ${settings.branch}'s for the same screenshot, and ${branch} is left with none. Do this once the branch is merged.`}
+            action="Merge baselines"
+            destructive={false}
+            onConfirm={() => merge.mutate(undefined)}
+          >
+            <Button variant="outline" disabled={merge.isPending}>
+              Merge into {settings.branch}
+            </Button>
+          </Confirm>
+        )
+      }
+      canReview={organization.role !== "viewer"}
+      defaultBranch={settings.branch}
+      search={search}
+      onSearch={(next) => void navigate({ search: (previous) => ({ ...previous, ...next }), replace: true })}
+      emptyDescription="This run took no screenshots. Tests that call toHaveScreenshot show up here, each against its baseline."
+    />
+  );
+}

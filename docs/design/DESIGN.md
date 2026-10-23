@@ -86,6 +86,13 @@ Incident lifecycle maps to the same five: open is `bad`, acknowledged is
 still a problem, just an owned one. Severity does too: critical and major
 are `bad`, minor is `warn`.
 
+Screenshots and their review map the same way. A changed screenshot and
+an unreviewed one are `warn`: a person has to decide, but nothing is known
+to be broken until they do. A new screenshot is `info`, something to
+look at rather than something wrong. Missing (no screenshot could be taken
+to compare) and rejected (someone decided the change is a regression) are
+`bad`. Passed and approved are `ok`.
+
 ### Values
 
 The values live in `styles.css` and nowhere else; `/_design` renders every
@@ -275,6 +282,23 @@ then "By tag" and "By check" DataTables sharing the figure columns. A
 missed target is the only colour: the availability value in `bad` text and
 a Missed badge, and a budget past zero reads "120% over" in `bad`.
 
+**Review** (a suite run's or a browser check's screenshots): breadcrumb
+(Suites › run › Visual review, or Checks › check › Visual review);
+PageHeader with the review state as its lead (a `warn` dot while anything
+is unreviewed), the run or check name in the meta row, and at most two
+page actions (Approve all, and an outline Merge baselines where a branch
+can merge); one InlineAlert that says what is left ("3 screenshots need
+review", `warn`), that all is well (`ok`, "All 24 screenshots match their
+baselines"), or why nothing can be approved here (`info`, baselines kept
+in the repository); a StatStrip of four (Changed, New, Approved,
+Rejected). Then a Toolbar (a StatusFilter of Needs review, Changed, New,
+Approved, Rejected, All, with counts) over the review itself: the
+SnapshotList in a 300px column and the DiffViewer beside it at `lg`,
+stacked below. Selection lives in the URL (`?snapshot=`, `?mode=`,
+`?filter=`), so a link lands on one screenshot in one view. With nothing
+compared yet the page is one EmptyState; with a filter hiding everything,
+the filtered empty state.
+
 Run detail answers four questions above the fold, in order: what failed
 (the Verdict's sentence), where and since when (its second line and the
 locations at the same tick), what changed since the last pass ("Compared
@@ -409,7 +433,9 @@ a primitive with layout or colour classes that a component prop could carry.
 - **ConfirmDialog**: shadcn `alert-dialog`. Title is the question ("Delete
   Checkout API?"), body says what is lost, the confirm button repeats the
   verb ("Delete check"). `confirmText` makes the user type a name first; only
-  deleting an organization uses it.
+  deleting an organization uses it. A wide change that loses nothing
+  (approving many screenshots at once) confirms the same way with the
+  primary button instead of the destructive one.
 - **KeyValue**: a `dl` of label and value pairs in two columns (label
   `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
@@ -445,6 +471,41 @@ a primitive with layout or colour classes that a component prop could carry.
   and verb in `foreground`, absolute time in `faint` with relative time in a
   tooltip, comment bodies as prose. Used by incident detail, the status page
   and draft progress.
+- **SnapshotList**: the screenshots of a review as a list in a bordered
+  panel, one 52px row per screenshot: a checkbox (for bulk decisions) and
+  the screenshot as a button holding its status dot, its name in
+  `foreground`, the test's title in `muted-foreground` truncated, and the
+  status word over the diff share, right-aligned in tabular figures
+  ("1.24%"). The open row has the `accent` background, a 2px `primary`
+  rule at its start and `aria-current`. Arrow keys and `j`/`k` move
+  through it; the list scrolls inside its panel up to the viewport's height
+  so the viewer stays in view.
+- **DiffViewer**: one screenshot against its baseline in a bordered panel.
+  Its head names the screenshot and the test, a meta row (browser,
+  platform, branch the baseline came from, diff share and pixels, the
+  threshold used), and the decision buttons (Approve as primary, Reject as
+  outline; `sm` size, the review state's badge once decided). Under it a
+  toolbar: a SegmentedControl of the four views (Side by side, Overlay,
+  Slider, Diff) and the zoom group (zoom out, the percentage as a button
+  that fits, zoom in), all `sm`. The canvas is `sunken` and as tall as
+  the screenshot fitted to its width, between 200px and 480px at `lg`
+  (360px below), and every view's images share one transform:
+  zooming or panning one pane moves the other the same way. Side by side labels its panes Baseline and
+  Actual in `type-label` `faint`; Overlay lays the actual over the
+  baseline with an opacity Slider (0 to 100%, labelled); Slider clips the
+  actual at a draggable 2px `foreground` divider that is a keyboard
+  `slider`; Diff shows the image ferridriver marked, differing pixels in
+  red over a faded baseline. A new screenshot shows the actual alone with
+  the sentence "No baseline yet. Approving makes this the baseline for
+  main."; a missing one shows an EmptyState naming why. Drag pans; Ctrl or
+  Cmd with the wheel zooms about the pointer; keyboard focus on the canvas
+  pans with the arrow keys.
+- **Keyboard shortcuts**: single keys act only while focus is outside a
+  text field and no dialog is open. A page that has them lists them in a
+  popover opened by its Shortcuts button or `?`, each as a `Kbd`. The
+  review uses `j`/`k` (next and previous screenshot), `1` to `4` (views),
+  `+`, `-` and `0` (zoom in, out, fit), `x` (select), `a` and `r`
+  (approve, reject the open screenshot).
 - **Tabs**: underline tabs with a 2px `foreground` indicator. `PageTabs`
   for route-level views under the header; the registry's `line` tabs for
   views of one object's data, such as a run's result. Never for filtering a
@@ -472,7 +533,10 @@ a primitive with layout or colour classes that a component prop could carry.
   A busy button keeps its label and adds a spinner; progress text ends with the
   ellipsis character ("Saving…").
 - Status words: checks are Passing, Degraded, Failing, Paused; runs are
-  Passed, Degraded, Failed; incidents are Open, Acknowledged, Resolved.
+  Passed, Degraded, Failed; incidents are Open, Acknowledged, Resolved;
+  screenshots are Passed, Changed, New, Missing; their review is
+  Unreviewed, Approved, Rejected. A diff share is a percentage with two
+  decimals ("1.24%", "under 0.01%" when above zero but too small to show).
 - Messages say what happened and what to do, in that order, in one or two
   sentences, without "Oops", exclamation marks, or blame. Error states include
   the server's message and, when present, the request ID in mono.

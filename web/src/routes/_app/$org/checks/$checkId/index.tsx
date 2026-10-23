@@ -10,6 +10,7 @@ import {
   environmentsQuery,
   locationsQuery,
   tunnelQuery,
+  visualComparisonsQuery,
   vitalsQuery,
 } from "#/api/queries";
 import type { Check, CheckTest } from "#/api/queries";
@@ -297,6 +298,8 @@ function CheckDetail() {
   const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });
   const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter));
   const tests = useQuery({ ...checkTestsQuery(org, checkId), enabled: check.kind === "browser" });
+  const visual = useQuery({ ...visualComparisonsQuery(org, { check: checkId }), enabled: check.kind === "browser" });
+  const unreviewed = visual.data?.summary.unreviewed ?? 0;
   const { runNow } = useCheckActions(org, check);
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
   const environment = useQuery({ ...environmentsQuery(org), enabled: Boolean(check.environmentId) }).data?.find(
@@ -365,7 +368,7 @@ function CheckDetail() {
         }
       />
 
-      {(check.openIncident || muted) && (
+      {(check.openIncident || muted || unreviewed > 0) && (
         <div className="mb-6 flex flex-col gap-2">
           {check.openIncident && (
             <InlineAlert
@@ -382,6 +385,23 @@ function CheckDetail() {
               }
             >
               {check.locations.length > 1 && where(check)}
+            </InlineAlert>
+          )}
+          {unreviewed > 0 && (
+            <InlineAlert
+              tone="warn"
+              title={`${unreviewed} ${unreviewed === 1 ? "screenshot changed" : "screenshots changed"}`}
+              action={
+                <Link
+                  to="/$org/checks/$checkId/visual"
+                  params={{ org, checkId }}
+                  className="inline-flex items-center gap-1 font-medium text-link"
+                >
+                  Review screenshots <ArrowRight className="size-3.5" />
+                </Link>
+              }
+            >
+              Approve a change to make it the baseline, or reject it as a regression.
             </InlineAlert>
           )}
           {muted && (
@@ -531,6 +551,15 @@ function CheckDetail() {
           id="tests"
           title="Tests"
           description="Each test in the script over the check's latest 50 runs. Flaky means it failed, then passed on a retry."
+          actions={
+            (visual.data?.summary.total ?? 0) > 0 && (
+              <Button variant="outline" asChild>
+                <Link to="/$org/checks/$checkId/visual" params={{ org, checkId }}>
+                  Visual review
+                </Link>
+              </Button>
+            )
+          }
         >
           <DataTable<CheckTest>
             label="Tests"

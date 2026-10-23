@@ -18,6 +18,7 @@ import {
 import { CodeDiff } from "#/components/app/code/code-diff";
 import { typescriptIntelligence } from "#/components/app/code/ts/typescript";
 import { BrowserFields, CaptureFields } from "#/components/app/check-form/browser-fields";
+import { VisualFields } from "#/components/app/check-form/visual-fields";
 import { HttpFields } from "#/components/app/check-form/http-fields";
 import { MultistepFields } from "#/components/app/check-form/multistep-fields";
 import { DnsFields, SslFields, TcpFields } from "#/components/app/check-form/network-fields";
@@ -459,6 +460,14 @@ export function CheckForm({
                   description="What a run keeps beyond its result. Failures always keep a screenshot."
                 >
                   <CaptureFields form={form} kind={kind} />
+                </FormSection>
+              )}
+              {kind === "browser" && (
+                <FormSection
+                  title="Visual comparisons"
+                  description="How the script's toHaveScreenshot calls are judged. Baselines are kept here: the first screenshot becomes the baseline, and later changes wait in the check's visual review."
+                >
+                  <VisualFields form={form} />
                 </FormSection>
               )}
             </>

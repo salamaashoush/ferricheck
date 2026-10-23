@@ -12,6 +12,7 @@ import {
   secretsQuery,
   trustPoliciesQuery,
   variablesQuery,
+  visualSettingsQuery,
 } from "#/api/queries";
 import { ValuesTable, atScope } from "#/components/app/config-values";
 import { Confirm } from "#/components/app/confirm";
@@ -20,6 +21,7 @@ import { FormSection } from "#/components/app/form";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { TrustPolicies } from "#/components/app/trust-policies";
+import { VisualSettingsSection } from "#/components/app/visual/settings";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -34,6 +36,7 @@ export const Route = createFileRoute("/_app/$org/settings/projects/$projectId")(
       context.queryClient.ensureQueryData(secretsQuery(params.org)),
       context.queryClient.ensureQueryData(environmentsQuery(params.org)),
       context.queryClient.ensureQueryData(trustPoliciesQuery(params.org, params.projectId)),
+      context.queryClient.ensureQueryData(visualSettingsQuery(params.org, params.projectId)),
     ]);
     const project = projects.find((p) => p.id === params.projectId);
     if (!project) throw notFound();
@@ -173,6 +176,8 @@ function ProjectSettings() {
           />
         ))
       )}
+
+      <VisualSettingsSection org={org} projectId={projectId} admin={admin} />
 
       <TrustPolicies org={org} projectId={projectId} environments={environments} admin={admin} />
     </Narrow>

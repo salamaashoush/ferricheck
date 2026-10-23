@@ -24,6 +24,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
         [...keys.org(org), "overview"],
         [...keys.org(org), "reports"],
         ...check,
+        ...(data.checkId ? [[...keys.visual(org), "comparisons", { check: data.checkId }]] : []),
       ];
     case "run.diagnosed":
       return [keys.runs(org), keys.incidents(org)];
@@ -54,11 +55,14 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
       return [[...keys.org(org), "agents"]];
     case "tunnel.updated":
       return [keys.tunnels(org)];
+    case "visual.updated":
+      return [keys.visual(org), ...check];
     case "suite.updated":
       return data.suiteRunId
         ? [
             [...keys.suites(org), "list"],
             [...keys.suites(org), "detail", data.suiteRunId],
+            [...keys.visual(org), "comparisons", { suiteRun: data.suiteRunId }],
           ]
         : [[...keys.suites(org), "list"]];
     default:
@@ -82,6 +86,7 @@ const EVENTS = [
   "agent.updated",
   "suite.updated",
   "tunnel.updated",
+  "visual.updated",
 ];
 
 /**

@@ -24,6 +24,7 @@ export function Confirm({
   description,
   action = "Delete",
   confirmText,
+  destructive = true,
   onConfirm,
   children,
 }: {
@@ -31,6 +32,8 @@ export function Confirm({
   description: ReactNode;
   action?: string;
   confirmText?: string;
+  /** False for a wide change that loses nothing, such as approving many. */
+  destructive?: boolean;
   onConfirm: () => void;
   children: ReactNode;
 }) {
@@ -66,7 +69,7 @@ export function Confirm({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
+            variant={destructive ? "destructive" : "default"}
             disabled={confirmText !== undefined && typed !== confirmText}
             onClick={() => {
               onConfirm();

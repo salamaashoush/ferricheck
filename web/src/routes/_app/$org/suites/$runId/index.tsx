@@ -1,9 +1,10 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowUpRight, ListChecks } from "lucide-react";
+import { ArrowRight, ArrowUpRight, ListChecks } from "lucide-react";
 import { z } from "zod";
 import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
 import { keys, orgQuery, suiteRunQuery, suiteTestsQuery } from "#/api/queries";
 import type { SuiteAttempt, SuiteRun, SuiteTest } from "#/api/queries";
 import { Confirm } from "#/components/app/confirm";
@@ -27,7 +28,7 @@ import { count, ms } from "#/lib/format";
 const FILTERS = ["failed", "flaky", "slow", "all"] as const;
 type Filter = (typeof FILTERS)[number];
 
-export const Route = createFileRoute("/_app/$org/suites/$runId")({
+export const Route = createFileRoute("/_app/$org/suites/$runId/")({
   validateSearch: z.object({
     filter: z.enum(FILTERS).optional(),
     test: z.string().optional(),
@@ -37,9 +38,9 @@ export const Route = createFileRoute("/_app/$org/suites/$runId")({
       context.queryClient.ensureQueryData(suiteRunQuery(params.org, params.runId)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
     ]);
-    return { crumb: suiteRunName(run) };
+    return { name: suiteRunName(run) };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Suite run"} · ferricheck` }] }),
+  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.name ?? "Suite run"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: SuiteRunDetail,
 });
@@ -79,6 +80,60 @@ function verdictAlert(run: SuiteRun) {
     default:
       return run.reason ? <InlineAlert tone="info" title={run.reason} /> : null;
   }
+}
+
+/** Where the run's screenshots stand, with the way to their review. */
+function ScreenshotsAlert({ org, runId, visual }: { org: string; runId: string; visual: Schemas["VisualSummary"] }) {
+  const outstanding = visual.unreviewed + visual.missing;
+  const link = (
+    <Link
+      to="/$org/suites/$runId/visual"
+      params={{ org, runId }}
+      className="inline-flex items-center gap-1 font-medium text-link"
+    >
+      {outstanding > 0 ? "Review screenshots" : "Open visual review"} <ArrowRight className="size-3.5" />
+    </Link>
+  );
+  if (outstanding > 0)
+    return (
+      <InlineAlert
+        tone={visual.missing > 0 ? "bad" : "warn"}
+        title={`${count(outstanding)} ${outstanding === 1 ? "screenshot needs" : "screenshots need"} review`}
+        action={link}
+      >
+        {[
+          visual.changed > 0 && `${count(visual.changed)} changed`,
+          visual.new > 0 && `${count(visual.new)} new`,
+          visual.missing > 0 && `${count(visual.missing)} not taken`,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      </InlineAlert>
+    );
+  if (visual.rejected > 0)
+    return (
+      <InlineAlert
+        tone="bad"
+        title={`${count(visual.rejected)} screenshot ${visual.rejected === 1 ? "change was" : "changes were"} rejected`}
+        action={link}
+      />
+    );
+  const changes = visual.changed + visual.new;
+  return (
+    <InlineAlert
+      tone="ok"
+      title={
+        changes > 0
+          ? changes === 1
+            ? "The screenshot change is approved"
+            : `All ${count(changes)} screenshot changes are approved`
+          : visual.total === 1
+            ? "The screenshot matches its baseline"
+            : `All ${count(visual.total)} screenshots match their baselines`
+      }
+      action={link}
+    />
+  );
 }
 
 function shown(tests: SuiteTest[], filter: Filter): SuiteTest[] {
@@ -126,8 +181,8 @@ function SuiteRunDetail() {
       cell: (test) => (
         <div className="flex min-w-0 flex-col py-1">
           <Link
-            to="/$org/suites/$runId"
-            params={{ org, runId }}
+            from={Route.fullPath}
+            to="."
             search={(previous) => ({ ...previous, test: test.testId })}
             replace
             className={`truncate ${rowLink}`}
@@ -190,6 +245,7 @@ function SuiteRunDetail() {
           <Section id="progress">
             <div className="flex flex-col gap-3">
               {verdictAlert(run)}
+              {run.visual && <ScreenshotsAlert org={org} runId={runId} visual={run.visual} />}
               <SuiteProgress counts={run.counts} />
               <StatStrip
                 items={[

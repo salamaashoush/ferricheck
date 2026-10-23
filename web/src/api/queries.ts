@@ -18,6 +18,7 @@ export const keys = {
   sessions: (org: string) => ["org", org, "sessions"] as const,
   suites: (org: string) => ["org", org, "suites"] as const,
   tunnels: (org: string) => ["org", org, "tunnels"] as const,
+  visual: (org: string) => ["org", org, "visual"] as const,
 };
 
 export const meQuery = queryOptions({
@@ -519,6 +520,29 @@ export const testQuery = (org: string, id: string) =>
   queryOptions({
     queryKey: [...keys.suites(org), "tests", id],
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/tests/{id}", { params: { path: { org, id } } })),
+  });
+
+export type VisualScope = { suiteRun: string } | { check: string };
+export type VisualComparison = Schemas["VisualComparison"];
+export type VisualComparisons = Schemas["VisualComparisons"];
+
+/** Every screenshot comparison of a suite run or a browser check, passed
+ * ones included, with counts; the review page filters them itself. */
+export const visualComparisonsQuery = (org: string, scope: VisualScope) =>
+  queryOptions({
+    queryKey: [...keys.visual(org), "comparisons", scope],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/visual/comparisons", {
+          params: { path: { org }, query: { ...scope, status: "passed,changed,new,missing" } },
+        }),
+      ),
+  });
+
+export const visualSettingsQuery = (org: string, project: string) =>
+  queryOptions({
+    queryKey: [...keys.visual(org), "settings", project],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/projects/{id}/visual", { params: { path: { org, id: project } } })),
   });
 
 export const sessionsQuery = queryOptions({

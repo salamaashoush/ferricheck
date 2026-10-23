@@ -74,6 +74,47 @@ export const DEFAULT_ACCESSIBILITY_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag
 
 export type VariableRow = { name: string; value: string };
 
+/** A browser check's screenshot options as the form edits them: masks one
+ * selector per line, the allowed share of pixels as a percentage. */
+export type VisualValues = {
+  policy: "alert" | "record";
+  mask: string;
+  threshold: number | undefined;
+  maxDiffPercent: number | undefined;
+  maxDiffPixels: number | undefined;
+};
+
+export function emptyVisual(): VisualValues {
+  return { policy: "alert", mask: "", threshold: undefined, maxDiffPercent: undefined, maxDiffPixels: undefined };
+}
+
+function visualValues(visual: Schemas["VisualOptions"] | null | undefined): VisualValues {
+  if (!visual) return emptyVisual();
+  return {
+    policy: visual.policy ?? "alert",
+    mask: (visual.mask ?? []).join("\n"),
+    threshold: visual.threshold ?? undefined,
+    maxDiffPercent: visual.maxDiffPixelRatio != null ? Number((visual.maxDiffPixelRatio * 100).toFixed(4)) : undefined,
+    maxDiffPixels: visual.maxDiffPixels ?? undefined,
+  };
+}
+
+/** The API's options, or nothing when the form keeps every default. */
+function visualOf(values: VisualValues): Schemas["VisualOptions"] | undefined {
+  const mask = values.mask
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const options: Schemas["VisualOptions"] = {
+    policy: values.policy,
+    ...(mask.length > 0 ? { mask } : {}),
+    ...(values.threshold != null ? { threshold: values.threshold } : {}),
+    ...(values.maxDiffPercent != null ? { maxDiffPixelRatio: values.maxDiffPercent / 100 } : {}),
+    ...(values.maxDiffPixels != null ? { maxDiffPixels: values.maxDiffPixels } : {}),
+  };
+  return Object.keys(options).length === 1 && values.policy === "alert" ? undefined : options;
+}
+
 export type CheckValues = {
   kind: CheckKind;
   name: string;
@@ -117,6 +158,7 @@ export type CheckValues = {
     /** Kept as saved; set through the API. */
     tls: TlsOptions | undefined;
     traceHosts: string[];
+    visual: VisualValues;
   };
   performance: { url: string; device: Schemas["Device"]; budgets: Budget[]; capture: CapturePolicy };
   heartbeat: { periodSeconds: number; graceSeconds: number };
@@ -228,6 +270,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       context: emptyContext(),
       tls: undefined,
       traceHosts: [],
+      visual: emptyVisual(),
     },
     performance: {
       url: "https://",
@@ -345,6 +388,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       context: contextValues(check.config.context),
       tls: check.config.tls ?? undefined,
       traceHosts: check.config.traceHosts ?? [],
+      visual: visualValues(check.config.visual),
     };
   if (check.kind === "performance")
     values.performance = {
@@ -486,6 +530,7 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
           context: contextOf(values.browser.context),
           tls: values.browser.tls,
           traceHosts: values.browser.traceHosts.length > 0 ? values.browser.traceHosts : undefined,
+          visual: visualOf(values.browser.visual),
         },
       };
     case "performance":
@@ -626,6 +671,15 @@ const ACCESSIBILITY_FIELDS: Record<string, string> = {
  * The form field an API error's `field` (`config.url`,
  * `config.assertions.2`) belongs to, for a check of `kind`.
  */
+/** The form's name for each screenshot option the API names. */
+const VISUAL_FIELDS: Record<string, keyof VisualValues> = {
+  policy: "policy",
+  mask: "mask",
+  threshold: "threshold",
+  maxDiffPixelRatio: "maxDiffPercent",
+  maxDiffPixels: "maxDiffPixels",
+};
+
 export function formField(kind: CheckKind, field: string): string | undefined {
   const [head, key, rest] = field.split(".");
   if (head !== "config") return field;
@@ -634,6 +688,8 @@ export function formField(kind: CheckKind, field: string): string | undefined {
   if (kind === "accessibility" && key && ACCESSIBILITY_FIELDS[key]) return `accessibility.${ACCESSIBILITY_FIELDS[key]}`;
   if (kind === "browser" && key === "context")
     return rest && CONTEXT_FIELDS[rest] ? `browser.context.${CONTEXT_FIELDS[rest]}` : undefined;
+  if (kind === "browser" && key === "visual")
+    return rest && VISUAL_FIELDS[rest] ? `browser.visual.${VISUAL_FIELDS[rest]}` : "browser.visual.policy";
   if ((kind === "http" || kind === "dns" || kind === "ssl" || kind === "tcp") && key === "assertions")
     return `${kind}.assertions`;
   if (kind === "multistep" && key === "steps") return "multistep.steps";

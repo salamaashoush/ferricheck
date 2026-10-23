@@ -55,6 +55,16 @@ export function percent(value: number | null | undefined): string {
   return `${(Math.floor(value * scale + 1e-9) / scale).toFixed(digits)}%`;
 }
 
+/** A share of pixels as a percentage with two decimals: "1.24%", "under
+ * 0.01%" when something differs but too little to show, "0%" when nothing. */
+export function share(ratio: number | null | undefined): string {
+  if (ratio == null) return "";
+  if (ratio <= 0) return "0%";
+  const value = ratio * 100;
+  if (value < 0.01) return "under 0.01%";
+  return `${value.toFixed(2)}%`;
+}
+
 export function count(value: number): string {
   return number.format(value);
 }

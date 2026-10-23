@@ -43,7 +43,11 @@ function Strip() {
 }
 
 /** Shown while a route's loader runs, shaped like the template it becomes. */
-export function PageSkeleton({ template }: { template: "dashboard" | "list" | "detail" | "form" | "settings" }) {
+export function PageSkeleton({
+  template,
+}: {
+  template: "dashboard" | "list" | "detail" | "form" | "settings" | "review";
+}) {
   const body = {
     dashboard: (
       <>
@@ -70,6 +74,27 @@ export function PageSkeleton({ template }: { template: "dashboard" | "list" | "d
         <Skeleton className="mt-8 h-56 w-full rounded-lg" />
         <Skeleton className="mt-8 mb-3 h-5 w-24" />
         <TableSkeleton rows={5} />
+      </>
+    ),
+    review: (
+      <>
+        <Skeleton className="mb-6 h-12 w-full" />
+        <Strip />
+        <Skeleton className="mt-8 mb-3 h-9 w-96 max-w-full" />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <div className="flex flex-col gap-px overflow-hidden rounded-lg border bg-border">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="flex h-[52px] items-center gap-3 bg-card px-3">
+                <Skeleton className="size-4" />
+                <div className="flex flex-1 flex-col gap-1.5">
+                  <Skeleton className="h-3.5 w-28" />
+                  <Skeleton className="h-3 w-40" />
+                </div>
+              </div>
+            ))}
+          </div>
+          <Skeleton className="h-[360px] w-full rounded-lg lg:h-[560px]" />
+        </div>
       </>
     ),
     form: (
