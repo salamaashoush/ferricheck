@@ -3,6 +3,7 @@
 
 pub mod accessibility;
 pub mod assertion;
+pub mod browser;
 pub mod capture;
 pub mod check;
 pub mod compare;

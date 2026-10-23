@@ -223,6 +223,11 @@ pub struct BrowserConfig {
   pub script: String,
   #[serde(default)]
   pub browser: BrowserName,
+  /// Runs the script on each of these browsers in one run, every test a
+  /// result per browser; the run fails when any of them does. Empty runs on
+  /// `browser` alone. Saved with `browser` as the first of them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub browsers: Vec<BrowserName>,
   #[serde(default)]
   pub capture: crate::capture::CapturePolicy,
   #[serde(default, skip_serializing_if = "BrowserContext::is_empty")]
@@ -238,6 +243,31 @@ pub struct BrowserConfig {
   /// change does to the run.
   #[serde(default, skip_serializing_if = "crate::visual::VisualOptions::is_default")]
   pub visual: crate::visual::VisualOptions,
+}
+
+impl BrowserConfig {
+  /// The browsers a run launches, in a fixed order.
+  #[must_use]
+  pub fn targets(&self) -> Vec<BrowserName> {
+    if self.browsers.is_empty() {
+      vec![self.browser]
+    } else {
+      self.browsers.clone()
+    }
+  }
+
+  /// `browsers` in a fixed order without repeats, `browser` the first of
+  /// them, and a list of one saved as `browser` alone.
+  fn normalize_browsers(&mut self) {
+    let chosen: Vec<BrowserName> = BrowserName::ALL
+      .into_iter()
+      .filter(|browser| self.browsers.contains(browser))
+      .collect();
+    if let Some(first) = chosen.first() {
+      self.browser = *first;
+    }
+    self.browsers = if chosen.len() > 1 { chosen } else { Vec::new() };
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,6 +424,29 @@ pub struct BrowserContext {
   /// How many times slower the page's CPU runs, from 2 to 20. Chromium only.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub cpu_slowdown: Option<u8>,
+  /// `prefers-reduced-motion` as the page sees it. Not on Firefox.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reduced_motion: Option<crate::browser::ReducedMotion>,
+  /// Granted to every page without a prompt.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub permissions: Vec<crate::browser::Permission>,
+  /// The page has no network: `navigator.onLine` is false and every
+  /// request fails, so a check can watch an offline mode.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub offline: bool,
+  /// Replaces the browser's user agent, and the device's.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub user_agent: Option<String>,
+  /// The name of one of the project's storage states: the page starts with
+  /// its cookies and local storage, signed in without a sign-in step.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub storage_state: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub har: Option<crate::browser::HarReplay>,
+  /// Only where the runner sends browser traffic out itself: a sandbox, a
+  /// tunnel or an egress proxy carries it instead.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<crate::browser::Proxy>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
@@ -417,6 +470,8 @@ impl BrowserContext {
     blank(&mut self.locale);
     blank(&mut self.timezone);
     blank(&mut self.base_url);
+    blank(&mut self.user_agent);
+    blank(&mut self.storage_state);
     self.extra_headers.retain(|header| !header.name.trim().is_empty());
     if self
       .viewport
@@ -476,25 +531,72 @@ impl BrowserContext {
         message: "the CPU slowdown is between 2 and 20 times".to_owned(),
       });
     }
+    if let Some(agent) = &self.user_agent {
+      crate::browser::validate_user_agent(agent)?;
+    }
+    if let Some(name) = &self.storage_state {
+      crate::browser::validate_file_reference(name, "storageState")?;
+    }
+    if let Some(har) = &mut self.har {
+      har.validate()?;
+    }
+    if let Some(proxy) = &mut self.proxy {
+      proxy.validate()?;
+    }
+    if self.offline
+      && self
+        .har
+        .as_ref()
+        .is_some_and(|har| har.not_found == crate::browser::HarNotFound::Fallback)
+    {
+      return Err(ConfigError::Invalid {
+        field: "config.context.har.notFound".to_owned(),
+        message: "an offline page cannot fall back to the network".to_owned(),
+      });
+    }
     Ok(())
   }
 
-  /// Throttling needs Chrome's debugging protocol, which only Chromium speaks.
-  fn check_browser(&self, browser: BrowserName) -> Result<(), ConfigError> {
-    if browser == BrowserName::Chromium {
-      return Ok(());
-    }
-    let field = if self.network.is_some() {
-      "config.context.network"
-    } else if self.cpu_slowdown.is_some() {
-      "config.context.cpuSlowdown"
-    } else {
-      return Ok(());
+  /// What each browser can emulate through ferridriver: throttling needs
+  /// Chrome's debugging protocol, Firefox's `WebDriver` `BiDi` has no
+  /// command for the colour scheme or reduced motion, and `WebKit` grants only
+  /// some permissions.
+  fn check_browsers(&mut self, browsers: &[BrowserName]) -> Result<(), ConfigError> {
+    let invalid = |field: &str, message: &str| {
+      Err(ConfigError::Invalid {
+        field: format!("config.context.{field}"),
+        message: message.to_owned(),
+      })
     };
-    Err(ConfigError::Invalid {
-      field: field.to_owned(),
-      message: "throttling needs Chromium".to_owned(),
-    })
+    if browsers.iter().any(|browser| *browser != BrowserName::Chromium) {
+      if self.network.is_some() {
+        return invalid("network", "throttling needs Chromium");
+      }
+      if self.cpu_slowdown.is_some() {
+        return invalid("cpuSlowdown", "throttling needs Chromium");
+      }
+    }
+    if browsers.contains(&BrowserName::Firefox) {
+      if self.color_scheme.is_some() {
+        return invalid(
+          "colorScheme",
+          "Firefox cannot emulate a colour scheme; drop Firefox or the scheme",
+        );
+      }
+      if self.reduced_motion.is_some() {
+        return invalid(
+          "reducedMotion",
+          "Firefox cannot emulate reduced motion; drop Firefox or the setting",
+        );
+      }
+    }
+    if browsers.contains(&BrowserName::Webkit) && self.ignore_https_errors {
+      return invalid(
+        "ignoreHttpsErrors",
+        "ferridriver does not ignore HTTPS errors on WebKit; drop WebKit or the setting",
+      );
+    }
+    crate::browser::validate_permissions(&mut self.permissions, browsers)
   }
 }
 
@@ -863,14 +965,8 @@ impl CheckConfig {
   pub const fn capture(&self) -> Option<crate::capture::CapturePolicy> {
     match self {
       Self::Browser(config) => Some(config.capture),
-      Self::Performance(config) => Some(crate::capture::CapturePolicy {
-        trace: config.capture.trace,
-        video: crate::capture::CaptureMode::Never,
-      }),
-      Self::Accessibility(config) => Some(crate::capture::CapturePolicy {
-        trace: config.capture.trace,
-        video: crate::capture::CaptureMode::Never,
-      }),
+      Self::Performance(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
+      Self::Accessibility(config) => Some(crate::capture::CapturePolicy::trace_only(config.capture.trace)),
       Self::Http(_) | Self::Tcp(_) | Self::Heartbeat(_) | Self::Dns(_) | Self::Ssl(_) | Self::Multistep(_) => None,
     }
   }
@@ -980,8 +1076,10 @@ impl CheckConfig {
         if config.script.len() > MAX_SCRIPT_BYTES {
           return Err(ConfigError::ScriptTooLarge);
         }
+        config.normalize_browsers();
         config.context.validate()?;
-        config.context.check_browser(config.browser)?;
+        let targets = config.targets();
+        config.context.check_browsers(&targets)?;
         config.tls.validate("config.tls")?;
         validate_trace_hosts(&mut config.trace_hosts)?;
         config
@@ -1238,6 +1336,140 @@ mod tests {
     } }))
     .unwrap();
     config.validate().unwrap();
+  }
+
+  fn browser_config(config: &serde_json::Value) -> CheckConfig {
+    serde_json::from_value(serde_json::json!({ "kind": "browser", "config": config })).unwrap()
+  }
+
+  #[test]
+  fn validates_what_the_page_may_do_and_where_it_starts() {
+    let mut config = browser_config(&serde_json::json!({
+      "script": "x",
+      "context": { "reducedMotion": "reduce", "permissions": ["notifications", "clipboard-read", "notifications"],
+                   "offline": true, "userAgent": "AcmeBot/1.0", "storageState": "signed-in",
+                   "har": { "archive": "checkout.har", "url": "**/api/**" },
+                   "proxy": { "server": "http://proxy.example.com:3128", "username": "acme", "password": "{{PROXY_PASSWORD}}" } }
+    }));
+    config.validate().unwrap();
+    let CheckConfig::Browser(browser) = &config else {
+      panic!("not a browser check")
+    };
+    assert_eq!(
+      browser.context.permissions,
+      [
+        crate::browser::Permission::Notifications,
+        crate::browser::Permission::ClipboardRead
+      ]
+    );
+    assert_eq!(config.references().into_iter().collect::<Vec<_>>(), ["PROXY_PASSWORD"]);
+    let round = CheckConfig::from_parts(CheckKind::Browser, config.body()).unwrap();
+    assert_eq!(round, config);
+
+    let bad = [
+      (serde_json::json!({ "permissions": ["bluetooth"] }), None),
+      (
+        serde_json::json!({ "userAgent": "two\nlines" }),
+        Some("config.context.userAgent"),
+      ),
+      (
+        serde_json::json!({ "storageState": "a b" }),
+        Some("config.context.storageState"),
+      ),
+      (
+        serde_json::json!({ "har": { "archive": "" } }),
+        Some("config.context.har.archive"),
+      ),
+      (
+        serde_json::json!({ "offline": true, "har": { "archive": "x.har", "notFound": "fallback" } }),
+        Some("config.context.har.notFound"),
+      ),
+      (
+        serde_json::json!({ "proxy": { "server": "ftp://p" } }),
+        Some("config.context.proxy.server"),
+      ),
+    ];
+    for (context, field) in bad {
+      let parsed = serde_json::from_value::<CheckConfig>(
+        serde_json::json!({ "kind": "browser", "config": { "script": "x", "context": context.clone() } }),
+      );
+      match (parsed, field) {
+        (Err(_), None) => {},
+        (Ok(mut config), Some(field)) => {
+          assert_eq!(
+            config.validate().unwrap_err().field().as_deref(),
+            Some(field),
+            "{context}"
+          );
+        },
+        (parsed, field) => panic!("{context}: {parsed:?} {field:?}"),
+      }
+    }
+  }
+
+  #[test]
+  fn browsers_are_saved_in_order_with_the_first_as_browser() {
+    let mut config = browser_config(&serde_json::json!({
+      "script": "x", "browser": "firefox", "browsers": ["webkit", "chromium", "webkit"]
+    }));
+    config.validate().unwrap();
+    let CheckConfig::Browser(browser) = &config else {
+      panic!("not a browser check")
+    };
+    assert_eq!(browser.browser, BrowserName::Chromium);
+    assert_eq!(browser.browsers, [BrowserName::Chromium, BrowserName::Webkit]);
+    assert_eq!(browser.targets(), browser.browsers);
+
+    let mut one = browser_config(&serde_json::json!({ "script": "x", "browsers": ["webkit"] }));
+    one.validate().unwrap();
+    assert_eq!(
+      one.body(),
+      serde_json::json!({ "script": "x", "browser": "webkit", "capture": one.capture().unwrap() }),
+      "a list of one is saved as the browser"
+    );
+  }
+
+  #[test]
+  fn each_browser_is_held_to_what_ferridriver_emulates_on_it() {
+    let cases = [
+      (
+        serde_json::json!(["chromium", "webkit"]),
+        serde_json::json!({ "network": { "preset": "fast-4g" } }),
+        "config.context.network",
+      ),
+      (
+        serde_json::json!(["firefox"]),
+        serde_json::json!({ "colorScheme": "dark" }),
+        "config.context.colorScheme",
+      ),
+      (
+        serde_json::json!(["chromium", "firefox"]),
+        serde_json::json!({ "reducedMotion": "reduce" }),
+        "config.context.reducedMotion",
+      ),
+      (
+        serde_json::json!(["webkit"]),
+        serde_json::json!({ "permissions": ["midi"] }),
+        "config.context.permissions",
+      ),
+      (
+        serde_json::json!(["chromium", "webkit"]),
+        serde_json::json!({ "ignoreHttpsErrors": true }),
+        "config.context.ignoreHttpsErrors",
+      ),
+    ];
+    for (browsers, context, field) in cases {
+      let mut config = browser_config(&serde_json::json!({ "script": "x", "browsers": browsers, "context": context }));
+      assert_eq!(
+        config.validate().unwrap_err().field().as_deref(),
+        Some(field),
+        "{context}"
+      );
+    }
+    let mut chromium = browser_config(&serde_json::json!({
+      "script": "x", "context": { "colorScheme": "dark", "reducedMotion": "reduce", "permissions": ["midi"], "cpuSlowdown": 4 }
+    }));
+    chromium.validate().unwrap();
   }
 
   #[test]

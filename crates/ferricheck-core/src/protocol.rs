@@ -194,6 +194,10 @@ pub struct Requirements {
   pub resource: Resource,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub browser: Option<BrowserName>,
+  /// Every browser a job launching more than one needs, `browser` among
+  /// them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub browsers: Vec<BrowserName>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub labels: Vec<String>,
   #[serde(default)]
@@ -352,6 +356,10 @@ pub struct Job {
   /// none, and from a control plane that predates visual comparisons.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub visual: Option<crate::visual::VisualJob>,
+  /// The project files the check's browser starts from (its storage
+  /// state, the archive it replays), decrypted for this job only.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub files: Vec<crate::browser::JobFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -707,6 +715,8 @@ pub enum ArtifactKind {
   Detail,
   ErrorContext,
   Log,
+  /// A test's requests and responses as a HAR archive.
+  Har,
 }
 
 impl Artifact {
@@ -778,14 +788,21 @@ mod tests {
       trace: None,
       tunnel: None,
       visual: None,
+      files: vec![crate::browser::JobFile {
+        kind: crate::browser::BrowserFileKind::StorageState,
+        name: "signed-in".into(),
+        content: r#"{"cookies":[{"name":"sid","value":"s3cr3t-cookie"}]}"#.into(),
+      }],
     };
     let value = serde_json::to_value(&job).unwrap();
     assert_eq!(value["task"]["type"], "check");
     assert_eq!(value["task"]["kind"], "tcp");
     assert_eq!(value["task"]["config"]["port"], 443);
+    assert_eq!(value["files"][0]["kind"], "storage_state");
     let back: Job = serde_json::from_value(value).unwrap();
     assert!(matches!(back.task, Task::Check { .. }));
     assert!(!format!("{job:?}").contains("s3cr3t-token"));
+    assert!(!format!("{job:?}").contains("s3cr3t-cookie"));
   }
 
   #[test]
@@ -825,6 +842,7 @@ mod tests {
         kind: JobKind::Run,
         resource: Resource::Cpu,
         browser: None,
+        browsers: Vec::new(),
         labels: Vec::new(),
         isolation: Isolation::Process,
       },

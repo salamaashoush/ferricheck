@@ -26,6 +26,13 @@ pub struct CapturePolicy {
   pub trace: CaptureMode,
   #[serde(default = "never")]
   pub video: CaptureMode,
+  /// A screenshot of each test's page as it ended. Browser checks only.
+  #[serde(default)]
+  pub screenshot: CaptureMode,
+  /// Every request and response of the run as a HAR archive, which a
+  /// project can keep to replay. Browser checks only.
+  #[serde(default = "never")]
+  pub har: CaptureMode,
 }
 
 const fn never() -> CaptureMode {
@@ -37,6 +44,21 @@ impl Default for CapturePolicy {
     Self {
       trace: CaptureMode::OnFailure,
       video: CaptureMode::Never,
+      screenshot: CaptureMode::OnFailure,
+      har: CaptureMode::Never,
+    }
+  }
+}
+
+impl CapturePolicy {
+  /// The trace alone, for the kinds that keep nothing else.
+  #[must_use]
+  pub const fn trace_only(trace: CaptureMode) -> Self {
+    Self {
+      trace,
+      video: CaptureMode::Never,
+      screenshot: CaptureMode::Never,
+      har: CaptureMode::Never,
     }
   }
 }
@@ -72,6 +94,12 @@ pub struct CaptureDirective {
   pub trace: Keep,
   #[serde(default = "keep_never")]
   pub video: Keep,
+  /// A control plane that predates screenshot policies keeps a failing
+  /// run's screenshot, as before.
+  #[serde(default)]
+  pub screenshot: Keep,
+  #[serde(default = "keep_never")]
+  pub har: Keep,
 }
 
 const fn keep_never() -> Keep {
@@ -124,6 +152,8 @@ impl CapturePolicy {
     CaptureDirective {
       trace: keep(self.trace, true),
       video: keep(self.video, false),
+      screenshot: keep(self.screenshot, false),
+      har: keep(self.har, false),
     }
   }
 }
@@ -160,6 +190,7 @@ mod tests {
     let policy = CapturePolicy {
       trace: CaptureMode::OnFailure,
       video: CaptureMode::OnFailure,
+      ..CapturePolicy::default()
     };
     let busy = CaptureState {
       kept_failures: 3,
@@ -180,15 +211,24 @@ mod tests {
     let policy = CapturePolicy {
       trace: CaptureMode::OnRetry,
       video: CaptureMode::OnRetry,
+      screenshot: CaptureMode::OnRetry,
+      har: CaptureMode::OnRetry,
     };
     assert_eq!(policy.directive(state()).trace, Keep::Never);
+    assert_eq!(policy.directive(state()).har, Keep::Never);
     let retry = CaptureState { attempt: 1, ..state() };
     assert_eq!(policy.directive(retry).video, Keep::Always);
+    assert_eq!(policy.directive(retry).screenshot, Keep::Always);
+    assert_eq!(policy.directive(retry).har, Keep::Always);
   }
 
   #[test]
   fn an_old_check_reads_with_the_default_policy() {
-    let policy: CapturePolicy = serde_json::from_str("{}").unwrap();
+    let policy: CapturePolicy = serde_json::from_str(r#"{"trace":"on_failure","video":"never"}"#).unwrap();
     assert_eq!(policy, CapturePolicy::default());
+    assert_eq!(policy.directive(state()).screenshot, Keep::OnFailure);
+    assert_eq!(policy.directive(state()).har, Keep::Never);
+    let directive: CaptureDirective = serde_json::from_str(r#"{"trace":"always","video":"never"}"#).unwrap();
+    assert_eq!((directive.screenshot, directive.har), (Keep::OnFailure, Keep::Never));
   }
 }
