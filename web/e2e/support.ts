@@ -16,9 +16,18 @@ export async function open(page: Page, path: string) {
   await ready(page);
 }
 
+/**
+ * Digits no other spec on the stack has used. Specs run on every worker at
+ * once, so the millisecond alone repeats, and a thousand random values
+ * beside it collided too.
+ */
+export function unique() {
+  return `${Date.now()}${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`;
+}
+
 /** A fresh account and organization per test, so specs never share state. */
 export async function signUp(page: Page, org: string) {
-  const id = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  const id = unique();
   await open(page, "/signup");
   await page.getByLabel("Name", { exact: true }).fill("Salama");
   await page.getByLabel("Email").fill(`e2e-${id}@example.com`);

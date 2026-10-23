@@ -1,5 +1,5 @@
 import { test, expect } from "@ferridriver/test";
-import { open, signUp } from "./support";
+import { open, signUp, unique } from "./support";
 
 test("an alert channel is edited without its secret leaving the server", async ({ page }) => {
   const org = await signUp(page, "Channels");
@@ -63,7 +63,7 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
   const org = await signUp(page, "Domains");
   await open(page, `/${org}/status-pages`);
   // Slugs and domains are unique across every organization on the stack.
-  const id = Date.now();
+  const id = unique();
   await page.getByPlaceholder("Acme Status").fill(`Domains ${id}`);
   await page.getByRole("button", { name: "Create page" }).click();
   await page.getByLabel("Custom domain").fill(`Status-${id}.Example.com`);

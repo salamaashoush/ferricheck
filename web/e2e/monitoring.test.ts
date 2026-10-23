@@ -1,5 +1,5 @@
 import { test, expect } from "@ferridriver/test";
-import { apiHost, apiUrl, open, signUp } from "./support";
+import { apiHost, apiUrl, open, signUp, unique } from "./support";
 
 test("a failing check opens an incident that can be acknowledged", async ({ page }) => {
   const org = await signUp(page, "Incidents");
@@ -40,7 +40,7 @@ test("a published status page shows its components", async ({ page }) => {
   await expect(page.getByRole("heading", { name: apiHost })).toBeVisible();
 
   await open(page, `/${org}/status-pages`);
-  const title = `Status ${Date.now()}`;
+  const title = `Status ${unique()}`;
   await page.getByPlaceholder("Acme Status").fill(title);
   await page.getByRole("button", { name: "Create page" }).click();
   await expect(page.getByText("Components", { exact: true })).toBeVisible();
