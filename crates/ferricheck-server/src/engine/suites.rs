@@ -210,6 +210,14 @@ pub async fn enqueue_unit(
   delivery: i16,
   replaces: Option<Uuid>,
 ) -> sqlx::Result<Uuid> {
+  // The next ordinal is read from the run's units, so units of one run
+  // queued at once (workers failing together) take the run's row first:
+  // otherwise both read the same one and the second is refused. Callers
+  // already hold the unit's row, and settling takes units then the run,
+  // so the order is the same everywhere.
+  sqlx::query!("SELECT id FROM suite_runs WHERE id = $1 FOR UPDATE", queue.run)
+    .fetch_one(&mut *conn)
+    .await?;
   let unit = sqlx::query_scalar!(
     "INSERT INTO suite_units (suite_run_id, ordinal, tests, expected_ms, timeout_ms, delivery, replaces)
      VALUES ($1, (SELECT coalesce(max(ordinal), 0) + 1 FROM suite_units WHERE suite_run_id = $1), $2, $3, $4, $5, $6)

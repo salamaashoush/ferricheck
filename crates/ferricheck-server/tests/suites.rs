@@ -746,6 +746,42 @@ async fn a_lost_worker_hands_out_only_what_it_left_unfinished(pool: PgPool) {
   );
 }
 
+/// Workers failing together each send their unit's tests out again, and
+/// every new unit gets an ordinal of its own rather than one losing the
+/// race for the same one and being refused.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn units_failing_at_once_all_go_out_again(pool: PgPool) {
+  let place = place(pool).await;
+  let tests: Vec<String> = (0..8).map(|n| format!("test {n}")).collect();
+  let listed: Vec<(&str, Option<&str>)> = tests.iter().map(|title| (title.as_str(), None)).collect();
+  let (manifest, listing) = ship(&place, &listed).await;
+  let started = start(&place, run_body(&manifest, &listing, &json!({}))).await;
+  let id = started.body["id"].as_str().unwrap().to_owned();
+  let jobs = lease(&place).await;
+  assert_eq!(jobs.len(), 8, "one unit a test");
+  let statuses = futures::future::join_all(jobs.iter().map(|(job, token)| {
+    outcome(
+      &place,
+      job,
+      token,
+      json!({ "exitCode": 4, "cause": "platform", "error": "the browser crashed", "seq": 0, "durationMs": 5 }),
+    )
+  }))
+  .await;
+  assert!(
+    statuses.iter().all(|status| *status == StatusCode::NO_CONTENT),
+    "{statuses:?}"
+  );
+  let units = run(&place, &id).await["units"].as_array().cloned().unwrap();
+  assert_eq!(units.len(), 16, "{units:?}");
+  let ordinals: std::collections::BTreeSet<i64> = units.iter().map(|u| u["ordinal"].as_i64().unwrap()).collect();
+  assert_eq!(ordinals.len(), 16);
+  assert_eq!(
+    units.iter().filter(|u| u["status"] == "queued" && u["delivery"] == 2).count(),
+    8
+  );
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn platform_failures_go_out_again_then_leave_the_run_unjudged(pool: PgPool) {
   let place = place(pool).await;
