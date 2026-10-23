@@ -291,6 +291,35 @@ As built:
 - The test page keeps its suites address and reads a check's tests too,
   each retry chain one run.
 
+### As built: visual comparisons
+
+Screenshot assertions ride the same model: a comparison is a result of the
+test attempt that made it, for suites and monitors alike.
+
+- **ferridriver records them.** Each `toHaveScreenshot` and
+  `toMatchSnapshot` writes a structured record on the attempt's outcome
+  (`outcome.snapshots` in the blob and stream schemas: name, status, pixels
+  differing, the thresholds used, and the expected, actual and diff images
+  as Playwright-named attachments), which the HTML report shows as a
+  comparison viewer. Under `--update-snapshots changed` a rewritten
+  baseline is still reported with its diff, which is how a monitor records
+  a change without failing.
+- **Baselines can live in ferricheck**, per project, test, screenshot,
+  browser, platform and branch, with the default branch as fallback, in
+  the blob store by digest. A job fetches its own before ferridriver starts
+  and points the screenshot path template at them; committed snapshots keep
+  working for projects that keep them in the repository.
+- **The worker keeps the images as blobs**, not artifacts: the same
+  screenshot costs nothing twice, and approving one copies nothing.
+- **Monitors adopt their first screenshot** as the baseline, and a check's
+  policy decides whether a later change fails the run or is recorded for
+  review.
+- **Review is a decision on the baseline**, not on the run: approving
+  rewrites the branch's baseline, the run's verdict stays as recorded, and
+  `ferricheck run --visual-changes` decides what screenshots left to review
+  do to CI. A branch's baselines merge into the default branch by an
+  explicit call.
+
 ## Sessions
 
 A session is a browser kept alive on a worker for someone outside the

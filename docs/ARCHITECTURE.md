@@ -635,6 +635,67 @@ this keep rendering from their own detail. Results go with their runs:
 the organization's run retention deletes them, and a dropped partition
 takes its month's results with it.
 
+## Visual comparisons
+
+A screenshot comparison is a result of the test attempt that made it, for
+suites and browser checks alike (`engine/visual.rs`, `api/visual.rs`,
+`runner/exec/visual.rs`). ferridriver judges each `toHaveScreenshot` and
+writes a record of it on the attempt's outcome (`outcome.snapshots`: name,
+status, the images as attachments, pixels differing, the thresholds used);
+ferricheck never decodes an image.
+
+**Baselines.** `projects.visual_baselines` says where a project's live:
+`repository` (shipped with the suite, as before) or `managed`. Managed
+baselines are `visual_baselines` rows, one per test (so per project,
+source and ferridriver project), screenshot name, browser, platform and
+branch, naming a blob of the organization by digest and the place under a
+job's baseline directory where ferridriver looks for it. A browser check's
+are always managed, on the project's default branch (`visual_branch`).
+
+**On the worker.** A job carries `visual` (managed or not, and the
+`--update-snapshots` mode). For a managed one the runner names its
+platform, the operating system the browser renders on (`linux` in a
+sandbox) and the architecture, and fetches `GET
+/runner/v1/jobs/{job}/baselines?platform=`: for each screenshot of the
+job's tests, the branch's baseline, else the default branch's. It puts
+them through the suite blob cache into `<job>/baselines/`, copied writable,
+and sets `expect.toHaveScreenshot.pathTemplate` to
+`<job>/baselines/{testFilePath}/{arg}{-projectName}{ext}`. The mode is
+`missing` (a missing baseline is written and passes, a difference fails),
+`default` when a missing one should fail too, and `changed` for a check
+that records changes rather than alerting: the difference is written over
+the job's copy, the test passes, and ferridriver still reports the
+baseline, the screenshot and their diff. After each test the runner hashes
+the images the records name, asks `POST /runner/v1/jobs/{job}/blobs/missing`
+which the organization lacks, uploads those as a pack, and forwards one
+`VisualRecord` per screenshot beside the event (`ForwardedEvent.visual`),
+the images left out of the attempt's artifacts. A record names a
+baseline's place relative to the baseline directory, which is what a later
+approval stores.
+
+**Recording.** The results insert returns each new attempt's id, and its
+records become `visual_comparisons` rows in the same transaction (the
+unit's batch, or the check's run): the baseline compared against and the
+branch it was found on, a digest kept only when the organization holds its
+blob, and `review = 'unreviewed'` for a change or a new screenshot with an
+image, unless an earlier comparison of the same screenshot and branch
+showed the very same image and was decided, whose decision it takes. A
+monitor's new screenshot becomes its baseline at once, `ON CONFLICT DO
+NOTHING` so two locations' first runs agree on one.
+
+**Review and merge.** `POST /visual/review` locks the comparisons, checks
+each is a change or a new screenshot with an image and, to approve, that
+its project's baselines are managed, then upserts the baseline of each
+screenshot's branch (the newest comparison when two name one), marks the
+decision on every unreviewed comparison of the same screenshot and image,
+audits and publishes `visual.updated`, all in one transaction. An agent's
+review always takes the confirmation of destructive changes, an API key's
+past ten comparisons. `POST /visual/baselines/merge` moves a branch's
+baselines onto the default branch under the project's row lock, replacing
+those of the same screenshots. `visual:approve` is the scope of both.
+Comparisons go with their attempts (and so with run retention); the blob
+sweep leaves any digest a baseline or a comparison names.
+
 ## Variables, secrets and environments
 
 A check reads `{{NAME}}` in its HTTP, multistep, TCP, DNS and SSL fields
@@ -1053,6 +1114,6 @@ delivered the request.
   image only.
 - `ferricheck`: the binary (`serve`, `runner`, `tunnel`, `migrate`) and the CLI that
   drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
-  `session`, `skills`), each with `--output json`.
+  `session`, `visual`, `skills`), each with `--output json`.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.
