@@ -78,6 +78,13 @@ and secrets backends.
   steps (`ferridriver-bdd/src/steps/storage.rs`) paste values into a
   single-quoted literal escaping only quotes, so a line break ends it.
   Embed them as JSON, as `fill` now does.
+- **A runner killed outright leaves its sessions' browsers running** until
+  a runner starts again on its work directory and sweeps them; a runner
+  replaced on a fresh machine or directory never does. Ending, timing out
+  and failing over a session all close its browser (`e2e.rs`,
+  `no_browser_outlives_its_session`). `ferridriver browser serve` and
+  `mcp` could exit when their parent goes (a pipe on stdin the runner
+  holds), so nothing depends on a restart.
 - **`ferricheck session open` gives up on the first refusal.** Admission
   answers `429 no_capacity` with `Retry-After` while a pool is busy; the
   CLI should ask again within `--timeout`, as the web e2e spec now does.

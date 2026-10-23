@@ -49,6 +49,20 @@ impl Process {
     let _ = self.child.start_kill();
     let _ = self.child.wait().await;
   }
+
+  /// Asks it to stop, as an operator would, and kills it if it has not
+  /// within a few seconds.
+  async fn stop(&mut self) {
+    if let Some(pid) = self.child.id() {
+      let _ = Command::new("kill").arg("-TERM").arg(pid.to_string()).status().await;
+    }
+    if tokio::time::timeout(Duration::from_secs(15), self.child.wait())
+      .await
+      .is_err()
+    {
+      self.kill().await;
+    }
+  }
 }
 
 pub struct Stack {
@@ -194,12 +208,16 @@ impl Stack {
     &mut self.processes[index]
   }
 
-  /// Stops the processes a scenario started, leaving the replicas.
+  /// Stops the processes a scenario started, leaving the replicas, and
+  /// the browsers of sessions whose runner was killed outright: a runner
+  /// ends those only when one starts again on its work directory, which
+  /// these never do.
   pub async fn stop_processes(&mut self) {
     for process in &mut self.processes {
-      process.kill().await;
+      process.stop().await;
     }
     self.processes.clear();
+    reap_sessions(&self.work.join("runners")).await;
   }
 
   pub async fn stop(&mut self) {
@@ -239,6 +257,28 @@ impl Stack {
       }
     }
     json!({ "replicasMiB": replicas, "processesAndChildrenMiB": runners.round(), "systemUsedGiB": system_used_gib().await })
+  }
+}
+
+/// Ends what each runner's session registry (`<work dir>/sessions/<job>/
+/// children.pid`) says it started and is still a ferridriver process.
+async fn reap_sessions(runners: &Path) {
+  let Ok(dirs) = std::fs::read_dir(runners) else {
+    return;
+  };
+  for runner in dirs.flatten() {
+    let Ok(sessions) = std::fs::read_dir(runner.path().join("sessions")) else {
+      continue;
+    };
+    for session in sessions.flatten() {
+      let pids = std::fs::read_to_string(session.path().join("children.pid")).unwrap_or_default();
+      for pid in pids.split_whitespace() {
+        let named = Command::new("ps").args(["-p", pid, "-o", "comm="]).output().await;
+        if named.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("ferridriver")) {
+          let _ = Command::new("kill").arg("-TERM").arg(pid).status().await;
+        }
+      }
+    }
   }
 }
 
