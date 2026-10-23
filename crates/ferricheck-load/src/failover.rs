@@ -27,6 +27,30 @@ async fn holders(pool: &sqlx::PgPool, ids: &[String]) -> anyhow::Result<Vec<Opti
   Ok(rows.into_iter().map(|row| row.relay_url).collect())
 }
 
+/// How long after the kill every session's runner socket was held by the
+/// replica left, reconnected through the balancer.
+async fn sessions_moved(
+  pool: &sqlx::PgPool,
+  ids: &[String],
+  survivor: &str,
+  killed_at: Instant,
+) -> anyhow::Result<Duration> {
+  loop {
+    let held = holders(pool, ids).await?;
+    if held
+      .iter()
+      .all(|url| url.as_deref().is_some_and(|u| survivor.starts_with(u)))
+    {
+      return Ok(killed_at.elapsed());
+    }
+    anyhow::ensure!(
+      killed_at.elapsed() < Duration::from_mins(2),
+      "sessions still on the dead replica: {held:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+  }
+}
+
 /// Results the run has, by number: one per test once it is over.
 async fn progress(org: &Org, run: &str) -> anyhow::Result<(i64, String)> {
   let summary = org.get(&format!("suite-runs/{run}")).await?.ok("run")?;
@@ -83,22 +107,7 @@ pub async fn run(_args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   stack.kill_replica(0).await;
   println!("  killed the replica on {first}");
 
-  // Every session's runner reconnects through the balancer to the replica left.
-  let survivor = stack.replicas[1].url().to_string();
-  let moved = loop {
-    let held = holders(&pool, &ids).await?;
-    if held
-      .iter()
-      .all(|url| url.as_deref().is_some_and(|u| survivor.starts_with(u)))
-    {
-      break killed_at.elapsed();
-    }
-    anyhow::ensure!(
-      killed_at.elapsed() < Duration::from_mins(2),
-      "sessions still on the dead replica: {held:?}"
-    );
-    tokio::time::sleep(Duration::from_millis(200)).await;
-  };
+  let moved = sessions_moved(&pool, &ids, stack.replicas[1].url().as_ref(), killed_at).await?;
   let mut relayed = Vec::new();
   for session in &sessions {
     let (mut socket, _) =
