@@ -63,27 +63,29 @@ and secrets backends.
 
 ## Known defects
 
-- **Hydration race in the web e2e.** `settings.test.ts` "an API key says
-  when it expires" fails about one run in five: the spec fills the name
-  before React hydrates, hydration resets the form state, and submit reports
-  an empty name while the input shows the text. Fix the wait in
-  `web/e2e/support.ts` (or the form's initial state), not the assertion.
-- **Toasts cover form actions.** Sonner toasts stack bottom right, over
-  `FormSection` actions; two specs press keys to get past them. Move the
-  toaster or show save errors inside the form.
-- **`run-detail.test.ts` hard-codes `origin: http://localhost:3000`** on
-  its API writes, so it fails against a web server on any other port.
-- **The web e2e fallback writes to whatever `DATABASE_URL` it names.**
-  `web/e2e/ferridriver.toml` starts a control plane on
-  `localhost:5433` when nothing answers on 8080. It should refuse to start
-  without an explicit database.
-- **The built web server fixes its `/api` target at build time**
-  (`FERRICHECK_API_URL`), so the e2e build has to be made with it set.
-- **ferridriver `fill()` breaks on multi-line text**; the tunnels spec
-  works around it.
 - **ferridriver ignores test files under any directory named `target`**,
   so a work directory there breaks the sandbox; the tests use
   `data/sandbox-tests`.
-- **CI.** The `rust` job failed on 2026-10-18 in
-  `browser_checks_run_through_ferridriver` (`tests/e2e.rs:531`); confirm the
-  run for the current `main` is green.
+- **ferridriver's `page.route` misses requests the memory cache
+  answers.** Playwright disables the cache while a route is set
+  (`Network.setCacheDisabled` on Chromium, `network.setCacheBehavior` on
+  BiDi, `Network.setResourceCachingDisabled` on WebKit); ferridriver does
+  not, so a route set after a page's scripts were loaded never sees them.
+  `web/e2e/hydration.test.ts` loads its slow page in a fresh context to get
+  past it.
+- **The same quoting bug `fill` had lives elsewhere in ferridriver.** The
+  MCP steps' `select_option` (`actions::select_option`) and the BDD storage
+  steps (`ferridriver-bdd/src/steps/storage.rs`) paste values into a
+  single-quoted literal escaping only quotes, so a line break ends it.
+  Embed them as JSON, as `fill` now does.
+- **`ferricheck session open` gives up on the first refusal.** Admission
+  answers `429 no_capacity` with `Retry-After` while a pool is busy; the
+  CLI should ask again within `--timeout`, as the web e2e spec now does.
+- **Two hundred concurrent sessions are not measured.** A `cdp` session
+  costs about 365 MiB on the machine in `OPERATING.md` (Capacity), so 200
+  need around 75 GiB across the runners; the load test ran 40. Run
+  `just load sessions --sessions 200` on runner hosts with the room.
+- **CI.** The workflow's fixes (disk, debug info, the cached ferridriver,
+  the pin check) are proven only locally, by a Linux build of the test
+  binaries and `actionlint`; the first run after pushing confirms them.
+  ferridriver `ed89252d` has to be pushed first, or CI cannot fetch it.

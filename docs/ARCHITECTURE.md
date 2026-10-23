@@ -361,7 +361,10 @@ runner is a worker in the pool its location stands for.
   the offer into a 90 second lease and answers with the job itself, secrets
   included; an offer the runner has no room for is released at once, and
   one nobody acknowledges goes back to the queue within two seconds of
-  expiring.
+  expiring. That is longer than a 10 second monitor's interval, so a
+  runner never drops a claim's answer: when a freed browser slot makes it
+  ask again while a claim is out, it still reads the old answer and takes
+  its offers.
 - **Heartbeats and cancellation.** `POST /runner/v1/heartbeat` renews the
   leases of the jobs the runner lists and long-polls for up to 20 seconds.
   A trigger on `jobs` notifies `fc_cancel` whenever a held job is
