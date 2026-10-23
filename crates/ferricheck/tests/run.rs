@@ -483,7 +483,11 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     assert!(status.success());
     let generated = repository.join("generated/suite");
     write(&generated, "ferridriver.toml", "[test]\ntestDir = \"tests\"\n");
-    write(&generated, "tests/helper.ts", "export const triple = (n: number) => n * 3;\n");
+    write(
+      &generated,
+      "tests/helper.ts",
+      "export const triple = (n: number) => n * 3;\n",
+    );
     write(
       &generated,
       "tests/generated.spec.ts",

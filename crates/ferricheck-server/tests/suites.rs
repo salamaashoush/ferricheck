@@ -777,7 +777,10 @@ async fn units_failing_at_once_all_go_out_again(pool: PgPool) {
   let ordinals: std::collections::BTreeSet<i64> = units.iter().map(|u| u["ordinal"].as_i64().unwrap()).collect();
   assert_eq!(ordinals.len(), 16);
   assert_eq!(
-    units.iter().filter(|u| u["status"] == "queued" && u["delivery"] == 2).count(),
+    units
+      .iter()
+      .filter(|u| u["status"] == "queued" && u["delivery"] == 2)
+      .count(),
     8
   );
 }
