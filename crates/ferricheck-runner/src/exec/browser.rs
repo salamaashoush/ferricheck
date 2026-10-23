@@ -1766,12 +1766,21 @@ mod tests {
     let with = config_json(&config, Duration::from_secs(30), &secrets, &video(true));
     let without = config_json(&config, Duration::from_secs(30), &secrets, &video(false));
     assert_eq!(with["test"]["video"]["mode"], "on");
-    assert_eq!((with["test"]["video"]["width"].as_u64(), with["test"]["video"]["height"].as_u64()), (Some(1280), Some(720)));
+    assert_eq!(
+      (
+        with["test"]["video"]["width"].as_u64(),
+        with["test"]["video"]["height"].as_u64()
+      ),
+      (Some(1280), Some(720))
+    );
     assert!(without["test"].get("video").is_none());
     let sized = browser(&json!({ "viewport": { "width": 800, "height": 600 } }));
     let sized = config_json(&sized, Duration::from_secs(30), &secrets, &video(true));
     assert_eq!(
-      (sized["test"]["video"]["width"].as_u64(), sized["test"]["video"]["height"].as_u64()),
+      (
+        sized["test"]["video"]["width"].as_u64(),
+        sized["test"]["video"]["height"].as_u64()
+      ),
       (Some(800), Some(600)),
       "a video the page's own size has no padding"
     );

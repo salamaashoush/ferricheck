@@ -557,8 +557,14 @@ mod tests {
       "entry 1 has no `request.method`",
       "what ferridriver's replay cannot parse is refused"
     );
-    let no_status = r#"{"log":{"entries":[{"request":{"method":"GET","url":"https://a.example.com/"},"response":{}}]}}"#;
-    assert!(BrowserFileKind::Har.summarize(no_status).unwrap_err().contains("response.status"));
+    let no_status =
+      r#"{"log":{"entries":[{"request":{"method":"GET","url":"https://a.example.com/"},"response":{}}]}}"#;
+    assert!(
+      BrowserFileKind::Har
+        .summarize(no_status)
+        .unwrap_err()
+        .contains("response.status")
+    );
     let huge = format!("\"{}\"", "x".repeat(BrowserFileKind::StorageState.max_bytes()));
     assert!(
       BrowserFileKind::StorageState
