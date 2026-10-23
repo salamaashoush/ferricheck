@@ -774,7 +774,12 @@ organization's open sessions against its plan (`max_sessions` in
 `plans.rs`) and refuses with `429` past it. Then it asks whether any runner
 at the location that runs sessions, by its last advertisement, has a
 browser slot free beyond the browser work already waiting there. It asks
-again for up to five seconds, and refuses with `429` if none does. Only then
+again for up to five seconds, and refuses with `429` if none does, code
+`no_capacity` with `Retry-After: 10` (the quota's refusal is
+`quota_exceeded`), so a client that wants a session asks again then rather
+than reading the refusal as a failure. It is a `429` and not a `503` on
+purpose: a mesh or load balancer counts 5xx answers against the replica
+that gave them. Only then
 does it insert the session and its job, under the organization's row lock
 so two opens cannot both take the last place in the quota. The job runs at
 the priority of work a person waits on, with a deadline 30 seconds out: the
