@@ -3963,3 +3963,392 @@ return text;";
   })
   .await;
 }
+
+/// A runner of the organization's own location, taking work from `plane`.
+fn visual_runner(
+  plane: SocketAddr,
+  token: String,
+  shutdown: &CancellationToken,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      token,
+      concurrency: 2,
+      browsers: 1,
+      ferridriver: ferridriver(),
+      work_dir: None,
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+    },
+    shutdown.clone(),
+  ))
+}
+
+/// A page whose look the test switches: a calm banner, or a loud one in
+/// another colour, and a clock that reads differently on every request.
+async fn styled_site(loud: Arc<AtomicBool>) -> SocketAddr {
+  let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  serve(Router::new().route(
+    "/",
+    get(move || {
+      let (loud, served) = (loud.clone(), served.clone());
+      async move {
+        let (colour, text) = if loud.load(Ordering::SeqCst) {
+          ("#c2185b", "Sale ends tonight")
+        } else {
+          ("#1e3a8a", "Welcome to Acme")
+        };
+        let tick = served.fetch_add(1, Ordering::SeqCst);
+        axum::response::Html(format!(
+          r#"<!doctype html><html><head><title>Acme</title><style>
+body {{ margin: 0; font: 16px sans-serif; background: #fff; }}
+#banner {{ width: 640px; height: 160px; background: {colour}; color: #fff; padding: 24px; box-sizing: border-box; }}
+#clock {{ width: 200px; height: 40px; margin: 16px; background: #eee; }}
+</style></head><body><div id="banner">{text}</div><div id="clock">{tick} seconds past</div></body></html>"#
+        ))
+      }
+    }),
+  ))
+  .await
+}
+
+/// Ships a suite directory's files and ferridriver's listing of it, as
+/// `ferricheck run` does; returns the manifest's and listing's digests.
+async fn ship_suite(app: &TestApp, org: &str, key: &str, dir: &std::path::Path) -> (String, String) {
+  use ferricheck_core::suite::{Manifest, ManifestFile, pack_header, sha256_hex};
+  let listed = tokio::process::Command::new(ferridriver())
+    .current_dir(dir)
+    .args(["test", "--list", "--format", "json", "--no-inherit"])
+    .output()
+    .await
+    .unwrap();
+  assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+  let mut files = Vec::new();
+  let mut pack = Vec::new();
+  for name in ["ferridriver.toml", "home.spec.ts"] {
+    let bytes = std::fs::read(dir.join(name)).unwrap();
+    pack.extend_from_slice(pack_header(&sha256_hex(&bytes), bytes.len() as u64).as_bytes());
+    pack.extend_from_slice(&bytes);
+    files.push(ManifestFile {
+      path: name.to_owned(),
+      digest: sha256_hex(&bytes),
+      size: bytes.len() as u64,
+      executable: false,
+    });
+  }
+  pack.extend_from_slice(pack_header(&sha256_hex(&listed.stdout), listed.stdout.len() as u64).as_bytes());
+  pack.extend_from_slice(&listed.stdout);
+  let send = |method: Method, path: String, content_type: &'static str, body: Vec<u8>| async move {
+    let request = axum::http::Request::builder()
+      .method(method)
+      .uri(path)
+      .header("authorization", format!("Bearer {key}"))
+      .header("content-type", content_type)
+      .body(axum::body::Body::from(body))
+      .unwrap();
+    let response = tower::ServiceExt::oneshot(app.router.clone(), request).await.unwrap();
+    assert!(response.status().is_success(), "{}", response.status());
+  };
+  send(
+    Method::POST,
+    format!("/api/v1/orgs/{org}/blobs"),
+    "application/octet-stream",
+    pack,
+  )
+  .await;
+  let manifest = Manifest::new(files);
+  let digest = manifest.digest();
+  send(
+    Method::PUT,
+    format!("/api/v1/orgs/{org}/manifests/{digest}"),
+    "application/json",
+    manifest.to_bytes(),
+  )
+  .await;
+  (digest, sha256_hex(&listed.stdout))
+}
+
+/// Starts a run of the shipped suite on `main` and waits for its verdict.
+async fn suite_verdict(app: &TestApp, org: &str, key: &str, cookie: &str, suite: &(String, String)) -> Value {
+  let started = app
+    .post(
+      &format!("/api/v1/orgs/{org}/suite-runs"),
+      key,
+      json!({ "project": "default", "manifest": suite.0, "listing": suite.1, "location": "office",
+              "ci": { "branch": "main", "buildId": uuid::Uuid::now_v7().to_string() } }),
+    )
+    .await;
+  assert_eq!(started.status, StatusCode::CREATED, "{}", started.body);
+  let id = started.body["id"].as_str().unwrap().to_owned();
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+  loop {
+    let run = app
+      .get(&format!("/api/v1/orgs/{org}/suite-runs/{id}?waitSeconds=20"), cookie)
+      .await;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    if run.body["status"] != "running" {
+      return run.body;
+    }
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "the suite run never settled: {}",
+      run.body
+    );
+  }
+}
+
+async fn comparisons_of(app: &TestApp, org: &str, cookie: &str, query: &str) -> Value {
+  let response = app
+    .get(&format!("/api/v1/orgs/{org}/visual/comparisons?{query}"), cookie)
+    .await;
+  assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+  response.body
+}
+
+async fn approve(app: &TestApp, org: &str, cookie: &str, id: &Value) {
+  let approved = app
+    .post(
+      &format!("/api/v1/orgs/{org}/visual/review"),
+      cookie,
+      json!({ "comparisons": [id], "decision": "approve" }),
+    )
+    .await;
+  assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+  assert_eq!(approved.body["baselines"], 1, "{}", approved.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn suite_screenshots_are_recorded_compared_and_approved(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let loud = Arc::new(AtomicBool::new(false));
+    let site = styled_site(loud.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (_, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = visual_runner(plane, token, &shutdown);
+    let settings = app
+      .request(
+        Method::PUT,
+        &format!("/api/v1/orgs/{org}/projects/{project}/visual"),
+        Some(&cookie),
+        Some(json!({ "baselines": "managed", "branch": "main", "missing": "new" })),
+      )
+      .await;
+    assert_eq!(settings.status, StatusCode::OK, "{}", settings.body);
+    let key = app
+      .post(
+        &format!("/api/v1/orgs/{org}/api-keys"),
+        &cookie,
+        json!({ "name": "ci", "scopes": ["suites:run"] }),
+      )
+      .await
+      .body["token"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let dir = std::env::temp_dir().join(format!("ferricheck-visual-suite-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+      dir.join("ferridriver.toml"),
+      "[test]\ntestMatch = [\"*.spec.ts\"]\nretries = 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+      dir.join("home.spec.ts"),
+      format!(
+        r"import {{ test, expect }} from '@ferridriver/test';
+test('home looks right', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await expect(page.locator('#banner')).toHaveScreenshot('banner.png');
+}});
+"
+      ),
+    )
+    .unwrap();
+    let suite = ship_suite(&app, &org, &key, &dir).await;
+
+    // The first run records the screenshot as new, and passes.
+    let first = suite_verdict(&app, &org, &key, &cookie, &suite).await;
+    assert_eq!(first["status"], "passed", "{first}");
+    assert_eq!(first["visual"]["new"], 1, "{first}");
+    let first_id = first["id"].as_str().unwrap();
+    let new = comparisons_of(&app, &org, &cookie, &format!("suiteRun={first_id}")).await;
+    let shot = &new["items"][0];
+    assert_eq!(
+      (shot["status"].as_str(), shot["review"].as_str()),
+      (Some("new"), Some("unreviewed")),
+      "{new}"
+    );
+    assert_eq!(shot["name"], "banner.png");
+    let image = format!(
+      "/api/v1/orgs/{org}/visual/comparisons/{}/images/actual",
+      shot["id"].as_str().unwrap()
+    );
+    let (status, headers, bytes) = app.raw(&image, &cookie, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(&bytes[1..4], b"PNG", "the screenshot itself");
+    approve(&app, &org, &cookie, &shot["id"]).await;
+
+    // Against its baseline the same page passes.
+    let same = suite_verdict(&app, &org, &key, &cookie, &suite).await;
+    assert_eq!(same["status"], "passed", "{same}");
+    assert_eq!(same["visual"]["passed"], 1, "{same}");
+
+    // The page's CSS changes: the comparison fails its test as changed, with
+    // the baseline, the screenshot and their diff to look at.
+    loud.store(true, Ordering::SeqCst);
+    let changed = suite_verdict(&app, &org, &key, &cookie, &suite).await;
+    assert_eq!(changed["status"], "failed", "{changed}");
+    let changed_id = changed["id"].as_str().unwrap();
+    let found = comparisons_of(&app, &org, &cookie, &format!("suiteRun={changed_id}")).await;
+    let shot = &found["items"][0];
+    assert_eq!(shot["status"], "changed", "{found}");
+    assert_eq!(shot["failed"], true);
+    assert_eq!(
+      shot["images"],
+      json!({ "actual": true, "expected": true, "diff": true }),
+      "{shot}"
+    );
+    assert!(
+      shot["diffRatio"].as_f64().unwrap() > 0.1,
+      "most of the banner changed: {shot}"
+    );
+    assert_eq!(shot["baselineBranch"], "main");
+
+    // Approving the change makes it the baseline: the next run passes.
+    approve(&app, &org, &cookie, &shot["id"]).await;
+    let approved = suite_verdict(&app, &org, &key, &cookie, &suite).await;
+    assert_eq!(approved["status"], "passed", "{approved}");
+    assert_eq!(approved["visual"]["passed"], 1, "{approved}");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// Runs the check now and waits for the run its own job produced, so a
+/// run the schedule or a save queued meanwhile is never mistaken for it.
+async fn run_now(app: &TestApp, org: &str, cookie: &str, check: &str) -> Value {
+  let triggered = app
+    .post(&format!("/api/v1/orgs/{org}/checks/{check}/run"), cookie, json!({}))
+    .await;
+  assert!(triggered.status.is_success(), "{}", triggered.body);
+  let job = triggered.body["jobs"][0].as_str().unwrap().to_owned();
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+  let run = loop {
+    let view = app
+      .get(&format!("/api/v1/orgs/{org}/jobs/{job}?waitSeconds=20"), cookie)
+      .await;
+    assert_eq!(view.status, StatusCode::OK, "{}", view.body);
+    if let Some(run) = view.body["runId"].as_str() {
+      break run.to_owned();
+    }
+    assert!(
+      tokio::time::Instant::now() < deadline,
+      "job {job} never produced a run: {}",
+      view.body
+    );
+  };
+  app.get(&format!("/api/v1/orgs/{org}/runs/{run}"), cookie).await.body
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn browser_checks_compare_screenshots_with_masks_and_their_policy(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let loud = Arc::new(AtomicBool::new(false));
+    let site = styled_site(loud.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let shutdown = CancellationToken::new();
+    let runner = visual_runner(plane, token, &shutdown);
+    let script = format!(
+      r"import {{ test, expect }} from '@ferridriver/test';
+test('home looks right', async ({{ page }}) => {{
+  await page.goto('http://{site}/');
+  await expect(page).toHaveScreenshot('home.png');
+}});
+"
+    );
+    // The clock reads differently on every visit; masking it keeps the
+    // comparison about the page. A change is recorded, not alerted on.
+    let config = |policy: &str| {
+      json!({ "script": script, "visual": { "policy": policy, "mask": ["#clock"], "maxDiffPixelRatio": 0.001 } })
+    };
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Home", "kind": "browser", "intervalSeconds": 86400,
+                "locations": [location], "config": config("record") }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let check = created.body["id"].as_str().unwrap().to_owned();
+    let run = || run_now(&app, &org, &cookie, &check);
+
+    // The first screenshot becomes the baseline by itself.
+    let first = run().await;
+    assert_eq!(first["status"], "passed", "{first}");
+    let adopted = comparisons_of(&app, &org, &cookie, &format!("check={check}&review=approved")).await;
+    assert_eq!(adopted["items"][0]["status"], "new", "{adopted}");
+    assert_eq!(adopted["items"][0]["reviewVia"], "system");
+
+    // The clock moved, but it is masked: the page matches its baseline.
+    let masked = run().await;
+    assert_eq!(masked["status"], "passed", "{masked}");
+    let masked_id = masked["id"].as_str().unwrap();
+    let summary = comparisons_of(&app, &org, &cookie, &format!("run={masked_id}&status=passed")).await;
+    assert_eq!(summary["summary"]["passed"], 1, "{summary}");
+    assert_eq!(summary["summary"]["changed"], 0, "{summary}");
+
+    // The banner changes: recorded for review, and the run still passes.
+    loud.store(true, Ordering::SeqCst);
+    let recorded = run().await;
+    assert_eq!(recorded["status"], "passed", "{recorded}");
+    let recorded_id = recorded["id"].as_str().unwrap();
+    let changes = comparisons_of(&app, &org, &cookie, &format!("run={recorded_id}")).await;
+    assert_eq!(changes["items"][0]["review"], "unreviewed", "{changes}");
+    assert_eq!(changes["items"][0]["status"], "changed", "{changes}");
+    assert_eq!(changes["items"][0]["images"]["diff"], true, "{changes}");
+
+    // Alerting on it instead, the same change fails the run.
+    let updated = app
+      .request(
+        Method::PUT,
+        &format!("/api/v1/orgs/{org}/checks/{check}"),
+        Some(&cookie),
+        Some(json!({ "projectId": project, "name": "Home", "kind": "browser", "intervalSeconds": 86400,
+                     "locations": [location], "config": config("alert") })),
+      )
+      .await;
+    assert!(updated.status.is_success(), "{}", updated.body);
+    let alerted = run().await;
+    assert_eq!(alerted["status"], "failed", "{alerted}");
+    assert!(
+      alerted["error"].as_str().unwrap_or_default().contains("Screenshot comparison failed"),
+      "{alerted}"
+    );
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}

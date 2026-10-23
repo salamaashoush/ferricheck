@@ -1,0 +1,153 @@
+import { createHash } from "node:crypto";
+import { test, expect } from "@ferridriver/test";
+import type { Page } from "@ferridriver/test";
+import { open, signUp } from "./support";
+
+const sha = (algorithm: "sha1" | "sha256", text: string) => createHash(algorithm).update(text).digest("hex");
+
+/** ferridriver's stable id for a top-level test in `file`, as `--list` prints it. */
+const stableId = (file: string, title: string) =>
+  `${sha("sha1", file).slice(0, 20)}-${sha("sha1", `[project=]${file}\u001e${title}`).slice(0, 20)}`;
+
+/** A one-test suite screenshotting a banner of `colour`. */
+const spec = (colour: string) => `import { test, expect } from '@ferridriver/test';
+test('banner', async ({ page }) => {
+  await page.setContent('<body style="margin:0"><div id="banner" style="width:400px;height:120px;background:${colour}"></div></body>');
+  await expect(page.locator('#banner')).toHaveScreenshot('banner.png');
+});
+`;
+const CONFIG = "[test]\nretries = 0\n";
+
+/** Ships the suite as `ferricheck run` does, runs it on `main`, and waits for its verdict. */
+async function runSuite(page: Page, org: string, source: string): Promise<{ id: string; status: string }> {
+  const headers = { origin: new URL(page.url()).origin };
+  const base = `/api/v1/orgs/${org}`;
+  const tests = [
+    {
+      stableId: stableId("a.spec.ts", "banner"),
+      project: "",
+      file: "a.spec.ts",
+      line: 2,
+      column: null,
+      titlePath: ["a.spec.ts", "banner"],
+      tags: [],
+      annotations: [],
+      retries: 0,
+      timeout: 30000,
+      groupKey: null,
+      repeatEachIndex: 0,
+    },
+  ];
+  const listing = JSON.stringify({ schema: 1, tests, errors: [] });
+  const pack = [source, CONFIG, listing].map((text) => `${sha("sha256", text)} ${text.length}\n${text}`).join("");
+  const uploaded = await page.request.post(`${base}/blobs`, {
+    headers: { ...headers, "content-type": "application/octet-stream" },
+    data: pack,
+  });
+  expect(uploaded.status()).toBe(200);
+  const manifest = JSON.stringify({
+    files: [
+      { path: "a.spec.ts", digest: sha("sha256", source), size: source.length },
+      { path: "ferridriver.toml", digest: sha("sha256", CONFIG), size: CONFIG.length },
+    ],
+  });
+  const named = await page.request.put(`${base}/manifests/${sha("sha256", manifest)}`, {
+    headers: { ...headers, "content-type": "application/json" },
+    data: manifest,
+  });
+  expect(named.ok()).toBe(true);
+  const started = await page.request.post(`${base}/suite-runs`, {
+    headers,
+    data: {
+      project: "default",
+      manifest: sha("sha256", manifest),
+      listing: sha("sha256", listing),
+      mode: "test",
+      ci: { branch: "main", buildId: `${Date.now()}-${Math.random()}` },
+    },
+  });
+  expect(started.status()).toBe(201);
+  const run = (await started.json()) as { id: string };
+  let status = "running";
+  await expect
+    .poll(
+      async () => {
+        status = ((await (await page.request.get(`${base}/suite-runs/${run.id}`)).json()) as { status: string }).status;
+        return status;
+      },
+      { timeout: 120000 },
+    )
+    .not.toBe("running");
+  return { id: run.id, status };
+}
+
+test("screenshots are reviewed in the diff viewer and approved into baselines", async ({ page }) => {
+  const org = await signUp(page, "Visual");
+  const headers = { origin: new URL(page.url()).origin };
+  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
+  const settings = await page.request.put(`/api/v1/orgs/${org}/projects/${project!.id}/visual`, {
+    headers,
+    data: { baselines: "managed", branch: "main", missing: "new" },
+  });
+  expect(settings.status()).toBe(200);
+
+  // The first screenshot is new: the run passes and it waits for review.
+  const first = await runSuite(page, org, spec("#1e3a8a"));
+  expect(first.status).toBe("passed");
+  await open(page, `/${org}/suites/${first.id}`);
+  await expect(page.getByText("1 screenshot needs review")).toBeVisible();
+  await page.getByRole("link", { name: "Review screenshots" }).click();
+  await expect(page.getByRole("heading", { name: "Visual review", level: 1 })).toBeVisible();
+  const list = page.getByRole("list", { name: "Screenshots" });
+  await expect(list.getByRole("button", { name: /banner\.png/ })).toHaveAttribute("aria-current", "true");
+  await expect(page.getByText("No baseline yet. Approving makes this the baseline for main.")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Actual banner.png" })).toBeVisible();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByText("Approved 1 screenshot")).toBeVisible();
+  await expect(page.getByText("The change is reviewed")).toBeVisible();
+
+  // The banner changes colour: the comparison fails the test as changed.
+  const changed = await runSuite(page, org, spec("#c2185b"));
+  expect(changed.status).toBe("failed");
+  await open(page, `/${org}/suites/${changed.id}/visual`);
+  await expect(page.getByText("1 screenshot needs review")).toBeVisible();
+  await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Changed");
+  await expect(page.getByRole("group", { name: /^Baseline\./ })).toBeVisible();
+  await expect(page.getByRole("group", { name: /^Actual\./ })).toBeVisible();
+
+  // Every view from the keyboard: overlay with its opacity, the slider's
+  // divider, the diff, and zoom shared by all of them.
+  await page.keyboard.press("2");
+  await expect(page.getByRole("slider", { name: "Opacity of the actual screenshot" })).toBeVisible();
+  await expect(page).toHaveURL(/mode=overlay/);
+  await page.keyboard.press("3");
+  const divider = page.getByRole("slider", { name: "Divider between baseline and actual" });
+  await expect(divider).toHaveAttribute("aria-valuenow", "50");
+  await divider.focus();
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(divider).toHaveAttribute("aria-valuenow", "40");
+  await divider.blur();
+  await page.keyboard.press("4");
+  await expect(page.getByRole("img", { name: "Differences in banner.png" })).toBeVisible();
+  const zoom = page.getByRole("button", { name: /^Zoom \d+%, fit to width$/ });
+  const fitted = await zoom.textContent();
+  await page.keyboard.press("+");
+  await expect(zoom).not.toHaveText(fitted ?? "");
+  await page.keyboard.press("0");
+  await expect(zoom).toHaveText(fitted ?? "");
+  await page.getByRole("button", { name: "Shortcuts" }).click();
+  await expect(page.getByText("Approve the open screenshot")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Approve the open screenshot")).toBeHidden();
+
+  // Approving from the keyboard makes the change the baseline: the next
+  // run passes.
+  await page.keyboard.press("a");
+  await expect(page.getByText("Approved 1 screenshot")).toBeVisible();
+  await page.getByRole("radio", { name: /All/ }).click();
+  await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Approved");
+  const approved = await runSuite(page, org, spec("#c2185b"));
+  expect(approved.status).toBe("passed");
+  await open(page, `/${org}/suites/${approved.id}`);
+  await expect(page.getByText("The screenshot matches its baseline")).toBeVisible();
+});
