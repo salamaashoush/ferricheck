@@ -8,6 +8,7 @@ import { CodeBlock } from "#/components/app/code-block";
 import { DataTable, LoadMore, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { Panel } from "#/components/app/page";
+import { VideoPlayer } from "#/components/app/run/video-player";
 import { DOT, StatusBadge, TEXT } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { count, ms } from "#/lib/format";
@@ -55,6 +56,7 @@ const ARTIFACT_LABEL: Record<string, string> = {
   trace: "Trace",
   screenshot: "Screenshot",
   video: "Video",
+  har: "HAR archive",
   error_context: "Error context",
 };
 
@@ -94,30 +96,44 @@ export function Attempts({
               <span className="ml-auto type-meta text-faint">{describe(attempt)}</span>
             </div>
             {attempt.error && <CodeBlock code={attempt.error} wrap label="Copy error" />}
-            {attempt.artifacts.length > 0 && (
+            {attempt.artifacts
+              .filter((artifact) => artifact.kind === "video")
+              .map((artifact) => (
+                <VideoPlayer
+                  key={artifact.name}
+                  src={artifactUrl(attempt, artifact.name)}
+                  name={artifact.name}
+                  bytes={artifact.size}
+                  expiresAt={artifact.expiresAt}
+                  label={`the recording of the ${index === 0 ? "first attempt" : `retry ${index}`}`}
+                />
+              ))}
+            {attempt.artifacts.some((artifact) => artifact.kind !== "video") && (
               <div className="flex flex-wrap gap-2">
-                {attempt.artifacts.map((artifact) => {
-                  const url = artifactUrl(attempt, artifact.name);
-                  const href = artifact.kind === "trace" ? `/trace/index.html?trace=${encodeURIComponent(url)}` : url;
-                  return (
-                    <a
-                      key={artifact.name}
-                      href={href}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 type-meta hover:bg-muted",
-                        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                      )}
-                    >
-                      {ARTIFACT_LABEL[artifact.kind ?? ""] ?? artifact.attachment ?? artifact.name}
-                      <span className="text-faint tabular-nums">
-                        {Math.max(1, Math.round(artifact.size / 1024))} KB
-                      </span>
-                      <ArrowUpRight className="size-3.5 text-faint" />
-                    </a>
-                  );
-                })}
+                {attempt.artifacts
+                  .filter((artifact) => artifact.kind !== "video")
+                  .map((artifact) => {
+                    const url = artifactUrl(attempt, artifact.name);
+                    const href = artifact.kind === "trace" ? `/trace/index.html?trace=${encodeURIComponent(url)}` : url;
+                    return (
+                      <a
+                        key={artifact.name}
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 type-meta hover:bg-muted",
+                          "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        )}
+                      >
+                        {ARTIFACT_LABEL[artifact.kind ?? ""] ?? artifact.attachment ?? artifact.name}
+                        <span className="text-faint tabular-nums">
+                          {Math.max(1, Math.round(artifact.size / 1024))} KB
+                        </span>
+                        <ArrowUpRight className="size-3.5 text-faint" />
+                      </a>
+                    );
+                  })}
               </div>
             )}
           </Panel>

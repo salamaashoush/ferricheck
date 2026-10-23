@@ -50,6 +50,7 @@ import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import { attemptsLine, differences, streakLine } from "#/components/app/run/story";
 import { RunTests } from "#/components/app/run/tests";
+import { VideoPlayer } from "#/components/app/run/video-player";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot, TEXT, runStatus, statusLabel, toneOf } from "#/components/app/status";
@@ -126,7 +127,7 @@ function RunDetail() {
   const live = run.artifacts.filter((a) => !a.expiresAt || new Date(a.expiresAt).getTime() > now);
   const trace = live.find((a) => artifactKind(a) === "trace");
   const screenshot = live.find((a) => artifactKind(a) === "screenshot");
-  const video = live.find((a) => artifactKind(a) === "video");
+  const videos = live.filter((a) => artifactKind(a) === "video");
   const script =
     check && check.config && "script" in check.config && check.version === run.checkVersion
       ? (check.config as { script: string }).script
@@ -205,7 +206,6 @@ function RunDetail() {
               script={script}
               frameUrl={frameUrl}
               screenshot={screenshot && artifactUrl(screenshot.name)}
-              video={video && artifactUrl(video.name)}
               selected={search.step}
               atMs={search.t}
               onNavigate={(step, t) =>
@@ -213,6 +213,27 @@ function RunDetail() {
               }
               recordedTests={(tests?.length ?? 0) > 0}
             />
+          )}
+
+          {videos.length > 0 && (
+            <Section
+              id="recording"
+              title="Recording"
+              description={videos.length > 1 ? "Each test's video; its attempts below list it too." : undefined}
+            >
+              <div className="flex flex-col gap-3">
+                {videos.map((file) => (
+                  <VideoPlayer
+                    key={file.name}
+                    src={artifactUrl(file.name)}
+                    name={file.name}
+                    bytes={file.size}
+                    expiresAt={file.expiresAt}
+                    label={`the recording of ${run.checkName}`}
+                  />
+                ))}
+              </div>
+            </Section>
           )}
 
           {browser && tests && tests.length > 0 && (
@@ -581,7 +602,6 @@ function BrowserEvidence({
   script,
   frameUrl,
   screenshot,
-  video,
   selected,
   atMs,
   onNavigate,
@@ -592,7 +612,6 @@ function BrowserEvidence({
   script: string | undefined;
   frameUrl: (frame: Frame) => string;
   screenshot: string | undefined;
-  video: string | undefined;
   selected: string | undefined;
   atMs: number | undefined;
   onNavigate: (step: string | undefined, t: number | undefined) => void;
@@ -645,12 +664,6 @@ function BrowserEvidence({
           onSelect={onSelect}
           frameUrl={frameUrl}
         />
-        {video && (
-          <details>
-            <summary className="cursor-pointer text-muted-foreground">Watch the recording</summary>
-            <video src={video} controls preload="metadata" className="mt-2 w-full rounded-lg border bg-sunken" />
-          </details>
-        )}
       </div>
     </Section>
   );

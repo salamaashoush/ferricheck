@@ -11,6 +11,7 @@ import { Verdict, artifactKind } from "#/components/app/run/common";
 import { AssertionTable, Body, Exchange, Headers, TlsDetails, contentTypeOf } from "#/components/app/run/http";
 import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
+import { VideoPlayer } from "#/components/app/run/video-player";
 import type { Frame, Step } from "#/components/app/run/types";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
@@ -209,15 +210,12 @@ function BrowserResult({ org, job, report, script }: { org: string; job: string;
         </details>
       )}
       {video && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">Watch the recording</summary>
-          <video
-            src={artifactUrl(video.name)}
-            controls
-            preload="metadata"
-            className="mt-2 w-full rounded-lg border bg-sunken"
-          />
-        </details>
+        <VideoPlayer
+          src={artifactUrl(video.name)}
+          name={video.name}
+          bytes={video.size}
+          label="the recording of this test"
+        />
       )}
       {trace && (
         <Button variant="outline" size="sm" className="w-fit" asChild>

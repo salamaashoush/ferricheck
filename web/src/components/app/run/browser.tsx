@@ -178,7 +178,7 @@ export function FramePlayer({
   );
 }
 
-function PlayerButton({
+export function PlayerButton({
   label,
   onClick,
   disabled,
