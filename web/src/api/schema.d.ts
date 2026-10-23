@@ -861,6 +861,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/browser-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["browser_files_list"];
+        put?: never;
+        post: operations["browser_files_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/browser-files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replaces a file's content: a storage state signed in again, an archive
+         *     recorded afresh. Checks naming it read the new one from their next run.
+         */
+        put: operations["browser_files_update"];
+        post?: never;
+        /**
+         * Refused while a check names the file, as an environment a check targets
+         *     is: the check's next run would otherwise start without it.
+         */
+        delete: operations["browser_files_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/channels": {
         parameters: {
             query?: never;
@@ -3384,7 +3424,7 @@ export interface components {
             expiresAt?: string | null;
         };
         /** @enum {string} */
-        ArtifactKind: "trace" | "video" | "screenshot" | "perf_trace" | "detail" | "error_context" | "log";
+        ArtifactKind: "trace" | "video" | "screenshot" | "perf_trace" | "detail" | "error_context" | "log" | "har";
         Assertion: {
             source: components["schemas"]["Source"];
             /** @description Header name for `header`, `JSONPath` for `json_body`; unused otherwise. */
@@ -3543,6 +3583,12 @@ export interface components {
             /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
             script: string;
             browser?: components["schemas"]["BrowserName"];
+            /**
+             * @description Runs the script on each of these browsers in one run, every test a
+             *     result per browser; the run fails when any of them does. Empty runs on
+             *     `browser` alone. Saved with `browser` as the first of them.
+             */
+            browsers?: components["schemas"]["BrowserName"][];
             capture?: components["schemas"]["CapturePolicy"];
             context?: components["schemas"]["BrowserContext"];
             /** @description A private CA the browser trusts and a client certificate it presents. */
@@ -3590,6 +3636,87 @@ export interface components {
              * @description How many times slower the page's CPU runs, from 2 to 20. Chromium only.
              */
             cpuSlowdown?: number | null;
+            reducedMotion?: components["schemas"]["ReducedMotion"] | null;
+            /** @description Granted to every page without a prompt. */
+            permissions?: components["schemas"]["Permission"][];
+            /**
+             * @description The page has no network: `navigator.onLine` is false and every
+             *     request fails, so a check can watch an offline mode.
+             */
+            offline?: boolean;
+            /** @description Replaces the browser's user agent, and the device's. */
+            userAgent?: string | null;
+            /**
+             * @description The name of one of the project's storage states: the page starts with
+             *     its cookies and local storage, signed in without a sign-in step.
+             */
+            storageState?: string | null;
+            har?: components["schemas"]["HarReplay"] | null;
+            proxy?: components["schemas"]["Proxy"] | null;
+        };
+        BrowserFile: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            kind: components["schemas"]["BrowserFileKind"];
+            /** @description What a check's `storageState` or `har.archive` names it by. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Bytes.
+             */
+            size: number;
+            summary: components["schemas"]["BrowserFileSummary"];
+            /** @description The checks that name it; it cannot be deleted while any does. */
+            usedBy: components["schemas"]["FileUser"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        BrowserFileContent: {
+            content: string;
+        };
+        BrowserFileInput: {
+            /** Format: uuid */
+            projectId: string;
+            kind: components["schemas"]["BrowserFileKind"];
+            /** @description Letters, digits, `-`, `_` and `.`. */
+            name: string;
+            /**
+             * @description The file itself: a storage state as `context.storageState()` writes
+             *     it, or a HAR 1.2 archive.
+             */
+            content: string;
+        };
+        /**
+         * @description What a project file holds.
+         * @enum {string}
+         */
+        BrowserFileKind: "storage_state" | "har";
+        /**
+         * @description What a file's content says about itself, read once when it is saved;
+         *     the content is never shown again.
+         */
+        BrowserFileSummary: {
+            /**
+             * Format: int32
+             * @description Cookies in a storage state.
+             */
+            cookies?: number;
+            /**
+             * Format: int32
+             * @description Origins with local storage in a storage state.
+             */
+            origins?: number;
+            /**
+             * Format: int32
+             * @description Responses in a HAR archive.
+             */
+            entries?: number;
+            /** @description The hosts the cookies or responses belong to, at most ten. */
+            hosts?: string[];
         };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
@@ -3723,6 +3850,13 @@ export interface components {
         CapturePolicy: {
             trace?: components["schemas"]["CaptureMode"];
             video?: components["schemas"]["CaptureMode"];
+            /** @description A screenshot of each test's page as it ended. Browser checks only. */
+            screenshot?: components["schemas"]["CaptureMode"];
+            /**
+             * @description Every request and response of the run as a HAR archive, which a
+             *     project can keep to replay. Browser checks only.
+             */
+            har?: components["schemas"]["CaptureMode"];
         };
         ChangePassword: {
             /** @description Not needed when the account has no password yet. */
@@ -4376,6 +4510,11 @@ export interface components {
             artifactRetentionDays?: number | null;
             /**
              * Format: int32
+             * @description Days videos are kept, when shorter than the artifacts'.
+             */
+            videoRetentionDays?: number | null;
+            /**
+             * Format: int32
              * @description Days the audit log is kept.
              */
             auditRetentionDays?: number | null;
@@ -4839,6 +4978,11 @@ export interface components {
             /** @description Whether availability is at or above the target. */
             met?: boolean | null;
         };
+        FileUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         ForgotPassword: {
             email: string;
         };
@@ -4904,6 +5048,26 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Format: uuid */
             projectId?: string | null;
+        };
+        /**
+         * @description What a replayed archive does with a request it holds no response for.
+         * @enum {string}
+         */
+        HarNotFound: "abort" | "fallback";
+        /**
+         * @description Requests answered from a HAR archive kept with the project instead of
+         *     the network: a third party that is down, slow or rate limited stays out
+         *     of the run.
+         */
+        HarReplay: {
+            /** @description The name of one of the project's HAR archives. */
+            archive: string;
+            notFound?: components["schemas"]["HarNotFound"];
+            /**
+             * @description Only requests whose URL matches this glob are replayed, such as
+             *     `**\/api/**`; every request when absent.
+             */
+            url?: string | null;
         };
         Header: {
             name: string;
@@ -5225,6 +5389,16 @@ export interface components {
              *     as long as the run.
              */
             artifactDays: number;
+            /**
+             * Format: int32
+             * @description Days a video is kept, never more than `artifact_days`.
+             */
+            videoDays: number;
+            /**
+             * Format: int32
+             * @description The largest video a run or a suite's test keeps, in MiB.
+             */
+            maxVideoMb: number;
             /**
              * Format: int32
              * @description Days the audit log is kept.
@@ -6171,6 +6345,12 @@ export interface components {
             /** @description Only `trace` applies: whether the `DevTools` performance trace is kept. */
             capture?: components["schemas"]["CapturePolicy"];
         };
+        /**
+         * @description A permission granted to every page of the context, under Playwright's
+         *     names.
+         * @enum {string}
+         */
+        Permission: "geolocation" | "notifications" | "camera" | "microphone" | "clipboard-read" | "clipboard-write" | "midi" | "midi-sysex" | "background-sync" | "ambient-light-sensor" | "accelerometer" | "gyroscope" | "magnetometer" | "payment-handler" | "storage-access" | "local-fonts" | "local-network-access" | "screen-wake-lock";
         /** @description Who sent a heartbeat ping. */
         Ping: {
             method: string;
@@ -6291,6 +6471,22 @@ export interface components {
              */
             ownerClaims: string[];
         };
+        /**
+         * @description A proxy the browser's traffic goes through. Fields may reference
+         *     secrets as `{{NAME}}`.
+         */
+        Proxy: {
+            /**
+             * @description `http://proxy.example.com:3128`; `https://`, `socks4://` and
+             *     `socks5://` too.
+             */
+            server: string;
+            /** @description Hosts reached directly: `localhost, .internal.example.com`. */
+            bypass?: string | null;
+            username?: string | null;
+            /** @description Usually `{{SECRET_NAME}}`. */
+            password?: string | null;
+        };
         PublicComponent: {
             name: string;
             groupName: string;
@@ -6320,6 +6516,8 @@ export interface components {
             kind: components["schemas"]["JobKind"];
             resource: components["schemas"]["Resource"];
             browser?: components["schemas"]["BrowserName"] | null;
+            /** @description Every browser the work launches, when it launches more than one. */
+            browsers?: components["schemas"]["BrowserName"][];
             labels: string[];
             isolation: components["schemas"]["Isolation"];
             /**
@@ -6528,6 +6726,11 @@ export interface components {
             /** @description Where to send the browser. */
             url: string;
         };
+        /**
+         * @description `prefers-reduced-motion` as the page sees it.
+         * @enum {string}
+         */
+        ReducedMotion: "reduce" | "no-preference";
         RequestDiff: {
             /**
              * @description `METHOD url-without-query` of requests this run made that the last
@@ -6560,6 +6763,8 @@ export interface components {
             kind: components["schemas"]["JobKind"];
             resource: components["schemas"]["Resource"];
             browser?: components["schemas"]["BrowserName"] | null;
+            /** @description Every browser the work launches, when it launches more than one. */
+            browsers?: components["schemas"]["BrowserName"][];
             labels: string[];
             isolation: components["schemas"]["Isolation"];
             /**
@@ -6643,6 +6848,11 @@ export interface components {
             /** Format: int64 */
             size: number;
             kind?: components["schemas"]["ArtifactKind"] | null;
+            /**
+             * Format: date-time
+             * @description When a video is deleted; the rest go with the run.
+             */
+            expiresAt?: string | null;
         };
         /**
          * @description How the wait before each retry grows.
@@ -9749,6 +9959,107 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MissingBlobs"];
                 };
+            };
+        };
+    };
+    browser_files_list: {
+        parameters: {
+            query?: {
+                /** @description Only this project's files. */
+                projectId?: string | null;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"][];
+                };
+            };
+        };
+    };
+    browser_files_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserFileInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"];
+                };
+            };
+        };
+    };
+    browser_files_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserFileContent"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"];
+                };
+            };
+        };
+    };
+    browser_files_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

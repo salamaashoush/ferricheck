@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE artifact_expiry SET\n         expires_at = least(expires_at,\n                            uuid_extract_timestamp(substring(key FROM '/([0-9a-f-]{36})/[^/]+$')::uuid)\n                              + make_interval(days => $2))\n       WHERE starts_with(key, $1) AND substring(key FROM '/([0-9a-f-]{36})/[^/]+$') IS NOT NULL\n         AND (NOT $3 OR key ~* '\\.(webm|mp4)$')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "227c66f5518df1bc9471732430d16a118b189961af6087f15ae622bf2dc2d876"
+}

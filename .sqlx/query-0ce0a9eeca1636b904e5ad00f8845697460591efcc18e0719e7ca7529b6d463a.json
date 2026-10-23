@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT plan, run_retention_days, artifact_retention_days, audit_retention_days, trace_capture, video_capture\n     FROM organizations WHERE id = $1",
+  "query": "SELECT plan, run_retention_days, artifact_retention_days, video_retention_days, audit_retention_days,\n            trace_capture, video_capture\n     FROM organizations WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "video_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "video_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "audit_retention_days",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "trace_capture",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "video_capture",
         "type_info": "Text",
         "origin": {
@@ -81,8 +92,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "e5c2a6160eac96401725c6d8d6f6fd7602d3463192ee60dec30c0d1f196280be"
+  "hash": "0ce0a9eeca1636b904e5ad00f8845697460591efcc18e0719e7ca7529b6d463a"
 }

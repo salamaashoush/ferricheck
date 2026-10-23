@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation, j.priority,\n              count(*) AS \"queued!\", min(j.scheduled_at) AS oldest_due_at,\n              EXISTS (\n                SELECT 1 FROM runners r\n                WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                  AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'\n                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END\n              ) AS \"satisfiable!\"\n       FROM jobs j\n       WHERE j.status = 'queued' AND j.scheduled_at <= now()\n         AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)\n       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation, j.priority\n       ORDER BY j.location_id, j.priority DESC, count(*) DESC",
+  "query": "SELECT j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority,\n              count(*) AS \"queued!\", min(j.scheduled_at) AS oldest_due_at,\n              EXISTS (\n                SELECT 1 FROM runners r\n                WHERE r.location_id = j.location_id AND r.revoked_at IS NULL\n                  AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'\n                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,\n                                         j.isolation, true) END\n              ) AS \"satisfiable!\"\n       FROM jobs j\n       WHERE j.status = 'queued' AND j.scheduled_at <= now()\n         AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)\n       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority\n       ORDER BY j.location_id, j.priority DESC, count(*) DESC",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "browsers",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "labels",
         "type_info": "TextArray",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "isolation",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "priority",
         "type_info": "Int2",
         "origin": {
@@ -81,19 +92,19 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "queued!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "oldest_due_at",
         "type_info": "Timestamptz",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "satisfiable!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -113,10 +124,11 @@
       false,
       false,
       false,
+      false,
       null,
       null,
       null
     ]
   },
-  "hash": "efd83df2cdc18e31d26fb8af55213bfdcbaf6c10f08167944d715828aacbee94"
+  "hash": "7a09f16e61971112887753d77009081e758255df9977e1044cef1999eebbf591"
 }

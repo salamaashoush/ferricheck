@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
+  "query": "SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,\n              c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,\n              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,\n              o.video_retention_days,\n              EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)\n                AS \"otlp!\"\n       FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id\n       WHERE c.id = $1 AND c.org_id = $2 FOR SHARE OF c",
   "describe": {
     "columns": [
       {
@@ -203,6 +203,17 @@
       },
       {
         "ordinal": 18,
+        "name": "video_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "video_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
         "name": "otlp!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -233,8 +244,9 @@
       false,
       false,
       true,
+      true,
       null
     ]
   },
-  "hash": "0ab95787494ae14b902857283357e23f860867bf674df5ab8f07db92a2e252fc"
+  "hash": "3e54038b443544c562336e46283117f3175e059e78fb576fec99969b95f8dd3e"
 }

@@ -1821,6 +1821,167 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/browser-files": {
+      "get": {
+        "tags": [
+          "browser-files"
+        ],
+        "operationId": "browser_files_list",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "Only this project's files.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BrowserFile"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "browser-files"
+        ],
+        "operationId": "browser_files_create",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserFileInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserFile"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/browser-files/{id}": {
+      "put": {
+        "tags": [
+          "browser-files"
+        ],
+        "summary": "Replaces a file's content: a storage state signed in again, an archive\nrecorded afresh. Checks naming it read the new one from their next run.",
+        "operationId": "browser_files_update",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserFileContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserFile"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "browser-files"
+        ],
+        "summary": "Refused while a check names the file, as an environment a check targets\nis: the check's next run would otherwise start without it.",
+        "operationId": "browser_files_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/channels": {
       "get": {
         "tags": [
@@ -9847,7 +10008,8 @@
           "perf_trace",
           "detail",
           "error_context",
-          "log"
+          "log",
+          "har"
         ]
       },
       "Assertion": {
@@ -10307,6 +10469,13 @@
           "browser": {
             "$ref": "#/components/schemas/BrowserName"
           },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserName"
+            },
+            "description": "Runs the script on each of these browsers in one run, every test a\nresult per browser; the run fails when any of them does. Empty runs on\n`browser` alone. Saved with `browser` as the first of them."
+          },
           "capture": {
             "$ref": "#/components/schemas/CapturePolicy"
           },
@@ -10434,6 +10603,193 @@
             "format": "int32",
             "description": "How many times slower the page's CPU runs, from 2 to 20. Chromium only.",
             "minimum": 0
+          },
+          "reducedMotion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReducedMotion",
+                "description": "`prefers-reduced-motion` as the page sees it. Not on Firefox."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "description": "Granted to every page without a prompt."
+          },
+          "offline": {
+            "type": "boolean",
+            "description": "The page has no network: `navigator.onLine` is false and every\nrequest fails, so a check can watch an offline mode."
+          },
+          "userAgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces the browser's user agent, and the device's."
+          },
+          "storageState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of one of the project's storage states: the page starts with\nits cookies and local storage, signed in without a sign-in step."
+          },
+          "har": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HarReplay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proxy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Proxy",
+                "description": "Only where the runner sends browser traffic out itself: a sandbox, a\ntunnel or an egress proxy carries it instead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BrowserFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "kind",
+          "name",
+          "size",
+          "summary",
+          "usedBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BrowserFileKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "What a check's `storageState` or `har.archive` names it by."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bytes."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/BrowserFileSummary"
+          },
+          "usedBy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileUser"
+            },
+            "description": "The checks that name it; it cannot be deleted while any does."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BrowserFileContent": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "BrowserFileInput": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "kind",
+          "name",
+          "content"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BrowserFileKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "Letters, digits, `-`, `_` and `.`."
+          },
+          "content": {
+            "type": "string",
+            "description": "The file itself: a storage state as `context.storageState()` writes\nit, or a HAR 1.2 archive."
+          }
+        }
+      },
+      "BrowserFileKind": {
+        "type": "string",
+        "description": "What a project file holds.",
+        "enum": [
+          "storage_state",
+          "har"
+        ]
+      },
+      "BrowserFileSummary": {
+        "type": "object",
+        "description": "What a file's content says about itself, read once when it is saved;\nthe content is never shown again.",
+        "properties": {
+          "cookies": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Cookies in a storage state.",
+            "minimum": 0
+          },
+          "origins": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Origins with local storage in a storage state.",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Responses in a HAR archive.",
+            "minimum": 0
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hosts the cookies or responses belong to, at most ten."
           }
         }
       },
@@ -10774,6 +11130,14 @@
           },
           "video": {
             "$ref": "#/components/schemas/CaptureMode"
+          },
+          "screenshot": {
+            "$ref": "#/components/schemas/CaptureMode",
+            "description": "A screenshot of each test's page as it ended. Browser checks only."
+          },
+          "har": {
+            "$ref": "#/components/schemas/CaptureMode",
+            "description": "Every request and response of the run as a HAR archive, which a\nproject can keep to replay. Browser checks only."
           }
         }
       },
@@ -12984,6 +13348,15 @@
             "description": "Days traces, videos and screenshots are kept.",
             "minimum": 0
           },
+          "videoRetentionDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Days videos are kept, when shorter than the artifacts'.",
+            "minimum": 0
+          },
           "auditRetentionDays": {
             "type": [
               "integer",
@@ -14249,6 +14622,22 @@
           }
         }
       },
+      "FileUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ForgotPassword": {
         "type": "object",
         "required": [
@@ -14408,6 +14797,37 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "HarNotFound": {
+        "type": "string",
+        "description": "What a replayed archive does with a request it holds no response for.",
+        "enum": [
+          "abort",
+          "fallback"
+        ]
+      },
+      "HarReplay": {
+        "type": "object",
+        "description": "Requests answered from a HAR archive kept with the project instead of\nthe network: a third party that is down, slow or rate limited stays out\nof the run.",
+        "required": [
+          "archive"
+        ],
+        "properties": {
+          "archive": {
+            "type": "string",
+            "description": "The name of one of the project's HAR archives."
+          },
+          "notFound": {
+            "$ref": "#/components/schemas/HarNotFound"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only requests whose URL matches this glob are replayed, such as\n`**/api/**`; every request when absent."
           }
         }
       },
@@ -15380,6 +15800,8 @@
           "maxMembers",
           "retentionDays",
           "artifactDays",
+          "videoDays",
+          "maxVideoMb",
           "auditDays",
           "keyRequestsPerMinute",
           "orgRequestsPerMinute",
@@ -15426,6 +15848,18 @@
             "type": "integer",
             "format": "int32",
             "description": "Days a run's trace, video and screenshots are kept; its summary stays\nas long as the run.",
+            "minimum": 0
+          },
+          "videoDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days a video is kept, never more than `artifact_days`.",
+            "minimum": 0
+          },
+          "maxVideoMb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The largest video a run or a suite's test keeps, in MiB.",
             "minimum": 0
           },
           "auditDays": {
@@ -18053,6 +18487,30 @@
           }
         }
       },
+      "Permission": {
+        "type": "string",
+        "description": "A permission granted to every page of the context, under Playwright's\nnames.",
+        "enum": [
+          "geolocation",
+          "notifications",
+          "camera",
+          "microphone",
+          "clipboard-read",
+          "clipboard-write",
+          "midi",
+          "midi-sysex",
+          "background-sync",
+          "ambient-light-sensor",
+          "accelerometer",
+          "gyroscope",
+          "magnetometer",
+          "payment-handler",
+          "storage-access",
+          "local-fonts",
+          "local-network-access",
+          "screen-wake-lock"
+        ]
+      },
       "Ping": {
         "type": "object",
         "description": "Who sent a heartbeat ping.",
@@ -18372,6 +18830,39 @@
           }
         }
       },
+      "Proxy": {
+        "type": "object",
+        "description": "A proxy the browser's traffic goes through. Fields may reference\nsecrets as `{{NAME}}`.",
+        "required": [
+          "server"
+        ],
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "`http://proxy.example.com:3128`; `https://`, `socks4://` and\n`socks5://` too."
+          },
+          "bypass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hosts reached directly: `localhost, .internal.example.com`."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Usually `{{SECRET_NAME}}`."
+          }
+        }
+      },
       "PublicComponent": {
         "type": "object",
         "required": [
@@ -18480,6 +18971,13 @@
                 "type": "null"
               }
             ]
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserName"
+            },
+            "description": "Every browser the work launches, when it launches more than one."
           },
           "labels": {
             "type": "array",
@@ -19117,6 +19615,14 @@
           }
         }
       },
+      "ReducedMotion": {
+        "type": "string",
+        "description": "`prefers-reduced-motion` as the page sees it.",
+        "enum": [
+          "reduce",
+          "no-preference"
+        ]
+      },
       "RequestDiff": {
         "type": "object",
         "required": [
@@ -19226,6 +19732,13 @@
                 "type": "null"
               }
             ]
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserName"
+            },
+            "description": "Every browser the work launches, when it launches more than one."
           },
           "labels": {
             "type": "array",
@@ -19408,6 +19921,14 @@
                 "type": "null"
               }
             ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a video is deleted; the rest go with the run."
           }
         }
       },
@@ -24481,6 +25002,9 @@
     },
     {
       "name": "variables"
+    },
+    {
+      "name": "browser-files"
     },
     {
       "name": "environments"

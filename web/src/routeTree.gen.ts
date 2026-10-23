@@ -58,6 +58,7 @@ import { Route as AppOrgSettingsAgentsRouteImport } from './routes/_app/$org/set
 import { Route as AppOrgSettingsAlertsRouteImport } from './routes/_app/$org/settings/alerts'
 import { Route as AppOrgSettingsApiKeysRouteImport } from './routes/_app/$org/settings/api-keys'
 import { Route as AppOrgSettingsAuditRouteImport } from './routes/_app/$org/settings/audit'
+import { Route as AppOrgSettingsBrowserFilesRouteImport } from './routes/_app/$org/settings/browser-files'
 import { Route as AppOrgSettingsDataRouteImport } from './routes/_app/$org/settings/data'
 import { Route as AppOrgSettingsLocationsRouteImport } from './routes/_app/$org/settings/locations'
 import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/settings/members'
@@ -328,6 +329,12 @@ const AppOrgSettingsAuditRoute = AppOrgSettingsAuditRouteImport.update({
   path: '/audit',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
+const AppOrgSettingsBrowserFilesRoute =
+  AppOrgSettingsBrowserFilesRouteImport.update({
+    id: '/browser-files',
+    path: '/browser-files',
+    getParentRoute: () => AppOrgSettingsRouteRoute,
+  } as any)
 const AppOrgSettingsDataRoute = AppOrgSettingsDataRouteImport.update({
   id: '/data',
   path: '/data',
@@ -488,6 +495,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/$org/settings/browser-files': typeof AppOrgSettingsBrowserFilesRoute
   '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
@@ -545,6 +553,7 @@ export interface FileRoutesByTo {
   '/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/$org/settings/browser-files': typeof AppOrgSettingsBrowserFilesRoute
   '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
@@ -619,6 +628,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/alerts': typeof AppOrgSettingsAlertsRoute
   '/_app/$org/settings/api-keys': typeof AppOrgSettingsApiKeysRoute
   '/_app/$org/settings/audit': typeof AppOrgSettingsAuditRoute
+  '/_app/$org/settings/browser-files': typeof AppOrgSettingsBrowserFilesRoute
   '/_app/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/_app/$org/settings/locations': typeof AppOrgSettingsLocationsRoute
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
@@ -692,6 +702,7 @@ export interface FileRouteTypes {
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
+    | '/$org/settings/browser-files'
     | '/$org/settings/data'
     | '/$org/settings/locations'
     | '/$org/settings/members'
@@ -749,6 +760,7 @@ export interface FileRouteTypes {
     | '/$org/settings/alerts'
     | '/$org/settings/api-keys'
     | '/$org/settings/audit'
+    | '/$org/settings/browser-files'
     | '/$org/settings/data'
     | '/$org/settings/locations'
     | '/$org/settings/members'
@@ -822,6 +834,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/alerts'
     | '/_app/$org/settings/api-keys'
     | '/_app/$org/settings/audit'
+    | '/_app/$org/settings/browser-files'
     | '/_app/$org/settings/data'
     | '/_app/$org/settings/locations'
     | '/_app/$org/settings/members'
@@ -1205,6 +1218,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsAuditRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
+    '/_app/$org/settings/browser-files': {
+      id: '/_app/$org/settings/browser-files'
+      path: '/browser-files'
+      fullPath: '/$org/settings/browser-files'
+      preLoaderRoute: typeof AppOrgSettingsBrowserFilesRouteImport
+      parentRoute: typeof AppOrgSettingsRouteRoute
+    }
     '/_app/$org/settings/data': {
       id: '/_app/$org/settings/data'
       path: '/data'
@@ -1501,6 +1521,7 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
   AppOrgSettingsApiKeysRoute: typeof AppOrgSettingsApiKeysRoute
   AppOrgSettingsAuditRoute: typeof AppOrgSettingsAuditRoute
+  AppOrgSettingsBrowserFilesRoute: typeof AppOrgSettingsBrowserFilesRoute
   AppOrgSettingsDataRoute: typeof AppOrgSettingsDataRoute
   AppOrgSettingsLocationsRoute: typeof AppOrgSettingsLocationsRoute
   AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
@@ -1519,6 +1540,7 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
   AppOrgSettingsApiKeysRoute: AppOrgSettingsApiKeysRoute,
   AppOrgSettingsAuditRoute: AppOrgSettingsAuditRoute,
+  AppOrgSettingsBrowserFilesRoute: AppOrgSettingsBrowserFilesRoute,
   AppOrgSettingsDataRoute: AppOrgSettingsDataRoute,
   AppOrgSettingsLocationsRoute: AppOrgSettingsLocationsRoute,
   AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
