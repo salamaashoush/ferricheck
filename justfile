@@ -53,4 +53,12 @@ test:
 e2e *args:
   cd web/e2e && ferridriver test --no-inherit {{args}}
 
+# Load and soak tests (crates/ferricheck-load; docs/OPERATING.md, Capacity):
+# two release replicas on ports 8095 and 8096 over the database
+# FERRICHECK_LOAD_DATABASE_URL names, which must be one of its own, with
+# real runners and a tunnel agent. `just load all`, or name scenarios.
+load *args:
+  cargo build --release -p ferricheck -p ferricheck-load
+  ./target/release/ferricheck-load {{args}}
+
 ready: check test

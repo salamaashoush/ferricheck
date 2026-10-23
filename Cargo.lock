@@ -1358,6 +1358,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferricheck-load"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "ferricheck-core",
+ "ferricheck-runner",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ferricheck-runner"
 version = "0.1.0"
 dependencies = [

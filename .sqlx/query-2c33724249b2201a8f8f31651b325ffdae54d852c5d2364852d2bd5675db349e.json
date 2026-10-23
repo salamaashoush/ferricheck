@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT extract(epoch FROM (r.started_at - j.scheduled_at))::float8 AS \"late!\",\n              r.error_cause, r.status\n       FROM runs r JOIN jobs j ON j.id = r.job_id JOIN organizations o ON o.id = r.org_id\n       WHERE o.slug = $1 AND r.trigger = 'schedule'\n         AND r.started_at >= now() - make_interval(secs => $2)\n         AND r.started_at < now() - make_interval(secs => $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "late!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "error_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error_cause"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "2c33724249b2201a8f8f31651b325ffdae54d852c5d2364852d2bd5675db349e"
+}
