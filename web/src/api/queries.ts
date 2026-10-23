@@ -335,6 +335,18 @@ export const secretsQuery = (org: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/secrets", { params: { path: { org } } })),
   });
 
+/** A project's storage states and HAR archives, or every visible project's. */
+export const browserFilesQuery = (org: string, projectId?: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "browser-files", projectId ?? "all"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/browser-files", {
+          params: { path: { org }, query: projectId ? { projectId } : {} },
+        }),
+      ),
+  });
+
 export const variablesQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "variables"],

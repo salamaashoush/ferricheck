@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { GitCompare } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -190,6 +190,14 @@ export function CheckForm({
       }
     },
   });
+
+  // The plan's floors can arrive after a kind was picked; the schedule moves
+  // up to them then rather than offering an interval the plan refuses.
+  const kind = useStore(form.store, (state) => state.values.kind);
+  const floor = limits ? minInterval(kind) : 0;
+  useEffect(() => {
+    if (floor > 0 && form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
+  }, [floor, form]);
 
   const projectId = useStore(form.store, (state) => state.values.projectId);
   const environmentId = useStore(form.store, (state) => state.values.environmentId);
@@ -397,6 +405,7 @@ export function CheckForm({
                 {kind === "browser" && (
                   <BrowserFields
                     form={form}
+                    org={org}
                     variables={names}
                     secretNames={secretNames}
                     scriptExtensions={SCRIPT_INTELLIGENCE}
@@ -457,7 +466,11 @@ export function CheckForm({
               {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
                 <FormSection
                   title="Evidence"
-                  description="What a run keeps beyond its result. Failures always keep a screenshot."
+                  description={
+                    kind === "browser"
+                      ? "What a run keeps beyond its result, to see what the page did."
+                      : "What a run keeps beyond its result. Failures always keep a screenshot."
+                  }
                 >
                   <CaptureFields form={form} kind={kind} />
                 </FormSection>

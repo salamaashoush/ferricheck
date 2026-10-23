@@ -53,7 +53,23 @@ export type ContextValues = {
   uploadKbps: number | undefined;
   /** 1 leaves the CPU at full speed. */
   cpuSlowdown: number;
+  reducedMotion: "" | Schemas["ReducedMotion"];
+  permissions: Schemas["Permission"][];
+  offline: boolean;
+  userAgent: string;
+  /** A storage state of the project, by name; blank starts signed out. */
+  storageState: string;
+  /** A HAR archive of the project, by name; blank answers from the network. */
+  harArchive: string;
+  harNotFound: Schemas["HarNotFound"];
+  harUrl: string;
+  proxyServer: string;
+  proxyBypass: string;
+  proxyUsername: string;
+  proxyPassword: string;
 };
+
+export type BrowserName = Schemas["BrowserName"];
 
 /** An accessibility check as the form edits it: blank limits and minimums mean none. */
 export type AccessibilityValues = {
@@ -152,7 +168,8 @@ export type CheckValues = {
   tcp: { host: string; port: number; send: string; assertions: Assertion[] };
   browser: {
     script: string;
-    browser: "chromium" | "firefox" | "webkit";
+    /** At least one; a check with several runs every test on each. */
+    browsers: BrowserName[];
     capture: CapturePolicy;
     context: ContextValues;
     /** Kept as saved; set through the API. */
@@ -223,8 +240,23 @@ function emptyContext(): ContextValues {
     downloadKbps: undefined,
     uploadKbps: undefined,
     cpuSlowdown: 1,
+    reducedMotion: "",
+    permissions: [],
+    offline: false,
+    userAgent: "",
+    storageState: "",
+    harArchive: "",
+    harNotFound: "abort",
+    harUrl: "",
+    proxyServer: "",
+    proxyBypass: "",
+    proxyUsername: "",
+    proxyPassword: "",
   };
 }
+
+const CAPTURE: CapturePolicy = { trace: "on_failure", video: "never", screenshot: "on_failure", har: "never" };
+const TRACE_ONLY: CapturePolicy = { trace: "on_failure", video: "never", screenshot: "never", har: "never" };
 
 export function defaults(projectId: string, locations: string[]): CheckValues {
   return {
@@ -265,8 +297,8 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     tcp: { host: "", port: 443, send: "", assertions: [] },
     browser: {
       script: SCRIPT,
-      browser: "chromium",
-      capture: { trace: "on_failure", video: "never" },
+      browsers: ["chromium"],
+      capture: CAPTURE,
       context: emptyContext(),
       tls: undefined,
       traceHosts: [],
@@ -279,7 +311,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
         { metric: "lcp", max: 2500 },
         { metric: "cls", max: 0.1 },
       ],
-      capture: { trace: "on_failure", video: "never" },
+      capture: TRACE_ONLY,
     },
     heartbeat: { periodSeconds: 3600, graceSeconds: 300 },
     dns: {
@@ -307,7 +339,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       pageQuality: false,
       minSeo: undefined,
       minBestPractices: undefined,
-      capture: { trace: "on_failure", video: "never" },
+      capture: TRACE_ONLY,
     },
   };
 }
@@ -334,6 +366,18 @@ function contextValues(context: Schemas["BrowserContext"] | undefined): ContextV
     downloadKbps: context.network?.downloadKbps ?? undefined,
     uploadKbps: context.network?.uploadKbps ?? undefined,
     cpuSlowdown: context.cpuSlowdown ?? 1,
+    reducedMotion: context.reducedMotion ?? "",
+    permissions: context.permissions ?? [],
+    offline: context.offline ?? false,
+    userAgent: context.userAgent ?? "",
+    storageState: context.storageState ?? "",
+    harArchive: context.har?.archive ?? "",
+    harNotFound: context.har?.notFound ?? "abort",
+    harUrl: context.har?.url ?? "",
+    proxyServer: context.proxy?.server ?? "",
+    proxyBypass: context.proxy?.bypass ?? "",
+    proxyUsername: context.proxy?.username ?? "",
+    proxyPassword: context.proxy?.password ?? "",
   };
 }
 
@@ -383,8 +427,11 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
   if (check.kind === "browser")
     values.browser = {
       script: check.config.script,
-      browser: check.config.browser ?? "chromium",
-      capture: check.config.capture ?? base.browser.capture,
+      browsers:
+        check.config.browsers && check.config.browsers.length > 0
+          ? check.config.browsers
+          : [check.config.browser ?? "chromium"],
+      capture: { ...base.browser.capture, ...check.config.capture },
       context: contextValues(check.config.context),
       tls: check.config.tls ?? undefined,
       traceHosts: check.config.traceHosts ?? [],
@@ -479,6 +526,22 @@ function contextOf(values: ContextValues): Schemas["BrowserContext"] {
     ignoreHttpsErrors: values.ignoreHttpsErrors || undefined,
     network: networkOf(values),
     cpuSlowdown: values.cpuSlowdown > 1 ? values.cpuSlowdown : null,
+    reducedMotion: values.reducedMotion || null,
+    permissions: values.permissions.length > 0 ? values.permissions : undefined,
+    offline: values.offline || undefined,
+    userAgent: text(values.userAgent),
+    storageState: text(values.storageState),
+    har: values.harArchive.trim()
+      ? { archive: values.harArchive.trim(), notFound: values.harNotFound, url: text(values.harUrl) }
+      : null,
+    proxy: values.proxyServer.trim()
+      ? {
+          server: values.proxyServer.trim(),
+          bypass: text(values.proxyBypass),
+          username: text(values.proxyUsername),
+          password: values.proxyPassword || null,
+        }
+      : null,
   };
 }
 
@@ -525,7 +588,8 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
         kind: "browser",
         config: {
           script: values.browser.script,
-          browser: values.browser.browser,
+          browser: values.browser.browsers[0] ?? "chromium",
+          browsers: values.browser.browsers.length > 1 ? values.browser.browsers : undefined,
           capture: values.browser.capture,
           context: contextOf(values.browser.context),
           tls: values.browser.tls,
@@ -660,6 +724,22 @@ const CONTEXT_FIELDS: Record<string, string> = {
   httpCredentials: "username",
   network: "network",
   cpuSlowdown: "cpuSlowdown",
+  colorScheme: "colorScheme",
+  ignoreHttpsErrors: "ignoreHttpsErrors",
+  reducedMotion: "reducedMotion",
+  permissions: "permissions",
+  offline: "offline",
+  userAgent: "userAgent",
+  storageState: "storageState",
+  "har.archive": "harArchive",
+  "har.notFound": "harNotFound",
+  "har.url": "harUrl",
+  har: "harArchive",
+  "proxy.server": "proxyServer",
+  "proxy.bypass": "proxyBypass",
+  "proxy.username": "proxyUsername",
+  "proxy.password": "proxyPassword",
+  proxy: "proxyServer",
 };
 
 const ACCESSIBILITY_FIELDS: Record<string, string> = {
@@ -681,13 +761,16 @@ const VISUAL_FIELDS: Record<string, keyof VisualValues> = {
 };
 
 export function formField(kind: CheckKind, field: string): string | undefined {
-  const [head, key, rest] = field.split(".");
+  const [head, key, rest, leaf] = field.split(".");
   if (head !== "config") return field;
   if (key === "capture")
     return kind === "browser" || kind === "performance" || kind === "accessibility" ? `${kind}.capture` : undefined;
   if (kind === "accessibility" && key && ACCESSIBILITY_FIELDS[key]) return `accessibility.${ACCESSIBILITY_FIELDS[key]}`;
-  if (kind === "browser" && key === "context")
-    return rest && CONTEXT_FIELDS[rest] ? `browser.context.${CONTEXT_FIELDS[rest]}` : undefined;
+  if (kind === "browser" && (key === "browser" || key === "browsers")) return "browser.browsers";
+  if (kind === "browser" && key === "context") {
+    const name = (leaf && CONTEXT_FIELDS[`${rest}.${leaf}`]) || (rest && CONTEXT_FIELDS[rest]);
+    return name ? `browser.context.${name}` : undefined;
+  }
   if (kind === "browser" && key === "visual")
     return rest && VISUAL_FIELDS[rest] ? `browser.visual.${VISUAL_FIELDS[rest]}` : "browser.visual.policy";
   if ((kind === "http" || kind === "dns" || kind === "ssl" || kind === "tcp") && key === "assertions")

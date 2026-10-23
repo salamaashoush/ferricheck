@@ -1,7 +1,7 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
 import type { AnyFieldApi, AnyFormApi } from "@tanstack/react-form";
 import { useBlocker } from "@tanstack/react-router";
-import { Eye, EyeOff } from "lucide-react";
+import { ChevronDown, Eye, EyeOff } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
@@ -198,6 +199,48 @@ export function FormSection({
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * Options most forms leave alone, collapsed under a heading that names what
+ * they change and a line saying what is set. The fields stay mounted while
+ * collapsed, so a server error can still find its field, and a group whose
+ * field has one opens itself.
+ */
+export function OptionGroup({
+  title,
+  summary,
+  invalid = false,
+  children,
+}: {
+  title: string;
+  summary: string;
+  invalid?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [wasInvalid, setWasInvalid] = useState(invalid);
+  if (invalid !== wasInvalid) {
+    setWasInvalid(invalid);
+    if (invalid) setOpen(true);
+  }
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+        <span className="flex min-w-0 flex-col">
+          <span className="type-label">{title}</span>
+          <span className="truncate text-muted-foreground">{summary}</span>
+        </span>
+        <ChevronDown
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground transition-transform duration-(--duration-base) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent forceMount className="flex flex-col gap-5 border-t px-3 py-4 data-[state=closed]:hidden">
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 

@@ -100,18 +100,62 @@ export function SegmentedControl<T extends string>({
         onValueChange={(next) => next && onChange(next as T)}
       >
         {items.map((item) => (
-          <ToggleGroupItem
-            key={item.value}
-            value={item.value}
-            className={cn(
-              "gap-1.5 px-3 text-muted-foreground data-[state=on]:text-foreground",
-              size === "sm" && "px-2.5",
-            )}
-          >
-            {item.tone && <span aria-hidden className={cn("size-1.5 rounded-full", DOT[item.tone])} />}
-            {item.label}
-            {item.count !== undefined && <span className="text-faint tabular-nums">{item.count}</span>}
-          </ToggleGroupItem>
+          <SegmentItem key={item.value} item={item} size={size} />
+        ))}
+      </ToggleGroup>
+    </div>
+  );
+}
+
+function SegmentItem<T extends string>({ item, size }: { item: Segment<T>; size: "default" | "sm" }) {
+  return (
+    <ToggleGroupItem
+      value={item.value}
+      className={cn("gap-1.5 px-3 text-muted-foreground data-[state=on]:text-foreground", size === "sm" && "px-2.5")}
+    >
+      {item.tone && <span aria-hidden className={cn("size-1.5 rounded-full", DOT[item.tone])} />}
+      {item.label}
+      {item.count !== undefined && <span className="text-faint tabular-nums">{item.count}</span>}
+    </ToggleGroupItem>
+  );
+}
+
+/**
+ * The same control where several choices may be pressed at once, such as
+ * the browsers a check runs on. At least one always stays pressed.
+ */
+export function MultiSegmentedControl<T extends string>({
+  label,
+  items,
+  value,
+  onChange,
+  size = "default",
+  invalid,
+}: {
+  label: string;
+  items: Segment<T>[];
+  value: T[];
+  onChange: (value: T[]) => void;
+  size?: "default" | "sm";
+  invalid?: boolean;
+}) {
+  return (
+    <div className="max-w-full overflow-x-auto">
+      <ToggleGroup
+        type="multiple"
+        variant="outline"
+        size={size}
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        value={value}
+        onValueChange={(next) => {
+          if (next.length === 0) return;
+          // Keep the items' own order, whatever order they were pressed in.
+          onChange(items.map((item) => item.value).filter((item) => next.includes(item)));
+        }}
+      >
+        {items.map((item) => (
+          <SegmentItem key={item.value} item={item} size={size} />
         ))}
       </ToggleGroup>
     </div>
