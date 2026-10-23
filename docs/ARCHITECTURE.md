@@ -251,14 +251,19 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
 - `ssl`: the certificate a server presents, read whatever its state and then
   verified for the name, so an expired one fails with its details shown.
 - `browser`: a ferridriver test file, run by the runner on Chromium, Firefox
-  or WebKit in the browser context the check sets (device, locale, time zone,
-  geolocation, base URL, headers, HTTP credentials, and on Chromium a
-  throttled network and CPU). The trace is always recorded and read into
-  steps, a verdict and a network log; the trace itself
-  and video are kept per the check's capture policy, with an outage cap and
-  an hourly passing baseline decided by the control plane when it hands out
-  the job. Every test of the script is recorded as a suite's tests are
-  (below, "Tests of browser checks"). See `design/run-detail.md`.
+  or WebKit, or on several of them in one run as ferridriver projects, in
+  the browser context the check sets (device, viewport, locale, time zone,
+  colour scheme, reduced motion, geolocation, permissions, user agent,
+  offline, base URL, headers, HTTP credentials, a proxy, a project's storage
+  state and HAR archive, and on Chromium a throttled network and CPU). The
+  API refuses an option ferridriver cannot apply on a chosen browser. The
+  trace is always recorded and read into steps, a verdict and a network
+  log; the trace itself, video, each test's last screenshot and a HAR
+  archive of its traffic are kept per the check's capture policy, with an
+  outage cap and an hourly passing baseline decided by the control plane
+  when it hands out the job. Every test of the script is recorded as a
+  suite's tests are (below, "Tests of browser checks"). See
+  `design/run-detail.md` and `capabilities.md`.
 - `performance`: one page load under a Chromium trace, judged on Web Vitals
   budgets.
 - `accessibility`: one page load in Chromium (optionally emulating a
@@ -327,8 +332,10 @@ runner is a worker in the pool its location stands for.
   when it runs each browser job in a container of its own (below).
   `runners.capabilities` keeps the latest.
 - **Requirements and priority.** A `BEFORE INSERT` trigger fills each job's
-  `resource`, `browser` and `priority` from the work, so every path that
-  queues one gets them: browser checks need the browser they name,
+  `resource`, `browser`, `browsers` and `priority` from the work, so every
+  path that queues one gets them: browser checks need the browser they name
+  (a check on several needs every one of them, in `browsers`, and runs them
+  in turn in one browser slot),
   performance, accessibility, exploring and sessions need Chromium; `labels`
   default to none, and `isolation` is the pool's own for work that runs
   customer code (below) and `process` for the rest. Scheduled runs and their
@@ -380,7 +387,8 @@ runner is a worker in the pool its location stands for.
   presigned `PUT` when the store is S3, or none, and then the file streams
   through `PUT .../artifacts/{name}`, which writes it to the store as it
   arrives, outside the API's 60 second timeout. Anything declared over
-  512 MiB is refused with a reason. The report keeps only artifacts the
+  512 MiB is refused with a reason, and a video over its organization's
+  plan (`maxVideoMb`) likewise. The report keeps only artifacts the
   store holds, at the size it holds: S3 will not sign the size into a
   presigned URL, so an object over the limit is deleted then, and one that
   never arrived is named in the run's capture note.
@@ -621,8 +629,11 @@ follows.
 
 **Recording.** The capture policy decides what is kept once the run's
 outcome is known, then each kept file (a test's trace, its video, the
-last screenshot of a failing test) is uploaded as one of the run's
-artifacts and named on the attempt it came from. The report carries the
+screenshot ferridriver took as it ended, the HAR archive it recorded into
+its output directory, secrets redacted) is uploaded as one of the run's
+artifacts and named on the attempt it came from. A check on several
+browsers lists each test once per browser, titled `[firefox] checkout ›
+pays`, each a test of its own. The report carries the
 listing and the finished events with the result, and `record_run` writes
 the tests and their results in the run's own transaction, so the run, its
 verdict and its tests never disagree. A test names only artifacts the
@@ -721,6 +732,20 @@ page as it is. An older runner, which ignores the flag, redacts both. A
 performance check's page takes variables only: Chromium's trace keeps the
 URL it loaded where no redaction reaches, so saving refuses a secret or
 test value there and the claim never sends one.
+
+A project also keeps files a browser check starts from (`browser_files`,
+`api/browser_files.rs`): storage states, so a page starts signed in, and
+HAR archives to answer requests from. They are sealed like secrets and
+write-only: the API shows what a file said about itself when it was saved
+(cookies, origins, hosts, responses). A check names a file by kind and
+name; saving refuses one its project lacks, and deleting a file a check
+names is refused under the project's row lock. When a runner claims the
+job the control plane opens the files the check names into the job
+(`Job.files`); the runner writes them beside the script, points the
+context's `storageState` at the state and replays the archive through an
+automatic fixture of the extension it writes beside the script, and
+redacts every cookie and local storage value of the state from what it
+reports, as `<secret>STORAGE_STATE</secret>`.
 
 Deleting an environment that checks still target is refused; deleting one
 otherwise takes its values with it. `deploy` manages the checks of one
@@ -1089,10 +1114,14 @@ table, so every limit holds across replicas. Responses carry
 
 ## Data controls
 
-An organization narrows what its plan allows: days of raw runs, artifacts
-and audit log, and the most any check may keep of its trace and video.
+An organization narrows what its plan allows: days of raw runs, artifacts,
+videos and audit log, and the most any check may keep of its trace and
+video. Videos, the heaviest artifact, expire on their own clock: the
+plan's `videoDays` (never more than its artifact days) or the
+organization's shorter choice, for a check's runs and a suite's results
+alike, while a suite's other files go with its run.
 Maintenance deletes runs and audit rows past them each hour (partitions
-still go whole at the server's own retention), a shorter artifact
+still go whole at the server's own retention), a shorter artifact or video
 retention brings existing expiries forward, and the capture limit is
 enforced both when a check is saved and when a runner claims its job. An
 export streams every record as JSON Lines without credentials. Deleting an

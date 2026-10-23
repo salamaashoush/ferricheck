@@ -1,0 +1,135 @@
+# What ferricheck can ask of ferridriver
+
+Every ferridriver capability a browser check or a suite can use, where each
+is set in ferricheck, and the test that proves it takes effect through
+ferricheck rather than only in ferridriver. A row's test creates the check
+the way a user would (the API, a deploy or an agent's MCP call), runs it on
+a real runner with ferridriver, and reads the result: the page reports what
+it saw, the run keeps what it should, or the site saw the request.
+
+Each surface takes the same shape, so one name works everywhere:
+
+- **API field**: the path in `CheckInput` (`POST /api/v1/orgs/{org}/checks`).
+- **Deploy key**: the same path under `[[check]]` in `ferricheck.toml`, such
+  as `[check.config.context] locale = "de-DE"`.
+- **MCP**: the same path in the `check` argument of `create_check` and
+  `update_check`, whose schema is the API's `CheckInput`.
+- **Suite**: a suite run is ferridriver's own suite, so it takes the key in
+  its `ferridriver.toml` as written, usually in `[test.use]`.
+
+The API validates every option; the check form sends what it holds and puts
+the API's field errors on its fields, so the two can never disagree.
+
+Tests named here live in `crates/ferricheck-server/tests/`: `conformance.rs`
+for the context options, `capture.rs` for what runs keep, `e2e.rs` for the
+older end-to-end tests, and `api.rs`, `execution.rs`, `governance.rs` for
+what needs no browser. The check form's options and the video player are
+covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
+
+## Browsers and emulation
+
+| Capability | Check form | API field | Suite | Browsers | Test |
+|---|---|---|---|---|---|
+| Browser | Browsers | `config.browser` | `[test.browser] browser` | all | `e2e.rs` `browser_checks_run_through_ferridriver` |
+| Several browsers, a result each | Browsers (choose several) | `config.browsers` | `[[test.projects]]` | all | `conformance.rs` `one_check_runs_on_every_browser_it_names` |
+| Device | Device | `config.context.device` | `use.device` | all | `conformance.rs` `every_context_option_reaches_the_page`, row "device" |
+| Viewport | Emulation, Viewport | `config.context.viewport` | `use.viewport` | all | same test, row "viewport" |
+| Colour scheme | Emulation, Colour scheme | `config.context.colorScheme` | `use.colorScheme` | Chromium, WebKit | same test, rows "colour scheme dark" and "light" |
+| Reduced motion | Emulation, Motion | `config.context.reducedMotion` | `use.reducedMotion` | Chromium, WebKit | same test, row "reduced motion" |
+| Locale | Emulation, Locale | `config.context.locale` | `use.locale` | all | same test, row "locale" |
+| Time zone | Emulation, Time zone | `config.context.timezone` | `use.timezoneId` | all | same test, row "time zone" |
+| Geolocation | Emulation, Geolocation | `config.context.geolocation` | `use.geolocation` | all | same test, row "geolocation" |
+| Permissions | Permissions, Grant without asking | `config.context.permissions` | `use.permissions` | Chromium, WebKit (six of them) | same test, row "permissions" |
+| User agent | Emulation, User agent | `config.context.userAgent` | `use.userAgent` | all | same test, row "user agent" |
+
+The form and the API refuse a combination ferridriver cannot emulate on a
+chosen browser, naming the field: a colour scheme or reduced motion with
+Firefox (its WebDriver BiDi has no command for either), throttling with
+anything but Chromium, ignoring HTTPS errors on WebKit (ferridriver drops
+the option there), and on WebKit any permission but geolocation,
+notifications, camera, microphone, clipboard-read and screen-wake-lock.
+
+## Network
+
+| Capability | Check form | API field | Suite | Browsers | Test |
+|---|---|---|---|---|---|
+| Offline | Network, Pretend to be offline | `config.context.offline` | `use.offline` | all | `conformance.rs` `every_context_option_reaches_the_page`, row "offline" |
+| Network throttling | Network, Throttling | `config.context.network` | `use.networkConditions` | Chromium | `e2e.rs` `browser_checks_run_on_a_throttled_network` |
+| CPU throttling | Network, CPU | `config.context.cpuSlowdown` | `use.cpuThrottling` | Chromium | `conformance.rs` `a_slower_cpu_slows_the_page` |
+| Extra headers | Network, Extra headers | `config.context.extraHeaders` | `use.extraHTTPHeaders` | all | `conformance.rs` row "extra headers" |
+| HTTP credentials | Network, HTTP authentication | `config.context.httpCredentials` | `use.httpCredentials` | all | `conformance.rs` row "HTTP credentials" |
+| Ignore HTTPS errors | Network, Ignore HTTPS errors | `config.context.ignoreHttpsErrors` | `use.ignoreHTTPSErrors` | Chromium, Firefox | `conformance.rs` row "ignore HTTPS errors" |
+| Proxy | Network, Proxy | `config.context.proxy` | `use.proxy` | all | `conformance.rs` row "proxy" |
+| Base URL | Starting state, Base URL | `config.context.baseUrl` | `use.baseURL` | all | `conformance.rs` row "base URL" |
+| Trace context to chosen hosts | Network, Trace hosts | `config.traceHosts` | an extension of the suite's own | all | `e2e.rs` `browser_checks_carry_the_trace_to_their_trace_hosts` |
+
+A check's proxy applies only where the runner starts the browser itself. A
+check on a tunnel is refused at save, and a runner whose browser traffic
+already goes through its own proxy (a sandbox, or `--egress-proxy`) runs
+the check as an error that says so, since a browser has one proxy and the
+runner's is the only way out of a sandbox. Header values, credentials, the
+user agent and the proxy may name secrets as `{{NAME}}`.
+
+## Starting state
+
+| Capability | Check form | API field | Suite | Browsers | Test |
+|---|---|---|---|---|---|
+| A signed-in storage state | Starting state, Start signed in with | `config.context.storageState` | `use.storageState` (a file in the suite) | all | `conformance.rs` `project_files_start_the_page_and_runs_keep_their_traffic` |
+| Replay responses from a HAR archive | Starting state, Replay recorded responses | `config.context.har` | `context.routeFromHAR()` in the spec | all | same test |
+| Record a run's traffic as a HAR archive | Evidence, Keep a HAR archive | `config.capture.har` | `routeFromHAR(path, { update: true })` | all | same test |
+
+Storage states and HAR archives are project files: Settings, Browser files
+in the app, or `POST /api/v1/orgs/{org}/browser-files` with the file's
+content. They are sealed under `FERRICHECK_SECRET_KEY` like secrets, shown
+only by what they hold (cookies, origins, hosts, responses), and opened into
+the job of a check that names them and nothing else; every cookie and local
+storage value of a storage state is redacted from the run as
+`<secret>STORAGE_STATE</secret>`. A check naming a file its project lacks is
+refused at save, and a file a check names cannot be deleted. Deploys and
+MCP calls name files and the MCP tool `list_browser_files` lists them by
+name and what they hold; neither creates one, so an agent never handles a
+signed-in state. Tested by `api.rs`
+`browser_files_are_sealed_summarized_and_held_by_their_checks` and
+`conformance.rs` `deploys_and_agents_set_the_same_options`.
+
+## What a run keeps
+
+| Capability | Check form | API field | Suite | Test |
+|---|---|---|---|---|
+| Trace policy | Evidence, Keep the trace | `config.capture.trace` | `trace` | `e2e.rs` `browser_checks_run_through_ferridriver` |
+| Video policy | Evidence, Keep a video | `config.capture.video` | `video` | `capture.rs` `videos_and_screenshots_follow_each_policy` |
+| Screenshot policy | Evidence, Keep a screenshot | `config.capture.screenshot` | `screenshot` | same test |
+| Retries, a video per attempt | Schedule, Retries | `retries`, `retryDelaySeconds`, `retryBackoff`, `retryElsewhere` | `retries` | `capture.rs` `retries_keep_a_video_for_each_attempt`, `e2e.rs` `browser_checks_record_each_test_and_its_attempts` |
+| A suite's videos | none | none | `[test.video] mode` | `capture.rs` `suite_units_keep_the_videos_their_config_records` |
+| Video retention | Settings, Data | `PUT .../data-controls` `videoRetentionDays` | the organization's | `governance.rs` `videos_are_kept_for_their_own_retention_then_deleted` |
+| Video size limit | none (the plan's) | `maxVideoMb` in the plan | the plan's | `execution.rs` `videos_past_the_plans_limit_are_refused_and_say_why` |
+
+Each policy is `always`, `on_failure`, `on_retry` (attempts after the first)
+or `never`. A check's retries are the control plane's, so each attempt is a
+run of its own with its own video, named on that attempt's test result. A
+video is kept for the plan's video retention (never longer than its
+artifacts), or the organization's shorter one, and is refused past the
+plan's size; the run says which file was not kept and why.
+
+## Audits and comparisons
+
+| Capability | Check form | API field | Suite | Test |
+|---|---|---|---|---|
+| One-time codes (TOTP) | the script: `totp(process.env.NAME)` | a secret | `totp()` in the spec | `conformance.rs` `a_sign_in_behind_an_authenticator_app_passes` |
+| Accessibility audit | Accessibility check | `kind: accessibility` | `page.checkAccessibility()` | `e2e.rs` `accessibility_checks_judge_axe_violations` |
+| Performance audit | Performance check | `kind: performance` | none | `e2e.rs` `performance_checks_measure_web_vitals` |
+| Visual comparisons | Visual comparisons | `config.visual` | `expect.toHaveScreenshot` | `e2e.rs` `browser_checks_compare_screenshots_with_masks_and_their_policy`, `suite_screenshots_are_recorded_compared_and_approved` |
+
+## Every surface takes the same shape
+
+`conformance.rs` `deploys_and_agents_set_the_same_options` deploys a check
+and has an agent create another over MCP, each with the newer context
+options, and both pages report them. The deploy file's keys are the API's,
+read by `crates/ferricheck/src/deploy.rs`
+`every_browser_option_is_a_key_of_the_file`.
+
+## Not available
+
+- A private CA or client certificate for the browser (`config.tls` on a
+  browser check, and a location's TLS defaults) is kept but not applied:
+  ferridriver's test runner has no `clientCertificates` option.
