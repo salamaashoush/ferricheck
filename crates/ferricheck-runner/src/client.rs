@@ -340,6 +340,63 @@ impl ControlPlane {
     )
   }
 
+  /// The baselines a job puts in place before it runs, for the platform its
+  /// browser renders on.
+  pub async fn baselines(&self, job: Uuid, platform: &str) -> anyhow::Result<ferricheck_core::visual::BaselineSet> {
+    let mut url = self.url(&format!("runner/v1/jobs/{job}/baselines"))?;
+    url.query_pairs_mut().append_pair("platform", platform);
+    Ok(
+      self
+        .authed(self.http.get(url))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?,
+    )
+  }
+
+  /// Which of a job's images the organization has no blob for.
+  pub async fn missing_blobs(&self, job: Uuid, digests: &[String]) -> anyhow::Result<Vec<String>> {
+    let answer: serde_json::Value = self
+      .authed(
+        self
+          .http
+          .post(self.url(&format!("runner/v1/jobs/{job}/blobs/missing"))?),
+      )
+      .timeout(Duration::from_secs(30))
+      .json(&BlobRequest {
+        digests: digests.to_vec(),
+      })
+      .send()
+      .await?
+      .error_for_status()?
+      .json()
+      .await?;
+    Ok(
+      answer["missing"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|digest| digest.as_str().map(str::to_owned))
+        .collect(),
+    )
+  }
+
+  /// Uploads a pack of a job's images.
+  pub async fn upload_blobs(&self, job: Uuid, pack: Vec<u8>) -> anyhow::Result<()> {
+    self
+      .authed(self.http.post(self.url(&format!("runner/v1/jobs/{job}/blobs/upload"))?))
+      .timeout(UPLOAD_TIMEOUT)
+      .header(CONTENT_TYPE, "application/octet-stream")
+      .body(pack)
+      .send()
+      .await?
+      .error_for_status()?;
+    Ok(())
+  }
+
   /// Forwards a batch of a suite unit's events.
   pub async fn events(&self, job: Uuid, batch: &EventBatch) -> Result<EventAck, ForwardError> {
     let response = self

@@ -68,7 +68,7 @@ pub fn job_dir(ctx: &Context, job: Uuid) -> PathBuf {
 /// secrets from the trace, the report and the error context it writes.
 /// Written as JSON so values a check's owner typed (headers, a base URL)
 /// arrive escaped.
-fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, launch: &Launch) -> serde_json::Value {
+fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, launch: &Launch<'_>) -> serde_json::Value {
   let names: Vec<&str> = secrets.vars().iter().map(|var| var.name.as_str()).collect();
   let redacted: Vec<&str> = secrets
     .vars()
@@ -100,6 +100,15 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
   if launch.video {
     test["video"] = json!({ "mode": "on", "width": 1280, "height": 720 });
   }
+  if let Some(visual) = launch.visual {
+    let screenshot = screenshot_defaults(&config.visual, visual.template());
+    if !screenshot.is_empty() {
+      test["expect"] = json!({ "toHaveScreenshot": screenshot });
+    }
+    if let Some(update) = visual.update {
+      test["updateSnapshots"] = json!(update.as_str());
+    }
+  }
   let mut settings = json!({
     "test": test,
     "scripting": {
@@ -114,9 +123,36 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
   settings
 }
 
+/// `expect.toHaveScreenshot` for a check: where its baselines are, and the
+/// thresholds and masks its form sets for every screenshot.
+fn screenshot_defaults(
+  options: &ferricheck_core::visual::VisualOptions,
+  template: Option<String>,
+) -> serde_json::Map<String, serde_json::Value> {
+  let mut screenshot = serde_json::Map::new();
+  if let Some(template) = template {
+    screenshot.insert("pathTemplate".to_owned(), json!(template));
+  }
+  if let Some(threshold) = options.threshold {
+    screenshot.insert("threshold".to_owned(), json!(threshold));
+  }
+  if let Some(ratio) = options.max_diff_pixel_ratio {
+    screenshot.insert("maxDiffPixelRatio".to_owned(), json!(ratio));
+  }
+  if let Some(pixels) = options.max_diff_pixels {
+    screenshot.insert("maxDiffPixels".to_owned(), json!(pixels));
+  }
+  if !options.mask.is_empty() {
+    screenshot.insert("mask".to_owned(), json!(options.mask));
+  }
+  screenshot
+}
+
 /// How the child runs beyond the check's own definition.
 #[derive(Debug, Default)]
-struct Launch {
+struct Launch<'a> {
+  /// How its screenshots are compared, when the job compares any.
+  visual: Option<&'a crate::exec::visual::Prepared>,
   video: bool,
   /// Whether the trace extension beside the script is loaded.
   trace: bool,
@@ -476,9 +512,12 @@ async fn stop_child(child: &mut tokio::process::Child) {
   let _ = child.kill().await;
 }
 
-/// What a browser run adds beyond the check itself.
+/// What a run adds beyond the check itself: what to keep, its baselines,
+/// someone watching, the trace context its requests carry.
 pub struct Extras<'a> {
   pub capture: CaptureDirective,
+  /// The job's baselines, already in place.
+  pub visual: Option<&'a crate::exec::visual::Prepared>,
   /// Receives the steps as they run, for someone watching a test.
   pub live: Option<tokio::sync::watch::Sender<Vec<LiveStep>>>,
   pub trace: Option<&'a TraceContext>,
@@ -492,11 +531,17 @@ pub async fn run(
   job: Uuid,
   extras: Extras<'_>,
 ) -> Outcome {
-  let Extras { capture, live, trace } = extras;
+  let Extras {
+    capture,
+    visual,
+    live,
+    trace,
+  } = extras;
   let started = Instant::now();
   let dir = job_dir(ctx, job);
   let trace = trace.filter(|_| !config.trace_hosts.is_empty());
   let launch = Launch {
+    visual,
     video: capture.video != Keep::Never,
     trace: trace.is_some(),
     proxy: browser_proxy(ctx, config.browser),
@@ -519,19 +564,7 @@ pub async fn run(
     return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let stream_file = dir.join(STREAM);
-  let mut command = command(ctx, &dir, secrets);
-  command
-    .args([
-      "test",
-      "--no-inherit",
-      "-c",
-      "ferridriver.json",
-      "--test-list",
-      TEST_LIST,
-      "--reporter",
-    ])
-    .arg(format!("stream={}", stream_file.display()))
-    .arg("--headless");
+  let command = test_command(ctx, &dir, secrets, &stream_file);
   let (done, finished) = tokio::sync::watch::channel(false);
   let events = Events::new(&tests, secrets.clone());
   let follower = tokio::spawn(follow(stream_file, events, secrets.clone(), live, finished));
@@ -593,6 +626,24 @@ pub async fn run(
     finished: streamed.finished,
   });
   outcome
+}
+
+/// `ferridriver test` over the listed tests, writing its stream to `stream`.
+fn test_command(ctx: &Context, dir: &Path, secrets: &Secrets, stream: &Path) -> Ferridriver {
+  let mut command = command(ctx, dir, secrets);
+  command
+    .args([
+      "test",
+      "--no-inherit",
+      "-c",
+      "ferridriver.json",
+      "--test-list",
+      TEST_LIST,
+      "--reporter",
+    ])
+    .arg(format!("stream={}", stream.display()))
+    .arg("--headless");
+  command
 }
 
 /// The script's tests as ferridriver lists them, under the identities a
@@ -1232,11 +1283,48 @@ mod tests {
     assert!(tests[0].started_at.is_some());
   }
 
-  fn video(video: bool) -> Launch {
+  fn video(video: bool) -> Launch<'static> {
     Launch {
       video,
       ..Launch::default()
     }
+  }
+
+  #[test]
+  fn screenshots_compare_against_the_jobs_baselines_with_the_checks_options() {
+    let secrets = Secrets::default();
+    let mut config = browser(&json!({}));
+    config.visual = ferricheck_core::visual::VisualOptions {
+      policy: ferricheck_core::visual::VisualPolicy::Record,
+      mask: vec![".clock".into()],
+      threshold: Some(0.3),
+      max_diff_pixel_ratio: Some(0.02),
+      max_diff_pixels: None,
+    };
+    let prepared = crate::exec::visual::Prepared {
+      base: std::path::PathBuf::from("/work/job/baselines"),
+      platform: "linux-x64".into(),
+      managed: true,
+      update: Some(ferricheck_core::visual::SnapshotUpdate::Changed),
+    };
+    let launch = Launch {
+      visual: Some(&prepared),
+      ..Launch::default()
+    };
+    let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
+    let screenshot = &settings["test"]["expect"]["toHaveScreenshot"];
+    assert_eq!(
+      screenshot["pathTemplate"],
+      "/work/job/baselines/{testFilePath}/{arg}{-projectName}{ext}"
+    );
+    assert_eq!(screenshot["mask"], json!([".clock"]));
+    assert_eq!(screenshot["threshold"], 0.3);
+    assert_eq!(screenshot["maxDiffPixelRatio"], 0.02);
+    assert!(screenshot.get("maxDiffPixels").is_none());
+    assert_eq!(settings["test"]["updateSnapshots"], "changed");
+    let plain = config_json(&browser(&json!({})), Duration::from_secs(30), &secrets, &video(false));
+    assert!(plain["test"].get("expect").is_none());
+    assert!(plain["test"].get("updateSnapshots").is_none());
   }
 
   #[test]
@@ -1261,6 +1349,7 @@ mod tests {
       video: false,
       trace: true,
       proxy: Some(json!({ "server": "http://proxy.internal:3128" })),
+      ..Launch::default()
     };
     let settings = config_json(&config, Duration::from_secs(30), &secrets, &launch);
     assert_eq!(settings["extensions"]["paths"], json!(["./ferricheck-trace.ts"]));

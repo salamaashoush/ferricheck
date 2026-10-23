@@ -67,6 +67,17 @@ impl Cache {
     self.root.join("blobs").join(&digest[..2]).join(digest)
   }
 
+  /// Where the cache keeps `digest`, once [`Self::ensure`] has it.
+  #[must_use]
+  pub fn blob_path(&self, digest: &str) -> PathBuf {
+    self.blob(digest)
+  }
+
+  /// Downloads whichever of `wanted` (digest and size) the cache lacks.
+  pub async fn ensure(&self, plane: &ControlPlane, job: Uuid, wanted: &[(String, u64)]) -> anyhow::Result<()> {
+    self.fetch_files(plane, job, wanted).await
+  }
+
   fn tree_dir(&self, digest: &str) -> PathBuf {
     self.root.join("trees").join(digest)
   }
@@ -129,23 +140,35 @@ impl Cache {
 
   /// Downloads the blobs of `manifest` the cache lacks.
   async fn fetch(&self, plane: &ControlPlane, job: Uuid, manifest: &Manifest) -> anyhow::Result<()> {
-    let mut wanted: Vec<&ManifestFile> = Vec::new();
+    let files: Vec<(String, u64)> = manifest
+      .files
+      .iter()
+      .map(|file| (file.digest.clone(), file.size))
+      .collect();
+    self.fetch_files(plane, job, &files).await
+  }
+
+  async fn fetch_files(&self, plane: &ControlPlane, job: Uuid, files: &[(String, u64)]) -> anyhow::Result<()> {
+    let mut wanted: Vec<&(String, u64)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for file in &manifest.files {
-      if seen.insert(file.digest.as_str()) && tokio::fs::metadata(self.blob(&file.digest)).await.is_err() {
+    for file in files {
+      if ferricheck_core::suite::valid_digest(&file.0)
+        && seen.insert(file.0.as_str())
+        && tokio::fs::metadata(self.blob(&file.0)).await.is_err()
+      {
         wanted.push(file);
       }
     }
     if wanted.is_empty() {
       return Ok(());
     }
-    tracing::info!(%job, blobs = wanted.len(), "downloading suite files");
+    tracing::info!(%job, blobs = wanted.len(), "downloading files");
     tokio::fs::create_dir_all(self.root.join("tmp")).await?;
     let mut batch: Vec<String> = Vec::new();
     let mut bytes = 0u64;
-    for (at, file) in wanted.iter().enumerate() {
-      batch.push(file.digest.clone());
-      bytes += file.size;
+    for (at, (digest, size)) in wanted.iter().map(|file| (&file.0, file.1)).enumerate() {
+      batch.push(digest.clone());
+      bytes += size;
       if batch.len() >= BLOBS_PER_REQUEST || bytes >= BYTES_PER_REQUEST || at + 1 == wanted.len() {
         self.download(plane, job, &batch).await?;
         batch.clear();
@@ -336,6 +359,17 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
   if let Err(error) = prepared.await {
     return Some(platform(started, format!("could not prepare the unit: {error}"), 0));
   }
+  let platform_name = crate::exec::visual::platform_of(unit.sandbox.is_some());
+  let visual = match crate::exec::visual::prepare(unit.job, unit.plane, unit.cache, &dir, platform_name).await {
+    Ok(visual) => visual,
+    Err(error) => {
+      return Some(platform(
+        started,
+        format!("could not put the unit's baselines in place: {error:#}"),
+        0,
+      ));
+    },
+  };
   let (ctx, sandbox) = match unit.sandbox {
     // The tree is read-only inside: its files are links into the cache
     // every later run of the same code shares.
@@ -363,7 +397,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     },
     None => (unit.ctx.clone(), None),
   };
-  let child = ferridriver(&unit, &ctx, &cwd, &paths);
+  let child = ferridriver(&unit, &ctx, &cwd, &paths, visual.as_ref());
   let (done, finished) = tokio::sync::watch::channel(false);
   let forwarder = Forwarder::new(
     unit.plane.clone(),
@@ -372,7 +406,8 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     paths.out.clone(),
     unit.secrets.clone(),
     unit.task,
-  );
+  )
+  .with_visual(visual);
   let follow = tokio::spawn(forwarder.follow(finished, unit.stop.clone()));
   let limit = Duration::from_millis(unit.task.timeout_ms.max(60_000));
   let ended = run_child(child, limit, MAX_LOG).await;
@@ -390,7 +425,13 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
 /// `ferridriver test` (or `bdd`) for the unit's tests in the suite's own
 /// config, its output kept out of the shared tree, the job's values
 /// readable from `process.env` and redacted by ferridriver too.
-fn ferridriver(unit: &Unit<'_>, ctx: &Context, cwd: &Path, paths: &Paths) -> Ferridriver {
+fn ferridriver(
+  unit: &Unit<'_>,
+  ctx: &Context,
+  cwd: &Path,
+  paths: &Paths,
+  visual: Option<&crate::exec::visual::Prepared>,
+) -> Ferridriver {
   let task = unit.task;
   let mut child = command(ctx, cwd, unit.secrets);
   child.arg(task.mode.as_str());
@@ -426,6 +467,14 @@ fn ferridriver(unit: &Unit<'_>, ctx: &Context, cwd: &Path, paths: &Paths) -> Fer
   }
   if task.skip_web_server {
     child.env("FERRIDRIVER_TEST__WEB_SERVER", "[]");
+  }
+  if let Some(visual) = visual {
+    if let Some(template) = visual.template() {
+      child.env("FERRIDRIVER_TEST__EXPECT__TO_HAVE_SCREENSHOT__PATH_TEMPLATE", template);
+    }
+    if let Some(update) = visual.update {
+      child.env("FERRIDRIVER_TEST__UPDATE_SNAPSHOTS", update.as_str());
+    }
   }
   let vars = unit.secrets.vars();
   let names: Vec<&str> = vars.iter().map(|var| var.name.as_str()).collect();
@@ -503,9 +552,15 @@ struct Forwarder {
   secrets: Secrets,
   events: Events,
   pending: VecDeque<ForwardedEvent>,
+  visual: Option<crate::exec::visual::Prepared>,
 }
 
 impl Forwarder {
+  fn with_visual(mut self, visual: Option<crate::exec::visual::Prepared>) -> Self {
+    self.visual = visual;
+    self
+  }
+
   fn new(plane: ControlPlane, job: Uuid, path: PathBuf, out: PathBuf, secrets: Secrets, task: &SuiteTask) -> Self {
     Self {
       plane,
@@ -515,6 +570,7 @@ impl Forwarder {
       events: Events::new(&task.tests, secrets.clone()),
       secrets,
       pending: VecDeque::new(),
+      visual: None,
     }
   }
 
@@ -584,17 +640,28 @@ impl Forwarder {
       return;
     };
     if stream::kind(&event.event) == "test-finished" {
-      event.artifacts = self.upload(event.seq, &event.event["outcome"]).await;
+      let mut consumed = std::collections::HashSet::new();
+      if let Some(visual) = &self.visual {
+        let (records, used) =
+          crate::exec::visual::forward(&self.plane, self.job, visual, &event.event["outcome"]).await;
+        event.visual = records;
+        consumed = used;
+      }
+      event.artifacts = self.upload(event.seq, &event.event["outcome"], &consumed).await;
     }
     self.pending.push_back(event);
   }
 
-  /// Uploads a finished test's attachments; a trace is rewritten first, its
+  /// Uploads a finished test's attachments but those in `skip` (screenshot
+  /// comparisons' images, kept as blobs); a trace is rewritten first, its
   /// secrets redacted again and its media bodies left out, as a browser
   /// check's is.
-  async fn upload(&self, seq: u64, outcome: &Value) -> Vec<AttachedArtifact> {
+  async fn upload(&self, seq: u64, outcome: &Value, skip: &std::collections::HashSet<usize>) -> Vec<AttachedArtifact> {
     let mut artifacts = Vec::new();
-    for attachment in stream::attachments(outcome) {
+    for attachment in stream::attachments(outcome)
+      .into_iter()
+      .filter(|attachment| !skip.contains(&attachment.index))
+    {
       let extension = attachment
         .path
         .extension()

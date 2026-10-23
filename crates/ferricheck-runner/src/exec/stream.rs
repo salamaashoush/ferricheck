@@ -147,6 +147,7 @@ impl Events {
       stable_id,
       event,
       artifacts: Vec::new(),
+      visual: Vec::new(),
     })
   }
 

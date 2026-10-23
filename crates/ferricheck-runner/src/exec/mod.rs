@@ -16,6 +16,7 @@ pub mod suite;
 pub mod tcp;
 #[cfg(test)]
 pub(crate) mod testing;
+pub mod visual;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -191,20 +192,16 @@ pub async fn execute(
   secrets: &Secrets,
   ctx: &Context,
   job: uuid::Uuid,
-  capture: ferricheck_core::capture::CaptureDirective,
-  live: Option<tokio::sync::watch::Sender<Vec<ferricheck_core::protocol::LiveStep>>>,
-  trace: Option<&ferricheck_core::TraceContext>,
+  extras: browser::Extras<'_>,
 ) -> Outcome {
+  let (capture, trace) = (extras.capture, extras.trace);
   match task {
     Task::Check { spec } => {
       let timeout = Duration::from_millis(u64::from(spec.timeout_ms));
       match &spec.config {
         CheckConfig::Http(config) => http::run(config, secrets, timeout, ctx, trace).await,
         CheckConfig::Tcp(config) => tcp::run(config, secrets, timeout, ctx).await,
-        CheckConfig::Browser(config) => {
-          let extras = browser::Extras { capture, live, trace };
-          browser::run(config, secrets, timeout, ctx, job, extras).await
-        },
+        CheckConfig::Browser(config) => browser::run(config, secrets, timeout, ctx, job, extras).await,
         CheckConfig::Performance(config) => perf::run(config, secrets, timeout, ctx, job, capture).await,
         CheckConfig::Accessibility(config) => accessibility::run(config, secrets, timeout, ctx, job, capture).await,
         // Only a tunnel sets an egress proxy on a DNS check, which asks

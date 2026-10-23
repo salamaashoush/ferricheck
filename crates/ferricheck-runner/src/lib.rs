@@ -884,6 +884,43 @@ fn probe_place<'a>(runner: &'a Runner, ctx: &'a Context, job: Uuid) -> (&'a Cont
   }
 }
 
+/// The check's baselines put in place, `Some(None)` for a job that compares
+/// no screenshots; `None` when they could not be, which is reported.
+async fn baselines(
+  runner: &Runner,
+  ctx: &exec::Context,
+  plane: &ControlPlane,
+  job: &Job,
+) -> Option<Option<exec::visual::Prepared>> {
+  let dir = exec::browser::job_dir(ctx, job.id);
+  match exec::visual::prepare(job, plane, &runner.suites, &dir, exec::visual::platform(ctx)).await {
+    Ok(visual) => Some(visual),
+    Err(error) => {
+      let reason = format!("could not put the check's baselines in place: {error:#}");
+      unstarted(plane, job, &reason).await;
+      None
+    },
+  }
+}
+
+/// Keeps each finished test's screenshots and names them on its event. A
+/// trial's tests are not recorded, so its screenshots are not kept.
+async fn keep_screenshots(
+  plane: &ControlPlane,
+  job: &Job,
+  visual: Option<&exec::visual::Prepared>,
+  results: &mut UnitResults,
+) {
+  let Some(visual) = visual.filter(|_| job.kind != JobKind::Trial) else {
+    return;
+  };
+  for event in &mut results.finished {
+    event.visual = exec::visual::forward(plane, job.id, visual, &event.event["outcome"])
+      .await
+      .0;
+  }
+}
+
 async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, job: &Job, stop: &CancellationToken) {
   let browser = match browser_of(&job.task) {
     Some(name) => {
@@ -905,15 +942,21 @@ async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, j
   } else {
     (None, None)
   };
+  let Some(visual) = baselines(runner, ctx, plane, job).await else {
+    return;
+  };
   let outcome = tokio::select! {
     outcome = exec::execute(
       &job.task,
       &secrets,
       ctx,
       job.id,
-      job.capture,
-      live,
-      job.trace.as_ref(),
+      exec::browser::Extras {
+        capture: job.capture,
+        visual: visual.as_ref(),
+        live,
+        trace: job.trace.as_ref(),
+      },
     ) => Some(outcome),
     // Executors without a child to stop end here; the others stop it and
     // return first.
@@ -935,6 +978,7 @@ async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, j
   let mut results = outcome.results.filter(|_| outcome.cause != Some(ErrorCause::Platform));
   if let Some(results) = results.as_mut() {
     attach(results, &uploaded);
+    keep_screenshots(plane, job, visual.as_ref(), results).await;
   }
   let artifacts = uploaded.into_iter().map(|(artifact, _)| artifact).collect();
   let mut detail = outcome.detail;
