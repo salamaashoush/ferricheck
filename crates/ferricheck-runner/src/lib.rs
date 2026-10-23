@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use ferricheck_core::protocol::{
-  Artifact, BrowserBuild, Capabilities, ClaimRequest, HeartbeatRequest, Job, Offer, PROTOCOL_VERSION, ResourceSlots,
-  RunReport, Slot, Task, valid_label,
+  Artifact, BrowserBuild, Capabilities, ClaimRequest, ClaimResponse, HeartbeatRequest, Job, Offer, PROTOCOL_VERSION,
+  ResourceSlots, RunReport, Slot, Task, valid_label,
 };
 use ferricheck_core::session::{SessionEnd, SessionOutcome};
 use ferricheck_core::suite::{AttachedArtifact, UnitResults};
@@ -378,13 +378,11 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
       protocol: PROTOCOL_VERSION,
       capabilities: Some(capabilities),
     };
-    let response = tokio::select! {
-      response = runner.plane.claim(&request) => response,
-      // Ask again with what changed; an offer this claim made and nobody
-      // read goes back to the queue on its own.
-      () = runner.advertised.notified() => continue,
-      () = runner.ended.notified(), if browsers_busy => continue,
-      () = shutdown.cancelled() => break,
+    let Some(response) = claim(&runner, request, browsers_busy, &shutdown).await else {
+      if shutdown.is_cancelled() {
+        break;
+      }
+      continue;
     };
     match response {
       Ok(response) if response.protocol < 2 => {
@@ -420,6 +418,48 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
   drained.cancel();
   let _ = heartbeat.await;
   Ok(())
+}
+
+/// One claim, or `None` to ask again (or stop) because what the runner
+/// can take changed while it was out.
+async fn claim(
+  runner: &Arc<Runner>,
+  request: ClaimRequest,
+  browsers_busy: bool,
+  shutdown: &CancellationToken,
+) -> Option<anyhow::Result<ClaimResponse>> {
+  let mut claim = {
+    let plane = runner.plane.clone();
+    Box::pin(async move { plane.claim(&request).await })
+  };
+  loop {
+    tokio::select! {
+      response = &mut claim => return Some(response),
+      () = runner.advertised.notified() => break,
+      // A browser slot freed while the claim said there was none: ask
+      // again with it. Jobs without a browser ending change nothing the
+      // claim said, so it is left to answer.
+      () = runner.ended.notified(), if browsers_busy => {
+        if runner.capabilities().free(Resource::Browser) > 0 {
+          break;
+        }
+      },
+      () = shutdown.cancelled() => return None,
+    }
+  }
+  // Its answer may already hold offers, which the control plane keeps for
+  // this runner until they expire; dropped, their jobs would wait that
+  // long, past a monitor's next run. So it is still read, and its offers
+  // taken, while the runner asks again.
+  let orphan = runner.clone();
+  tokio::spawn(async move {
+    if let Ok(response) = claim.await {
+      for offer in response.offers {
+        take_offer(&orphan, &offer);
+      }
+    }
+  });
+  None
 }
 
 /// Renews the leases of the jobs in flight and stops any the control plane

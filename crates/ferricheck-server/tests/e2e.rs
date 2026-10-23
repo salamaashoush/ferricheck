@@ -4352,3 +4352,127 @@ test('home looks right', async ({{ page }}) => {{
   })
   .await;
 }
+
+/// A TCP hop to `upstream` that holds every chunk the server sends back for
+/// `delay`, as a slow link would.
+async fn slow_link(upstream: SocketAddr, delay: Duration) -> SocketAddr {
+  use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    while let Ok((client, _)) = listener.accept().await {
+      let Ok(server) = tokio::net::TcpStream::connect(upstream).await else {
+        continue;
+      };
+      let (mut client_read, mut client_write) = client.into_split();
+      let (mut server_read, mut server_write) = server.into_split();
+      tokio::spawn(async move { tokio::io::copy(&mut client_read, &mut server_write).await });
+      tokio::spawn(async move {
+        let mut buffer = vec![0u8; 64 * 1024];
+        while let Ok(n) = server_read.read(&mut buffer).await {
+          if n == 0 {
+            break;
+          }
+          tokio::time::sleep(delay).await;
+          if client_write.write_all(&buffer[..n]).await.is_err() {
+            break;
+          }
+        }
+      });
+    }
+  });
+  address
+}
+
+/// A runner whose only browser slot is busy keeps taking the HTTP monitors
+/// it is offered. It used to drop its claim whenever one of them ended,
+/// asking again with what changed, and offers the dropped answer carried
+/// waited out their expiry, past their monitor's next run, so the run was
+/// skipped. A slow link widens the time an answer is on its way.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let link = slow_link(plane, Duration::from_millis(300)).await;
+    let site = target(Arc::new(AtomicBool::new(true))).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    sqlx::query!("UPDATE organizations SET plan = 'enterprise' WHERE slug = $1", org)
+      .execute(&pool)
+      .await
+      .unwrap();
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    let checks = format!("/api/v1/orgs/{org}/checks");
+    let busy = app
+      .post(
+        &checks,
+        &cookie,
+        json!({ "projectId": project, "name": "Holds the browser", "kind": "browser", "timeoutMs": 90000,
+                "config": { "script": "import { test } from '@ferridriver/test';\ntest('waits', async ({ page }) => {\n  await page.waitForTimeout(60000);\n});\n" },
+                "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(busy.status, StatusCode::CREATED, "{}", busy.body);
+
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{link}").parse().unwrap(),
+        token,
+        concurrency: 4,
+        browsers: 1,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    eventually("the browser check to hold the slot", || async {
+      sqlx::query_scalar!(
+        "SELECT id FROM jobs WHERE status = 'leased' AND resource = 'browser' LIMIT 1"
+      )
+      .fetch_optional(&pool)
+      .await
+      .unwrap()
+      .map(|id| json!(id))
+    })
+    .await;
+    for n in 0..12 {
+      let created = app
+        .post(
+          &checks,
+          &cookie,
+          json!({ "projectId": project, "name": format!("Monitor {n}"), "kind": "http",
+                  "config": { "url": format!("http://{site}/health") },
+                  "intervalSeconds": 10, "locations": [location] }),
+        )
+        .await;
+      assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    tokio::time::sleep(Duration::from_secs(35)).await;
+
+    let runs: Vec<(String, Option<String>)> = sqlx::query_as(
+      "SELECT c.name, r.error FROM runs r JOIN checks c ON c.id = r.check_id WHERE c.kind = 'http' ORDER BY r.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let skipped: Vec<&(String, Option<String>)> = runs
+      .iter()
+      .filter(|(_, error)| error.as_deref().is_some_and(|e| e.starts_with("Not run")))
+      .collect();
+    assert!(skipped.is_empty(), "monitors skipped: {skipped:?}");
+    assert!(runs.len() >= 36, "every monitor ran each interval: {} runs", runs.len());
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(30), runner).await;
+  })
+  .await;
+}
