@@ -31,9 +31,10 @@ use crate::state::AppState;
 /// a fresh id token, which the CLI does when a request is refused.
 const TOKEN_MINUTES: i64 = 60;
 const MAX_CONDITIONS: usize = 20;
-/// What a CI pipeline may be granted: running and reading work, and writing
-/// checks for monitoring as code. Never secrets, alerting, members or keys.
-const GRANTABLE: [Scope; 7] = [
+/// What a CI pipeline may be granted: running and reading work, writing
+/// checks for monitoring as code, and merging a branch's baselines once it
+/// is merged. Never secrets, alerting, members or keys.
+const GRANTABLE: [Scope; 8] = [
   Scope::ChecksRead,
   Scope::ChecksWrite,
   Scope::RunsTrigger,
@@ -41,6 +42,7 @@ const GRANTABLE: [Scope; 7] = [
   Scope::SessionsRun,
   Scope::IncidentsRead,
   Scope::IncidentsWrite,
+  Scope::VisualApprove,
 ];
 /// Exchanges per minute for one organization, across every replica.
 const EXCHANGE_QUOTA: Quota = Quota::per_minute("oidc", 600);

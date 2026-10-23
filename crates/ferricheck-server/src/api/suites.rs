@@ -188,6 +188,10 @@ pub struct SuiteRun {
   pub workers: i16,
   pub env: Vec<String>,
   pub units: Vec<SuiteUnit>,
+  /// The run's screenshot comparisons, when it made any.
+  pub visual: Option<crate::api::visual::VisualSummary>,
+  /// The page reviewing them in the web app.
+  pub visual_url: String,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1025,7 +1029,10 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Suite
     finished_at: unit.finished_at,
   })
   .collect();
+  let visual = crate::api::visual::summary(state, access, Some(id), None, None).await?;
   Ok(SuiteRun {
+    visual_url: state.config.link(&format!("/{}/suites/{id}/visual", access.slug)),
+    visual: (visual.total > 0).then_some(visual),
     summary,
     manifest: run.manifest,
     workdir: run.workdir,

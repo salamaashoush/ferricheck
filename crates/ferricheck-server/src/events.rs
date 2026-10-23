@@ -39,7 +39,8 @@ pub struct Event {
   /// `location.updated`, `observability.updated`, `config.updated` (secrets,
   /// variables, environments and trust policies), `agent.updated`,
   /// `suite.updated` (a suite run started, recorded results, or got its
-  /// verdict).
+  /// verdict), `visual.updated` (screenshot comparisons were approved or
+  /// rejected, or a branch's baselines merged).
   #[serde(rename = "type")]
   pub kind: String,
   pub data: serde_json::Value,

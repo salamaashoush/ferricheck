@@ -51,6 +51,7 @@ pub mod tunnels;
 pub mod types;
 pub mod usage;
 pub mod variables;
+pub mod visual;
 pub mod wait;
 
 use std::time::Duration;
@@ -90,7 +91,7 @@ use crate::state::AppState;
     (name = "auth"), (name = "organizations"), (name = "projects"), (name = "checks"), (name = "runs"),
     (name = "incidents"), (name = "alerting"), (name = "reports"), (name = "maintenance"), (name = "secrets"), (name = "variables"),
     (name = "environments"), (name = "locations"),
-    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "audit"),
+    (name = "api-keys"), (name = "agents"), (name = "status-pages"), (name = "drafts"), (name = "recordings"), (name = "sessions"), (name = "tunnels"), (name = "suites"), (name = "visual"), (name = "audit"),
     (name = "sso"), (name = "scim")
   )
 )]
@@ -147,6 +148,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(batches::router())
     .merge(blobs::router())
     .merge(suites::router())
+    .merge(visual::router())
     .merge(jobs::router())
     .merge(stats::router())
     .merge(usage::router())

@@ -517,6 +517,44 @@ pub struct FailingTests {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct VisualChanges {
+  /// A suite run's id: its screenshots that changed, are new or could not be taken.
+  pub suite_run_id: Option<String>,
+  /// A browser check's id: its recent screenshot changes, newest first.
+  pub check_id: Option<String>,
+  /// `unreviewed` (the default), `approved`, `rejected`, or `all`.
+  pub review: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReviewVisualChanges {
+  /// Comparison ids from `list_visual_changes`.
+  pub comparisons: Vec<String>,
+  /// `approve` makes each screenshot the baseline for its branch; `reject`
+  /// keeps the baseline and marks the change as wrong.
+  pub decision: String,
+  /// Why, for the audit log and whoever looks at the change next.
+  pub comment: Option<String>,
+  /// The token the first call answered with. Pass it only once the user has
+  /// approved the plan that came with it.
+  pub confirmation: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MergeVisualBaselines {
+  /// The project's slug or id.
+  pub project: String,
+  /// The branch whose baselines move onto the project's default branch.
+  pub branch: String,
+  /// Report what would move without moving it.
+  #[serde(default)]
+  pub dry_run: bool,
+  /// The token the first call answered with. Pass it only once the user has
+  /// approved the plan that came with it.
+  pub confirmation: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitFor {
   pub id: String,
   /// The most seconds to wait, 1 to 120; 30 when left out.
@@ -692,6 +730,21 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ("list_tunnels", Method::GET, "/api/v1/orgs/{org}/tunnels"),
   ("list_sessions", Method::GET, "/api/v1/orgs/{org}/sessions"),
   ("end_session", Method::POST, "/api/v1/orgs/{org}/sessions/{id}/end"),
+  (
+    "list_visual_changes",
+    Method::GET,
+    "/api/v1/orgs/{org}/visual/comparisons",
+  ),
+  (
+    "review_visual_changes",
+    Method::POST,
+    "/api/v1/orgs/{org}/visual/review",
+  ),
+  (
+    "merge_visual_baselines",
+    Method::POST,
+    "/api/v1/orgs/{org}/visual/baselines/merge",
+  ),
 ];
 
 /// Whether a key holding `scopes` may call the tool.
@@ -1588,6 +1641,136 @@ impl Mcp {
   }
 
   #[tool(
+    description = "The screenshot comparisons of a suite run (suite_run_id) or a browser check (check_id) that need a decision: screenshots that changed from their baseline, new ones with no baseline yet, and ones that could not be taken, each with its diff ratio, branch, platform and review state, plus counts of all of them. Image links take the same credentials. review_visual_changes approves or rejects them.",
+    output_schema = output("VisualComparisons"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_visual_changes(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<VisualChanges>,
+  ) -> CallToolResult {
+    answer(
+      async {
+        let org = self.org(&parts).await?;
+        let id = |field: &str, value: &Option<String>| -> Result<Option<uuid::Uuid>, Failure> {
+          value
+            .as_deref()
+            .map(|v| {
+              v.parse::<uuid::Uuid>().map_err(|_| Failure {
+                field: Some(field.to_owned()),
+                ..Failure::new("invalid", format!("{field} is an id"))
+              })
+            })
+            .transpose()
+        };
+        let mut query = Vec::new();
+        if let Some(run) = id("suite_run_id", &p.suite_run_id)? {
+          query.push(format!("suiteRun={run}"));
+        }
+        if let Some(check) = id("check_id", &p.check_id)? {
+          query.push(format!("check={check}"));
+        }
+        match p.review.as_deref().unwrap_or("unreviewed") {
+          "all" => {},
+          review @ ("unreviewed" | "approved" | "rejected") => query.push(format!("review={review}")),
+          _ => {
+            return Err(Failure {
+              field: Some("review".to_owned()),
+              ..Failure::new("invalid", "review is unreviewed, approved, rejected or all")
+            });
+          },
+        }
+        let path = format!("/api/v1/orgs/{org}/visual/comparisons?{}", query.join("&"));
+        let changes = self.call(&parts, Method::GET, &path, None).await?;
+        let links = changes["items"]
+          .as_array()
+          .into_iter()
+          .flatten()
+          .filter(|item| item["images"]["actual"].as_bool() == Some(true))
+          .filter_map(|item| {
+            let id = item["id"].as_str()?;
+            let name = item["name"].as_str().unwrap_or("screenshot");
+            Some(ContentBlock::resource_link(
+              Resource::new(
+                format!("{}/api/v1/orgs/{org}/visual/comparisons/{id}/images/actual", self.base),
+                format!("{name} (actual)"),
+              )
+              .with_description("The screenshot taken; fetch it with the same credentials.")
+              .with_mime_type("image/png"),
+            ))
+          })
+          .take(20)
+          .collect();
+        Ok((changes, links))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Approve or reject screenshot comparisons from list_visual_changes. Approving makes each screenshot the baseline for its branch, so the next run compares against it; rejecting keeps the baseline and marks the change as a regression. It changes nothing on the first call and answers with the plan and a confirmation token: show the user the plan and each screenshot, and only once they approve call again with `confirmation`.",
+    output_schema = output("ReviewOutcome"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn review_visual_changes(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ReviewVisualChanges>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        if !matches!(p.decision.as_str(), "approve" | "reject") {
+          return Err(Failure {
+            field: Some("decision".to_owned()),
+            ..Failure::new("invalid", "decision is approve or reject")
+          });
+        }
+        let body = json!({ "comparisons": p.comparisons, "decision": p.decision, "comment": p.comment,
+                           "confirmation": p.confirmation });
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/visual/review"),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Move a branch's approved baselines onto the project's default branch once the branch is merged, replacing the default branch's for the same screenshots. Use dry_run first. It changes nothing on the first call and answers with the plan and a confirmation token: show the user the plan, and only once they approve call again with `confirmation`.",
+    output_schema = output("MergeOutcome"),
+    annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn merge_visual_baselines(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<MergeVisualBaselines>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let body = json!({ "project": p.project, "branch": p.branch, "dryRun": p.dry_run,
+                           "confirmation": p.confirmation });
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/visual/baselines/merge"),
+            Some(body),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
     description = "The organization's projects, with their ids and slugs.",
     output_schema = output_items("Project"),
     annotations(read_only_hint = true, open_world_hint = false)
@@ -1906,7 +2089,10 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   organization. trigger_checks runs many checks at once and wait_for_batch returns when they settle. \
   start_suite_run reruns a ferridriver suite `ferricheck run` shipped (or just its failed tests) across a pool's \
   workers; wait_for_suite_run returns its verdict and list_failing_tests what failed. create_session opens a \
-  browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. Tools that \
+  browser on a runner and answers with a CDP or MCP URL to drive it directly; end_session releases it. \
+  list_visual_changes lists a suite run's or a check's screenshots that changed or are new; review_visual_changes \
+  approves or rejects them, and merge_visual_baselines moves a merged branch's baselines onto the default branch, \
+  both only after the user approves the plan they answer with first. Tools that \
   start work take an optional idempotency_key: send the same one when retrying a call that timed out, and the work \
   is not done twice. A deploy that would delete checks answers with a plan and a confirmation token instead of \
   deleting them: show the plan to the user and pass the token back only once they approve. Artifacts are links to \

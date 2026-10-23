@@ -54,6 +54,11 @@ pub enum Scope {
   /// runs in.
   #[serde(rename = "tunnels:write")]
   TunnelsWrite,
+  /// Approve and reject screenshot comparisons, which makes approved
+  /// screenshots baselines, and merge a branch's baselines into the
+  /// default branch.
+  #[serde(rename = "visual:approve")]
+  VisualApprove,
   /// Everything, including members, keys, single sign-on, locations, audit
   /// and billing.
   #[serde(rename = "admin")]
@@ -61,7 +66,7 @@ pub enum Scope {
 }
 
 impl Scope {
-  pub const ALL: [Self; 14] = [
+  pub const ALL: [Self; 15] = [
     Self::ChecksRead,
     Self::ChecksWrite,
     Self::RunsTrigger,
@@ -75,6 +80,7 @@ impl Scope {
     Self::StatusPagesWrite,
     Self::SecretsWrite,
     Self::TunnelsWrite,
+    Self::VisualApprove,
     Self::Admin,
   ];
 
@@ -94,6 +100,7 @@ impl Scope {
       Self::StatusPagesWrite => "status_pages:write",
       Self::SecretsWrite => "secrets:write",
       Self::TunnelsWrite => "tunnels:write",
+      Self::VisualApprove => "visual:approve",
       Self::Admin => "admin",
     }
   }
@@ -106,9 +113,12 @@ impl Scope {
   /// reading it, and triggering a run means seeing the check.
   const fn implied(self) -> u16 {
     let also = match self {
-      Self::ChecksWrite | Self::RunsTrigger | Self::SuitesRun | Self::SessionsRun | Self::TunnelsWrite => {
-        Self::ChecksRead.bit()
-      },
+      Self::ChecksWrite
+      | Self::RunsTrigger
+      | Self::SuitesRun
+      | Self::SessionsRun
+      | Self::TunnelsWrite
+      | Self::VisualApprove => Self::ChecksRead.bit(),
       Self::IncidentsWrite => Self::IncidentsRead.bit(),
       Self::AlertingWrite => Self::AlertingRead.bit(),
       Self::StatusPagesWrite => Self::StatusPagesRead.bit(),
@@ -130,6 +140,7 @@ impl Scope {
         | Self::StatusPagesWrite
         | Self::SecretsWrite
         | Self::TunnelsWrite
+        | Self::VisualApprove
     )
   }
 }
@@ -180,6 +191,7 @@ impl Scopes {
         Scope::AlertingWrite,
         Scope::StatusPagesWrite,
         Scope::SecretsWrite,
+        Scope::VisualApprove,
       ]),
       Role::Viewer => Self::of(&[
         Scope::ChecksRead,
@@ -254,7 +266,7 @@ pub enum Need {
 pub fn for_route(method: &Method, template: &str) -> Option<Need> {
   use Scope::{
     Admin, AlertingRead, AlertingWrite, ChecksRead, ChecksWrite, IncidentsRead, IncidentsWrite, RunsTrigger,
-    SecretsWrite, SessionsRun, StatusPagesRead, StatusPagesWrite, SuitesRun, TunnelsWrite,
+    SecretsWrite, SessionsRun, StatusPagesRead, StatusPagesWrite, SuitesRun, TunnelsWrite, VisualApprove,
   };
   let rest = template.strip_prefix("/api/v1/orgs/{org}")?;
   let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
@@ -267,6 +279,8 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     // Uploading a suite's files is part of running it; nothing reads them back.
     ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
     ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
+    // Deciding on a screenshot rewrites the baseline others compare against.
+    ["visual", ..] => pick(ChecksRead, VisualApprove),
     // Opening a recording's socket drives its browser.
     ["recordings", "{id}", "socket"] => Need::Scope(ChecksWrite),
     // Connecting to a session, whatever the method, drives its browser.
@@ -388,6 +402,21 @@ mod tests {
       Some(Need::Scope(Scope::ChecksRead))
     );
     assert_eq!(need(Method::GET, "/api/v1/orgs/{org}/something-new"), None);
+    assert_eq!(
+      need(Method::GET, "/api/v1/orgs/{org}/visual/comparisons"),
+      Some(Need::Scope(Scope::ChecksRead))
+    );
+    for path in ["review", "baselines/merge"] {
+      assert_eq!(
+        need(Method::POST, &format!("/api/v1/orgs/{{org}}/visual/{path}")),
+        Some(Need::Scope(Scope::VisualApprove)),
+        "{path} changes baselines"
+      );
+    }
+    assert_eq!(
+      need(Method::PUT, "/api/v1/orgs/{org}/projects/{id}/visual"),
+      Some(Need::Scope(Scope::Admin))
+    );
     assert_eq!(
       need(Method::GET, "/api/v1/orgs/{org}/sessions"),
       Some(Need::Scope(Scope::ChecksRead))
