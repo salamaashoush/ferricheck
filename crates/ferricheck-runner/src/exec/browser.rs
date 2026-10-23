@@ -122,7 +122,10 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
     test["projects"] = serde_json::Value::Array(projects);
   }
   if launch.video {
-    test["video"] = json!({ "mode": "on", "width": 1280, "height": 720 });
+    // ferridriver pads frames smaller than the video with grey, so the
+    // video takes the page's own size when the check sets one.
+    let size = config.context.viewport.map_or((1280, 720), |v| (v.width, v.height));
+    test["video"] = json!({ "mode": "on", "width": size.0, "height": size.1 });
   }
   if let Some(visual) = launch.visual {
     let screenshot = screenshot_defaults(&config.visual, visual.template());
@@ -1763,7 +1766,15 @@ mod tests {
     let with = config_json(&config, Duration::from_secs(30), &secrets, &video(true));
     let without = config_json(&config, Duration::from_secs(30), &secrets, &video(false));
     assert_eq!(with["test"]["video"]["mode"], "on");
+    assert_eq!((with["test"]["video"]["width"].as_u64(), with["test"]["video"]["height"].as_u64()), (Some(1280), Some(720)));
     assert!(without["test"].get("video").is_none());
+    let sized = browser(&json!({ "viewport": { "width": 800, "height": 600 } }));
+    let sized = config_json(&sized, Duration::from_secs(30), &secrets, &video(true));
+    assert_eq!(
+      (sized["test"]["video"]["width"].as_u64(), sized["test"]["video"]["height"].as_u64()),
+      (Some(800), Some(600)),
+      "a video the page's own size has no padding"
+    );
     assert_eq!(with["test"]["trace"], "on");
     assert!(with["test"]["browser"].get("use").is_none());
   }

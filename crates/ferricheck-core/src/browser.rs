@@ -370,10 +370,27 @@ impl BrowserFileKind {
         let entries = value["log"]["entries"]
           .as_array()
           .ok_or("a HAR archive has `log.entries`, as a browser's network panel exports it")?;
-        for entry in entries {
-          let url = entry["request"]["url"]
+        // What ferridriver's replay reads of each entry, so an archive it
+        // cannot parse is refused here rather than failing every run.
+        for (index, entry) in entries.iter().enumerate() {
+          let at = |what: &str| format!("entry {} has no {what}", index + 1);
+          let url = entry["request"]["url"].as_str().ok_or_else(|| at("`request.url`"))?;
+          entry["request"]["method"]
             .as_str()
-            .ok_or("every entry has a `request.url`")?;
+            .ok_or_else(|| at("`request.method`"))?;
+          if !entry["response"]["status"].is_i64() {
+            return Err(at("numeric `response.status`"));
+          }
+          let headers = &entry["response"]["headers"];
+          if !headers.is_null()
+            && !headers.as_array().is_some_and(|list| {
+              list
+                .iter()
+                .all(|header| header["name"].is_string() && header["value"].is_string())
+            })
+          {
+            return Err(at("`response.headers` list of names and values"));
+          }
           if let Some(host) = url::Url::parse(url)
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
@@ -526,13 +543,22 @@ mod tests {
     assert!(BrowserFileKind::StorageState.summarize(r#"{"origins":[]}"#).is_err());
     assert!(BrowserFileKind::StorageState.summarize("not json").is_err());
 
-    let har = r#"{"log":{"entries":[{"request":{"url":"https://api.example.com/v1/cart"}}]}}"#;
+    let har = r#"{"log":{"entries":[{"request":{"method":"GET","url":"https://api.example.com/v1/cart"},
+      "response":{"status":200,"headers":[{"name":"Content-Type","value":"application/json"}],"content":{"text":"{}"}}}]}}"#;
     let summary = BrowserFileKind::Har.summarize(har).unwrap();
     assert_eq!(
       (summary.entries, summary.hosts.as_slice()),
       (1, &["api.example.com".to_owned()][..])
     );
     assert!(BrowserFileKind::Har.summarize(r#"{"log":{}}"#).is_err());
+    let url_only = r#"{"log":{"entries":[{"request":{"url":"https://api.example.com/"}}]}}"#;
+    assert_eq!(
+      BrowserFileKind::Har.summarize(url_only).unwrap_err(),
+      "entry 1 has no `request.method`",
+      "what ferridriver's replay cannot parse is refused"
+    );
+    let no_status = r#"{"log":{"entries":[{"request":{"method":"GET","url":"https://a.example.com/"},"response":{}}]}}"#;
+    assert!(BrowserFileKind::Har.summarize(no_status).unwrap_err().contains("response.status"));
     let huge = format!("\"{}\"", "x".repeat(BrowserFileKind::StorageState.max_bytes()));
     assert!(
       BrowserFileKind::StorageState
