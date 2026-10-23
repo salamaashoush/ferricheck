@@ -1,12 +1,5 @@
 import { test, expect } from "@ferridriver/test";
-import type { Locator } from "@ferridriver/test";
 import { open, signUp } from "./support";
-
-/** Enters one entry per line; fill cannot carry a newline into the page, typing can. */
-async function enterLines(field: Locator, [first = "", ...rest]: string[]) {
-  await field.fill(first);
-  await field.pressSequentially(rest.map((line) => `\n${line}`).join(""));
-}
 
 test("a tunnel is created, edited and rotated, and a check that uses it keeps it from being deleted", async ({
   page,
@@ -16,11 +9,11 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await expect(page.getByText("No tunnels yet")).toBeVisible();
 
   await page.getByLabel("Name").fill("Office");
-  await enterLines(page.getByLabel("Allowlist"), ["localhost:3000", "intranet"]);
+  await page.getByLabel("Allowlist").fill("localhost:3000\nintranet");
   await page.getByRole("button", { name: "Create tunnel" }).click();
   await expect(page.getByText("`intranet`: write it as host:ports")).toBeVisible();
 
-  await enterLines(page.getByLabel("Allowlist"), ["localhost:3000", "Intranet.Example.COM:8000-8100,443"]);
+  await page.getByLabel("Allowlist").fill("localhost:3000\nIntranet.Example.COM:8000-8100,443");
   await page.getByRole("button", { name: "Create tunnel" }).click();
   const reveal = page.getByRole("status").filter({ hasText: "Token for office" });
   await expect(reveal).toBeVisible();
@@ -40,11 +33,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await expect(page.getByText("No agent is connected.")).toBeVisible();
   await expect(page.getByText(token)).toHaveCount(0);
 
-  await enterLines(page.getByLabel("Entries"), [
-    "localhost:3000",
-    "API.Example.com:9000,8000-8100",
-    "10.1.2.3/8:1-65535",
-  ]);
+  await page.getByLabel("Entries").fill("localhost:3000\nAPI.Example.com:9000,8000-8100\n10.1.2.3/8:1-65535");
   await page.getByRole("button", { name: "Save allowlist" }).click();
   await expect(page.getByLabel("Entries")).toHaveValue("localhost:3000\napi.example.com:8000-8100,9000\n10.0.0.0/8:*");
 
