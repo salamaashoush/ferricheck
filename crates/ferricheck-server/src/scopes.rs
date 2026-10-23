@@ -295,7 +295,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
       Need::Scope(ChecksRead)
     },
     ["projects" | "locations" | "runners", ..] => pick(ChecksRead, Admin),
-    ["secrets" | "variables" | "environments", ..] => pick(ChecksRead, SecretsWrite),
+    ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
     [
       "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "notifications",

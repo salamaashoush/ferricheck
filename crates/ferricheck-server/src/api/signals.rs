@@ -49,6 +49,9 @@ pub struct RequirementSignal {
   pub kind: JobKind,
   pub resource: Resource,
   pub browser: Option<BrowserName>,
+  /// Every browser the work launches, when it launches more than one.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub browsers: Vec<BrowserName>,
   pub labels: Vec<String>,
   pub isolation: Isolation,
   /// Due and waiting for a worker.
@@ -66,6 +69,17 @@ pub struct RequirementSignal {
   /// Whether a worker of this pool has ever said it can run it (or none
   /// has said anything yet): more workers like them would help.
   pub scalable: bool,
+}
+
+impl RequirementSignal {
+  /// The browser the work needs, or each of several joined with commas.
+  fn browser_label(&self) -> String {
+    if self.browsers.is_empty() {
+      self.browser.map(|b| b.as_str().to_owned()).unwrap_or_default()
+    } else {
+      self.browsers.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(",")
+    }
+  }
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -113,6 +127,7 @@ struct RequirementRow {
   kind: String,
   resource: String,
   browser: Option<String>,
+  browsers: Vec<String>,
   labels: Vec<String>,
   isolation: String,
   queued: i64,
@@ -172,16 +187,16 @@ async fn requirements(db: &sqlx::PgPool, location: Option<Uuid>) -> sqlx::Result
   sqlx::query_as!(
     RequirementRow,
     r#"WITH active AS (
-         SELECT j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation,
+         SELECT j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation,
                 count(*) FILTER (WHERE j.status = 'queued' AND j.scheduled_at <= now()) AS queued,
                 count(*) FILTER (WHERE j.status = 'offered') AS offered,
                 count(*) FILTER (WHERE j.status = 'leased') AS running,
                 min(j.scheduled_at) FILTER (WHERE j.status = 'queued' AND j.scheduled_at <= now()) AS oldest
          FROM jobs j
          WHERE j.status IN ('queued', 'offered', 'leased') AND ($1::uuid IS NULL OR j.location_id = $1)
-         GROUP BY 1, 2, 3, 4, 5, 6
+         GROUP BY 1, 2, 3, 4, 5, 6, 7
        )
-       SELECT a.location_id, a.kind, a.resource, a.browser, a.labels, a.isolation,
+       SELECT a.location_id, a.kind, a.resource, a.browser, a.browsers, a.labels, a.isolation,
               a.queued AS "queued!", a.offered AS "offered!", a.running AS "running!",
               extract(epoch FROM now() - a.oldest)::bigint AS oldest_queued_seconds,
               fit.workers AS "workers!", fit.free_slots AS "free_slots!", known.scalable AS "scalable!"
@@ -194,14 +209,15 @@ async fn requirements(db: &sqlx::PgPool, location: Option<Uuid>) -> sqlx::Result
          WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
            AND r.last_seen_at > now() - interval '2 minutes'
            AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0 AND a.isolation = 'process'
-                    ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.labels, a.isolation, false) END
+                    ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels, a.isolation,
+                                  false) END
        ) fit
        CROSS JOIN LATERAL (
          SELECT NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
                                                        AND r.capabilities IS NOT NULL)
                 OR EXISTS (SELECT 1 FROM runners r WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
                              AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0
-                                      ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.labels,
+                                      ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels,
                                                     a.isolation, true) END) AS scalable
        ) known
        ORDER BY a.location_id, a.queued + a.offered + a.running DESC"#,
@@ -223,6 +239,7 @@ fn assemble<'a>(
       kind: row.kind.parse()?,
       resource: row.resource.parse()?,
       browser: row.browser.as_deref().map(str::parse).transpose()?,
+      browsers: row.browsers.iter().map(|name| name.parse()).collect::<Result<_, _>>()?,
       labels: row.labels.clone(),
       isolation: row.isolation.parse()?,
       queued: row.queued,
@@ -346,10 +363,7 @@ fn capped(signal: &PoolSignal) -> Vec<Series> {
         labels: vec![
           ("kind", requirement.kind.as_str().to_owned()),
           ("resource", requirement.resource.as_str().to_owned()),
-          (
-            "browser",
-            requirement.browser.map(|b| b.as_str().to_owned()).unwrap_or_default(),
-          ),
+          ("browser", requirement.browser_label()),
           ("labels", requirement.labels.join(",")),
           ("isolation", requirement.isolation.as_str().to_owned()),
         ],
@@ -478,6 +492,7 @@ mod tests {
       kind: JobKind::Suite,
       resource: Resource::Browser,
       browser: Some(BrowserName::Chromium),
+      browsers: Vec::new(),
       labels: labels.iter().map(|label| (*label).to_owned()).collect(),
       isolation: Isolation::Process,
       queued,

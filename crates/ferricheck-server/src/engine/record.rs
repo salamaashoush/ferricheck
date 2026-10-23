@@ -82,19 +82,31 @@ struct CheckFacts {
   project: String,
   otlp: bool,
   artifact_retention_days: Option<i32>,
+  video_retention_days: Option<i32>,
 }
 
 impl CheckFacts {
-  /// How long heavy artifacts live: the plan's limit, or the organization's
-  /// shorter one.
-  fn artifact_days(&self) -> u32 {
-    crate::plans::limits(&self.plan)
-      .narrowed(&crate::plans::DataControls {
-        artifact_retention_days: self.artifact_retention_days.and_then(|days| u32::try_from(days).ok()),
-        ..crate::plans::DataControls::default()
-      })
-      .artifact_days
+  /// How long heavy artifacts and videos live: the plan's limits, or the
+  /// organization's shorter ones.
+  fn retention(&self) -> Retention {
+    let days = |value: Option<i32>| value.and_then(|days| u32::try_from(days).ok());
+    let limits = crate::plans::limits(&self.plan).narrowed(&crate::plans::DataControls {
+      artifact_retention_days: days(self.artifact_retention_days),
+      video_retention_days: days(self.video_retention_days),
+      ..crate::plans::DataControls::default()
+    });
+    Retention {
+      artifact_days: limits.artifact_days,
+      video_days: limits.video_days,
+    }
   }
+}
+
+/// Days a run's artifacts are kept, its videos apart.
+#[derive(Debug, Clone, Copy)]
+pub struct Retention {
+  pub artifact_days: u32,
+  pub video_days: u32,
 }
 
 /// The run's job is done; one the platform failed is never billed.
@@ -116,6 +128,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     r#"SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
               c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
               c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,
+              o.video_retention_days,
               EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
                 AS "otlp!"
        FROM checks c JOIN organizations o ON o.id = c.org_id JOIN projects p ON p.id = c.project_id
@@ -155,7 +168,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
   let manual = matches!(input.trigger, Trigger::Manual | Trigger::Api);
   let platform = input.report.is_platform_error();
   let retry_left = !platform && status.is_failure() && i32::from(input.attempt) < i32::from(check.retries) && !manual;
-  expire_artifacts(&mut tx, &mut input.report.artifacts, check.artifact_days()).await?;
+  expire_artifacts(&mut tx, &mut input.report.artifacts, check.retention()).await?;
   let flaky_tests = record_tests(&mut tx, &input, &check, run_id, !retry_left).await?;
   let flaky = (flaky_tests > 0 && !status.is_failure()) || passed_after_failing(&mut tx, &input, status).await?;
   let in_maintenance = insert_run(&mut tx, &input, run_id, status, duration, check.version, flaky).await?;
@@ -541,18 +554,21 @@ async fn export_span(
   Ok(())
 }
 
-/// Heavy artifacts get the organization's artifact retention; the network
-/// log and anything the run summary depends on live as long as the run.
-async fn expire_artifacts(
+/// Heavy artifacts get the organization's artifact retention and videos
+/// their own; the network log and anything the run summary depends on live
+/// as long as the run.
+pub(crate) async fn expire_artifacts(
   tx: &mut Transaction<'_, Postgres>,
   artifacts: &mut [Artifact],
-  days: u32,
+  retention: Retention,
 ) -> sqlx::Result<()> {
-  let expires_at = Utc::now() + chrono::Days::new(u64::from(days));
+  let after = |days: u32| Utc::now() + chrono::Days::new(u64::from(days));
   for artifact in artifacts.iter_mut() {
-    if matches!(artifact.kind(), ArtifactKind::Detail | ArtifactKind::Log) {
-      continue;
-    }
+    let expires_at = match artifact.kind() {
+      ArtifactKind::Detail | ArtifactKind::Log => continue,
+      ArtifactKind::Video => after(retention.video_days),
+      _ => after(retention.artifact_days),
+    };
     artifact.expires_at = Some(expires_at);
     sqlx::query!(
       "INSERT INTO artifact_expiry (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2",

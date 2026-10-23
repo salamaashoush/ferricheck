@@ -515,7 +515,7 @@ async fn take(
          WHERE j.location_id = $1 AND j.status = 'queued' AND j.scheduled_at <= now()
            AND (j.deadline IS NULL OR j.deadline > now())
            AND ($2::uuid IS NULL OR j.org_id = $2)
-           AND job_matches(j.kind, j.resource, j.browser, j.labels, j.isolation, $4, $10, $11, $12, $13)
+           AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $10, $11, $12, $13)
            AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $12)
        ),
        ranked AS (
@@ -548,7 +548,7 @@ async fn take(
                          tunnel_id = CASE WHEN $7 = 'leased' THEN job_tunnel(j) END
        FROM picked p JOIN unnest($9::bytea[]) WITH ORDINALITY AS t(hash, n) ON t.n = p.n
        WHERE j.id = p.id
-       RETURNING j.id, j.kind, j.resource, j.browser, j.labels, j.isolation, t.hash AS "hash!""#,
+       RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.hash AS "hash!""#,
     runner.location,
     runner.org,
     runner.runner,
@@ -578,6 +578,7 @@ async fn take(
         kind: row.kind.parse()?,
         resource: row.resource.parse()?,
         browser: row.browser.as_deref().map(str::parse).transpose()?,
+        browsers: row.browsers.iter().map(|name| name.parse()).collect::<Result<_, _>>()?,
         labels: row.labels,
         isolation: row.isolation.parse()?,
       },
@@ -971,6 +972,10 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     let mut conn = state.db.acquire().await?;
     crate::engine::visual::job_settings(&mut conn, config, suite_project).await?
   };
+  let files = match &task {
+    Task::Check { spec } => crate::api::browser_files::for_job(state, values.project, &spec.config).await?,
+    _ => Vec::new(),
+  };
   let env = values_for(state, row.org_id, &task, values).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = capture_for(kind, &task, row, attempt);
@@ -986,6 +991,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     trace,
     tunnel,
     visual,
+    files,
   })
 }
 
@@ -995,13 +1001,20 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
 fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> CaptureDirective {
   let capture = match task {
     // Someone is authoring this check and wants to see every step, pass or fail.
-    Task::Check { spec } if kind == JobKind::Trial => spec.config.capture().map(|policy| CaptureDirective {
-      trace: Keep::Always,
-      video: if policy.video == CaptureMode::Never {
-        Keep::Never
-      } else {
-        Keep::Always
-      },
+    Task::Check { spec } if kind == JobKind::Trial => spec.config.capture().map(|policy| {
+      let recorded = |mode: CaptureMode| {
+        if mode == CaptureMode::Never {
+          Keep::Never
+        } else {
+          Keep::Always
+        }
+      };
+      CaptureDirective {
+        trace: Keep::Always,
+        video: recorded(policy.video),
+        screenshot: recorded(policy.screenshot),
+        har: recorded(policy.har),
+      }
     }),
     Task::Check { spec } => spec.config.capture().map(|policy| {
       let seconds = |value: Option<i64>| value.map(|s| u64::try_from(s).unwrap_or(0));
@@ -1027,6 +1040,7 @@ fn capture_for(kind: JobKind, task: &Task, row: &Claimed, attempt: u16) -> Captu
     .map(|directive| CaptureDirective {
       trace: trace_allowed.clamp(directive.trace),
       video: video_allowed.clamp(directive.video),
+      ..directive
     })
     .unwrap_or_default()
 }
@@ -1200,6 +1214,26 @@ fn too_large(name: &str) -> ApiError {
   ))
 }
 
+/// The most one artifact of `content_type` may hold for the job's
+/// organization, and what to say when it holds more: its plan's video limit
+/// for a video, the store's own for the rest.
+async fn artifact_limit(
+  state: &AppState,
+  org: Uuid,
+  content_type: &str,
+) -> ApiResult<(u64, fn(&str, u64) -> ApiError)> {
+  if !content_type.starts_with("video/") {
+    return Ok((MAX_ARTIFACT, |name, _| too_large(name)));
+  }
+  let limit = crate::api::data::effective(&state.db, org)
+    .await?
+    .max_video_bytes()
+    .min(MAX_ARTIFACT);
+  Ok((limit, |name, limit| {
+    ApiError::TooLarge(format!("{name} is over the {} MiB video limit", limit / (1024 * 1024)))
+  }))
+}
+
 /// Where the runner puts an artifact: straight into the store through a
 /// presigned URL when the store can sign one, otherwise the streaming
 /// route below.
@@ -1213,8 +1247,9 @@ async fn upload_target(
     return Err(ApiError::BadRequest("invalid artifact name".to_owned()));
   }
   let leased = leased_job(&state, &caller, job).await?;
-  if upload.size > MAX_ARTIFACT {
-    return Err(too_large(&upload.name));
+  let (limit, refuse) = artifact_limit(&state, leased.org_id, &upload.content_type).await?;
+  if upload.size > limit {
+    return Err(refuse(&upload.name, limit));
   }
   let key = leased.artifact_key(job, &upload.name);
   let presigned = state
@@ -1253,14 +1288,15 @@ async fn upload(
     .get(header::CONTENT_LENGTH)
     .and_then(|v| v.to_str().ok())
     .and_then(|v| v.parse::<u64>().ok());
-  if declared.is_some_and(|size| size > MAX_ARTIFACT) {
-    return Err(too_large(&name));
-  }
   let content_type = headers
     .get(header::CONTENT_TYPE)
     .and_then(|v| v.to_str().ok())
     .unwrap_or("application/octet-stream")
     .to_owned();
+  let (limit, refuse) = artifact_limit(&state, leased.org_id, &content_type).await?;
+  if declared.is_some_and(|size| size > limit) {
+    return Err(refuse(&name, limit));
+  }
   let key = leased.artifact_key(job, &name);
   let mut writer = state.storage.writer(&key)?;
   let mut stream = body.into_data_stream();
@@ -1269,8 +1305,8 @@ async fn upload(
     let failure = match chunk {
       Ok(chunk) => {
         size += chunk.len() as u64;
-        if size > MAX_ARTIFACT {
-          Some(too_large(&name))
+        if size > limit {
+          Some(refuse(&name, limit))
         } else {
           writer
             .put(chunk)
@@ -1303,18 +1339,19 @@ async fn upload(
 /// and says which ones the report named but never arrived. A presigned
 /// upload bypasses the control plane, so the store is the only witness,
 /// and one that went past the limit is deleted here.
-async fn settle_artifacts(state: &AppState, report: &mut RunReport) {
+async fn settle_artifacts(state: &AppState, org: Uuid, report: &mut RunReport) -> ApiResult<()> {
   let sizes = futures::future::join_all(report.artifacts.iter().map(|a| state.storage.size(&a.key))).await;
   let mut notes = Vec::new();
   let mut missing = Vec::new();
   let mut kept = Vec::with_capacity(report.artifacts.len());
   for (mut artifact, size) in std::mem::take(&mut report.artifacts).into_iter().zip(sizes) {
+    let (limit, refuse) = artifact_limit(state, org, &artifact.content_type).await?;
     match size {
-      Ok(size) if size > MAX_ARTIFACT => {
+      Ok(size) if size > limit => {
         if let Err(error) = state.storage.delete(&artifact.key).await {
           tracing::warn!(key = %artifact.key, %error, "deleting an oversize artifact failed");
         }
-        notes.push(format!("{}, so it was not kept.", too_large(&artifact.name)));
+        notes.push(format!("{}, so it was not kept.", refuse(&artifact.name, limit)));
       },
       Ok(size) => {
         artifact.size = size;
@@ -1334,6 +1371,7 @@ async fn settle_artifacts(state: &AppState, report: &mut RunReport) {
       None => note,
     });
   }
+  Ok(())
 }
 
 async fn report(
@@ -1348,7 +1386,7 @@ async fn report(
   if report.artifacts.iter().any(|a| !a.key.starts_with(&prefix)) {
     return Err(ApiError::BadRequest("artifact from another job".to_owned()));
   }
-  settle_artifacts(&state, &mut report).await;
+  settle_artifacts(&state, leased.org_id, &mut report).await?;
   match leased.kind.parse::<JobKind>()? {
     JobKind::Run => {
       let check_id = leased

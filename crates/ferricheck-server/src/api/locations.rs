@@ -712,6 +712,9 @@ pub struct QueueDepth {
   pub kind: JobKind,
   pub resource: Resource,
   pub browser: Option<BrowserName>,
+  /// Every browser the work launches, when it launches more than one.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub browsers: Vec<BrowserName>,
   pub labels: Vec<String>,
   pub isolation: Isolation,
   /// Higher is taken first: 30 for monitors, 20 for work a person waits
@@ -732,12 +735,25 @@ pub struct QueueRow {
   pub kind: String,
   pub resource: String,
   pub browser: Option<String>,
+  pub browsers: Vec<String>,
   pub labels: Vec<String>,
   pub isolation: String,
   pub priority: i16,
   pub queued: i64,
   pub oldest_due_at: Option<DateTime<Utc>>,
   pub satisfiable: bool,
+}
+
+impl QueueRow {
+  /// The browser the work needs, or each of several joined with commas.
+  #[must_use]
+  pub fn browser_label(&self) -> String {
+    if self.browsers.is_empty() {
+      self.browser.clone().unwrap_or_default()
+    } else {
+      self.browsers.join(",")
+    }
+  }
 }
 
 impl TryFrom<QueueRow> for QueueDepth {
@@ -748,6 +764,7 @@ impl TryFrom<QueueRow> for QueueDepth {
       kind: row.kind.parse()?,
       resource: row.resource.parse()?,
       browser: row.browser.as_deref().map(str::parse).transpose()?,
+      browsers: row.browsers.iter().map(|name| name.parse()).collect::<Result<_, _>>()?,
       labels: row.labels,
       isolation: row.isolation.parse()?,
       priority: row.priority,
@@ -763,18 +780,19 @@ impl TryFrom<QueueRow> for QueueDepth {
 pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<Uuid>) -> sqlx::Result<Vec<QueueRow>> {
   sqlx::query_as!(
     QueueRow,
-    r#"SELECT j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation, j.priority,
+    r#"SELECT j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority,
               count(*) AS "queued!", min(j.scheduled_at) AS oldest_due_at,
               EXISTS (
                 SELECT 1 FROM runners r
                 WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
                   AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
-                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END
+                           ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
+                                         j.isolation, true) END
               ) AS "satisfiable!"
        FROM jobs j
        WHERE j.status = 'queued' AND j.scheduled_at <= now()
          AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)
-       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.labels, j.isolation, j.priority
+       GROUP BY j.location_id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, j.priority
        ORDER BY j.location_id, j.priority DESC, count(*) DESC"#,
     location,
     org,

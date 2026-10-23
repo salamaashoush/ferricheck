@@ -18,6 +18,10 @@ pub struct Limits {
   /// Days a run's trace, video and screenshots are kept; its summary stays
   /// as long as the run.
   pub artifact_days: u32,
+  /// Days a video is kept, never more than `artifact_days`.
+  pub video_days: u32,
+  /// The largest video a run or a suite's test keeps, in MiB.
+  pub max_video_mb: u32,
   /// Days the audit log is kept.
   pub audit_days: u32,
   /// API requests per minute for one key.
@@ -58,6 +62,8 @@ pub fn limits(plan: &str) -> Limits {
       max_members: 25,
       retention_days: 90,
       artifact_days: 30,
+      video_days: 14,
+      max_video_mb: 200,
       audit_days: 180,
       key_requests_per_minute: 600,
       org_requests_per_minute: 1200,
@@ -77,6 +83,8 @@ pub fn limits(plan: &str) -> Limits {
       max_members: 10_000,
       retention_days: 400,
       artifact_days: 90,
+      video_days: 30,
+      max_video_mb: 500,
       audit_days: 400,
       key_requests_per_minute: 1200,
       org_requests_per_minute: 6000,
@@ -96,6 +104,8 @@ pub fn limits(plan: &str) -> Limits {
       max_members: 3,
       retention_days: 30,
       artifact_days: 7,
+      video_days: 3,
+      max_video_mb: 50,
       audit_days: 30,
       key_requests_per_minute: 300,
       org_requests_per_minute: 600,
@@ -159,6 +169,8 @@ pub struct DataControls {
   pub run_retention_days: Option<u32>,
   /// Days traces, videos and screenshots are kept.
   pub artifact_retention_days: Option<u32>,
+  /// Days videos are kept, when shorter than the artifacts'.
+  pub video_retention_days: Option<u32>,
   /// Days the audit log is kept.
   pub audit_retention_days: Option<u32>,
   /// The most any check may keep of its trace.
@@ -183,6 +195,12 @@ impl DataControls {
         self.artifact_retention_days,
         limits.artifact_days,
         "artifacts",
+      ),
+      (
+        "videoRetentionDays",
+        self.video_retention_days,
+        limits.video_days,
+        "videos",
       ),
       (
         "auditRetentionDays",
@@ -235,6 +253,7 @@ impl Limits {
     let narrow = |max: u32, chosen: Option<u32>| chosen.map_or(max, |days| days.clamp(1, max));
     self.retention_days = narrow(self.retention_days, controls.run_retention_days);
     self.artifact_days = narrow(self.artifact_days, controls.artifact_retention_days);
+    self.video_days = narrow(self.video_days.min(self.artifact_days), controls.video_retention_days);
     self.audit_days = narrow(self.audit_days, controls.audit_retention_days);
     self.trace = controls
       .trace_capture
@@ -243,6 +262,11 @@ impl Limits {
       .video_capture
       .map_or(self.video, |chosen| chosen.min(self.video));
     self
+  }
+
+  #[must_use]
+  pub const fn max_video_bytes(&self) -> u64 {
+    self.max_video_mb as u64 * 1024 * 1024
   }
 
   /// Why `policy` is not allowed on this plan, if it is not.
@@ -284,7 +308,11 @@ mod tests {
 
   #[test]
   fn capture_follows_the_plan() {
-    let policy = |trace, video| CapturePolicy { trace, video };
+    let policy = |trace, video| CapturePolicy {
+      trace,
+      video,
+      ..CapturePolicy::default()
+    };
     let free = limits("free");
     assert!(free.capture_refusal(CapturePolicy::default()).is_none());
     assert!(
@@ -325,11 +353,43 @@ mod tests {
   }
 
   #[test]
+  fn videos_are_kept_no_longer_than_artifacts_nor_past_their_size() {
+    for plan in ["free", "team", "enterprise"] {
+      let limits = limits(plan);
+      assert!(limits.video_days <= limits.artifact_days, "{plan}");
+      assert!(limits.max_video_bytes() > 0, "{plan}");
+    }
+    let team = limits("team");
+    let shorter_artifacts = DataControls {
+      artifact_retention_days: Some(5),
+      ..DataControls::default()
+    };
+    assert_eq!(
+      team.narrowed(&shorter_artifacts).video_days,
+      5,
+      "videos never outlive artifacts"
+    );
+    let shorter_videos = DataControls {
+      video_retention_days: Some(2),
+      ..DataControls::default()
+    };
+    assert_eq!(team.narrowed(&shorter_videos).video_days, 2);
+    assert_eq!(team.narrowed(&shorter_videos).artifact_days, team.artifact_days);
+    let longer = DataControls {
+      video_retention_days: Some(team.video_days + 1),
+      ..DataControls::default()
+    };
+    assert_eq!(longer.excess(&team).map(|(field, _)| field), Some("videoRetentionDays"));
+    assert_eq!(team.max_video_bytes(), u64::from(team.max_video_mb) * 1024 * 1024);
+  }
+
+  #[test]
   fn organizations_narrow_their_plan() {
     let team = limits("team");
     let controls = DataControls {
       run_retention_days: Some(14),
       artifact_retention_days: None,
+      video_retention_days: None,
       audit_retention_days: Some(900),
       trace_capture: Some(Allowance::OnFailure),
       video_capture: Some(Allowance::Never),
@@ -349,7 +409,8 @@ mod tests {
       controls
         .capture_refusal(CapturePolicy {
           trace: CaptureMode::OnFailure,
-          video: CaptureMode::OnFailure
+          video: CaptureMode::OnFailure,
+          ..CapturePolicy::default()
         })
         .is_some_and(|why| why.contains("video"))
     );

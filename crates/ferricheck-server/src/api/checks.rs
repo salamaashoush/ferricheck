@@ -439,7 +439,7 @@ pub(crate) async fn validate_with(
   check_references(state, org, &config, &scope).await?;
   let kind = config.kind();
   if let Some(tunnel) = input.tunnel_id {
-    tunnel_in(state, org, input.project_id, tunnel, kind).await?;
+    tunnel_for_config(state, org, input.project_id, tunnel, &config).await?;
   }
   let (plan, controls) = crate::api::data::load(&state.db, org).await?;
   let limits = plans::limits(&plan);
@@ -632,6 +632,26 @@ pub(crate) async fn tunnel_in(
   }
 }
 
+/// A tunnel the definition can go through: one of its project's that its
+/// kind can use, and none for a browser that names a proxy of its own,
+/// since a browser has one proxy and the tunnel's is it.
+async fn tunnel_for_config(
+  state: &AppState,
+  org: Uuid,
+  project: Uuid,
+  tunnel: Uuid,
+  config: &CheckConfig,
+) -> ApiResult<()> {
+  tunnel_in(state, org, project, tunnel, config.kind()).await?;
+  if matches!(config, CheckConfig::Browser(browser) if browser.context.proxy.is_some()) {
+    return Err(ApiError::invalid(
+      "config.context.proxy",
+      "a check going through a tunnel sends its traffic there, not through a proxy of its own",
+    ));
+  }
+  Ok(())
+}
+
 /// An environment of `project`, or a field error naming why not.
 pub(crate) async fn environment_in(state: &AppState, org: Uuid, project: Uuid, environment: Uuid) -> ApiResult<()> {
   let owner = sqlx::query_scalar!(
@@ -691,6 +711,7 @@ pub(crate) async fn check_references(
       format!("`{device}` is not a device ferridriver can emulate"),
     ));
   }
+  crate::api::browser_files::check_named(state, scope.project, config).await?;
   let mut wanted = config.references();
   // A page load's trace keeps every URL as Chromium loaded it, where no
   // redaction reaches, so its page may use variables only.

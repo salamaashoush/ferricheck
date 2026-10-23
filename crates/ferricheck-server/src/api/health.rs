@@ -54,11 +54,12 @@ async fn export_queue(state: &AppState) -> sqlx::Result<()> {
   let rows = crate::api::locations::queue_depth(&state.db, None, None).await?;
   let mut now = FxHashSet::default();
   for row in rows {
+    let browser = row.browser_label();
     let series: Series = [
       ("location", row.location_id.to_string()),
       ("kind", row.kind),
       ("resource", row.resource),
-      ("browser", row.browser.unwrap_or_default()),
+      ("browser", browser),
       ("labels", row.labels.join(",")),
       ("isolation", row.isolation),
       ("priority", row.priority.to_string()),

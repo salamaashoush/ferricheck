@@ -454,7 +454,7 @@ async fn room(state: &AppState, location: Uuid) -> sqlx::Result<i64> {
                FROM runners r
                WHERE r.location_id = $1 AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL
                  AND r.last_seen_at > now() - interval '1 minute'
-                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', 'process', true)), 0)
+                 AND job_fits(r.capabilities, 'session', 'browser', 'chromium', '{}', '{}', 'process', true)), 0)
              - (SELECT count(*) FROM jobs j
                 WHERE j.location_id = $1 AND j.status IN ('queued', 'offered') AND j.resource = 'browser'
                   AND j.scheduled_at <= now()))::bigint AS "room!""#,

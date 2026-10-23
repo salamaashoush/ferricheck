@@ -197,6 +197,9 @@ fn conflict_message(constraint: Option<&str>) -> String {
     Some("environments_project_id_name_key") => "the project already has an environment with that name".to_owned(),
     Some("checks_key") => "another check in that project and environment has that deploy key".to_owned(),
     Some("locations_slug") => "a location with that slug already exists".to_owned(),
+    Some("browser_files_project_id_kind_name_key") => {
+      "the project already has a file of that kind with that name".to_owned()
+    },
     Some(other) => format!("already exists ({other})"),
     None => "already exists".to_owned(),
   }

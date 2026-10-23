@@ -515,7 +515,8 @@ async fn settle_unrunnable(state: &AppState) -> anyhow::Result<()> {
              SELECT 1 FROM runners r
              WHERE r.location_id = j.location_id AND r.revoked_at IS NULL
                AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
-                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.labels, j.isolation, true) END)
+                        ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation,
+                                      true) END)
          FOR UPDATE OF j SKIP LOCKED
        )
        RETURNING id, org_id, kind, check_id, location_id, trigger, attempt, delivery, retry_of, judged_location_id,

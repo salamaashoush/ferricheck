@@ -33,7 +33,8 @@ where
   E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
   let row = sqlx::query!(
-    "SELECT plan, run_retention_days, artifact_retention_days, audit_retention_days, trace_capture, video_capture
+    "SELECT plan, run_retention_days, artifact_retention_days, video_retention_days, audit_retention_days,
+            trace_capture, video_capture
      FROM organizations WHERE id = $1",
     org
   )
@@ -45,6 +46,7 @@ where
     DataControls {
       run_retention_days: days(row.run_retention_days),
       artifact_retention_days: days(row.artifact_retention_days),
+      video_retention_days: days(row.video_retention_days),
       audit_retention_days: days(row.audit_retention_days),
       trace_capture: row.trace_capture.as_deref().and_then(Allowance::parse),
       video_capture: row.video_capture.as_deref().and_then(Allowance::parse),
@@ -112,7 +114,7 @@ async fn set_controls(
   let days = |value: Option<u32>| value.map(|days| i32::try_from(days).unwrap_or(i32::MAX));
   sqlx::query!(
     "UPDATE organizations SET run_retention_days = $2, artifact_retention_days = $3, audit_retention_days = $4,
-            trace_capture = $5, video_capture = $6
+            trace_capture = $5, video_capture = $6, video_retention_days = $7
      WHERE id = $1",
     access.org_id,
     days(controls.run_retention_days),
@@ -120,24 +122,16 @@ async fn set_controls(
     days(controls.audit_retention_days),
     controls.trace_capture.map(Allowance::as_str),
     controls.video_capture.map(Allowance::as_str),
+    days(controls.video_retention_days),
   )
   .execute(&mut *tx)
   .await?;
-  let artifact_days = limits.narrowed(&controls).artifact_days;
-  if artifact_days < limits.narrowed(&before).artifact_days {
-    // Every artifact key names the job that made it, and the job's UUIDv7
-    // id says when.
-    sqlx::query!(
-      r#"UPDATE artifact_expiry SET
-           expires_at = least(expires_at,
-                              uuid_extract_timestamp(substring(key FROM '/([0-9a-f-]{36})/[^/]+$')::uuid)
-                                + make_interval(days => $2))
-         WHERE starts_with(key, $1) AND substring(key FROM '/([0-9a-f-]{36})/[^/]+$') IS NOT NULL"#,
-      format!("orgs/{}/", access.org_id),
-      i32::try_from(artifact_days).unwrap_or(i32::MAX),
-    )
-    .execute(&mut *tx)
-    .await?;
+  let (now, was) = (limits.narrowed(&controls), limits.narrowed(&before));
+  if now.artifact_days < was.artifact_days {
+    bring_forward(&mut tx, access.org_id, now.artifact_days, false).await?;
+  }
+  if now.video_days < was.video_days {
+    bring_forward(&mut tx, access.org_id, now.video_days, true).await?;
   }
   let changes = audit::diff(
     &serde_json::to_value(before).map_err(anyhow::Error::from)?,
@@ -153,6 +147,31 @@ async fn set_controls(
   .await?;
   tx.commit().await?;
   Ok(Json(settings(&state, access.org_id).await?))
+}
+
+/// Brings the expiry of the organization's kept artifacts, or of its videos
+/// alone, forward to `days` after the job that kept them. Every artifact
+/// key names that job, and its `UUIDv7` id says when it ran.
+async fn bring_forward(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+  days: u32,
+  videos: bool,
+) -> sqlx::Result<()> {
+  sqlx::query!(
+    r#"UPDATE artifact_expiry SET
+         expires_at = least(expires_at,
+                            uuid_extract_timestamp(substring(key FROM '/([0-9a-f-]{36})/[^/]+$')::uuid)
+                              + make_interval(days => $2))
+       WHERE starts_with(key, $1) AND substring(key FROM '/([0-9a-f-]{36})/[^/]+$') IS NOT NULL
+         AND (NOT $3 OR key ~* '\.(webm|mp4)$')"#,
+    format!("orgs/{org}/"),
+    i32::try_from(days).unwrap_or(i32::MAX),
+    videos,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Everything the organization holds, as JSON Lines: one record per line,

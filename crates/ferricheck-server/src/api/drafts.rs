@@ -364,6 +364,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
   let config = CheckConfig::Browser(Box::new(BrowserConfig {
     script,
     browser,
+    browsers: Vec::new(),
     capture: ferricheck_core::capture::CapturePolicy::default(),
     context: ferricheck_core::BrowserContext::default(),
     tls: ferricheck_core::TlsOptions::default(),

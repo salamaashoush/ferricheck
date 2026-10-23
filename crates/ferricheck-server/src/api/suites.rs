@@ -1125,6 +1125,9 @@ pub struct ResultArtifact {
   pub content_type: String,
   pub size: u64,
   pub kind: Option<ArtifactKind>,
+  /// When a video is deleted; the rest go with the run.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

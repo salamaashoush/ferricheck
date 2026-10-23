@@ -90,6 +90,11 @@ impl NewResult {
     &self.visual
   }
 
+  /// The artifacts it names, each a JSON object.
+  pub fn artifacts_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+    self.artifacts.as_array_mut().into_iter().flatten()
+  }
+
   /// The screenshots the attempt compared, as its worker forwarded them.
   #[must_use]
   pub fn with_visual(mut self, visual: &[VisualRecord]) -> Self {
