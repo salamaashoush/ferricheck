@@ -114,6 +114,9 @@ pub struct RunArgs {
   /// config names; repeat for more.
   #[arg(long = "tunnel-allow", value_name = "HOST:PORT", requires = "tunnel")]
   tunnel_allow: Vec<String>,
+  /// What a screenshot change nobody approved does to the exit status.
+  #[arg(long, value_enum, default_value_t = VisualChanges::Fail)]
+  visual_changes: VisualChanges,
   /// The `ferridriver` binary that lists the suite and merges reports.
   #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
   ferridriver: PathBuf,
@@ -125,6 +128,28 @@ pub struct RunArgs {
   remote: Remote,
   #[command(flatten)]
   idempotency: Idempotency,
+}
+
+/// What screenshots that changed, are new or could not be taken do to the
+/// command's exit status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum VisualChanges {
+  /// Fail until each one is approved (or rejected and fixed), even when
+  /// every test passed.
+  Fail,
+  /// Pass when the only failures are screenshot comparisons, printing them
+  /// with the link to review them.
+  Pass,
+}
+
+/// A run's screenshots, as its verdict reads them.
+#[derive(Debug, Default)]
+struct Visual {
+  /// Changes nobody approved, rejected ones and screenshots not taken.
+  outstanding: u64,
+  line: String,
+  /// Every test that failed did so on a screenshot comparison alone.
+  only_screenshots_failed: bool,
 }
 
 /// A reporter to write once the run ends.
@@ -563,7 +588,81 @@ async fn start_and_follow(
   if !suite.reports.is_empty() {
     write_reports(args, &id, &run, suite.reports, out).await?;
   }
-  verdict(run, followed, out)
+  let visual = visual(&args.remote, &id, &run, args.visual_changes).await?;
+  if let Some(visual) = &visual {
+    out.line(&visual.line);
+  }
+  verdict(run, followed, visual.as_ref(), args.visual_changes, out)
+}
+
+/// The run's screenshot comparisons, when it made any: what is left to
+/// review, where, and with `--visual-changes pass`, whether its failures
+/// were screenshot comparisons alone.
+async fn visual(remote: &Remote, id: &str, run: &Value, mode: VisualChanges) -> anyhow::Result<Option<Visual>> {
+  let summary = &run["visual"];
+  if !summary.is_object() {
+    return Ok(None);
+  }
+  let count = |field: &str| summary[field].as_u64().unwrap_or(0);
+  let outstanding = count("unreviewed") + count("rejected") + count("missing");
+  let url = run["visualUrl"].as_str().unwrap_or_default();
+  let mut parts = vec![format!("{} compared", count("total"))];
+  for (field, word) in [
+    ("changed", "changed"),
+    ("new", "new"),
+    ("missing", "not taken"),
+    ("rejected", "rejected"),
+  ] {
+    if count(field) > 0 {
+      parts.push(format!("{} {word}", count(field)));
+    }
+  }
+  let line = if outstanding > 0 {
+    format!("screenshots: {}; {outstanding} to review at {url}", parts.join(", "))
+  } else {
+    format!("screenshots: {}", parts.join(", "))
+  };
+  let mut visual = Visual {
+    outstanding,
+    line,
+    only_screenshots_failed: false,
+  };
+  if mode == VisualChanges::Pass && run["status"] == "failed" {
+    let comparisons = remote
+      .send(
+        Method::GET,
+        &format!("visual/comparisons?suiteRun={id}&status=changed,new,missing"),
+        None,
+      )
+      .await?;
+    let failing = remote
+      .send(Method::GET, &format!("suite-runs/{id}/tests?outcome=failed"), None)
+      .await?;
+    visual.only_screenshots_failed = screenshots_alone(&comparisons, &failing);
+  }
+  Ok(Some(visual))
+}
+
+/// Whether every failed test failed on a screenshot comparison and nothing
+/// else: it has a comparison that failed it, and its error is that
+/// comparison's.
+fn screenshots_alone(comparisons: &Value, failing: &Value) -> bool {
+  let failed_by_screenshot: HashSet<&str> = comparisons["items"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter(|item| item["failed"] == true)
+    .filter_map(|item| item["testId"].as_str())
+    .collect();
+  let tests = failing.as_array().map(Vec::as_slice).unwrap_or_default();
+  !tests.is_empty()
+    && tests.iter().all(|test| {
+      let error = test["error"].as_str().unwrap_or_default();
+      test["testId"]
+        .as_str()
+        .is_some_and(|id| failed_by_screenshot.contains(id))
+        && (error.contains("Screenshot comparison failed") || error.contains("A snapshot doesn't exist"))
+    })
 }
 
 /// Prints results as they are recorded until the run has a verdict.
@@ -632,7 +731,15 @@ fn result_line(item: &Value, failed_before: &mut HashSet<String>) -> String {
 
 /// The run's verdict as the command's outcome: 0 passed, 1 failed, and 3
 /// when there is none (the platform could not run it, or it was cancelled).
-fn verdict(run: Value, ended: bool, out: Output) -> anyhow::Result<Value> {
+/// Screenshots left to review fail a passing run unless `--visual-changes
+/// pass`, which instead passes a run whose only failures they are.
+fn verdict(
+  run: Value,
+  ended: bool,
+  visual: Option<&Visual>,
+  mode: VisualChanges,
+  out: Output,
+) -> anyhow::Result<Value> {
   let count = |field: &str| run["counts"][field].as_u64().unwrap_or(0);
   let summary = format!(
     "{}: {} passed, {} flaky, {} failed, {} skipped",
@@ -656,9 +763,31 @@ fn verdict(run: Value, ended: bool, out: Output) -> anyhow::Result<Value> {
       .into(),
     );
   }
+  let outstanding = visual.map_or(0, |visual| visual.outstanding);
   match run["status"].as_str() {
+    Some("passed") if outstanding > 0 && mode == VisualChanges::Fail => Err(
+      Failure::new(
+        "visual_changes",
+        format!(
+          "failed: {summary}, but {} (--visual-changes pass ignores them)",
+          if outstanding == 1 {
+            "1 screenshot needs review".to_owned()
+          } else {
+            format!("{outstanding} screenshots need review")
+          }
+        ),
+      )
+      .with_data(run)
+      .into(),
+    ),
     Some("passed") => {
       out.line(format!("passed: {summary}"));
+      Ok(run)
+    },
+    Some("failed") if mode == VisualChanges::Pass && visual.is_some_and(|visual| visual.only_screenshots_failed) => {
+      out.line(format!(
+        "passed: {summary}; the failures are screenshot changes left to review"
+      ));
       Ok(run)
     },
     Some("failed") => Err(
@@ -766,7 +895,7 @@ mod tests {
 
   use serde_json::json;
 
-  use super::{reports, result_line};
+  use super::{reports, result_line, screenshots_alone};
 
   #[test]
   fn reporters_are_name_and_path() {
@@ -785,6 +914,30 @@ mod tests {
     let local = super::local_lines(lines);
     assert!(!local.contains("/worker/"), "{local}");
     assert_eq!(local.lines().count(), 2);
+  }
+
+  #[test]
+  fn only_screenshot_failures_count_as_screenshots_alone() {
+    let comparisons = json!({ "items": [
+      { "testId": "a", "failed": true, "status": "changed" },
+      { "testId": "b", "failed": false, "status": "new" },
+    ] });
+    let screenshot = json!([{ "testId": "a", "error": "Screenshot comparison failed:\n\n  12 pixels differ" }]);
+    assert!(screenshots_alone(&comparisons, &screenshot));
+    let other = json!([{ "testId": "a", "error": "expect(locator).toBeVisible() failed" }]);
+    assert!(
+      !screenshots_alone(&comparisons, &other),
+      "a failing assertion is not a screenshot"
+    );
+    let unrelated = json!([
+      { "testId": "a", "error": "Screenshot comparison failed" },
+      { "testId": "c", "error": "Screenshot comparison failed" },
+    ]);
+    assert!(
+      !screenshots_alone(&comparisons, &unrelated),
+      "c has no comparison that failed it"
+    );
+    assert!(!screenshots_alone(&comparisons, &json!([])));
   }
 
   #[test]

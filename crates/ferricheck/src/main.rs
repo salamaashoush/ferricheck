@@ -13,6 +13,7 @@ mod skills;
 mod telemetry;
 mod trial;
 mod trigger;
+mod visual;
 
 use std::process::ExitCode;
 
@@ -123,6 +124,10 @@ enum Command {
   ferricheck trigger --tag smoke --wait --timeout 300
   ferricheck trigger --check 0192a3b4-0000-7000-8000-000000000000 --location eu-west")]
   Trigger(trigger::TriggerArgs),
+  /// Manage the baselines ferricheck keeps for a project's screenshots.
+  #[command(after_help = "Examples:
+  ferricheck visual merge --project web --branch feature/checkout")]
+  Visual(visual::VisualArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
   /// Print what an agent needs to drive ferricheck: the rules, every command
@@ -228,6 +233,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Trigger(args) => trigger::run(args, out).await,
     Command::Run(args) => run::run(*args, out).await,
     Command::Session(args) => session::run(args, out).await,
+    Command::Visual(args) => visual::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();
       if out.human() {

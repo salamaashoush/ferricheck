@@ -878,3 +878,222 @@ test('reads its secret', async () => {{
   })
   .await;
 }
+
+/// A page whose banner the test can turn loud.
+async fn banner_site(loud: std::sync::Arc<std::sync::atomic::AtomicBool>) -> SocketAddr {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  let router = axum::Router::new().route(
+    "/",
+    axum::routing::get(move || {
+      let loud = loud.clone();
+      async move {
+        let colour = if loud.load(std::sync::atomic::Ordering::SeqCst) {
+          "#c2185b"
+        } else {
+          "#1e3a8a"
+        };
+        axum::response::Html(format!(
+          "<!doctype html><body style=\"margin:0\"><div id=\"banner\" style=\"width:480px;height:120px;background:{colour}\"></div></body>"
+        ))
+      }
+    }),
+  );
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  address
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgConnectOptions) {
+  system(connect, |pool| async move {
+    let scratch = std::env::temp_dir().join(format!("ferricheck-visual-cli-{}", uuid::Uuid::now_v7()));
+    let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+    ferricheck_server::engine::spawn_hub(&state);
+    ferricheck_server::engine::spawn_all(&state);
+    let router = ferricheck_server::api::router(state.clone(), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+      axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .unwrap();
+    });
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let api = |path: &str| format!("{base}/api/v1{path}");
+    let signup = http
+      .post(api("/auth/signup"))
+      .header("origin", ORIGIN)
+      .json(
+        &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                     "organization": "Acme" }),
+      )
+      .send()
+      .await
+      .unwrap();
+    let cookie = signup.headers()["set-cookie"]
+      .to_str()
+      .unwrap()
+      .split(';')
+      .next()
+      .unwrap()
+      .to_owned();
+    let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    let send = |method: reqwest::Method, path: String, body: Option<Value>| {
+      let (http, cookie) = (http.clone(), cookie.clone());
+      async move {
+        let mut request = http
+          .request(method, path)
+          .header("origin", ORIGIN)
+          .header("cookie", cookie);
+        if let Some(body) = body {
+          request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        assert!(status.is_success(), "{status}: {body}");
+        body
+      }
+    };
+    let post = |path: String, body: Value| send(reqwest::Method::POST, path, Some(body));
+    let location = post(api(&format!("/orgs/{org}/locations")), json!({ "name": "Office" })).await;
+    let location = location["id"].as_str().unwrap().to_owned();
+    let runner = post(
+      api(&format!("/orgs/{org}/locations/{location}/runners")),
+      json!({ "name": "grid-1" }),
+    )
+    .await;
+    let key = post(
+      api(&format!("/orgs/{org}/api-keys")),
+      json!({ "name": "ci", "scopes": ["suites:run"] }),
+    )
+    .await;
+    let project = send(reqwest::Method::GET, api(&format!("/orgs/{org}/projects")), None).await[0]["id"]
+      .as_str()
+      .unwrap()
+      .to_owned();
+    send(
+      reqwest::Method::PUT,
+      api(&format!("/orgs/{org}/projects/{project}/visual")),
+      Some(json!({ "baselines": "managed", "branch": "main", "missing": "new" })),
+    )
+    .await;
+    let work_dir = scratch.join("worker");
+    let shutdown = CancellationToken::new();
+    let worker = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: base.parse().unwrap(),
+        token: runner["token"].as_str().unwrap().to_owned(),
+        concurrency: 2,
+        browsers: 2,
+        ferridriver: ferridriver(),
+        work_dir: Some(work_dir.clone()),
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let loud = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let site = banner_site(loud.clone()).await;
+    let suite = scratch.join("visual");
+    write(
+      &suite,
+      "ferridriver.toml",
+      "[test]\ntestMatch = [\"*.spec.ts\"]\nretries = 0\n",
+    );
+    write(
+      &suite,
+      "banner.spec.ts",
+      &format!(
+        "import {{ test, expect }} from '@ferridriver/test';\n\
+         test('banner', async ({{ page }}) => {{\n  await page.goto('http://{site}/');\n  \
+         await expect(page.locator('#banner')).toHaveScreenshot('banner.png');\n}});\n"
+      ),
+    );
+    let cli = Cli {
+      url: base.clone(),
+      org: org.clone(),
+      key: key["token"].as_str().unwrap().to_owned(),
+    };
+    let args = ["--location", "office", "--timeout", "180"];
+
+    // A new screenshot: every test passed, but it waits for review, which
+    // fails the command unless told otherwise. The link names the review page.
+    let ran = cli.run(&suite, &args).await;
+    assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
+    let id = run_id(&ran);
+    let review = format!("{ORIGIN}/{org}/suites/{id}/visual");
+    assert!(
+      ran
+        .stdout
+        .contains(&format!("screenshots: 1 compared, 1 new; 1 to review at {review}")),
+      "{}",
+      ran.stdout
+    );
+    assert!(ran.stderr.contains("1 screenshot needs review"), "{}", ran.stderr);
+    let lenient = cli
+      .run(&suite, &[&args[..], &["--visual-changes", "pass"]].concat())
+      .await;
+    assert_eq!(
+      lenient.code, 0,
+      "stdout:\n{}\nstderr:\n{}",
+      lenient.stdout, lenient.stderr
+    );
+
+    // Approved, the screenshot is the baseline and the next run is clean.
+    let latest = run_id(&lenient);
+    let shots = send(
+      reqwest::Method::GET,
+      api(&format!("/orgs/{org}/visual/comparisons?suiteRun={latest}")),
+      None,
+    )
+    .await;
+    post(
+      api(&format!("/orgs/{org}/visual/review")),
+      json!({ "comparisons": [shots["items"][0]["id"]], "decision": "approve" }),
+    )
+    .await;
+    let clean = cli.run(&suite, &args).await;
+    assert_eq!(clean.code, 0, "stdout:\n{}\nstderr:\n{}", clean.stdout, clean.stderr);
+    assert!(clean.stdout.contains("screenshots: 1 compared\n"), "{}", clean.stdout);
+
+    // A change fails its test, so the run; `--visual-changes pass` lets a
+    // run through whose only failures are screenshots.
+    loud.store(true, std::sync::atomic::Ordering::SeqCst);
+    let changed = cli.run(&suite, &args).await;
+    assert_eq!(
+      changed.code, 1,
+      "stdout:\n{}\nstderr:\n{}",
+      changed.stdout, changed.stderr
+    );
+    assert!(
+      changed.stdout.contains("1 changed; 1 to review at"),
+      "{}",
+      changed.stdout
+    );
+    let passed = cli
+      .run(&suite, &[&args[..], &["--visual-changes", "pass"]].concat())
+      .await;
+    assert_eq!(passed.code, 0, "stdout:\n{}\nstderr:\n{}", passed.stdout, passed.stderr);
+    assert!(
+      passed
+        .stdout
+        .contains("the failures are screenshot changes left to review"),
+      "{}",
+      passed.stdout
+    );
+
+    shutdown.cancel();
+    worker.await.unwrap().unwrap();
+    std::fs::remove_dir_all(&scratch).ok();
+  })
+  .await;
+}
