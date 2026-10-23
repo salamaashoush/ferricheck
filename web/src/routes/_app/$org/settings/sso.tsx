@@ -11,7 +11,7 @@ import { Confirm } from "#/components/app/confirm";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -269,7 +269,7 @@ function Domains() {
   const invalidates = [[...keys.org(org), "domains"]];
   const add = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/domains", { params: { path: { org } }, body: { domain } })),
-    { success: "Domain added; publish its TXT record next", invalidates, onSuccess: () => setDomain("") },
+    { success: "Domain added; publish its TXT record next", invalidates, onSuccess: () => setDomain(""), inline: true },
   );
   // A record not yet visible is the usual answer, so it is shown beside the
   // record rather than as a toast.
@@ -352,18 +352,19 @@ function Domains() {
         footer={
           <form
             method="post"
-            className="flex gap-2 border-t bg-sunken px-4 py-2.5"
+            className="flex flex-wrap gap-2 border-t bg-sunken px-4 py-2.5"
             onSubmit={(event) => {
               event.preventDefault();
               if (domain.trim()) add.mutate(undefined);
             }}
           >
+            <ActionError action={add} title="Domain not added" className="w-full" />
             <Input
               aria-label="Domain"
               placeholder="acme.com"
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
-              className="h-8 bg-card"
+              className="h-8 flex-1 bg-card"
             />
             <Button type="submit" variant="outline" size="sm" disabled={!domain.trim() || add.isPending}>
               <Plus /> Add domain
@@ -414,7 +415,7 @@ function GroupRoles() {
           body: { groupName: group.trim(), role, projectId: project === "organization" ? null : project },
         }),
       ),
-    { success: "Group mapped", invalidates, onSuccess: () => setGroup("") },
+    { success: "Group mapped", invalidates, onSuccess: () => setGroup(""), inline: true },
   );
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/group-roles/{id}", { params: { path: { org, id } } })),
@@ -484,6 +485,7 @@ function GroupRoles() {
               if (group.trim()) add.mutate(undefined);
             }}
           >
+            <ActionError action={add} title="Group not mapped" className="w-full" />
             <Input
               aria-label="Group name"
               placeholder="Group, as the provider names it"
@@ -538,6 +540,7 @@ function Provisioning() {
         setCreated(token);
         setName("");
       },
+      inline: true,
     },
   );
   const revoke = useAction(
@@ -617,18 +620,19 @@ function Provisioning() {
         footer={
           <form
             method="post"
-            className="flex gap-2 border-t bg-sunken px-4 py-2.5"
+            className="flex flex-wrap gap-2 border-t bg-sunken px-4 py-2.5"
             onSubmit={(event) => {
               event.preventDefault();
               if (name.trim()) create.mutate(undefined);
             }}
           >
+            <ActionError action={create} title="Token not created" className="w-full" />
             <Input
               aria-label="Token name"
               placeholder="Okta"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="h-8 bg-card"
+              className="h-8 flex-1 bg-card"
             />
             <Button type="submit" variant="outline" size="sm" disabled={!name.trim() || create.isPending}>
               <Plus /> Create token

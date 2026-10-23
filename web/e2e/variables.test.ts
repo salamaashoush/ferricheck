@@ -29,10 +29,9 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await page.getByRole("button", { name: "Add variable" }).last().click();
   await expect(staging.getByText(origin)).toBeVisible();
   await page.getByLabel("New name in Values of staging").fill("API_TOKEN");
-  // Toasts from the saves above cover the bottom of the viewport.
-  await page.getByRole("switch", { name: "Add as a secret to Values of staging" }).press("Space");
+  await page.getByRole("switch", { name: "Add as a secret to Values of staging" }).click();
   await page.getByLabel("New value in Values of staging").fill("s3cr3t-staging");
-  await page.getByLabel("New value in Values of staging").press("Enter");
+  await page.getByRole("button", { name: "Add secret" }).click();
   await expect(staging.getByText("Secret, never shown")).toBeVisible();
   await expect(page.getByText("s3cr3t-staging")).toHaveCount(0);
 

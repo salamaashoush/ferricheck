@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
+import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/audit")({
   validateSearch: z.object({
@@ -343,7 +344,7 @@ function AuditRetention({ org }: { org: string }) {
   const save = useAction(
     (controls: Schemas["DataControls"]) =>
       unwrap(api.PUT("/api/v1/orgs/{org}/data-controls", { params: { path: { org } }, body: controls })),
-    { success: "Retention saved", invalidates: [[...keys.org(org), "data-controls"]] },
+    { success: "Retention saved", invalidates: [[...keys.org(org), "data-controls"]], inline: true },
   );
   if (!settings.data) return null;
   const { controls, plan, effective } = settings.data;
@@ -362,6 +363,7 @@ function AuditRetention({ org }: { org: string }) {
         </Button>
       }
     >
+      <ActionError action={save} title="Retention not saved" />
       <Field>
         <FieldLabel htmlFor="audit-days">Days to keep</FieldLabel>
         <div className="flex items-center gap-2">

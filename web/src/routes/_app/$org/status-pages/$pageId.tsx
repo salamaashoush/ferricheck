@@ -17,7 +17,7 @@ import {
   retireServerError,
   useAppForm,
 } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { Narrow, Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
@@ -217,7 +217,7 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
           body: components,
         }),
       ),
-    { success: "Components saved", invalidates: [[...keys.org(org), "status-pages"]] },
+    { success: "Components saved", invalidates: [[...keys.org(org), "status-pages"]], inline: true },
   );
   const move = (index: number, by: number) => {
     const next = [...components];
@@ -238,6 +238,7 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
         </Button>
       }
     >
+      <ActionError action={save} title="Components not saved" />
       <div className="flex flex-col gap-2">
         {components.length === 0 && (
           <EmptyState
@@ -345,6 +346,7 @@ function Notices({ org, page }: { org: string; page: string }) {
         setTitle("");
         setBody("");
       },
+      inline: true,
     },
   );
   const update = useAction(
@@ -364,6 +366,7 @@ function Notices({ org, page }: { org: string; page: string }) {
   );
   return (
     <FormSection title="Notices" description="Tell your users what is happening, in your words.">
+      <ActionError action={create} title="Notice not posted" />
       <FieldGroup className="gap-3">
         <Input
           aria-label="Notice title"

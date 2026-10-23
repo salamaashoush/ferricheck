@@ -26,6 +26,7 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { ActionError } from "#/components/app/inline-alert";
 
 type Role = Schemas["Role"];
 
@@ -90,6 +91,7 @@ function Members() {
       success: (inv) => `Invitation sent to ${inv.email}`,
       invalidates,
       onSuccess: () => setEmail(""),
+      inline: true,
     },
   );
   const revoke = useAction(
@@ -121,6 +123,7 @@ function Members() {
               </Button>
             }
           >
+            <ActionError action={invite} title="Invitation not sent" />
             <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
               <Field>
                 <FieldLabel htmlFor="invite-email">Email</FieldLabel>
@@ -374,6 +377,7 @@ function ProjectAccess({
       success: "Project access saved",
       invalidates: [[...keys.org(org), "members"]],
       onSuccess: onDone,
+      inline: true,
     },
   );
   const toggle = (id: string, on: boolean) =>
@@ -385,6 +389,7 @@ function ProjectAccess({
     });
   return (
     <>
+      <ActionError action={save} title="Project access not saved" />
       <div className="flex flex-col divide-y rounded-md border">
         {projects.map((project) => {
           const role = picked.get(project.id);

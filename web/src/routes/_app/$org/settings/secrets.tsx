@@ -18,6 +18,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
+import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/secrets")({
   loader: ({ context, params }) =>
@@ -63,6 +64,7 @@ function Secrets() {
         setName("");
         setValue("");
       },
+      inline: true,
     },
   );
   const update = useAction(
@@ -80,6 +82,7 @@ function Secrets() {
         setReplacing(undefined);
         setReplacement("");
       },
+      inline: true,
     },
   );
   const remove = useAction(
@@ -120,6 +123,7 @@ function Secrets() {
             </Button>
           }
         >
+          <ActionError action={create} title="Secret not added" />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="secret-name">Name</FieldLabel>
@@ -223,12 +227,13 @@ function Secrets() {
                 replacing === secret.id ? (
                   <form
                     method="post"
-                    className="flex justify-end gap-2"
+                    className="flex flex-wrap justify-end gap-2"
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (replacement) update.mutate(secret.id);
                     }}
                   >
+                    <ActionError action={update} title="Secret not replaced" className="w-full" />
                     {multiline ? (
                       <Textarea
                         autoFocus
@@ -251,7 +256,15 @@ function Secrets() {
                         className="h-8 w-44"
                       />
                     )}
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setReplacing(undefined)}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        update.reset();
+                        setReplacing(undefined);
+                      }}
+                    >
                       Cancel
                     </Button>
                     <Button type="submit" size="sm" disabled={!replacement || update.isPending}>
@@ -260,7 +273,14 @@ function Secrets() {
                   </form>
                 ) : (
                   <div className="flex justify-end gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => setReplacing(secret.id)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        update.reset();
+                        setReplacing(secret.id);
+                      }}
+                    >
                       Replace
                     </Button>
                     <Confirm

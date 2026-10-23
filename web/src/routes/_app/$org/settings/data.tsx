@@ -13,6 +13,7 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/data")({
   loader: ({ context, params }) =>
@@ -68,12 +69,15 @@ function Data() {
     artifactRetentionDays: effective.artifactDays,
     auditRetentionDays: effective.auditDays,
   };
+  // Each section saves the same controls; which one asked says where a failure shows.
   const save = useAction(
-    () => unwrap(api.PUT("/api/v1/orgs/{org}/data-controls", { params: { path: { org } }, body: controls })),
+    (_section: "retention" | "capture") =>
+      unwrap(api.PUT("/api/v1/orgs/{org}/data-controls", { params: { path: { org } }, body: controls })),
     {
       success: "Saved",
       invalidates: [[...keys.org(org), "data-controls"]],
       onSuccess: (saved) => setControls(saved.controls),
+      inline: true,
     },
   );
 
@@ -88,12 +92,13 @@ function Data() {
         description="Anything older is deleted every hour. Blank keeps the plan's maximum."
         actions={
           admin && (
-            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate(undefined)}>
+            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate("retention")}>
               Save
             </Button>
           )
         }
       >
+        {save.variables === "retention" && <ActionError action={save} title="Retention not saved" />}
         {DAYS.map(({ key, label, hint }) => (
           <Field key={key}>
             <FieldLabel htmlFor={key}>{label}</FieldLabel>
@@ -126,12 +131,13 @@ function Data() {
         description="The most any check may keep, tests included. Checks asking for more are refused when saved, and held to it when they run."
         actions={
           admin && (
-            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate(undefined)}>
+            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate("capture")}>
               Save
             </Button>
           )
         }
       >
+        {save.variables === "capture" && <ActionError action={save} title="Capture limits not saved" />}
         {(
           [
             { key: "traceCapture", label: "Traces", max: plan.trace },

@@ -11,7 +11,7 @@ import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormSection } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -139,6 +139,7 @@ function Runners({ org, location }: { org: string; location: Location }) {
         setToken(created.token);
         setName("");
       },
+      inline: true,
     },
   );
   const revoke = useAction(
@@ -240,18 +241,19 @@ function Runners({ org, location }: { org: string; location: Location }) {
         footer={
           <form
             method="post"
-            className="flex gap-2 border-t bg-sunken px-4 py-2.5"
+            className="flex flex-wrap gap-2 border-t bg-sunken px-4 py-2.5"
             onSubmit={(event) => {
               event.preventDefault();
               create.mutate(undefined);
             }}
           >
+            <ActionError action={create} title="Runner not added" className="w-full" />
             <Input
               aria-label="Runner name"
               placeholder="Runner name, e.g. office-1"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="h-8 bg-card"
+              className="h-8 flex-1 bg-card"
             />
             <Button type="submit" variant="outline" size="sm" disabled={create.isPending}>
               <Plus /> Add runner
@@ -344,7 +346,7 @@ function LocationSettings({ org, location }: { org: string; location: Location }
           },
         }),
       ),
-    { success: "Location saved", invalidates: [[...keys.org(org), "locations"]] },
+    { success: "Location saved", invalidates: [[...keys.org(org), "locations"]], inline: true },
   );
   return (
     <form
@@ -363,6 +365,7 @@ function LocationSettings({ org, location }: { org: string; location: Location }
           </Button>
         }
       >
+        <ActionError action={save} title="Location not saved" />
         <TlsFields id={`location-${location.id}-tls`} value={tls} onChange={setTls} secretNames={secretNames} />
         <div className="flex flex-wrap items-end gap-4">
           <Field orientation="horizontal" className="w-auto">
@@ -404,7 +407,7 @@ function IsolationSettings({ org, location }: { org: string; location: Location 
           body: { isolation: sandboxed ? "sandbox" : "process" },
         }),
       ),
-    { success: "Isolation saved", invalidates: [[...keys.org(org), "locations"]] },
+    { success: "Isolation saved", invalidates: [[...keys.org(org), "locations"]], inline: true },
   );
   return (
     <form
@@ -424,6 +427,7 @@ function IsolationSettings({ org, location }: { org: string; location: Location 
           </Button>
         }
       >
+        <ActionError action={save} title="Isolation not saved" />
         <Field orientation="horizontal" className="w-auto">
           <Switch id={`sandbox-${location.id}`} checked={sandboxed} onCheckedChange={setSandboxed} />
           <FieldLabel htmlFor={`sandbox-${location.id}`}>Run customer code only in sandboxes</FieldLabel>
@@ -494,7 +498,7 @@ function Locations() {
           body: { name, region },
         }),
       ),
-    { success: "Location created; add a runner to it", invalidates, onSuccess: () => setName("") },
+    { success: "Location created; add a runner to it", invalidates, onSuccess: () => setName(""), inline: true },
   );
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id } } })),
@@ -575,6 +579,7 @@ function Locations() {
             </Button>
           }
         >
+          <ActionError action={create} title="Location not created" />
           {own.length === 0 && (
             <p className="flex items-center gap-2 text-muted-foreground">
               <MapPin className="size-4" /> You have no private locations yet.

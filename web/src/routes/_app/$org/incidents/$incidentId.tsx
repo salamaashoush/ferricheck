@@ -17,7 +17,7 @@ import {
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationsQuery, membersQuery } from "#/api/queries";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -161,7 +161,7 @@ function IncidentDetail() {
   );
   const post = useAction(
     (body: string) => unwrap(api.POST("/api/v1/orgs/{org}/incidents/{id}/comments", { params, body: { body } })),
-    { invalidates, onSuccess: () => setComment("") },
+    { invalidates, onSuccess: () => setComment(""), inline: true },
   );
   const failing = incident.failingLocations.map((id) => locations.find((l) => l.id === id)?.name ?? "Control plane");
   const open = incident.status !== "resolved";
@@ -266,6 +266,7 @@ function IncidentDetail() {
                   if (comment.trim()) post.mutate(comment);
                 }}
               >
+                <ActionError action={post} title="Update not posted" />
                 <Textarea
                   aria-label="Update"
                   placeholder="Add an update for your team"

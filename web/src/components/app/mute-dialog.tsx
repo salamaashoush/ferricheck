@@ -11,6 +11,7 @@ import {
 } from "#/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Textarea } from "#/components/ui/textarea";
+import { ActionError } from "#/components/app/inline-alert";
 
 const DURATIONS = [
   { value: "1", label: "1 hour" },
@@ -32,12 +33,15 @@ export function MuteDialog({
   onOpenChange,
   subject,
   busy,
+  error,
   onMute,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   subject: string;
   busy?: boolean;
+  /** The last attempt's failure, shown in the dialog. */
+  error?: unknown;
   onMute: (mute: Mute) => void;
 }) {
   const [hours, setHours] = useState<Hours>("4");
@@ -60,6 +64,7 @@ export function MuteDialog({
               It keeps running and recording; nobody is notified until the mute ends.
             </DialogDescription>
           </DialogHeader>
+          <ActionError action={{ error }} title="Alerts not muted" className="mt-5" />
           <FieldGroup className="mt-5">
             <Field>
               <FieldLabel>For</FieldLabel>

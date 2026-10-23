@@ -26,6 +26,7 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/projects/$projectId")({
   loader: async ({ context, params }) => {
@@ -76,6 +77,7 @@ function ProjectSettings() {
       success: (environment) => `Environment ${environment.name} created`,
       invalidates: [[...keys.org(org), "environments"]],
       onSuccess: () => setName(""),
+      inline: true,
     },
   );
   if (!project) return null;
@@ -137,6 +139,7 @@ function ProjectSettings() {
               </Button>
             }
           >
+            <ActionError action={create} title="Environment not added" />
             <Field>
               <FieldLabel htmlFor="environment-name">Name</FieldLabel>
               <Input
@@ -209,7 +212,7 @@ function EnvironmentSection({
           body: { name },
         }),
       ),
-    { success: "Environment renamed", invalidates, onSuccess: () => setRenaming(false) },
+    { success: "Environment renamed", invalidates, onSuccess: () => setRenaming(false), inline: true },
   );
   const remove = useAction(
     () =>
@@ -231,12 +234,13 @@ function EnvironmentSection({
         renaming ? (
           <form
             method="post"
-            className="flex items-center gap-2"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (name.trim()) rename.mutate(undefined);
             }}
           >
+            <ActionError action={rename} title="Not renamed" className="w-full" />
             <Input
               autoFocus
               aria-label={`New name for ${environment.name}`}
@@ -265,6 +269,7 @@ function EnvironmentSection({
               size="sm"
               onClick={() => {
                 setName(environment.name);
+                rename.reset();
                 setRenaming(true);
               }}
             >

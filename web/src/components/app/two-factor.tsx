@@ -6,7 +6,7 @@ import type { Schemas } from "#/api/client";
 import { meQuery, mfaQuery, sessionsQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { FormSection } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -69,6 +69,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
       setPassword("");
       setCodes(undefined);
     },
+    inline: true,
   });
   const confirm = useAction(() => unwrap(api.POST("/api/v1/me/mfa/totp/confirm", { body: { code } })), {
     success: "Two-factor authentication is on; other sessions were signed out",
@@ -78,6 +79,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
       setSetup(undefined);
       setCode("");
     },
+    inline: true,
   });
   const regenerate = useAction(() => unwrap(api.POST("/api/v1/me/mfa/recovery-codes", { body: { code } })), {
     success: "New recovery codes; the old ones no longer work",
@@ -86,6 +88,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
       setCodes(fresh.recoveryCodes);
       setCode("");
     },
+    inline: true,
   });
   const disable = useAction(() => unwrap(api.DELETE("/api/v1/me/mfa/totp", { body: { code } })), {
     success: "Two-factor authentication is off",
@@ -94,6 +97,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
       setCode("");
       setCodes(undefined);
     },
+    inline: true,
   });
 
   const description = "A code from an authenticator app, asked for after your password or GitHub and Google sign-in.";
@@ -150,6 +154,8 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
         }
       >
         {required}
+        <ActionError action={regenerate} title="Recovery codes not made" />
+        <ActionError action={disable} title="Two-factor authentication not turned off" />
         {codes && <RecoveryCodes codes={codes} />}
         <div className="flex items-center gap-2.5">
           <ShieldCheck aria-hidden className="size-4 text-ok-foreground" />
@@ -183,6 +189,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
           </>
         }
       >
+        <ActionError action={confirm} title="Two-factor authentication not turned on" />
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
           {setup.qr && (
             <img
@@ -219,6 +226,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
       }
     >
       {required}
+      <ActionError action={start} title="Set-up not started" />
       {codes && <RecoveryCodes codes={codes} />}
       <p className="text-muted-foreground">Off. Anyone with your password can sign in.</p>
       {hasPassword && (

@@ -12,6 +12,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 import { Label } from "#/components/ui/label";
+import { ActionError } from "#/components/app/inline-alert";
 
 /** Where a value is defined: the organization, a project, or one of its environments. */
 export type ValueScope = { projectId: string | null; environmentId: string | null };
@@ -87,6 +88,7 @@ export function ValuesTable({
         setName("");
         setValue("");
       },
+      inline: true,
     },
   );
   const update = useAction(
@@ -111,6 +113,7 @@ export function ValuesTable({
         setEditing(undefined);
         setDraft("");
       },
+      inline: true,
     },
   );
   const remove = useAction(
@@ -139,6 +142,11 @@ export function ValuesTable({
               if (name.trim() && value) create.mutate(undefined);
             }}
           >
+            <ActionError
+              action={create}
+              title={secret ? "Secret not saved" : "Variable not saved"}
+              className="w-full"
+            />
             <Input
               aria-label={`New name in ${label}`}
               placeholder="BASE_URL"
@@ -186,12 +194,13 @@ export function ValuesTable({
             editing === `${row.kind}-${row.id}` ? (
               <form
                 method="post"
-                className="flex gap-2"
+                className="flex flex-wrap gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (row.kind === "variable" || draft) update.mutate(row);
                 }}
               >
+                <ActionError action={update} title="Not saved" className="w-full" />
                 <Input
                   autoFocus
                   type={row.kind === "secret" ? "password" : "text"}
@@ -200,9 +209,17 @@ export function ValuesTable({
                   placeholder={row.kind === "secret" ? "New value" : undefined}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  className="h-8 font-mono text-xs"
+                  className="h-8 flex-1 font-mono text-xs"
                 />
-                <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(undefined)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    update.reset();
+                    setEditing(undefined);
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button type="submit" size="sm" disabled={update.isPending || (row.kind === "secret" && !draft)}>
@@ -239,6 +256,7 @@ export function ValuesTable({
                         size="icon-sm"
                         aria-label={row.kind === "secret" ? `Replace ${row.name}` : `Edit ${row.name}`}
                         onClick={() => {
+                          update.reset();
                           setEditing(`${row.kind}-${row.id}`);
                           setDraft(row.kind === "variable" ? row.value : "");
                         }}

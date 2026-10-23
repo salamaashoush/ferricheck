@@ -18,6 +18,7 @@ import { Input } from "#/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Spinner } from "#/components/ui/spinner";
 import { useAction } from "#/hooks/use-action";
+import { ActionError } from "#/components/app/inline-alert";
 
 type Settings = Schemas["VisualSettings"];
 
@@ -58,6 +59,7 @@ export function VisualSettingsSection({ org, projectId, admin }: { org: string; 
       success: "Visual testing settings saved",
       invalidates: [keys.visual(org)],
       onSuccess: (next) => setSettings(next),
+      inline: true,
     },
   );
   const managed = settings.baselines === "managed";
@@ -91,6 +93,7 @@ export function VisualSettingsSection({ org, projectId, admin }: { org: string; 
           )
         }
       >
+        {!branchError && <ActionError action={save} title="Settings not saved" />}
         <FieldSet disabled={!admin}>
           <FieldLegend variant="label">Baselines</FieldLegend>
           <RadioGroup

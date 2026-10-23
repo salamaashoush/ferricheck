@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import { meQuery, sessionsQuery } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
 import { FormSection } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { Narrow, PageHeader, Section } from "#/components/app/page";
 import { SettingsLayout } from "#/components/app/settings-nav";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -35,6 +35,7 @@ function Account() {
   const rename = useAction(() => unwrap(api.PATCH("/api/v1/me", { body: { name } })), {
     success: "Saved",
     invalidates: [meQuery.queryKey],
+    inline: true,
   });
   const password = useAction(
     () => unwrap(api.POST("/api/v1/me/password", { body: { currentPassword: current, newPassword: next } })),
@@ -45,6 +46,7 @@ function Account() {
         setCurrent("");
         setNext("");
       },
+      inline: true,
     },
   );
   const digest = useAction((weeklyDigest: boolean) => unwrap(api.PATCH("/api/v1/me", { body: { weeklyDigest } })), {
@@ -87,6 +89,7 @@ function Account() {
             </Button>
           }
         >
+          <ActionError action={rename} title="Name not saved" />
           <Field>
             <FieldLabel htmlFor="name">Name</FieldLabel>
             <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -109,6 +112,7 @@ function Account() {
             </Button>
           }
         >
+          <ActionError action={password} title="Password not changed" />
           <Field hidden={!me.user.hasPassword}>
             <FieldLabel htmlFor="current">Current password</FieldLabel>
             <Input

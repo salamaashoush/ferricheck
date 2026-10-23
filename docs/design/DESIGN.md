@@ -448,6 +448,17 @@ a primitive with layout or colour classes that a component prop could carry.
   Tones `bad`, `warn`, `ok`, `info`, `neutral`. For page-level conditions and
   form errors that are not about one field;
   field errors belong to the field.
+- **Toast**: sonner, at the top centre of the viewport, over the top bar,
+  where nothing a person acts on lives: FormSection actions, the sticky
+  ActionBar and dialog footers sit at the bottom, PageHeader actions at the
+  top right. A toast confirms something done ("Saved", "Key revoked") or
+  reports the failure of an action with no form of its own (a row's
+  Revoke, a menu's Delete, a toolbar's Run now). A form's save never
+  reports its failure in a toast: an error naming a field lands on the
+  field, anything else in an InlineAlert at the top of the FormSection or
+  dialog whose action failed (`ActionError`, from a `useAction` made with
+  `inline`), or above the ActionBar for a form saved from there. It stays
+  until the next attempt, so it is still there once the toasts have gone.
 - **ConfirmDialog**: shadcn `alert-dialog`. Title is the question ("Delete
   Checkout API?"), body says what is lost, the confirm button repeats the
   verb ("Delete check"). `confirmText` makes the user type a name first; only
@@ -548,6 +559,7 @@ a primitive with layout or colour classes that a component prop could carry.
   at the bottom with a top line, Cancel left of the primary.
   - An API error naming a field (`error.field`) lands on that field through
     `placeError`; only errors about no one field go to the form's InlineAlert.
+    Neither goes to a toast (see Toast).
   - A form whose edits a navigation would drop mounts `LeaveGuard`, which asks
     "Leave without saving?" first.
   - **OptionGroup**: the progressive disclosure described under the Form

@@ -5,7 +5,7 @@ import { api, unwrap } from "#/api/client";
 import { channelsQuery, keys, observabilityQuery } from "#/api/queries";
 import { HeaderRows } from "#/components/app/check-form/shared";
 import { ActionBar, FormSection } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { Narrow, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { Timestamp } from "#/components/app/time";
@@ -74,6 +74,7 @@ function Observability() {
         setHeaders([]);
         setClearHeaders(false);
       },
+      inline: true,
     },
   );
 
@@ -220,6 +221,7 @@ function Observability() {
             </div>
           )}
         </FormSection>
+        <ActionError action={save} title="Settings not saved" className="mt-6" />
         <ActionBar>
           <Button type="submit" disabled={save.isPending}>
             Save

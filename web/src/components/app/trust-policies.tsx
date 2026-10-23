@@ -18,6 +18,7 @@ import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/co
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
+import { ActionError } from "#/components/app/inline-alert";
 
 type Policy = Schemas["TrustPolicy"];
 type Provider = Schemas["CiProvider"];
@@ -313,6 +314,7 @@ function PolicyForm({
       success: `Trust policy ${draft.name.trim()} saved`,
       invalidates: [[...keys.org(org), "trust-policies"]],
       onSuccess: onDone,
+      inline: true,
     },
   );
   const scopes = SCOPE_GROUPS.flatMap((group) => group.scopes).filter((scope) => grantable.includes(scope.value));
@@ -340,6 +342,7 @@ function PolicyForm({
           </>
         }
       >
+        <ActionError action={save} title="Policy not saved" />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="policy-name">Name</FieldLabel>

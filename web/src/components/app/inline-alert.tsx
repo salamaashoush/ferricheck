@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { errorMessage } from "#/api/client";
 import type { Tone } from "#/components/app/status";
 
 const RULE: Record<Tone, string> = {
@@ -48,5 +49,23 @@ export function InlineAlert({
       {children && <span className="min-w-0 text-muted-foreground">{children}</span>}
       {action && <span className="ml-auto flex items-center gap-2">{action}</span>}
     </div>
+  );
+}
+
+/** A form save's failure, from a `useAction` made with `inline`, until the next attempt. */
+export function ActionError({
+  action,
+  title,
+  className,
+}: {
+  action: { error: unknown };
+  title: ReactNode;
+  className?: string;
+}) {
+  if (!action.error) return null;
+  return (
+    <InlineAlert tone="bad" title={title} className={className}>
+      {errorMessage(action.error)}
+    </InlineAlert>
   );
 }

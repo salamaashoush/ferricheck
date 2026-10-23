@@ -40,20 +40,21 @@ export function useCheckActions(org: string, check: Check) {
     success: (copy) => `Created ${copy.name}, paused`,
     invalidates,
   });
-  const mute = useAction(
-    (body: Mute | { until: null }) => unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/mute", { params, body })),
-    { success: "Alert settings saved", invalidates },
-  );
+  const muteRequest = (body: Mute | { until: null }) =>
+    unwrap(api.POST("/api/v1/orgs/{org}/checks/{id}/mute", { params, body }));
+  const mute = useAction(muteRequest, { success: "Alert settings saved", invalidates });
+  // The dialog's own save, so its failure shows in the dialog.
+  const muteFromDialog = useAction(muteRequest, { success: "Alert settings saved", invalidates, inline: true });
   const remove = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/checks/{id}", { params })), {
     success: "Check deleted",
     invalidates,
   });
-  return { runNow, toggle, mute, remove, duplicate };
+  return { runNow, toggle, mute, muteFromDialog, remove, duplicate };
 }
 
 export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check; onDeleted?: () => void }) {
   const navigate = useNavigate();
-  const { runNow, toggle, mute, remove, duplicate } = useCheckActions(org, check);
+  const { runNow, toggle, mute, muteFromDialog, remove, duplicate } = useCheckActions(org, check);
   const [confirm, setConfirm] = useState(false);
   const [muting, setMuting] = useState(false);
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
@@ -94,7 +95,12 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
               <BellOff /> Unmute alerts
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem onSelect={() => setMuting(true)}>
+            <DropdownMenuItem
+              onSelect={() => {
+                muteFromDialog.reset();
+                setMuting(true);
+              }}
+            >
               <BellOff /> Mute alerts…
             </DropdownMenuItem>
           )}
@@ -108,8 +114,9 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
         open={muting}
         onOpenChange={setMuting}
         subject={check.name}
-        busy={mute.isPending}
-        onMute={(body) => mute.mutate(body, { onSuccess: () => setMuting(false) })}
+        busy={muteFromDialog.isPending}
+        error={muteFromDialog.error}
+        onMute={(body) => muteFromDialog.mutate(body, { onSuccess: () => setMuting(false) })}
       />
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>

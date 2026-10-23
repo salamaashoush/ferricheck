@@ -14,6 +14,7 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
+import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/")({
   loader: ({ context, params }) =>
@@ -46,6 +47,7 @@ function General() {
       onSuccess: (updated) => {
         if (updated.slug !== org) void navigate({ to: "/$org/settings", params: { org: updated.slug } });
       },
+      inline: true,
     },
   );
   const requireMfa = useAction(
@@ -68,6 +70,7 @@ function General() {
       success: "Project created",
       invalidates: [[...keys.org(org), "projects"]],
       onSuccess: () => setProject(""),
+      inline: true,
     },
   );
   const removeProject = useAction(
@@ -97,6 +100,7 @@ function General() {
           )
         }
       >
+        <ActionError action={save} title="Organization not saved" />
         <Field>
           <FieldLabel htmlFor="org-name">Name</FieldLabel>
           <Input id="org-name" value={name} onChange={(e) => setName(e.target.value)} disabled={!admin} />
@@ -185,18 +189,19 @@ function General() {
             admin && (
               <form
                 method="post"
-                className="flex gap-2 border-t bg-sunken px-4 py-2.5"
+                className="flex flex-wrap gap-2 border-t bg-sunken px-4 py-2.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (project.trim()) addProject.mutate(undefined);
                 }}
               >
+                <ActionError action={addProject} title="Project not added" className="w-full" />
                 <Input
                   aria-label="New project name"
                   placeholder="New project name"
                   value={project}
                   onChange={(e) => setProject(e.target.value)}
-                  className="h-8 bg-card"
+                  className="h-8 flex-1 bg-card"
                 />
                 <Button type="submit" variant="outline" size="sm" disabled={!project.trim() || addProject.isPending}>
                   <Plus /> Add project

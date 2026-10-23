@@ -29,6 +29,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
 import { count } from "#/lib/format";
+import { ActionError } from "#/components/app/inline-alert";
 
 type BrowserFile = Schemas["BrowserFile"];
 type Kind = Schemas["BrowserFileKind"];
@@ -149,6 +150,7 @@ function BrowserFiles() {
         setName("");
         setContent("");
       },
+      inline: true,
     },
   );
   const update = useAction(
@@ -166,6 +168,7 @@ function BrowserFiles() {
         setReplacing(undefined);
         setReplacement("");
       },
+      inline: true,
     },
   );
   const remove = useAction(
@@ -197,6 +200,7 @@ function BrowserFiles() {
             </Button>
           }
         >
+          <ActionError action={create} title="File not added" />
           <Field>
             <FieldLabel>Kind</FieldLabel>
             <SegmentedControl
@@ -334,6 +338,7 @@ function BrowserFiles() {
                     size="sm"
                     onClick={() => {
                       setReplacement("");
+                      update.reset();
                       setReplacing(file);
                     }}
                   >
@@ -377,6 +382,7 @@ function BrowserFiles() {
                   Checks that use it read the new content from their next run. The old content is not kept.
                 </DialogDescription>
               </DialogHeader>
+              <ActionError action={update} title="File not replaced" />
               <Field>
                 <FieldLabel htmlFor="replace-content">New content</FieldLabel>
                 <JsonInput

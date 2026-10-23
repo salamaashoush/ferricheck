@@ -16,6 +16,7 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/status-pages/")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(statusPagesQuery(params.org)),
@@ -77,6 +78,7 @@ function StatusPages() {
     {
       invalidates: [[...keys.org(org), "status-pages"]],
       onSuccess: (page) => void navigate({ to: "/$org/status-pages/$pageId", params: { org, pageId: page.id } }),
+      inline: true,
     },
   );
   return (
@@ -102,6 +104,7 @@ function StatusPages() {
               </Button>
             }
           >
+            <ActionError action={create} title="Page not created" />
             <Field>
               <FieldLabel htmlFor="new-page-title">Title</FieldLabel>
               <Input
