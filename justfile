@@ -47,8 +47,10 @@ check:
 test:
   cargo test --workspace
 
-# The web app's end-to-end specs against a live stack; needs `just up`.
-e2e:
-  cd web/e2e && ferridriver test --no-inherit -c ferridriver.toml
+# The web app's end-to-end specs against a live stack (web/README.md). A
+# control plane already answering is used as it is; one is started only on
+# the database FERRICHECK_E2E_DATABASE_URL names.
+e2e *args:
+  cd web/e2e && ferridriver test --no-inherit {{args}}
 
 ready: check test

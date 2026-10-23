@@ -1,0 +1,18 @@
+// Where the end-to-end stack listens. Ports come from the environment so
+// stacks running side by side do not collide; the defaults are what
+// `just serve` and `just web` use.
+export const apiPort = process.env.FERRICHECK_E2E_API_PORT || "8080";
+export const webPort = process.env.FERRICHECK_E2E_WEB_PORT || "3000";
+
+/** The control plane, as the runner and the specs reach it directly. */
+export const apiUrl = `http://127.0.0.1:${apiPort}`;
+/** The web app, the origin every spec drives and every cookie belongs to. */
+export const webUrl = `http://localhost:${webPort}`;
+
+/**
+ * The database a control plane started here runs on. Deliberately not
+ * `DATABASE_URL`, which a developer's `.env` sets for their own server:
+ * specs sign up accounts and run checks, so they write only where they
+ * are told to.
+ */
+export const databaseUrl = process.env.FERRICHECK_E2E_DATABASE_URL || undefined;

@@ -19,3 +19,25 @@ server defaults to `http://localhost:8080`.
 API types come from the control plane: `just openapi` in the repository root
 writes `src/api/openapi.json`, then `bun run api` regenerates
 `src/api/schema.d.ts`. Add components with `bunx shadcn@latest add <name>`.
+
+## End-to-end specs
+
+`web/e2e` holds ferridriver specs that drive the production build against a
+live control plane: `just e2e` from the repository root, or
+`cd web/e2e && ferridriver test --no-inherit`. Servers already answering
+are reused; otherwise `ferridriver.config.ts` starts them.
+
+- `FERRICHECK_E2E_API_PORT` (default 8080) and `FERRICHECK_E2E_WEB_PORT`
+  (default 3000) say where the control plane and the web app listen, so
+  stacks running side by side do not collide. Specs read every address from
+  these, through `e2e/stack.ts`.
+- `FERRICHECK_E2E_DATABASE_URL` names the database a control plane started
+  for the run uses. Specs sign up accounts and run checks, so without it,
+  and with no control plane already answering, the run stops before writing
+  anything. `DATABASE_URL` is deliberately not read: a developer's `.env`
+  sets it for their own server.
+
+```bash
+FERRICHECK_E2E_DATABASE_URL=postgres://ferricheck:ferricheck@localhost:5440/ferricheck \
+FERRICHECK_E2E_API_PORT=8095 FERRICHECK_E2E_WEB_PORT=3015 just e2e
+```

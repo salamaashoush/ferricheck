@@ -1,5 +1,10 @@
 import { expect } from "@ferridriver/test";
 import type { Page } from "@ferridriver/test";
+import { apiUrl } from "./stack";
+
+export { apiUrl };
+/** The control plane's host and port, which names a check made from its address. */
+export const apiHost = new URL(apiUrl).host;
 
 /** Waits until React has taken over the page, so a submit is not a native post. */
 export async function ready(page: Page) {

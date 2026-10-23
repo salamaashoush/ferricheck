@@ -1,10 +1,10 @@
 import { test, expect } from "@ferridriver/test";
-import { open, signUp } from "./support";
+import { apiUrl, open, signUp } from "./support";
 
 const SCRIPT = `import { test, expect } from '@ferridriver/test';
 test('readiness', async ({ page }) => {
   await test.step('open the probe', async () => {
-    await page.goto('http://127.0.0.1:8080/readyz');
+    await page.goto('${apiUrl}/readyz');
   });
   await test.step('read the banner', async () => {
     await expect(page.getByText('All systems go')).toBeVisible({ timeout: 2000 });
@@ -14,7 +14,7 @@ test('readiness', async ({ page }) => {
 
 test("a failed browser run opens on its failing step, frame and requests", async ({ page }) => {
   const org = await signUp(page, "Runs");
-  const headers = { origin: "http://localhost:3000" };
+  const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
   const [project] = (await (await page.request.get(`${base}/projects`)).json()) as { id: string }[];
   const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];

@@ -1,0 +1,49 @@
+import { apiPort, apiUrl, databaseUrl, webPort, webUrl } from "./stack";
+
+// Servers already answering are reused; otherwise both are started here.
+// Only the control plane needs a database, and it gets one only when it is
+// named: a run without FERRICHECK_E2E_DATABASE_URL and no control plane
+// already up fails here, before anything is written anywhere.
+const controlPlane = databaseUrl
+  ? "cargo run -q -p ferricheck -- serve --embedded-runner"
+  : `echo "no control plane answers on ${apiUrl}, and FERRICHECK_E2E_DATABASE_URL does not name a database to start one on" >&2; exit 1`;
+
+export default {
+  test: {
+    baseUrl: webUrl,
+    webServer: [
+      {
+        name: "control plane",
+        command: controlPlane,
+        cwd: "../..",
+        url: `${apiUrl}/readyz`,
+        reuseExistingServer: true,
+        timeout: 600000,
+        env: {
+          DATABASE_URL: databaseUrl ?? "",
+          // The schema is new on a fresh database, so queries are checked
+          // against the committed query data rather than the database.
+          SQLX_OFFLINE: "true",
+          FERRICHECK_BIND: `127.0.0.1:${apiPort}`,
+          // A fixed key for this throwaway stack only.
+          FERRICHECK_SECRET_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+          FERRICHECK_PUBLIC_URL: webUrl,
+          FERRICHECK_ALLOW_PRIVATE_EGRESS: "true",
+          // Every spec signs up from the same address.
+          FERRICHECK_AUTH_ATTEMPTS: "100000",
+        },
+      },
+      {
+        // The production build, not `vite dev`: what ships, and no route
+        // compiling on first request while a spec is already waiting on it.
+        name: "web",
+        command: "bun run build && bun run start",
+        cwd: "..",
+        url: `${webUrl}/login`,
+        reuseExistingServer: true,
+        timeout: 300000,
+        env: { PORT: webPort, FERRICHECK_API_URL: apiUrl },
+      },
+    ],
+  },
+};
