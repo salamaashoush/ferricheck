@@ -99,6 +99,7 @@ fn finished(seq: u64, stable_id: &str, title: &str, status: &str, trace: Option<
       })
       .into_iter()
       .collect(),
+    visual: Vec::new(),
   }
 }
 

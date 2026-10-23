@@ -72,6 +72,11 @@ pub fn router() -> Router<AppState> {
       post(suite_events).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
     )
     .route("/runner/v1/jobs/{job}/outcome", post(suite_outcome))
+    .route("/runner/v1/jobs/{job}/baselines", get(job_baselines))
+    .route(
+      "/runner/v1/jobs/{job}/blobs/missing",
+      post(job_missing_blobs).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+    )
 }
 
 /// Artifact bodies, streamed into storage. Outside the bounded routes: a
@@ -88,6 +93,8 @@ pub fn uploads() -> Router<AppState> {
       "/runner/v1/jobs/{job}/blobs",
       post(suite_blobs).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
     )
+    // A job's screenshots, kept by content like a suite's files.
+    .route("/runner/v1/jobs/{job}/blobs/upload", post(job_upload_blobs))
 }
 
 /// The steps of a test someone is watching, replacing the last update.
@@ -951,6 +958,19 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     },
     _ => None,
   };
+  let visual = {
+    let suite_project = if matches!(task, Task::Suite(_)) {
+      values.project
+    } else {
+      None
+    };
+    let config = match &task {
+      Task::Check { spec } => Some(&spec.config),
+      _ => None,
+    };
+    let mut conn = state.db.acquire().await?;
+    crate::engine::visual::job_settings(&mut conn, config, suite_project).await?
+  };
   let env = values_for(state, row.org_id, &task, values).await?;
   let attempt = u16::try_from(row.attempt).unwrap_or(0);
   let capture = capture_for(kind, &task, row, attempt);
@@ -965,6 +985,7 @@ async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -
     capture,
     trace,
     tunnel,
+    visual,
   })
 }
 
@@ -1418,9 +1439,10 @@ async fn suite_manifest(
     .map_err(|e| ApiError::Internal(e.into()))
 }
 
-/// The blobs a worker lacks, as one pack, in the order asked. Any blob of
-/// the job's organization may be asked for: a digest is its content's, so
-/// naming one means already knowing what it holds.
+/// The blobs a worker lacks, as one pack, in the order asked: a suite's
+/// files, a job's baselines. Any blob of the job's organization may be
+/// asked for: a digest is its content's, so naming one means already
+/// knowing what it holds.
 async fn suite_blobs(
   State(state): State<AppState>,
   caller: Caller,
@@ -1428,13 +1450,12 @@ async fn suite_blobs(
   Json(request): Json<ferricheck_core::suite::BlobRequest>,
 ) -> ApiResult<axum::response::Response> {
   let leased = leased_job(&state, &caller, job).await?;
-  let unit = leased.unit(job)?;
   if request.digests.len() > ferricheck_core::suite::MAX_MANIFEST_FILES {
     return Err(ApiError::BadRequest("too many blobs in one request".to_owned()));
   }
   let sizes: std::collections::HashMap<String, i64> = sqlx::query!(
     "SELECT digest, size FROM blobs WHERE org_id = $1 AND digest = ANY($2)",
-    unit.org,
+    leased.org_id,
     &request.digests,
   )
   .fetch_all(&state.db)
@@ -1446,7 +1467,7 @@ async fn suite_blobs(
     return Err(ApiError::Unprocessable(format!("no blob {missing}")));
   }
   let storage = state.storage.clone();
-  let org = unit.org;
+  let org = leased.org_id;
   let body: std::pin::Pin<Box<dyn futures::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> =
     Box::pin(async_stream::try_stream! {
       for digest in request.digests {
@@ -1488,6 +1509,90 @@ async fn suite_outcome(
   let unit = leased.unit(job)?;
   crate::engine::suites::finish(&state, unit, &outcome).await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct BaselineQuery {
+  /// Where the job's browser renders, as the worker names it.
+  platform: String,
+}
+
+/// The baselines a job compares its screenshots against, for the platform
+/// its browser renders on: its run's branch first, then the project's
+/// default branch. A suite whose project keeps baselines in its repository
+/// gets none.
+async fn job_baselines(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  axum::extract::Query(query): axum::extract::Query<BaselineQuery>,
+) -> ApiResult<Json<ferricheck_core::visual::BaselineSet>> {
+  let leased = leased_job(&state, &caller, job).await?;
+  let platform = query.platform.trim();
+  if platform.is_empty()
+    || platform.len() > 64
+    || !platform
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+  {
+    return Err(ApiError::invalid("platform", "a platform such as linux-x64"));
+  }
+  let mut conn = state.db.acquire().await?;
+  let scope = match (leased.suite_unit_id, leased.check_id) {
+    (Some(unit), _) => sqlx::query!(
+      r#"SELECT u.tests, r.browser, coalesce(nullif(r.branch, ''), p.visual_branch) AS "branch!", p.visual_branch,
+                p.visual_baselines = 'managed' AS "managed!"
+         FROM suite_units u JOIN suite_runs r ON r.id = u.suite_run_id JOIN projects p ON p.id = r.project_id
+         WHERE u.id = $1"#,
+      unit
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .filter(|row| row.managed)
+    .map(|row| (row.tests, row.browser, row.branch, row.visual_branch)),
+    (None, Some(check)) => sqlx::query!(
+      r#"SELECT array(SELECT t.id FROM tests t WHERE t.check_id = c.id) AS "tests!",
+                coalesce(c.config->>'browser', 'chromium') AS "browser!", p.visual_branch
+         FROM checks c JOIN projects p ON p.id = c.project_id WHERE c.id = $1 AND c.kind = 'browser'"#,
+      check
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .map(|row| (row.tests, row.browser, row.visual_branch.clone(), row.visual_branch)),
+    _ => None,
+  };
+  let Some((tests, browser, branch, default_branch)) = scope else {
+    return Ok(Json(ferricheck_core::visual::BaselineSet::default()));
+  };
+  let baselines =
+    crate::engine::visual::baselines(&mut conn, &tests, &browser, platform, &branch, &default_branch).await?;
+  Ok(Json(ferricheck_core::visual::BaselineSet { baselines }))
+}
+
+/// Which of a job's images the organization lacks.
+async fn job_missing_blobs(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  Json(request): Json<ferricheck_core::suite::BlobRequest>,
+) -> ApiResult<Json<crate::api::blobs::MissingBlobs>> {
+  let leased = leased_job(&state, &caller, job).await?;
+  Ok(Json(crate::api::blobs::MissingBlobs {
+    missing: crate::api::blobs::missing(&state, leased.org_id, request.digests).await?,
+  }))
+}
+
+/// A job's images as a pack, kept by digest in its organization's blobs.
+async fn job_upload_blobs(
+  State(state): State<AppState>,
+  caller: Caller,
+  Path(job): Path<Uuid>,
+  body: Body,
+) -> ApiResult<Json<crate::api::blobs::UploadedBlobs>> {
+  let leased = leased_job(&state, &caller, job).await?;
+  Ok(Json(
+    crate::api::blobs::receive_pack(&state, leased.org_id, body).await?,
+  ))
 }
 
 #[cfg(test)]

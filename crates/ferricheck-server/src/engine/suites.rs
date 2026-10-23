@@ -408,7 +408,7 @@ fn record(events: Vec<ForwardedEvent>, from: u64, tests: &BTreeMap<String, Uuid>
       && let Some(test) = event.stable_id.as_ref().and_then(|id| tests.get(id))
       && let Some(result) = new_result(*test, &event.event["outcome"], &event.artifacts, prefix)
     {
-      recorded.results.push(result);
+      recorded.results.push(result.with_visual(&event.visual));
     }
   }
   recorded
@@ -446,7 +446,12 @@ async fn insert_results(conn: &mut PgConnection, job: UnitJob, ran: &Ran, result
     runner_name: ran.runner_name.clone(),
     location: Some(ran.location),
   };
-  results::insert(conn, &place, results, &numbers).await
+  let visual = if results.iter().any(|result| !result.visual().is_empty()) {
+    Some(crate::engine::visual::Context::for_suite_run(conn, job.org, job.run).await?)
+  } else {
+    None
+  };
+  results::insert(conn, &place, results, &numbers, visual.as_ref()).await
 }
 
 /// Stops the run once `limit` tests have failed for good.

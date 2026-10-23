@@ -245,12 +245,21 @@ pub async fn delete_suite_runs_before(state: &AppState, org: Uuid, cutoff: DateT
 }
 
 /// Shipped files and trees nobody has named for 30 days: a suite pushed
-/// again names them, which keeps them.
+/// again names them, which keeps them. A baseline's image, and every image
+/// a recorded comparison shows, stays as long as they do.
 async fn sweep_blobs(state: &AppState) -> anyhow::Result<()> {
   loop {
     let blobs = sqlx::query!(
       "DELETE FROM blobs WHERE (org_id, digest) IN (
-         SELECT org_id, digest FROM blobs WHERE used_at < now() - interval '30 days' LIMIT 1000 FOR UPDATE SKIP LOCKED
+         SELECT b.org_id, b.digest FROM blobs b
+         WHERE b.used_at < now() - interval '30 days'
+           AND NOT EXISTS (SELECT 1 FROM visual_baselines v WHERE v.org_id = b.org_id AND v.digest = b.digest)
+           AND NOT EXISTS (SELECT 1 FROM visual_comparisons c
+                           WHERE c.org_id = b.org_id AND c.actual_digest = b.digest)
+           AND NOT EXISTS (SELECT 1 FROM visual_comparisons c
+                           WHERE c.org_id = b.org_id AND c.expected_digest = b.digest AND c.status <> 'passed')
+           AND NOT EXISTS (SELECT 1 FROM visual_comparisons c WHERE c.org_id = b.org_id AND c.diff_digest = b.digest)
+         LIMIT 1000 FOR UPDATE OF b SKIP LOCKED
        ) RETURNING org_id, digest"
     )
     .fetch_all(&state.db)

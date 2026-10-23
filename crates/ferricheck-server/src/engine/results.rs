@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ferricheck_core::protocol::{Artifact, ArtifactKind};
 use ferricheck_core::suite::{AttachedArtifact, ListedTest, UnitResults};
+use ferricheck_core::visual::VisualRecord;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -80,6 +81,21 @@ pub struct NewResult {
   steps: Value,
   artifacts: Value,
   worker: Option<i32>,
+  visual: Vec<VisualRecord>,
+}
+
+impl NewResult {
+  #[must_use]
+  pub fn visual(&self) -> &[VisualRecord] {
+    &self.visual
+  }
+
+  /// The screenshots the attempt compared, as its worker forwarded them.
+  #[must_use]
+  pub fn with_visual(mut self, visual: &[VisualRecord]) -> Self {
+    visual.clone_into(&mut self.visual);
+    self
+  }
 }
 
 /// The result a `test-finished` event's outcome describes, naming the
@@ -126,6 +142,7 @@ pub fn new_result(test: Uuid, outcome: &Value, artifacts: &[AttachedArtifact], p
     steps: Value::Array(steps),
     artifacts: Value::Array(kept),
     worker: outcome["worker_index"].as_i64().and_then(|n| i32::try_from(n).ok()),
+    visual: Vec::new(),
   })
 }
 
@@ -157,9 +174,16 @@ pub struct Place {
   pub location: Option<Uuid>,
 }
 
-/// Inserts `results`, numbered by `seqs`. One recorded already is left as it is.
-pub async fn insert(conn: &mut PgConnection, place: &Place, results: &[NewResult], seqs: &[i64]) -> sqlx::Result<()> {
-  sqlx::query!(
+/// Inserts `results`, numbered by `seqs`, with the screenshots each
+/// compared. One recorded already is left as it is, its screenshots too.
+pub async fn insert(
+  conn: &mut PgConnection,
+  place: &Place,
+  results: &[NewResult],
+  seqs: &[i64],
+  visual: Option<&crate::engine::visual::Context>,
+) -> sqlx::Result<()> {
+  let inserted = sqlx::query!(
     r#"INSERT INTO test_results (org_id, test_id, suite_run_id, suite_unit_id, run_id, first_run_id, seq, delivery,
                                 attempt, final, status, duration_ms, started_at, error, error_stack, steps, artifacts,
                                 worker_index, runner_id, runner_name, location_id)
@@ -169,7 +193,8 @@ pub async fn insert(conn: &mut PgConnection, place: &Place, results: &[NewResult
        FROM unnest($10::uuid[], $11::bigint[], $12::smallint[], $13::boolean[], $14::text[], $15::int[],
                    $16::timestamptz[], $17::text[], $18::text[], $19::jsonb[], $20::jsonb[], $21::int[])
             AS r(test, seq, attempt, final, status, duration, started, error, stack, steps, artifacts, worker)
-       ON CONFLICT DO NOTHING"#,
+       ON CONFLICT DO NOTHING
+       RETURNING id, test_id, attempt"#,
     place.org,
     place.suite_run,
     place.suite_unit,
@@ -192,8 +217,25 @@ pub async fn insert(conn: &mut PgConnection, place: &Place, results: &[NewResult
     &results.iter().map(|r| r.artifacts.clone()).collect::<Vec<_>>(),
     &results.iter().map(|r| r.worker).collect::<Vec<_>>() as &[Option<i32>],
   )
-  .execute(&mut *conn)
+  .fetch_all(&mut *conn)
   .await?;
+  let Some(ctx) = visual else {
+    return Ok(());
+  };
+  let attempts: Vec<crate::engine::visual::Attempt<'_>> = inserted
+    .iter()
+    .filter_map(|row| {
+      let result = results
+        .iter()
+        .find(|r| r.test == row.test_id && r.attempt == row.attempt && !r.visual.is_empty())?;
+      Some(crate::engine::visual::Attempt {
+        result: row.id,
+        test: row.test_id,
+        records: &result.visual,
+      })
+    })
+    .collect();
+  crate::engine::visual::record(conn, ctx, &attempts).await?;
   Ok(())
 }
 
@@ -253,7 +295,7 @@ pub async fn record_check(
           })
       })
       .collect();
-    if let Some(mut row) = new_result(*test, &event.event["outcome"], &kept, "") {
+    if let Some(mut row) = new_result(*test, &event.event["outcome"], &kept, "").map(|r| r.with_visual(&event.visual)) {
       row.attempt = i16::try_from(attempt.attempt).unwrap_or(i16::MAX);
       row.is_final = attempt.is_final;
       rows.push(row);
@@ -274,7 +316,14 @@ pub async fn record_check(
     location: Some(attempt.location),
   };
   let seqs: Vec<i64> = (1..=i64::try_from(rows.len()).unwrap_or(i64::MAX)).collect();
-  insert(conn, &place, &rows, &seqs).await?;
+  let visual = if rows.iter().any(|row| !row.visual.is_empty()) {
+    Some(
+      crate::engine::visual::Context::for_check(conn, attempt.org, attempt.project, attempt.check, attempt.run).await?,
+    )
+  } else {
+    None
+  };
+  insert(conn, &place, &rows, &seqs, visual.as_ref()).await?;
   Ok(rows.len())
 }
 

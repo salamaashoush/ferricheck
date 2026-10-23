@@ -9,6 +9,7 @@ pub mod record;
 pub mod results;
 pub mod scheduler;
 pub mod suites;
+pub mod visual;
 
 use crate::state::AppState;
 

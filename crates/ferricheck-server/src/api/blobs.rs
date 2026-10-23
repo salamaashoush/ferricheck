@@ -62,6 +62,15 @@ async fn missing_blobs(
   Json(request): Json<BlobDigests>,
 ) -> ApiResult<Json<MissingBlobs>> {
   may_ship(&access)?;
+  Ok(Json(MissingBlobs {
+    missing: missing(&state, access.org_id, request.digests).await?,
+  }))
+}
+
+/// Which of `digests` `org` holds no blob for, sorted and once each. Those
+/// it holds count as used, so the sweep keeps them.
+pub(crate) async fn missing(state: &AppState, org: uuid::Uuid, digests: Vec<String>) -> ApiResult<Vec<String>> {
+  let request = BlobDigests { digests };
   if request.digests.len() > MAX_MANIFEST_FILES + 2 {
     return Err(ApiError::invalid("digests", "too many digests in one request"));
   }
@@ -70,7 +79,7 @@ async fn missing_blobs(
   }
   let present = sqlx::query_scalar!(
     "SELECT digest FROM blobs WHERE org_id = $1 AND digest = ANY($2)",
-    access.org_id,
+    org,
     &request.digests,
   )
   .fetch_all(&state.db)
@@ -79,7 +88,7 @@ async fn missing_blobs(
   // row of its tree each time.
   sqlx::query!(
     "UPDATE blobs SET used_at = now() WHERE org_id = $1 AND digest = ANY($2) AND used_at < now() - interval '1 day'",
-    access.org_id,
+    org,
     &present,
   )
   .execute(&state.db)
@@ -92,7 +101,7 @@ async fn missing_blobs(
     .collect();
   missing.sort_unstable();
   missing.dedup();
-  Ok(Json(MissingBlobs { missing }))
+  Ok(missing)
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
@@ -124,6 +133,12 @@ struct Receiving {
   responses((status = 200, body = UploadedBlobs)))]
 async fn upload_blobs(State(state): State<AppState>, access: OrgAccess, body: Body) -> ApiResult<Json<UploadedBlobs>> {
   may_ship(&access)?;
+  Ok(Json(receive_pack(&state, access.org_id, body).await?))
+}
+
+/// Stores the blobs of a pack for `org`, each checked against its digest
+/// before it is kept; one `org` holds already is skipped.
+pub(crate) async fn receive_pack(state: &AppState, org: uuid::Uuid, body: Body) -> ApiResult<UploadedBlobs> {
   let mut decoder = PackDecoder::new();
   let mut stream = body.into_data_stream();
   let mut uploaded = UploadedBlobs::default();
@@ -147,7 +162,7 @@ async fn upload_blobs(State(state): State<AppState>, access: OrgAccess, body: Bo
           PackEvent::Start { digest, size } => {
             let known = sqlx::query_scalar!(
               r#"SELECT EXISTS (SELECT 1 FROM blobs WHERE org_id = $1 AND digest = $2) AS "e!""#,
-              access.org_id,
+              org,
               digest,
             )
             .fetch_one(&state.db)
@@ -155,7 +170,7 @@ async fn upload_blobs(State(state): State<AppState>, access: OrgAccess, body: Bo
             let writer = if known {
               None
             } else {
-              Some(state.storage.writer(&Storage::blob_key(access.org_id, &digest))?)
+              Some(state.storage.writer(&Storage::blob_key(org, &digest))?)
             };
             current = Some(Receiving {
               digest,
@@ -196,7 +211,7 @@ async fn upload_blobs(State(state): State<AppState>, access: OrgAccess, body: Bo
               .map_err(anyhow::Error::from)?;
             sqlx::query!(
               "INSERT INTO blobs (org_id, digest, size) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-              access.org_id,
+              org,
               blob.digest,
               i64::try_from(blob.size).unwrap_or(i64::MAX),
             )
@@ -219,7 +234,7 @@ async fn upload_blobs(State(state): State<AppState>, access: OrgAccess, body: Bo
     return Err(error);
   }
   metrics::counter!("ferricheck_blobs_stored_total").increment(uploaded.stored as u64);
-  Ok(Json(uploaded))
+  Ok(uploaded)
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
