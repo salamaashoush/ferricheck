@@ -5,15 +5,16 @@ import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
 
-// The development server's proxy to the control plane. A built server
-// proxies through `src/server/api-proxy.ts` instead, which reads
-// FERRICHECK_API_URL when it starts, so a build is not tied to the control
-// plane it was made next to.
+// Where the development server's socket proxy below connects. HTTP goes
+// through `src/server/api-proxy.ts` in development and in a build alike,
+// which reads FERRICHECK_API_URL when the server starts, so a build is not
+// tied to the control plane it was made next to.
 const api = process.env.FERRICHECK_API_URL ?? "http://localhost:8080";
 
-// What the built server proxies to the control plane: the API, the event
-// stream, heartbeat pings, MCP and the OAuth metadata MCP clients discover
-// at this origin.
+// What this server proxies to the control plane: the API, the event stream,
+// heartbeat pings, MCP and the OAuth metadata MCP clients discover at this
+// origin. Registered as nitro handlers rather than in the dev server's
+// proxy, which never sees these paths: nitro answers them first.
 const proxied = [
   "/api/**",
   "/ping/**",
@@ -30,13 +31,13 @@ export default defineConfig(({ command }) => ({
   server: {
     port: 3000,
     proxy: {
-      "/api": { target: api, changeOrigin: false },
       // A recording's live socket, at a path of its own: the built server's
       // proxy for /api cannot carry a WebSocket (see the relay below).
       "/sockets/recordings": {
         target: api,
         ws: true,
-        rewrite: (path) => path.replace(/^\/sockets\/recordings\/([^/]+)\/([^/?]+)/, "/api/v1/orgs/$1/recordings/$2/socket"),
+        rewrite: (path) =>
+          path.replace(/^\/sockets\/recordings\/([^/]+)\/([^/?]+)/, "/api/v1/orgs/$1/recordings/$2/socket"),
       },
       // A session's live view, and a cdp session's DevTools endpoint.
       "/sockets/sessions": {
@@ -45,13 +46,10 @@ export default defineConfig(({ command }) => ({
         rewrite: (path) =>
           path.replace(
             /^\/sockets\/sessions\/([^/]+)\/([^/?]+)(\/cdp)?/,
-            (_, org: string, id: string, cdp?: string) => `/api/v1/orgs/${org}/sessions/${id}/${cdp ? "cdp" : "socket"}`,
+            (_, org: string, id: string, cdp?: string) =>
+              `/api/v1/orgs/${org}/sessions/${id}/${cdp ? "cdp" : "socket"}`,
           ),
       },
-      "/ping": { target: api },
-      "/mcp": { target: api },
-      "/trace": { target: api },
-      "/.well-known/oauth-": { target: api },
     },
   },
   plugins: [
@@ -66,15 +64,16 @@ export default defineConfig(({ command }) => ({
       // second upgrade handler would answer the handshake twice.
       features: { websocket: command === "build" },
       plugins: command === "build" ? ["./src/server/require-api-target.ts"] : [],
-      handlers:
-        command === "build"
+      handlers: [
+        ...proxied.map((route) => ({ route, handler: "./src/server/api-proxy.ts" })),
+        ...(command === "build"
           ? [
-              ...proxied.map((route) => ({ route, handler: "./src/server/api-proxy.ts" })),
               { route: "/sockets/recordings/:org/:id", handler: "./src/server/session-socket.ts" },
               { route: "/sockets/sessions/:org/:id", handler: "./src/server/session-socket.ts" },
               { route: "/sockets/sessions/:org/:id/cdp", handler: "./src/server/session-socket.ts" },
             ]
-          : [],
+          : []),
+      ],
     }),
     tailwindcss(),
     tanstackStart(),
