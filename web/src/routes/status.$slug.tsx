@@ -7,8 +7,7 @@ import { Logo } from "#/components/app/brand";
 import { UptimeBars } from "#/components/app/charts";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
-import { StatusBadge, StatusDot, statusLabel } from "#/components/app/status";
-import type { Tone } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { cn } from "cn";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -46,27 +45,23 @@ export const Route = createFileRoute("/status/$slug")({
   ),
 });
 
-const BANNER: Record<string, { icon: LucideIcon; text: string; tone: Tone; className: string }> = {
-  operational: {
-    icon: CircleCheck,
-    text: "All systems operational",
-    tone: "ok",
-    className: "bg-ok-subtle text-ok-foreground",
-  },
-  degraded: {
-    icon: TriangleAlert,
-    text: "Some systems are slow",
-    tone: "warn",
-    className: "bg-warn-subtle text-warn-foreground",
-  },
-  outage: {
-    icon: CircleAlert,
-    text: "Some systems are down",
-    tone: "bad",
-    className: "bg-bad-subtle text-bad-foreground",
-  },
-  unknown: { icon: CircleDashed, text: "No data yet", tone: "neutral", className: "bg-muted text-muted-foreground" },
+const BANNER: Record<string, { icon: LucideIcon; text: string; className: string }> = {
+  operational: { icon: CircleCheck, text: "All systems operational", className: "bg-ok-subtle text-ok-foreground" },
+  degraded: { icon: TriangleAlert, text: "Some systems are slow", className: "bg-warn-subtle text-warn-foreground" },
+  outage: { icon: CircleAlert, text: "Some systems are down", className: "bg-bad-subtle text-bad-foreground" },
+  unknown: { icon: CircleDashed, text: "No data yet", className: "bg-muted text-muted-foreground" },
 };
+
+/** "Webhooks is down", "Search and Cart are slow", "4 systems are down": the banner names what is wrong. */
+function headline(status: string, components: { name: string; status: string }[]): string | undefined {
+  const verb = status === "outage" ? "down" : status === "degraded" ? "slow" : undefined;
+  if (!verb) return undefined;
+  const names = components.filter((component) => component.status === status).map((component) => component.name);
+  if (names.length === 0) return undefined;
+  if (names.length === 1) return `${names[0]} is ${verb}`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are ${verb}`;
+  return `${names.length} systems are ${verb}`;
+}
 
 function PublicStatus() {
   const { slug } = Route.useParams();
@@ -94,7 +89,7 @@ function PublicStatus() {
           className={cn("mt-6 flex items-center gap-3 rounded-lg px-4 py-3 font-medium", banner.className)}
         >
           <banner.icon className="size-5 shrink-0" aria-hidden />
-          {banner.text}
+          {headline(data.status, data.components) ?? banner.text}
         </div>
 
         {active.map((notice) => (
@@ -119,6 +114,9 @@ function PublicStatus() {
                   <div className="flex items-center gap-2.5">
                     <StatusDot status={component.status} />
                     <span className="min-w-0 flex-1 truncate font-medium">{component.name}</span>
+                    {component.status !== "operational" && (
+                      <span className={TEXT[toneOf(component.status)]}>{statusLabel(component.status)}</span>
+                    )}
                     <span className="text-muted-foreground tabular-nums">{percent(component.uptime90d)} uptime</span>
                   </div>
                   <UptimeBars days={component.days} />
