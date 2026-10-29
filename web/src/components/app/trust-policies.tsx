@@ -1,13 +1,15 @@
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, trustPoliciesQuery } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormSection } from "#/components/app/form";
-import { Section } from "#/components/app/page";
+import { ActionBar, LeaveGuard } from "#/components/app/form-page";
+import { SettingsCard } from "#/components/app/settings";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { SCOPE_GROUPS } from "#/lib/scopes";
@@ -19,6 +21,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { ActionError } from "#/components/app/inline-alert";
+import { Spinner } from "#/components/ui/spinner";
 
 type Policy = Schemas["TrustPolicy"];
 type Provider = Schemas["CiProvider"];
@@ -35,7 +38,7 @@ const PROVIDERS: { value: Provider; label: string }[] = [
 const providerLabel = (provider: Provider) => PROVIDERS.find((p) => p.value === provider)?.label ?? provider;
 
 /** The conditions a new policy starts from: who owns the pipeline, then the default branch. */
-function starting(provider: Provider): Condition[] {
+export function starting(provider: Provider): Condition[] {
   switch (provider) {
     case "github":
       return [
@@ -68,7 +71,7 @@ type Draft = {
   enabled: boolean;
 };
 
-function draftOf(policy: Policy): Draft {
+export function draftOf(policy: Policy): Draft {
   return {
     name: policy.name,
     provider: policy.provider,
@@ -93,66 +96,30 @@ export function TrustPolicies({
   admin: boolean;
 }) {
   const { data } = useSuspenseQuery(trustPoliciesQuery(org, projectId));
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
   return (
-    <Section
+    <SettingsCard
       id="trust-policies"
       title="CI trust policies"
       description="CI jobs whose OIDC id token matches a policy exchange it for a token valid an hour, with the policy's scopes in this project, so no API key sits in CI. An environment's secrets reach only the jobs whose policy names it."
-      actions={
-        admin &&
-        !adding && (
-          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-            <Plus /> Add trust policy
+      headerActions={
+        admin && (
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/$org/settings/projects/$projectId/trust-policies/new" params={{ org, projectId }}>
+              <Plus /> Add trust policy
+            </Link>
           </Button>
         )
       }
-    >
-      {adding && (
-        <PolicyForm
-          org={org}
-          projectId={projectId}
-          environments={environments}
-          presets={data.presets}
-          grantable={data.grantableScopes}
-          initial={{
-            name: "",
-            provider: "github",
-            issuer: "",
-            audience: data.defaultAudience,
-            conditions: starting("github"),
-            scopes: ["suites:run"],
-            environmentIds: [],
-            enabled: true,
-          }}
-          onDone={() => setAdding(false)}
-        />
-      )}
-      {data.policies.length === 0 && !adding ? (
-        <div className="rounded-lg border bg-card">
+      list={
+        data.policies.length === 0 ? (
           <EmptyState
             icon={ShieldCheck}
             title="No trust policies"
             description="CI authenticates with an API key until a policy trusts its provider's id tokens."
           />
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {data.policies.map((policy) =>
-            editing === policy.id ? (
-              <PolicyForm
-                key={policy.id}
-                org={org}
-                projectId={projectId}
-                environments={environments}
-                presets={data.presets}
-                grantable={data.grantableScopes}
-                policy={policy}
-                initial={draftOf(policy)}
-                onDone={() => setEditing(null)}
-              />
-            ) : (
+        ) : (
+          <div className="flex flex-col divide-y">
+            {data.policies.map((policy) => (
               <PolicyCard
                 key={policy.id}
                 org={org}
@@ -160,13 +127,12 @@ export function TrustPolicies({
                 policy={policy}
                 environments={environments}
                 admin={admin}
-                onEdit={() => setEditing(policy.id)}
               />
-            ),
-          )}
-        </div>
-      )}
-    </Section>
+            ))}
+          </div>
+        )
+      }
+    />
   );
 }
 
@@ -176,14 +142,12 @@ function PolicyCard({
   policy,
   environments,
   admin,
-  onEdit,
 }: {
   org: string;
   projectId: string;
   policy: Policy;
   environments: Schemas["Environment"][];
   admin: boolean;
-  onEdit: () => void;
 }) {
   const remove = useAction(
     () =>
@@ -192,14 +156,18 @@ function PolicyCard({
           params: { path: { org, id: projectId, policy: policy.id } },
         }),
       ),
-    { success: `Trust policy ${policy.name} deleted`, invalidates: [[...keys.org(org), "trust-policies"]] },
+    {
+      success: `Trust policy ${policy.name} deleted`,
+      invalidates: [[...keys.org(org), "trust-policies"]],
+      inline: true,
+    },
   );
   const names = policy.environmentIds
     .map((id) => environments.find((e) => e.id === id)?.name)
     .filter((name): name is string => Boolean(name));
   return (
-    <article aria-label={`Trust policy ${policy.name}`} className="rounded-lg border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3">
+    <article aria-label={`Trust policy ${policy.name}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3 px-6 pt-4">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <h3 className="type-heading">{policy.name}</h3>
@@ -210,23 +178,28 @@ function PolicyCard({
         </div>
         {admin && (
           <div className="flex items-center gap-1">
-            <Button variant="outline" size="sm" onClick={onEdit}>
-              Edit
+            <Button variant="outline" size="sm" asChild>
+              <Link
+                to="/$org/settings/projects/$projectId/trust-policies/$policyId"
+                params={{ org, projectId, policyId: policy.id }}
+              >
+                Edit
+              </Link>
             </Button>
-            <Confirm
+            <ConfirmDialog
               title={`Delete ${policy.name}?`}
               description="Every token exchanged under it stops working at once."
               action="Delete policy"
-              onConfirm={() => remove.mutate(undefined)}
+              onConfirm={() => remove.mutateAsync(undefined)}
             >
               <Button variant="ghost" size="icon-sm" aria-label={`Delete ${policy.name}`}>
                 <Trash2 />
               </Button>
-            </Confirm>
+            </ConfirmDialog>
           </div>
         )}
       </div>
-      <dl className="grid gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[140px_1fr]">
+      <dl className="grid gap-x-4 gap-y-2 px-6 pt-3 pb-4 sm:grid-cols-[140px_1fr]">
         <dt className="text-muted-foreground">Audience</dt>
         <dd className="font-mono type-meta break-all">{policy.audience}</dd>
         <dt className="text-muted-foreground">Conditions</dt>
@@ -260,7 +233,12 @@ function PolicyCard({
   );
 }
 
-function PolicyForm({
+/**
+ * A trust policy's whole definition, on a page of its own: who issues the
+ * token, the conditions it must meet, the scopes it grants and the
+ * environments whose secrets it releases.
+ */
+export function PolicyForm({
   org,
   projectId,
   environments,
@@ -268,7 +246,6 @@ function PolicyForm({
   grantable,
   policy,
   initial,
-  onDone,
 }: {
   org: string;
   projectId: string;
@@ -277,9 +254,13 @@ function PolicyForm({
   grantable: Scope[];
   policy?: Policy;
   initial: Draft;
-  onDone: () => void;
 }) {
+  const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft>(initial);
+  const saved = useRef(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const back = () =>
+    navigate({ to: "/$org/settings/projects/$projectId", params: { org, projectId }, hash: "trust-policies" });
   const preset = presets.find((p) => p.provider === draft.provider);
   const set = (change: Partial<Draft>) => setDraft((current) => ({ ...current, ...change }));
   const setCondition = (at: number, change: Partial<Condition>) =>
@@ -313,7 +294,10 @@ function PolicyForm({
     {
       success: `Trust policy ${draft.name.trim()} saved`,
       invalidates: [[...keys.org(org), "trust-policies"]],
-      onSuccess: onDone,
+      onSuccess: () => {
+        saved.current = true;
+        void back();
+      },
       inline: true,
     },
   );
@@ -328,21 +312,11 @@ function PolicyForm({
         save.mutate(undefined);
       }}
     >
+      <ActionError action={save} title="Policy not saved" className="mb-6" />
       <FormSection
-        title={policy ? `Edit ${policy.name}` : "New trust policy"}
-        description="A token is admitted when it comes from the issuer, carries the audience, and meets every condition. One condition must pin whose pipeline it is, such as the repository."
-        actions={
-          <>
-            <Button type="button" variant="ghost" size="sm" onClick={onDone}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={save.isPending || !draft.name.trim()}>
-              {policy ? "Save policy" : "Add policy"}
-            </Button>
-          </>
-        }
+        title="Identity"
+        description="A token is admitted when it comes from the issuer, carries the audience, and meets every condition."
       >
-        <ActionError action={save} title="Policy not saved" />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="policy-name">Name</FieldLabel>
@@ -411,8 +385,23 @@ function PolicyForm({
             given <code>--oidc-audience</code>.
           </FieldDescription>
         </Field>
+        <div className="flex items-center gap-3">
+          <Switch
+            id={`policy-enabled-${policy?.id ?? "new"}`}
+            checked={draft.enabled}
+            onCheckedChange={(enabled) => set({ enabled })}
+          />
+          <label htmlFor={`policy-enabled-${policy?.id ?? "new"}`}>On</label>
+        </div>
+      </FormSection>
+      <FormSection
+        title="Conditions"
+        description="Claims the token must carry. One condition must pin whose pipeline it is, such as the repository."
+      >
         <FieldSet>
-          <FieldLegend variant="label">Conditions</FieldLegend>
+          <FieldLegend variant="label" className="sr-only">
+            Conditions
+          </FieldLegend>
           <datalist id={claims}>
             {(preset?.claims ?? []).map((claim) => (
               <option key={claim} value={claim} />
@@ -473,6 +462,11 @@ function PolicyForm({
             <code>refs/heads/release/*</code>.
           </FieldDescription>
         </FieldSet>
+      </FormSection>
+      <FormSection
+        title="Access"
+        description="What an exchanged token may do in this project, and which secrets reach it."
+      >
         <FieldSet>
           <FieldLegend variant="label">Scopes</FieldLegend>
           <div className="flex flex-col gap-2">
@@ -532,15 +526,22 @@ function PolicyForm({
             </FieldDescription>
           </FieldSet>
         )}
-        <div className="flex items-center gap-3">
-          <Switch
-            id={`policy-enabled-${policy?.id ?? "new"}`}
-            checked={draft.enabled}
-            onCheckedChange={(enabled) => set({ enabled })}
-          />
-          <label htmlFor={`policy-enabled-${policy?.id ?? "new"}`}>On</label>
-        </div>
       </FormSection>
+      <ActionBar dirty={dirty}>
+        <Button type="button" variant="outline" onClick={() => void back()}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={save.isPending || !draft.name.trim()} aria-busy={save.isPending || undefined}>
+          {save.isPending && <Spinner />}
+          {policy ? "Save policy" : "Add policy"}
+        </Button>
+      </ActionBar>
+      <LeaveGuard
+        shouldBlock={() => dirty && !saved.current}
+        description={
+          policy ? "The changes to this policy are lost if you leave now." : "The policy you started is not added."
+        }
+      />
     </form>
   );
 }

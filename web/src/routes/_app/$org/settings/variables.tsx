@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { orgQuery, variablesQuery } from "#/api/queries";
-import { ValuesTable, atScope } from "#/components/app/config-values";
-import { Narrow, PageHeader, Section } from "#/components/app/page";
+import { ValuesCard, atScope } from "#/components/app/config-values";
+import { PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 
 export const Route = createFileRoute("/_app/$org/settings/variables")({
@@ -25,7 +25,7 @@ function Variables() {
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
   return (
-    <Narrow>
+    <>
       <PageHeader
         title="Variables"
         description={
@@ -37,20 +37,17 @@ function Variables() {
           </>
         }
       />
-      <Section
+      <ValuesCard
         id="variables"
+        org={org}
         title="Organization variables"
-        description={admin ? undefined : "Only owners and admins can change these."}
-      >
-        <ValuesTable
-          org={org}
-          label="Organization variables"
-          scope={ORGANIZATION}
-          variables={variables.filter((v) => atScope(v, ORGANIZATION))}
-          canEdit={admin}
-          empty="No variables yet. Add a base URL or a test account's name to share it across checks."
-        />
-      </Section>
-    </Narrow>
+        description="Every check in every project reads these, unless a project or environment sets the same name."
+        label="Organization variables"
+        scope={ORGANIZATION}
+        variables={variables.filter((v) => atScope(v, ORGANIZATION))}
+        canEdit={admin}
+        empty="No variables yet. Add a base URL or a test account's name to share it across checks."
+      />
+    </>
   );
 }

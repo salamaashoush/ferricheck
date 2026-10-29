@@ -5,23 +5,14 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
-import { Section } from "#/components/app/page";
+import { retireServerError, useAppForm } from "#/components/app/form";
+import { SettingsCard } from "#/components/app/settings";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#/components/ui/dialog";
 import { FieldDescription, FieldGroup, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 
@@ -45,19 +36,20 @@ type PolicyValues = { name: string; steps: StepValues[] };
 /** `steps.1.delayMinutes` from the API is `steps[1].delayMinutes` in the form. */
 const policyField = (field: string) => field.replace(/^steps\.(\d+)\./, "steps[$1].");
 
-function PolicyForm({
+function PolicyDialog({
   org,
   channels,
   policy,
-  onDone,
+  open,
+  onOpenChange,
 }: {
   org: string;
   channels: Channel[];
   policy?: Policy;
-  onDone: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
   const form = useAppForm({
     defaultValues: {
       name: policy?.name ?? "",
@@ -67,40 +59,30 @@ function PolicyForm({
     } as PolicyValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
-      setError(undefined);
       const body = { name: value.name, steps: value.steps };
-      try {
-        await unwrap(
-          policy
-            ? api.PUT("/api/v1/orgs/{org}/escalation-policies/{id}", {
-                params: { path: { org, id: policy.id } },
-                body,
-              })
-            : api.POST("/api/v1/orgs/{org}/escalation-policies", { params: { path: { org } }, body }),
-        );
-        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "escalation-policies"] });
-        onDone();
-      } catch (cause) {
-        setError(placeError(form, cause, policyField));
-      }
+      await unwrap(
+        policy
+          ? api.PUT("/api/v1/orgs/{org}/escalation-policies/{id}", {
+              params: { path: { org, id: policy.id } },
+              body,
+            })
+          : api.POST("/api/v1/orgs/{org}/escalation-policies", { params: { path: { org } }, body }),
+      );
+      await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "escalation-policies"] });
     },
   });
   return (
-    <form
-      method="post"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        clearServerErrors(form);
-        void form.handleSubmit();
-      }}
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={policy ? `Edit ${policy.name}` : "Add an escalation policy"}
+      description="Steps page in order; open incidents carry on from the step they reached."
+      submitLabel={policy ? "Save policy" : "Add policy"}
+      errorTitle={policy ? "Policy not saved" : "Policy not added"}
+      form={form}
+      fieldOf={policyField}
     >
       <FieldGroup>
-        {error && (
-          <InlineAlert tone="bad" title="Not saved">
-            {error}
-          </InlineAlert>
-        )}
         <form.AppField name="name">
           {(field) => <field.TextField label="Name" placeholder="Payments on call" />}
         </form.AppField>
@@ -193,15 +175,7 @@ function PolicyForm({
           )}
         </form.Field>
       </FieldGroup>
-      <DialogFooter className="mt-6">
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <form.AppForm>
-          <form.SubmitButton>{policy ? "Save policy" : "Add policy"}</form.SubmitButton>
-        </form.AppForm>
-      </DialogFooter>
-    </form>
+    </FormDialog>
   );
 }
 
@@ -225,90 +199,88 @@ export function EscalationPolicies({
         [...keys.org(org), "escalation-policies"],
         [...keys.org(org), "alert-routes"],
       ],
+      inline: true,
     },
   );
   const channelName = (id: string) => channels.find((c) => c.id === id)?.name ?? "a deleted channel";
   return (
-    <Section
-      id="escalation"
-      title="Escalation policies"
-      description="Who is paged when, until someone acknowledges. Routes send to a policy instead of a channel."
-      actions={
-        <Button variant="outline" size="sm" disabled={channels.length === 0} onClick={() => setDialog({ open: true })}>
-          <Plus /> Add policy
-        </Button>
-      }
-    >
-      <Dialog open={dialog.open} onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{dialog.item ? `Edit ${dialog.item.name}` : "Add an escalation policy"}</DialogTitle>
-            <DialogDescription>
-              Steps page in order; open incidents carry on from the step they reached.
-            </DialogDescription>
-          </DialogHeader>
-          {dialog.open && (
-            <PolicyForm
-              key={dialog.item?.id ?? "new"}
-              org={org}
-              channels={channels}
-              policy={dialog.item}
-              onDone={() => setDialog((current) => ({ ...current, open: false }))}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-      <DataTable
-        label="Escalation policies"
-        rows={policies}
-        rowKey={(p) => p.id}
-        empty={
-          <EmptyState
-            variant="inline"
-            title="No escalation policies."
-            description={
-              channels.length ? "Add one to page a second line when nobody responds." : "Add a channel first."
+    <>
+      <SettingsCard
+        id="escalation"
+        title="Escalation policies"
+        description="Who is paged when, until someone acknowledges. Routes send to a policy instead of a channel."
+        headerActions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={channels.length === 0}
+            onClick={() => setDialog({ open: true })}
+          >
+            <Plus /> Add policy
+          </Button>
+        }
+        list={
+          <DataTable
+            bare
+            label="Escalation policies"
+            rows={policies}
+            rowKey={(p) => p.id}
+            empty={
+              <EmptyState
+                variant="inline"
+                title="No escalation policies."
+                description={
+                  channels.length ? "Add one to page a second line when nobody responds." : "Add a channel first."
+                }
+              />
             }
+            columns={[
+              { id: "name", header: "Policy", cell: (policy) => <span className="font-medium">{policy.name}</span> },
+              {
+                id: "steps",
+                header: "Steps",
+                grow: true,
+                cell: (policy) => (
+                  <span className="truncate text-muted-foreground">{describeSteps(policy, channelName)}</span>
+                ),
+              },
+              {
+                id: "actions",
+                header: <span className="sr-only">Actions</span>,
+                cell: (policy) => (
+                  <div className="flex justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit ${policy.name}`}
+                      onClick={() => setDialog({ open: true, item: policy })}
+                    >
+                      <Pencil />
+                    </Button>
+                    <ConfirmDialog
+                      title={`Delete ${policy.name}?`}
+                      description="Routes that send to it go with it."
+                      action="Delete policy"
+                      onConfirm={() => remove.mutateAsync(policy.id)}
+                    >
+                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${policy.name}`}>
+                        <Trash2 />
+                      </Button>
+                    </ConfirmDialog>
+                  </div>
+                ),
+              },
+            ]}
           />
         }
-        columns={[
-          { id: "name", header: "Policy", cell: (policy) => <span className="font-medium">{policy.name}</span> },
-          {
-            id: "steps",
-            header: "Steps",
-            grow: true,
-            cell: (policy) => (
-              <span className="truncate text-muted-foreground">{describeSteps(policy, channelName)}</span>
-            ),
-          },
-          {
-            id: "actions",
-            header: <span className="sr-only">Actions</span>,
-            cell: (policy) => (
-              <div className="flex justify-end gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Edit ${policy.name}`}
-                  onClick={() => setDialog({ open: true, item: policy })}
-                >
-                  <Pencil />
-                </Button>
-                <Confirm
-                  title={`Delete ${policy.name}?`}
-                  description="Routes that send to it go with it."
-                  action="Delete policy"
-                  onConfirm={() => remove.mutate(policy.id)}
-                >
-                  <Button variant="ghost" size="icon-sm" aria-label={`Delete ${policy.name}`}>
-                    <Trash2 />
-                  </Button>
-                </Confirm>
-              </div>
-            ),
-          },
-        ]}
       />
-    </Section>
+      <PolicyDialog
+        org={org}
+        channels={channels}
+        policy={dialog.item}
+        open={dialog.open}
+        onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
+      />
+    </>
   );
 }

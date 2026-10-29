@@ -15,29 +15,21 @@ import {
   routesQuery,
 } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { DataTable, LoadMore } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { EscalationPolicies } from "#/components/app/escalation-policies";
-import { clearServerErrors, placeError, retireServerError, useAppForm, withForm } from "#/components/app/form";
+import { retireServerError, useAppForm, withForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { PageHeader, Section } from "#/components/app/page";
+import { PageHeader } from "#/components/app/page";
 import { SecretReveal } from "#/components/app/secret-reveal";
+import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
-import { Toolbar } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -362,195 +354,208 @@ function storedValues(settings?: Schemas["ChannelSettings"]): Partial<ChannelVal
   }
 }
 
-function ChannelForm({
+function channelValues(detail?: Schemas["ChannelDetail"]): ChannelValues {
+  return {
+    ...CHANNEL_DEFAULTS,
+    ...storedValues(detail?.settings),
+    kind: (detail?.kind as Kind | undefined) ?? CHANNEL_DEFAULTS.kind,
+    name: detail?.name ?? "",
+    events: (detail?.events ?? []) as Schemas["WebhookEvent"][],
+  };
+}
+
+function ChannelDialog({
   org,
-  detail,
-  onDone,
+  channel,
+  open,
+  onOpenChange,
 }: {
   org: string;
   /** The channel being edited; absent when adding one. */
-  detail?: Schemas["ChannelDetail"];
-  onDone: () => void;
+  channel?: Schemas["Channel"];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
+  const query = useQuery({ ...channelQuery(org, channel?.id ?? ""), enabled: open && channel !== undefined });
+  const detail = channel ? query.data : undefined;
   const stored = detail?.settings;
   const form = useAppForm({
-    defaultValues: {
-      ...CHANNEL_DEFAULTS,
-      ...storedValues(stored),
-      kind: (detail?.kind as Kind | undefined) ?? CHANNEL_DEFAULTS.kind,
-      name: detail?.name ?? "",
-      events: (detail?.events ?? []) as Schemas["WebhookEvent"][],
-    },
+    defaultValues: channelValues(detail),
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
-      setError(undefined);
       const spec = kindSpec(value.kind);
-      try {
-        if (detail) {
-          await unwrap(
-            api.PATCH("/api/v1/orgs/{org}/channels/{id}", {
-              params: { path: { org, id: detail.id } },
-              body: {
-                name: value.name.trim() || spec.label,
-                config: buildPatch(value),
-                events: value.kind === "webhook" ? value.events : [],
-              },
-            }),
-          );
-        } else {
-          await unwrap(
-            api.POST("/api/v1/orgs/{org}/channels", {
-              params: { path: { org } },
-              body: {
-                name: value.name.trim() || spec.label,
-                config: buildConfig(value),
-                routeAll: value.routeAll,
-                enabled: true,
-                events: value.kind === "webhook" ? value.events : [],
-              },
-            }),
-          );
-        }
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: [...keys.org(org), "channels"] }),
-          queryClient.invalidateQueries({ queryKey: [...keys.org(org), "alert-routes"] }),
-        ]);
-        onDone();
-      } catch (cause) {
-        setError(placeError(form, cause, channelField));
+      if (detail) {
+        await unwrap(
+          api.PATCH("/api/v1/orgs/{org}/channels/{id}", {
+            params: { path: { org, id: detail.id } },
+            body: {
+              name: value.name.trim() || spec.label,
+              config: buildPatch(value),
+              events: value.kind === "webhook" ? value.events : [],
+            },
+          }),
+        );
+      } else {
+        await unwrap(
+          api.POST("/api/v1/orgs/{org}/channels", {
+            params: { path: { org } },
+            body: {
+              name: value.name.trim() || spec.label,
+              config: buildConfig(value),
+              routeAll: value.routeAll,
+              enabled: true,
+              events: value.kind === "webhook" ? value.events : [],
+            },
+          }),
+        );
       }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [...keys.org(org), "channels"] }),
+        queryClient.invalidateQueries({ queryKey: [...keys.org(org), "alert-routes"] }),
+      ]);
     },
   });
   return (
-    <form
-      method="post"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        clearServerErrors(form);
-        void form.handleSubmit();
-      }}
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={channel ? `Edit ${channel.name}` : "Add an alert channel"}
+      description={
+        channel
+          ? "Stored credentials stay on the server; type one only to replace it."
+          : "Where incidents are announced. Credentials are encrypted at rest."
+      }
+      submitLabel={channel ? "Save channel" : "Add channel"}
+      errorTitle={channel ? "Channel not saved" : "Channel not added"}
+      submitDisabled={channel !== undefined && detail === undefined}
+      form={form}
+      fieldOf={channelField}
     >
-      <FieldGroup>
-        {error && (
-          <InlineAlert tone="bad" title={detail ? "Not saved" : "Not added"}>
-            {error}
+      {channel && !detail ? (
+        query.error ? (
+          <InlineAlert tone="bad" title="Could not load the channel">
+            {query.error.message}
           </InlineAlert>
-        )}
-        <form.Field name="kind">
-          {(field) => (
-            <Field>
-              <FieldLabel>Kind</FieldLabel>
-              <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Kind)}>
-                <SelectTrigger aria-label="Kind">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {KINDS.map((k) => (
-                    <SelectItem key={k.value} value={k.value}>
-                      {k.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
-        </form.Field>
-        <form.Subscribe selector={(state) => state.values.kind}>
-          {(kind) => {
-            const spec = kindSpec(kind);
-            // A credential is write-only once stored: the field starts blank and blank keeps it.
-            const keeps = detail !== undefined && kind === detail.kind && kind !== "email";
-            const extras = EXTRAS[kind];
-            return (
-              <>
-                <form.AppField name="name">
-                  {(field) => <field.TextField label="Name" placeholder={`${spec.label} on-call`} />}
-                </form.AppField>
-                {extras ? (
-                  <>
-                    {spec.hint && <FieldDescription>{spec.hint}</FieldDescription>}
-                    {extras.map((extra) => (
-                      <form.AppField key={extra.name} name={extra.name}>
-                        {(field) =>
-                          extra.secret ? (
-                            <field.PasswordField
-                              label={extra.label}
-                              autoComplete="new-password"
-                              placeholder={keeps ? SET : extra.placeholder}
-                              description={
-                                keeps
-                                  ? "Set and never shown. Leave this blank to keep it, or enter a new one to replace it."
-                                  : extra.hint
-                              }
-                            />
-                          ) : (
-                            <field.TextField
-                              label={extra.optional ? `${extra.label} (optional)` : extra.label}
-                              placeholder={extra.placeholder}
-                              autoComplete="off"
-                              description={extra.hint}
-                            />
-                          )
-                        }
-                      </form.AppField>
-                    ))}
-                  </>
-                ) : (
-                  <form.AppField name="value">
-                    {(field) => (
-                      <field.TextField
-                        label={spec.field}
-                        placeholder={keeps ? SET : spec.placeholder}
-                        autoComplete="off"
-                        description={
-                          keeps
-                            ? `The ${spec.noun} is set and never shown. Leave this blank to keep it, or enter a new one to replace it.`
-                            : spec.hint
-                        }
-                      />
-                    )}
-                  </form.AppField>
-                )}
-                {kind === "webhook" && (
-                  <>
-                    <SigningSecret signed={keeps && stored?.kind === "webhook" && stored.signed} form={form} />
-                    {keeps && detail && stored?.kind === "webhook" && stored.signed && (
-                      <RotateSecret org={org} channel={detail.id} rotatingUntil={stored.rotatingUntil ?? undefined} />
-                    )}
-                    <WebhookEvents form={form} />
-                  </>
-                )}
-              </>
-            );
-          }}
-        </form.Subscribe>
-        {!detail && (
-          <form.Field name="routeAll">
+        ) : (
+          <div className="flex flex-col gap-5">
+            <Skeleton className="h-14" />
+            <Skeleton className="h-14" />
+            <Skeleton className="h-14" />
+          </div>
+        )
+      ) : (
+        <FieldGroup>
+          <form.Field name="kind">
             {(field) => (
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="route-all"
-                  checked={field.state.value}
-                  onCheckedChange={(v) => field.handleChange(v === true)}
-                />
-                <FieldLabel htmlFor="route-all">Send every check's incidents here</FieldLabel>
+              <Field>
+                <FieldLabel>Kind</FieldLabel>
+                <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Kind)}>
+                  <SelectTrigger aria-label="Kind">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {KINDS.map((k) => (
+                      <SelectItem key={k.value} value={k.value}>
+                        {k.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </Field>
             )}
           </form.Field>
-        )}
-      </FieldGroup>
-      <DialogFooter className="mt-6">
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <form.AppForm>
-          <form.SubmitButton>{detail ? "Save channel" : "Add channel"}</form.SubmitButton>
-        </form.AppForm>
-      </DialogFooter>
-    </form>
+          <form.Subscribe selector={(state) => state.values.kind}>
+            {(kind) => {
+              const spec = kindSpec(kind);
+              // A credential is write-only once stored: the field starts blank and blank keeps it.
+              const keeps = detail !== undefined && kind === detail.kind && kind !== "email";
+              const extras = EXTRAS[kind];
+              return (
+                <>
+                  <form.AppField name="name">
+                    {(field) => <field.TextField label="Name" placeholder={`${spec.label} on-call`} />}
+                  </form.AppField>
+                  {extras ? (
+                    <>
+                      {spec.hint && <FieldDescription>{spec.hint}</FieldDescription>}
+                      {extras.map((extra) => (
+                        <form.AppField key={extra.name} name={extra.name}>
+                          {(field) =>
+                            extra.secret ? (
+                              <field.PasswordField
+                                label={extra.label}
+                                autoComplete="new-password"
+                                placeholder={keeps ? SET : extra.placeholder}
+                                description={
+                                  keeps
+                                    ? "Set and never shown. Leave this blank to keep it, or enter a new one to replace it."
+                                    : extra.hint
+                                }
+                              />
+                            ) : (
+                              <field.TextField
+                                label={extra.optional ? `${extra.label} (optional)` : extra.label}
+                                placeholder={extra.placeholder}
+                                autoComplete="off"
+                                description={extra.hint}
+                              />
+                            )
+                          }
+                        </form.AppField>
+                      ))}
+                    </>
+                  ) : (
+                    <form.AppField name="value">
+                      {(field) => (
+                        <field.TextField
+                          label={spec.field}
+                          placeholder={keeps ? SET : spec.placeholder}
+                          autoComplete="off"
+                          description={
+                            keeps
+                              ? `The ${spec.noun} is set and never shown. Leave this blank to keep it, or enter a new one to replace it.`
+                              : spec.hint
+                          }
+                        />
+                      )}
+                    </form.AppField>
+                  )}
+                  {kind === "webhook" && (
+                    <>
+                      <SigningSecret signed={keeps && stored?.kind === "webhook" && stored.signed} form={form} />
+                      {keeps && detail && stored?.kind === "webhook" && stored.signed && (
+                        <RotateSecret
+                          key={detail.id}
+                          org={org}
+                          channel={detail.id}
+                          rotatingUntil={stored.rotatingUntil ?? undefined}
+                        />
+                      )}
+                      <WebhookEvents form={form} />
+                    </>
+                  )}
+                </>
+              );
+            }}
+          </form.Subscribe>
+          {!channel && (
+            <form.Field name="routeAll">
+              {(field) => (
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="route-all"
+                    checked={field.state.value}
+                    onCheckedChange={(v) => field.handleChange(v === true)}
+                  />
+                  <FieldLabel htmlFor="route-all">Send every check's incidents here</FieldLabel>
+                </Field>
+              )}
+            </form.Field>
+          )}
+        </FieldGroup>
+      )}
+    </FormDialog>
   );
 }
 
@@ -702,50 +707,6 @@ function RotateSecret({ org, channel, rotatingUntil }: { org: string; channel: s
   );
 }
 
-function ChannelDialog({
-  org,
-  channel,
-  open,
-  onOpenChange,
-}: {
-  org: string;
-  channel?: Schemas["Channel"];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const detail = useQuery({ ...channelQuery(org, channel?.id ?? ""), enabled: open && channel !== undefined });
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* Webhooks and incident tools take more fields than a short screen holds. */}
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{channel ? `Edit ${channel.name}` : "Add an alert channel"}</DialogTitle>
-          <DialogDescription>
-            {channel
-              ? "Stored credentials stay on the server; type one only to replace it."
-              : "Where incidents are announced. Credentials are encrypted at rest."}
-          </DialogDescription>
-        </DialogHeader>
-        {!channel ? (
-          <ChannelForm org={org} onDone={() => onOpenChange(false)} />
-        ) : detail.data ? (
-          <ChannelForm key={detail.data.id} org={org} detail={detail.data} onDone={() => onOpenChange(false)} />
-        ) : detail.error ? (
-          <InlineAlert tone="bad" title="Could not load the channel">
-            {detail.error.message}
-          </InlineAlert>
-        ) : (
-          <div className="flex flex-col gap-5">
-            <Skeleton className="h-14" />
-            <Skeleton className="h-14" />
-            <Skeleton className="h-14" />
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 type RouteValues = { target: string; scope: string; tags: string; events: string[]; remind: string };
 
 const REMINDERS = [
@@ -766,23 +727,24 @@ function tagList(value: string): string[] {
 /** Only the tags input shows its own error; the rest go to the form's alert. */
 const routeField = (field: string) => (field === "tags" ? "tags" : undefined);
 
-function RouteForm({
+function RouteDialog({
   org,
   channels,
   policies,
   route,
-  onDone,
+  open,
+  onOpenChange,
 }: {
   org: string;
   channels: Schemas["Channel"][];
   policies: Schemas["EscalationPolicy"][];
   route?: Schemas["Route"];
-  onDone: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
-  const [error, setError] = useState<string>();
   const firstTarget = channels[0] ? `channel:${channels[0].id}` : policies[0] ? `policy:${policies[0].id}` : "";
   const form = useAppForm({
     defaultValues: {
@@ -804,7 +766,6 @@ function RouteForm({
     } satisfies RouteValues as RouteValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
-      setError(undefined);
       const body = {
         channelId: value.target.startsWith("channel:") ? value.target.slice(8) : null,
         policyId: value.target.startsWith("policy:") ? value.target.slice(7) : null,
@@ -814,35 +775,26 @@ function RouteForm({
         events: value.events,
         remindMinutes: value.remind === "off" ? null : Number(value.remind),
       };
-      try {
-        await unwrap(
-          route
-            ? api.PUT("/api/v1/orgs/{org}/alert-routes/{id}", { params: { path: { org, id: route.id } }, body })
-            : api.POST("/api/v1/orgs/{org}/alert-routes", { params: { path: { org } }, body }),
-        );
-        await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "alert-routes"] });
-        onDone();
-      } catch (cause) {
-        setError(placeError(form, cause, routeField));
-      }
+      await unwrap(
+        route
+          ? api.PUT("/api/v1/orgs/{org}/alert-routes/{id}", { params: { path: { org, id: route.id } }, body })
+          : api.POST("/api/v1/orgs/{org}/alert-routes", { params: { path: { org } }, body }),
+      );
+      await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "alert-routes"] });
     },
   });
   return (
-    <form
-      method="post"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        clearServerErrors(form);
-        void form.handleSubmit();
-      }}
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={route ? "Edit route" : "Route incidents"}
+      description="Which checks' incidents go to a channel or an escalation policy, and when."
+      submitLabel={route ? "Save route" : "Add route"}
+      errorTitle={route ? "Route not saved" : "Route not added"}
+      form={form}
+      fieldOf={routeField}
     >
       <FieldGroup>
-        {error && (
-          <InlineAlert tone="bad" title="Not saved">
-            {error}
-          </InlineAlert>
-        )}
         <form.Field name="target">
           {(field) => (
             <Field>
@@ -960,52 +912,7 @@ function RouteForm({
           )}
         </form.Field>
       </FieldGroup>
-      <DialogFooter className="mt-6">
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <form.AppForm>
-          <form.SubmitButton>{route ? "Save route" : "Add route"}</form.SubmitButton>
-        </form.AppForm>
-      </DialogFooter>
-    </form>
-  );
-}
-
-function RouteDialog({
-  org,
-  channels,
-  policies,
-  route,
-  open,
-  onOpenChange,
-}: {
-  org: string;
-  channels: Schemas["Channel"][];
-  policies: Schemas["EscalationPolicy"][];
-  route?: Schemas["Route"];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{route ? "Edit route" : "Route incidents"}</DialogTitle>
-          <DialogDescription>
-            Which checks' incidents go to a channel or an escalation policy, and when.
-          </DialogDescription>
-        </DialogHeader>
-        <RouteForm
-          key={route?.id ?? "new"}
-          org={org}
-          channels={channels}
-          policies={policies}
-          route={route}
-          onDone={() => onOpenChange(false)}
-        />
-      </DialogContent>
-    </Dialog>
+    </FormDialog>
   );
 }
 
@@ -1051,14 +958,11 @@ function Alerts() {
   );
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/channels/{id}", { params: { path: { org, id } } })),
-    {
-      success: "Channel deleted",
-      invalidates,
-    },
+    { success: "Channel deleted", invalidates, inline: true },
   );
   const removeRoute = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/alert-routes/{id}", { params: { path: { org, id } } })),
-    { invalidates },
+    { success: "Route deleted", invalidates, inline: true },
   );
   const channelName = new Map(channels.map((c) => [c.id, c.name]));
   const policyName = new Map(policies.map((p) => [p.id, p.name]));
@@ -1083,11 +987,6 @@ function Alerts() {
       <PageHeader
         title="Alerts"
         description="Channels say where incidents are announced, escalation policies who is paged when, and routes which checks go where."
-        actions={
-          <Button onClick={() => setChannelDialog({ open: true })}>
-            <Plus /> Add channel
-          </Button>
-        }
       />
       <ChannelDialog
         org={org}
@@ -1103,94 +1002,105 @@ function Alerts() {
         open={routeDialog.open}
         onOpenChange={(open) => setRouteDialog((dialog) => ({ ...dialog, open }))}
       />
-      <Section id="channels" title="Channels">
-        <DataTable
-          label="Channels"
-          rows={channels}
-          rowKey={(c) => c.id}
-          empty={
-            <EmptyState
-              icon={BellRing}
-              title="No alert channels"
-              description="Incidents still open, but nobody hears about them. Add Slack, email, PagerDuty or a webhook."
-            />
-          }
-          columns={[
-            {
-              id: "name",
-              header: "Channel",
-              grow: true,
-              cell: (channel) => (
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate font-medium">{channel.name}</span>
-                  <span className="truncate type-meta text-faint">
-                    {channel.summary}
-                    {channel.events.length > 0 &&
-                      `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
-                  </span>
-                  {channel.disabledReason && (
-                    <span className="truncate type-meta text-bad-foreground">Off: {channel.disabledReason}</span>
-                  )}
-                </div>
-              ),
-            },
-            {
-              id: "kind",
-              header: "Kind",
-              hideBelow: "sm",
-              cell: (channel) => <span className="text-muted-foreground">{kindSpec(channel.kind).label}</span>,
-            },
-            {
-              id: "enabled",
-              header: "Enabled",
-              cell: (channel) => (
-                <Switch
-                  checked={channel.enabled}
-                  onCheckedChange={() => toggle.mutate(channel)}
-                  aria-label={`Send alerts to ${channel.name}`}
-                />
-              ),
-            },
-            {
-              id: "actions",
-              header: <span className="sr-only">Actions</span>,
-              cell: (channel) => (
-                <div className="flex justify-end gap-1">
-                  <Button variant="ghost" size="sm" onClick={() => test.mutate(channel.id)} disabled={test.isPending}>
-                    <Send /> Test
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Edit ${channel.name}`}
-                    onClick={() => setChannelDialog({ open: true, item: channel })}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Confirm
-                    title={`Delete ${channel.name}?`}
-                    description="Its routes go with it."
-                    action="Delete channel"
-                    onConfirm={() => remove.mutate(channel.id)}
-                  >
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${channel.name}`}>
-                      <Trash2 />
+      <SettingsCard
+        id="channels"
+        title="Channels"
+        description="Where incidents are announced: chat, email, paging tools and webhooks."
+        headerActions={
+          <Button size="sm" onClick={() => setChannelDialog({ open: true })}>
+            <Plus /> Add channel
+          </Button>
+        }
+        list={
+          <DataTable
+            bare
+            label="Channels"
+            rows={channels}
+            rowKey={(c) => c.id}
+            empty={
+              <EmptyState
+                icon={BellRing}
+                title="No alert channels"
+                description="Incidents still open, but nobody hears about them. Add Slack, email, PagerDuty or a webhook."
+              />
+            }
+            columns={[
+              {
+                id: "name",
+                header: "Channel",
+                grow: true,
+                cell: (channel) => (
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate font-medium">{channel.name}</span>
+                    <span className="truncate type-meta text-faint">
+                      {channel.summary}
+                      {channel.events.length > 0 &&
+                        `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
+                    </span>
+                    {channel.disabledReason && (
+                      <span className="truncate type-meta text-bad-foreground">Off: {channel.disabledReason}</span>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                id: "kind",
+                header: "Kind",
+                hideBelow: "sm",
+                cell: (channel) => <span className="text-muted-foreground">{kindSpec(channel.kind).label}</span>,
+              },
+              {
+                id: "enabled",
+                header: "Enabled",
+                cell: (channel) => (
+                  <Switch
+                    checked={channel.enabled}
+                    onCheckedChange={() => toggle.mutate(channel)}
+                    aria-label={`Send alerts to ${channel.name}`}
+                  />
+                ),
+              },
+              {
+                id: "actions",
+                header: <span className="sr-only">Actions</span>,
+                cell: (channel) => (
+                  <div className="flex justify-end gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => test.mutate(channel.id)} disabled={test.isPending}>
+                      <Send /> Test
                     </Button>
-                  </Confirm>
-                </div>
-              ),
-            },
-          ]}
-        />
-      </Section>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit ${channel.name}`}
+                      onClick={() => setChannelDialog({ open: true, item: channel })}
+                    >
+                      <Pencil />
+                    </Button>
+                    <ConfirmDialog
+                      title={`Delete ${channel.name}?`}
+                      description="Its routes go with it."
+                      action="Delete channel"
+                      onConfirm={() => remove.mutateAsync(channel.id)}
+                    >
+                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${channel.name}`}>
+                        <Trash2 />
+                      </Button>
+                    </ConfirmDialog>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        }
+      />
 
       <EscalationPolicies org={org} channels={channels} policies={policies} />
 
-      <Section
+      <SettingsCard
         id="routes"
         title="Routes"
         description="A check's incidents go to every channel and escalation policy whose route covers it."
-        actions={
+        headerActions={
           <Button
             variant="outline"
             size="sm"
@@ -1200,72 +1110,73 @@ function Alerts() {
             <Plus /> Add route
           </Button>
         }
-      >
-        <DataTable
-          label="Routes"
-          rows={routes}
-          rowKey={(r) => r.id}
-          empty={
-            <EmptyState
-              variant="inline"
-              title="No routes."
-              description={channels.length ? "Add one to send incidents to a channel." : "Add a channel first."}
-            />
-          }
-          columns={[
-            {
-              id: "target",
-              header: "Sends to",
-              cell: (route) => <span className="font-medium">{targetOf(route)}</span>,
-            },
-            {
-              id: "for",
-              header: "For",
-              grow: true,
-              cell: (route) => <span className="truncate">{scopeOf(route)}</span>,
-            },
-            {
-              id: "when",
-              header: "When",
-              hideBelow: "sm",
-              cell: (route) => <span className="text-muted-foreground">{whenOf(route)}</span>,
-            },
-            {
-              id: "actions",
-              header: <span className="sr-only">Actions</span>,
-              cell: (route) => (
-                <div className="flex justify-end gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Edit the route to ${targetOf(route)}`}
-                    onClick={() => setRouteDialog({ open: true, item: route })}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Confirm
-                    title="Delete this route?"
-                    description={`${targetOf(route)} stops hearing about ${scopeOf(route).toLowerCase()}.`}
-                    action="Delete route"
-                    onConfirm={() => removeRoute.mutate(route.id)}
-                  >
-                    <Button variant="ghost" size="icon-sm" aria-label="Delete route">
-                      <Trash2 />
+        list={
+          <DataTable
+            bare
+            label="Routes"
+            rows={routes}
+            rowKey={(r) => r.id}
+            empty={
+              <EmptyState
+                variant="inline"
+                title="No routes."
+                description={channels.length ? "Add one to send incidents to a channel." : "Add a channel first."}
+              />
+            }
+            columns={[
+              {
+                id: "target",
+                header: "Sends to",
+                cell: (route) => <span className="font-medium">{targetOf(route)}</span>,
+              },
+              {
+                id: "for",
+                header: "For",
+                grow: true,
+                cell: (route) => <span className="truncate">{scopeOf(route)}</span>,
+              },
+              {
+                id: "when",
+                header: "When",
+                hideBelow: "sm",
+                cell: (route) => <span className="text-muted-foreground">{whenOf(route)}</span>,
+              },
+              {
+                id: "actions",
+                header: <span className="sr-only">Actions</span>,
+                cell: (route) => (
+                  <div className="flex justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit the route to ${targetOf(route)}`}
+                      onClick={() => setRouteDialog({ open: true, item: route })}
+                    >
+                      <Pencil />
                     </Button>
-                  </Confirm>
-                </div>
-              ),
-            },
-          ]}
-        />
-      </Section>
+                    <ConfirmDialog
+                      title="Delete this route?"
+                      description={`${targetOf(route)} stops hearing about ${scopeOf(route).toLowerCase()}.`}
+                      action="Delete route"
+                      onConfirm={() => removeRoute.mutateAsync(route.id)}
+                    >
+                      <Button variant="ghost" size="icon-sm" aria-label="Delete route">
+                        <Trash2 />
+                      </Button>
+                    </ConfirmDialog>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        }
+      />
 
-      <Section
+      <SettingsCard
         id="deliveries"
         title="Deliveries"
         description="What each channel answered. Failed deliveries retry with backoff for about two hours; a replay sends one again under the same webhook-id."
-      >
-        <Toolbar>
+        headerActions={
           <Select
             value={deliveryChannel ?? "all"}
             onValueChange={(value) => setDeliveryChannel(value === "all" ? undefined : value)}
@@ -1282,100 +1193,103 @@ function Alerts() {
               ))}
             </SelectContent>
           </Select>
-        </Toolbar>
-        <DataTable
-          label="Deliveries"
-          density="compact"
-          rows={deliveryRows}
-          loading={deliveries.isPending}
-          error={deliveries.error}
-          onRetry={() => void deliveries.refetch()}
-          rowKey={(d) => d.id}
-          empty={<EmptyState variant="inline" title="Nothing delivered yet." description="Send a test to see one." />}
-          footer={
-            deliveryRows && (
-              <LoadMore
-                shown={deliveryRows.length}
-                hasMore={!!deliveries.hasNextPage}
-                loading={deliveries.isFetchingNextPage}
-                onLoad={() => void deliveries.fetchNextPage()}
-              />
-            )
-          }
-          columns={[
-            { id: "channel", header: "Channel", cell: (d) => d.channelName },
-            {
-              id: "event",
-              header: "Event",
-              cell: (d) => (
-                <span className={d.event.includes(".") ? "font-mono type-meta" : undefined}>
-                  {d.event.includes(".") ? d.event : statusLabel(d.event)}
-                  {d.replayOf && <span className="text-faint"> (replay)</span>}
-                </span>
-              ),
-            },
-            {
-              id: "status",
-              header: "Status",
-              grow: true,
-              cell: (d) => {
-                const detail = d.lastError ?? d.responseExcerpt;
-                return (
-                  <div className="flex min-w-0 items-center gap-3">
-                    <StatusBadge status={d.status} />
-                    {d.responseStatus !== null && d.responseStatus !== undefined && (
-                      <span className="font-mono type-meta tabular-nums">{d.responseStatus}</span>
-                    )}
-                    {detail && (
-                      <span
-                        className={`truncate type-meta ${d.lastError ? "text-bad-foreground" : "text-faint"}`}
-                        title={detail}
-                      >
-                        {detail}
-                      </span>
-                    )}
-                  </div>
-                );
-              },
-            },
-            {
-              id: "latency",
-              header: "Time",
-              align: "end",
-              hideBelow: "sm",
-              cell: (d) => (
-                <span className="text-muted-foreground tabular-nums">
-                  {d.latencyMs !== null && d.latencyMs !== undefined ? `${d.latencyMs} ms` : ""}
-                </span>
-              ),
-            },
-            {
-              id: "when",
-              header: "When",
-              align: "end",
-              cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
-            },
-            {
-              id: "replay",
-              header: <span className="sr-only">Replay</span>,
-              cell: (d) =>
-                d.event !== "test" &&
-                d.status !== "pending" && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Replay this ${d.event} delivery to ${d.channelName}`}
-                    title="Send again"
-                    disabled={replay.isPending}
-                    onClick={() => replay.mutate(d.id)}
-                  >
-                    <RotateCw />
-                  </Button>
+        }
+        list={
+          <DataTable
+            bare
+            label="Deliveries"
+            density="compact"
+            rows={deliveryRows}
+            loading={deliveries.isPending}
+            error={deliveries.error}
+            onRetry={() => void deliveries.refetch()}
+            rowKey={(d) => d.id}
+            empty={<EmptyState variant="inline" title="Nothing delivered yet." description="Send a test to see one." />}
+            footer={
+              deliveryRows && (
+                <LoadMore
+                  shown={deliveryRows.length}
+                  hasMore={!!deliveries.hasNextPage}
+                  loading={deliveries.isFetchingNextPage}
+                  onLoad={() => void deliveries.fetchNextPage()}
+                />
+              )
+            }
+            columns={[
+              { id: "channel", header: "Channel", cell: (d) => d.channelName },
+              {
+                id: "event",
+                header: "Event",
+                cell: (d) => (
+                  <span className={d.event.includes(".") ? "font-mono type-meta" : undefined}>
+                    {d.event.includes(".") ? d.event : statusLabel(d.event)}
+                    {d.replayOf && <span className="text-faint"> (replay)</span>}
+                  </span>
                 ),
-            },
-          ]}
-        />
-      </Section>
+              },
+              {
+                id: "status",
+                header: "Status",
+                grow: true,
+                cell: (d) => {
+                  const detail = d.lastError ?? d.responseExcerpt;
+                  return (
+                    <div className="flex min-w-0 items-center gap-3">
+                      <StatusBadge status={d.status} />
+                      {d.responseStatus !== null && d.responseStatus !== undefined && (
+                        <span className="font-mono type-meta tabular-nums">{d.responseStatus}</span>
+                      )}
+                      {detail && (
+                        <span
+                          className={`truncate type-meta ${d.lastError ? "text-bad-foreground" : "text-faint"}`}
+                          title={detail}
+                        >
+                          {detail}
+                        </span>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                id: "latency",
+                header: "Time",
+                align: "end",
+                hideBelow: "sm",
+                cell: (d) => (
+                  <span className="text-muted-foreground tabular-nums">
+                    {d.latencyMs !== null && d.latencyMs !== undefined ? `${d.latencyMs} ms` : ""}
+                  </span>
+                ),
+              },
+              {
+                id: "when",
+                header: "When",
+                align: "end",
+                cell: (d) => <Timestamp iso={d.createdAt} className="text-muted-foreground" />,
+              },
+              {
+                id: "replay",
+                header: <span className="sr-only">Replay</span>,
+                cell: (d) =>
+                  d.event !== "test" &&
+                  d.status !== "pending" && (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Replay this ${d.event} delivery to ${d.channelName}`}
+                      title="Send again"
+                      disabled={replay.isPending}
+                      onClick={() => replay.mutate(d.id)}
+                    >
+                      <RotateCw />
+                    </Button>
+                  ),
+              },
+            ]}
+          />
+        }
+      />
     </>
   );
 }

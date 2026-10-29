@@ -5,31 +5,22 @@ import { FileJson, Plus, Trash2, Upload } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { browserFilesQuery, keys, projectsQuery } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection } from "#/components/app/form";
-import { Narrow, PageHeader, Section } from "#/components/app/page";
+import { PageHeader } from "#/components/app/page";
 import { size } from "#/components/app/run/common";
+import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
 import { count } from "#/lib/format";
-import { ActionError } from "#/components/app/inline-alert";
 
 type BrowserFile = Schemas["BrowserFile"];
 type Kind = Schemas["BrowserFileKind"];
@@ -124,17 +115,21 @@ function JsonInput({
   );
 }
 
-function BrowserFiles() {
-  const { org } = Route.useParams();
-  const { data: files } = useSuspenseQuery(browserFilesQuery(org));
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+function AddFileDialog({
+  org,
+  projects,
+  open,
+  onOpenChange,
+}: {
+  org: string;
+  projects: Schemas["Project"][];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const [project, setProject] = useState(projects[0]?.id ?? "");
   const [kind, setKind] = useState<Kind>("storage_state");
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
-  const [replacing, setReplacing] = useState<BrowserFile>();
-  const [replacement, setReplacement] = useState("");
-  const invalidates = [[...keys.org(org), "browser-files"]];
   const create = useAction(
     () =>
       unwrap(
@@ -143,268 +138,264 @@ function BrowserFiles() {
           body: { projectId: project, kind, name: name.trim(), content },
         }),
       ),
-    {
-      success: (file) => `${file.name} saved`,
-      invalidates,
-      onSuccess: () => {
-        setName("");
-        setContent("");
-      },
-      inline: true,
-    },
+    { success: (file) => `${file.name} saved`, invalidates: [[...keys.org(org), "browser-files"]], inline: true },
   );
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) {
+          setName("");
+          setContent("");
+        }
+      }}
+      size="lg"
+      title="Add a file"
+      description="Checks of the project refer to it by name, under Starting state."
+      submitLabel="Add file"
+      errorTitle="File not added"
+      submitDisabled={!project || !name.trim() || !content.trim()}
+      onSubmit={() => create.mutateAsync(undefined)}
+    >
+      <Field>
+        <FieldLabel>Kind</FieldLabel>
+        <SegmentedControl
+          label="Kind"
+          size="sm"
+          value={kind}
+          onChange={setKind}
+          items={[
+            { value: "storage_state", label: KINDS.storage_state.label },
+            { value: "har", label: KINDS.har.label },
+          ]}
+        />
+        <FieldDescription>{KINDS[kind].hint}</FieldDescription>
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="file-name">Name</FieldLabel>
+          <Input
+            id="file-name"
+            placeholder={kind === "har" ? "checkout.har" : "signed-in"}
+            value={name}
+            onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9._-]/g, "-"))}
+            className="font-mono"
+            autoComplete="off"
+          />
+          <FieldDescription>Letters, digits, dots, dashes and underscores.</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel>Project</FieldLabel>
+          <Select value={project} onValueChange={setProject}>
+            <SelectTrigger aria-label="Project">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>Only its checks can use the file.</FieldDescription>
+        </Field>
+      </div>
+      <Field>
+        <FieldLabel htmlFor="file-content">Content</FieldLabel>
+        <JsonInput
+          id="file-content"
+          label="File to upload"
+          value={content}
+          onChange={setContent}
+          placeholder={KINDS[kind].placeholder}
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function ReplaceFileDialog({
+  org,
+  file,
+  onOpenChange,
+}: {
+  org: string;
+  file: BrowserFile | undefined;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [replacement, setReplacement] = useState("");
   const update = useAction(
-    (id: string) =>
+    () =>
       unwrap(
         api.PUT("/api/v1/orgs/{org}/browser-files/{id}", {
-          params: { path: { org, id } },
+          params: { path: { org, id: file?.id ?? "" } },
           body: { content: replacement },
         }),
       ),
-    {
-      success: (file) => `${file.name} replaced`,
-      invalidates,
-      onSuccess: () => {
-        setReplacing(undefined);
-        setReplacement("");
-      },
-      inline: true,
-    },
+    { success: (saved) => `${saved.name} replaced`, invalidates: [[...keys.org(org), "browser-files"]], inline: true },
   );
+  return (
+    <FormDialog
+      open={file !== undefined}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setReplacement("");
+      }}
+      size="lg"
+      title={`Replace ${file?.name ?? "file"}`}
+      description="Checks that use it read the new content from their next run. The old content is not kept."
+      submitLabel="Replace file"
+      errorTitle="File not replaced"
+      submitDisabled={!replacement.trim()}
+      onSubmit={() => update.mutateAsync(undefined)}
+    >
+      <Field>
+        <FieldLabel htmlFor="replace-content">New content</FieldLabel>
+        <JsonInput
+          id="replace-content"
+          label="Replacement file to upload"
+          value={replacement}
+          onChange={setReplacement}
+          placeholder={file ? KINDS[file.kind].placeholder : ""}
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function BrowserFiles() {
+  const { org } = Route.useParams();
+  const { data: files } = useSuspenseQuery(browserFilesQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const [adding, setAdding] = useState(false);
+  const [replacing, setReplacing] = useState<BrowserFile>();
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/browser-files/{id}", { params: { path: { org, id } } })),
-    { success: "File deleted", invalidates },
+    { success: "File deleted", invalidates: [[...keys.org(org), "browser-files"]], inline: true },
   );
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
-  const ready = Boolean(project && name.trim() && content.trim());
 
   return (
-    <Narrow>
+    <>
       <PageHeader
         title="Browser files"
         description="Files a project's browser checks start from: a storage state, so a page starts signed in, and HAR archives to answer requests from. They are encrypted at rest like secrets, never shown again, and reach a runner only inside the job of a check that names them."
       />
-      <form
-        method="post"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (ready) create.mutate(undefined);
-        }}
-      >
-        <FormSection
-          title="Add a file"
-          description="Checks of the project refer to it by name, under Starting state."
-          actions={
-            <Button type="submit" size="sm" disabled={!ready || create.isPending}>
-              <Plus /> Add file
-            </Button>
-          }
-        >
-          <ActionError action={create} title="File not added" />
-          <Field>
-            <FieldLabel>Kind</FieldLabel>
-            <SegmentedControl
-              label="Kind"
-              size="sm"
-              value={kind}
-              onChange={setKind}
-              items={[
-                { value: "storage_state", label: KINDS.storage_state.label },
-                { value: "har", label: KINDS.har.label },
-              ]}
-            />
-            <FieldDescription>{KINDS[kind].hint}</FieldDescription>
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="file-name">Name</FieldLabel>
-              <Input
-                id="file-name"
-                placeholder={kind === "har" ? "checkout.har" : "signed-in"}
-                value={name}
-                onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9._-]/g, "-"))}
-                className="font-mono"
+      <SettingsCard
+        id="files"
+        title="Files"
+        description="Checks of a project refer to its files by name, under Starting state."
+        headerActions={
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <Plus /> Add file
+          </Button>
+        }
+        hint={`${files.length} ${files.length === 1 ? "file" : "files"}`}
+        list={
+          <DataTable
+            bare
+            label="Browser files"
+            rows={files}
+            rowKey={(file) => file.id}
+            empty={
+              <EmptyState
+                icon={FileJson}
+                title="No browser files yet"
+                description="Add a storage state so a check can start signed in."
               />
-              <FieldDescription>Letters, digits, dots, dashes and underscores.</FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel>Project</FieldLabel>
-              <Select value={project} onValueChange={setProject}>
-                <SelectTrigger aria-label="Project">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>Only its checks can use the file.</FieldDescription>
-            </Field>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="file-content">Content</FieldLabel>
-            <JsonInput
-              id="file-content"
-              label="File to upload"
-              value={content}
-              onChange={setContent}
-              placeholder={KINDS[kind].placeholder}
-            />
-          </Field>
-        </FormSection>
-      </form>
-
-      <Section id="files" title="Files">
-        <DataTable
-          label="Browser files"
-          rows={files}
-          rowKey={(file) => file.id}
-          empty={
-            <EmptyState
-              icon={FileJson}
-              title="No browser files yet"
-              description="Add a storage state above so a check can start signed in."
-            />
-          }
-          columns={[
-            {
-              id: "name",
-              header: "Name",
-              cell: (file) => (
-                <div className="flex min-w-0 flex-col py-1">
-                  <span className="truncate font-mono type-meta font-medium">{file.name}</span>
-                  <span className="truncate type-meta text-muted-foreground">
-                    {KINDS[file.kind].label}, {projectName.get(file.projectId) ?? "a project"}
-                  </span>
-                </div>
-              ),
-            },
-            {
-              id: "holds",
-              header: "Holds",
-              grow: true,
-              hideBelow: "sm",
-              cell: (file) => (
-                <div className="flex min-w-0 flex-col py-1">
-                  <span className="truncate text-muted-foreground">{holds(file)}</span>
-                  <span className="truncate type-meta text-faint">
-                    {file.usedBy.length === 0 ? (
-                      "No check uses it"
-                    ) : (
-                      <>
-                        Used by{" "}
-                        {file.usedBy.map((check, index) => (
-                          <span key={check.id}>
-                            {index > 0 && ", "}
-                            <Link
-                              to="/$org/checks/$checkId"
-                              params={{ org, checkId: check.id }}
-                              className="text-link hover:underline"
-                            >
-                              {check.name}
-                            </Link>
-                          </span>
-                        ))}
-                      </>
-                    )}
-                  </span>
-                </div>
-              ),
-            },
-            {
-              id: "size",
-              header: "Size",
-              align: "end",
-              hideBelow: "md",
-              cell: (file) => <span className="text-muted-foreground tabular-nums">{size(file.size)}</span>,
-            },
-            {
-              id: "updated",
-              header: "Updated",
-              hideBelow: "md",
-              cell: (file) => <Timestamp iso={file.updatedAt} className="text-muted-foreground" />,
-            },
-            {
-              id: "actions",
-              header: <span className="sr-only">Actions</span>,
-              align: "end",
-              cell: (file) => (
-                <div className="flex justify-end gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setReplacement("");
-                      update.reset();
-                      setReplacing(file);
-                    }}
-                  >
-                    Replace
-                  </Button>
-                  <Confirm
-                    title={`Delete ${file.name}?`}
-                    description={
-                      file.usedBy.length > 0
-                        ? `${file.usedBy.map((c) => c.name).join(", ")} still ${file.usedBy.length === 1 ? "uses" : "use"} it, so it cannot be deleted until they point elsewhere.`
-                        : "Its content is gone for good; add it again to use it."
-                    }
-                    action="Delete file"
-                    onConfirm={() => remove.mutate(file.id)}
-                  >
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete ${file.name}`}>
-                      <Trash2 />
+            }
+            columns={[
+              {
+                id: "name",
+                header: "Name",
+                cell: (file) => (
+                  <div className="flex min-w-0 flex-col py-1">
+                    <span className="truncate font-mono type-meta font-medium">{file.name}</span>
+                    <span className="truncate type-meta text-muted-foreground">
+                      {KINDS[file.kind].label}, {projectName.get(file.projectId) ?? "a project"}
+                    </span>
+                  </div>
+                ),
+              },
+              {
+                id: "holds",
+                header: "Holds",
+                grow: true,
+                hideBelow: "sm",
+                cell: (file) => (
+                  <div className="flex min-w-0 flex-col py-1">
+                    <span className="truncate text-muted-foreground">{holds(file)}</span>
+                    <span className="truncate type-meta text-faint">
+                      {file.usedBy.length === 0 ? (
+                        "No check uses it"
+                      ) : (
+                        <>
+                          Used by{" "}
+                          {file.usedBy.map((check, index) => (
+                            <span key={check.id}>
+                              {index > 0 && ", "}
+                              <Link
+                                to="/$org/checks/$checkId"
+                                params={{ org, checkId: check.id }}
+                                className="text-link hover:underline"
+                              >
+                                {check.name}
+                              </Link>
+                            </span>
+                          ))}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ),
+              },
+              {
+                id: "size",
+                header: "Size",
+                align: "end",
+                hideBelow: "md",
+                cell: (file) => <span className="text-muted-foreground tabular-nums">{size(file.size)}</span>,
+              },
+              {
+                id: "updated",
+                header: "Updated",
+                hideBelow: "md",
+                cell: (file) => <Timestamp iso={file.updatedAt} className="text-muted-foreground" />,
+              },
+              {
+                id: "actions",
+                header: <span className="sr-only">Actions</span>,
+                align: "end",
+                cell: (file) => (
+                  <div className="flex justify-end gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => setReplacing(file)}>
+                      Replace
                     </Button>
-                  </Confirm>
-                </div>
-              ),
-            },
-          ]}
-        />
-      </Section>
-
-      <Dialog open={!!replacing} onOpenChange={(open) => !open && setReplacing(undefined)}>
-        <DialogContent>
-          {replacing && (
-            <form
-              method="post"
-              className="flex flex-col gap-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (replacement.trim()) update.mutate(replacing.id);
-              }}
-            >
-              <DialogHeader>
-                <DialogTitle>Replace {replacing.name}</DialogTitle>
-                <DialogDescription>
-                  Checks that use it read the new content from their next run. The old content is not kept.
-                </DialogDescription>
-              </DialogHeader>
-              <ActionError action={update} title="File not replaced" />
-              <Field>
-                <FieldLabel htmlFor="replace-content">New content</FieldLabel>
-                <JsonInput
-                  id="replace-content"
-                  label="Replacement file to upload"
-                  value={replacement}
-                  onChange={setReplacement}
-                  placeholder={KINDS[replacing.kind].placeholder}
-                />
-              </Field>
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setReplacing(undefined)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={!replacement.trim() || update.isPending}>
-                  Replace file
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
-    </Narrow>
+                    <ConfirmDialog
+                      title={`Delete ${file.name}?`}
+                      description={
+                        file.usedBy.length > 0
+                          ? `${file.usedBy.map((c) => c.name).join(", ")} still ${file.usedBy.length === 1 ? "uses" : "use"} it, so it cannot be deleted until they point elsewhere.`
+                          : "Its content is gone for good; add it again to use it."
+                      }
+                      action="Delete file"
+                      onConfirm={() => remove.mutateAsync(file.id)}
+                    >
+                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${file.name}`}>
+                        <Trash2 />
+                      </Button>
+                    </ConfirmDialog>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        }
+      />
+      <AddFileDialog org={org} projects={projects} open={adding} onOpenChange={setAdding} />
+      <ReplaceFileDialog org={org} file={replacing} onOpenChange={(open) => !open && setReplacing(undefined)} />
+    </>
   );
 }

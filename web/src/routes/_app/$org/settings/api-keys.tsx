@@ -13,18 +13,19 @@ import { SegmentedControl } from "#/components/app/toolbar";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { Errors } from "#/components/app/check-form/shared";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
-import { Narrow, PageHeader, Section } from "#/components/app/page";
+import { retireServerError, useAppForm } from "#/components/app/form";
+import { PageHeader } from "#/components/app/page";
+import { SettingsCard } from "#/components/app/settings";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
+import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -102,18 +103,21 @@ function Access({ apiKey, projectName }: { apiKey: Schemas["ApiKey"]; projectNam
   );
 }
 
-function ApiKeys() {
-  const { org } = Route.useParams();
+function CreateKeyDialog({
+  org,
+  projects,
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  org: string;
+  projects: Schemas["Project"][];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (token: string) => void;
+}) {
   const queryClient = useQueryClient();
-  const { data: apiKeys } = useSuspenseQuery(apiKeysQuery(org));
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Deleted project";
   const [token, setToken] = useState<string>();
-  const [error, setError] = useState<string>();
-  const invalidates = [[...keys.org(org), "api-keys"]];
-  // The server cannot know the address the browser used; fill it in after hydration.
-  const [origin, setOrigin] = useState("https://ferricheck.example.com");
-  useEffect(() => setOrigin(window.location.origin), []);
   const form = useAppForm({
     defaultValues: {
       name: "",
@@ -133,36 +137,184 @@ function ApiKeys() {
       },
     },
     onSubmit: async ({ value }) => {
-      setError(undefined);
-      try {
-        const created = await unwrap(
-          api.POST("/api/v1/orgs/{org}/api-keys", {
-            params: { path: { org } },
-            body: {
-              name: value.name,
-              ...(value.grant === "role" ? { role: value.role } : { scopes: value.scopes }),
-              projectIds: value.projectIds.length > 0 ? value.projectIds : undefined,
-              expiresAt: expiresAt(value.expiry),
-            },
-          }),
-        );
-        await queryClient.invalidateQueries({ queryKey: invalidates[0] });
-        setToken(created.token);
-        form.reset();
-      } catch (cause) {
-        setError(placeError(form, cause, (field) => (field === "expiresAt" ? "expiry" : field)));
-      }
+      const created = await unwrap(
+        api.POST("/api/v1/orgs/{org}/api-keys", {
+          params: { path: { org } },
+          body: {
+            name: value.name,
+            ...(value.grant === "role" ? { role: value.role } : { scopes: value.scopes }),
+            projectIds: value.projectIds.length > 0 ? value.projectIds : undefined,
+            expiresAt: expiresAt(value.expiry),
+          },
+        }),
+      );
+      await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "api-keys"] });
+      setToken(created.token);
+      onCreated(created.token);
     },
   });
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setToken(undefined);
+      }}
+      size="lg"
+      title={token ? "Copy your new key" : "Create an API key"}
+      description={
+        token
+          ? "Store it where the CI job, script or agent can read it."
+          : "A key acts in this organization only, with its scopes or role, until it expires or you revoke it."
+      }
+      submitLabel="Create key"
+      errorTitle="Key not created"
+      form={form}
+      onSubmit={() => KEEP_OPEN}
+      fieldOf={(field) => (field === "expiresAt" ? "expiry" : field)}
+      result={token && <SecretReveal title="Your new key" value={token} />}
+    >
+      <form.AppField name="name">
+        {(field) => <field.TextField label="Name" placeholder="GitHub Actions" autoComplete="off" />}
+      </form.AppField>
+      <form.Field name="grant">
+        {(field) => (
+          <Field>
+            <FieldLabel>Access</FieldLabel>
+            <SegmentedControl
+              label="Access"
+              value={field.state.value}
+              onChange={field.handleChange}
+              items={[
+                { value: "scopes", label: "Scopes" },
+                { value: "role", label: "Role" },
+              ]}
+            />
+            <FieldDescription>
+              {field.state.value === "scopes"
+                ? "Only the routes and MCP tools the scopes cover; writing a resource includes reading it."
+                : "Everything the role can do, as a person with it would."}
+            </FieldDescription>
+          </Field>
+        )}
+      </form.Field>
+      <form.Subscribe selector={(state) => state.values.grant}>
+        {(grant) =>
+          grant === "role" ? (
+            <form.Field name="role">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Role</FieldLabel>
+                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
+                    <SelectTrigger aria-label="Role" className="sm:w-48">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="admin">Admin</SelectItem>
+                      <SelectItem value="member">Member</SelectItem>
+                      <SelectItem value="viewer">Viewer</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </form.Field>
+          ) : (
+            <form.Field name="scopes">
+              {(field) => (
+                <FieldSet data-invalid={field.state.meta.errors.length > 0 || undefined}>
+                  <FieldLegend variant="label">Scopes</FieldLegend>
+                  <ScopePicker value={field.state.value} onChange={field.handleChange} />
+                  <Errors meta={field.state.meta} />
+                </FieldSet>
+              )}
+            </form.Field>
+          )
+        }
+      </form.Subscribe>
+      {projects.length > 1 && (
+        <form.Field name="projectIds">
+          {(field) => (
+            <FieldSet>
+              <FieldLegend variant="label">Projects</FieldLegend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {projects.map((project) => (
+                  <FieldLabel key={project.id} htmlFor={`project-${project.id}`} className="cursor-pointer">
+                    <Field orientation="horizontal">
+                      <Checkbox
+                        id={`project-${project.id}`}
+                        checked={field.state.value.includes(project.id)}
+                        onCheckedChange={(checked) =>
+                          field.handleChange(
+                            checked
+                              ? [...field.state.value, project.id]
+                              : field.state.value.filter((id) => id !== project.id),
+                          )
+                        }
+                      />
+                      <span className="flex-1 font-normal">{project.name}</span>
+                    </Field>
+                  </FieldLabel>
+                ))}
+              </div>
+              <FieldDescription>
+                {field.state.value.length === 0
+                  ? "None picked: the key reaches every project."
+                  : "The key sees and changes nothing outside these, and no organization-wide settings."}
+              </FieldDescription>
+            </FieldSet>
+          )}
+        </form.Field>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <form.Field name="expiry">
+          {(field) => (
+            <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
+              <FieldLabel>Expires</FieldLabel>
+              <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as KeyValues["expiry"])}>
+                <SelectTrigger aria-label="Expires" aria-invalid={field.state.meta.errors.length > 0}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {EXPIRY.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {field.state.meta.errors.length > 0 ? (
+                <Errors meta={field.state.meta} />
+              ) : (
+                <FieldDescription>
+                  {field.state.value === "never"
+                    ? "Works until revoked. Prefer an expiry for keys stored in CI."
+                    : "Create a new key before then; an expired key stops working."}
+                </FieldDescription>
+              )}
+            </Field>
+          )}
+        </form.Field>
+      </div>
+    </FormDialog>
+  );
+}
+
+function ApiKeys() {
+  const { org } = Route.useParams();
+  const { data: apiKeys } = useSuspenseQuery(apiKeysQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Deleted project";
+  const [creating, setCreating] = useCreateDialog();
+  const [token, setToken] = useState<string>();
+  // The server cannot know the address the browser used; fill it in after hydration.
+  const [origin, setOrigin] = useState("https://ferricheck.example.com");
+  useEffect(() => setOrigin(window.location.origin), []);
   const revoke = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/api-keys/{id}", { params: { path: { org, id } } })),
-    {
-      success: "Key revoked",
-      invalidates,
-    },
+    { success: "Key revoked", invalidates: [[...keys.org(org), "api-keys"]], inline: true },
   );
   return (
-    <Narrow>
+    <>
       <PageHeader
         title="API keys"
         description={
@@ -176,157 +328,87 @@ function ApiKeys() {
           </>
         }
       />
-      <form
-        method="post"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          clearServerErrors(form);
-          void form.handleSubmit();
-        }}
-      >
-        <FormSection
-          title="Create a key"
-          description="A key acts in this organization only, with its scopes or role, until it expires or you revoke it."
-          actions={
-            <form.AppForm>
-              <form.SubmitButton size="sm">
-                <Plus /> Create key
-              </form.SubmitButton>
-            </form.AppForm>
-          }
-        >
-          {token && <SecretReveal title="Your new key" value={token} />}
-          {error && (
-            <InlineAlert tone="bad" title="Key not created">
-              {error}
-            </InlineAlert>
-          )}
-          <form.AppField name="name">
-            {(field) => <field.TextField label="Name" placeholder="GitHub Actions" autoComplete="off" />}
-          </form.AppField>
-          <form.Field name="grant">
-            {(field) => (
-              <Field>
-                <FieldLabel>Access</FieldLabel>
-                <SegmentedControl
-                  label="Access"
-                  value={field.state.value}
-                  onChange={field.handleChange}
-                  items={[
-                    { value: "scopes", label: "Scopes" },
-                    { value: "role", label: "Role" },
-                  ]}
-                />
-                <FieldDescription>
-                  {field.state.value === "scopes"
-                    ? "Only the routes and MCP tools the scopes cover; writing a resource includes reading it."
-                    : "Everything the role can do, as a person with it would."}
-                </FieldDescription>
-              </Field>
-            )}
-          </form.Field>
-          <form.Subscribe selector={(state) => state.values.grant}>
-            {(grant) =>
-              grant === "role" ? (
-                <form.Field name="role">
-                  {(field) => (
-                    <Field>
-                      <FieldLabel>Role</FieldLabel>
-                      <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
-                        <SelectTrigger aria-label="Role" className="sm:w-48">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="admin">Admin</SelectItem>
-                          <SelectItem value="member">Member</SelectItem>
-                          <SelectItem value="viewer">Viewer</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  )}
-                </form.Field>
-              ) : (
-                <form.Field name="scopes">
-                  {(field) => (
-                    <FieldSet data-invalid={field.state.meta.errors.length > 0 || undefined}>
-                      <FieldLegend variant="label">Scopes</FieldLegend>
-                      <ScopePicker value={field.state.value} onChange={field.handleChange} />
-                      <Errors meta={field.state.meta} />
-                    </FieldSet>
-                  )}
-                </form.Field>
-              )
+      <SettingsCard
+        id="keys"
+        title="Keys"
+        description="Revoke a key the moment it may have leaked; anything using it stops at once."
+        headerActions={
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <Plus /> Create key
+          </Button>
+        }
+        hint={`${apiKeys.length} ${apiKeys.length === 1 ? "key" : "keys"}`}
+        list={
+          <DataTable
+            bare
+            label="API keys"
+            rows={apiKeys}
+            rowKey={(key) => key.id}
+            empty={
+              <EmptyState
+                icon={KeyRound}
+                title="No API keys yet"
+                description="Create one for CI, a script or a coding agent."
+              />
             }
-          </form.Subscribe>
-          {projects.length > 1 && (
-            <form.Field name="projectIds">
-              {(field) => (
-                <FieldSet>
-                  <FieldLegend variant="label">Projects</FieldLegend>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {projects.map((project) => (
-                      <FieldLabel key={project.id} htmlFor={`project-${project.id}`} className="cursor-pointer">
-                        <Field orientation="horizontal">
-                          <Checkbox
-                            id={`project-${project.id}`}
-                            checked={field.state.value.includes(project.id)}
-                            onCheckedChange={(checked) =>
-                              field.handleChange(
-                                checked
-                                  ? [...field.state.value, project.id]
-                                  : field.state.value.filter((id) => id !== project.id),
-                              )
-                            }
-                          />
-                          <span className="flex-1 font-normal">{project.name}</span>
-                        </Field>
-                      </FieldLabel>
-                    ))}
-                  </div>
-                  <FieldDescription>
-                    {field.state.value.length === 0
-                      ? "None picked: the key reaches every project."
-                      : "The key sees and changes nothing outside these, and no organization-wide settings."}
-                  </FieldDescription>
-                </FieldSet>
-              )}
-            </form.Field>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <form.Field name="expiry">
-              {(field) => (
-                <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
-                  <FieldLabel>Expires</FieldLabel>
-                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as KeyValues["expiry"])}>
-                    <SelectTrigger aria-label="Expires" aria-invalid={field.state.meta.errors.length > 0}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {EXPIRY.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {field.state.meta.errors.length > 0 ? (
-                    <Errors meta={field.state.meta} />
+            columns={[
+              {
+                id: "name",
+                header: "Name",
+                grow: true,
+                cell: (key) => <span className="truncate font-medium">{key.name}</span>,
+              },
+              {
+                id: "key",
+                header: "Key",
+                hideBelow: "sm",
+                cell: (key) => <span className="font-mono type-meta text-faint">{key.prefix}…</span>,
+              },
+              {
+                id: "access",
+                header: "Access",
+                cell: (key) => <Access apiKey={key} projectName={projectName} />,
+              },
+              {
+                id: "used",
+                header: "Last used",
+                align: "end",
+                hideBelow: "md",
+                cell: (key) =>
+                  key.lastUsedAt ? (
+                    <Timestamp iso={key.lastUsedAt} className="text-muted-foreground" />
                   ) : (
-                    <FieldDescription>
-                      {field.state.value === "never"
-                        ? "Works until revoked. Prefer an expiry for keys stored in CI."
-                        : "Create a new key before then; an expired key stops working."}
-                    </FieldDescription>
-                  )}
-                </Field>
-              )}
-            </form.Field>
-          </div>
-        </FormSection>
-      </form>
-
-      <Section
+                    <span className="text-faint">Never</span>
+                  ),
+              },
+              {
+                id: "expires",
+                header: "Expires",
+                align: "end",
+                cell: (key) => <Expiry iso={key.expiresAt} />,
+              },
+              {
+                id: "revoke",
+                header: <span className="sr-only">Revoke</span>,
+                width: "w-10",
+                cell: (key) => (
+                  <ConfirmDialog
+                    title={`Revoke ${key.name}?`}
+                    description="Anything using it stops working at once."
+                    action="Revoke key"
+                    onConfirm={() => revoke.mutateAsync(key.id)}
+                  >
+                    <Button variant="ghost" size="icon-sm" aria-label={`Revoke ${key.name}`}>
+                      <Trash2 />
+                    </Button>
+                  </ConfirmDialog>
+                ),
+              },
+            ]}
+          />
+        }
+      />
+      <SettingsCard
         id="agents"
         title="Coding agents and CI"
         description={
@@ -352,76 +434,9 @@ function ApiKeys() {
             code={`FERRICHECK_URL=${origin} FERRICHECK_ORG=${org} FERRICHECK_API_KEY=fck_... ferricheck deploy`}
           />
         </div>
-      </Section>
+      </SettingsCard>
 
-      <Section id="keys" title="Keys">
-        <DataTable
-          label="API keys"
-          rows={apiKeys}
-          rowKey={(key) => key.id}
-          empty={
-            <EmptyState
-              icon={KeyRound}
-              title="No API keys yet"
-              description="Create one above for CI, a script or a coding agent."
-            />
-          }
-          columns={[
-            {
-              id: "name",
-              header: "Name",
-              grow: true,
-              cell: (key) => <span className="truncate font-medium">{key.name}</span>,
-            },
-            {
-              id: "key",
-              header: "Key",
-              hideBelow: "sm",
-              cell: (key) => <span className="font-mono type-meta text-faint">{key.prefix}…</span>,
-            },
-            {
-              id: "access",
-              header: "Access",
-              cell: (key) => <Access apiKey={key} projectName={projectName} />,
-            },
-            {
-              id: "used",
-              header: "Last used",
-              align: "end",
-              hideBelow: "md",
-              cell: (key) =>
-                key.lastUsedAt ? (
-                  <Timestamp iso={key.lastUsedAt} className="text-muted-foreground" />
-                ) : (
-                  <span className="text-faint">Never</span>
-                ),
-            },
-            {
-              id: "expires",
-              header: "Expires",
-              align: "end",
-              cell: (key) => <Expiry iso={key.expiresAt} />,
-            },
-            {
-              id: "revoke",
-              header: <span className="sr-only">Revoke</span>,
-              width: "w-10",
-              cell: (key) => (
-                <Confirm
-                  title={`Revoke ${key.name}?`}
-                  description="Anything using it stops working at once."
-                  action="Revoke key"
-                  onConfirm={() => revoke.mutate(key.id)}
-                >
-                  <Button variant="ghost" size="icon-sm" aria-label={`Revoke ${key.name}`}>
-                    <Trash2 />
-                  </Button>
-                </Confirm>
-              ),
-            },
-          ]}
-        />
-      </Section>
-    </Narrow>
+      <CreateKeyDialog org={org} projects={projects} open={creating} onOpenChange={setCreating} onCreated={setToken} />
+    </>
   );
 }

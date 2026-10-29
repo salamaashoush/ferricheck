@@ -10,8 +10,8 @@ import type { AuditFilter } from "#/api/queries";
 import { DataTable, LoadMore } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection } from "#/components/app/form";
-import { PageHeader, Section } from "#/components/app/page";
+import { PageHeader } from "#/components/app/page";
+import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { Timestamp } from "#/components/app/time";
 import { Toolbar } from "#/components/app/toolbar";
@@ -29,7 +29,6 @@ import {
   SelectValue,
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
-import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/audit")({
   validateSearch: z.object({
@@ -211,127 +210,140 @@ function Audit() {
           </Button>
         }
       />
-      <Toolbar
-        end={
-          filtered && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setTarget("");
-                void navigate({ search: {}, replace: true });
-              }}
-            >
-              <X /> Clear filters
-            </Button>
-          )
+      <SettingsCard
+        id="log"
+        title="Entries"
+        description="Newest first. Filter by who, what, resource or day; the export takes the same filters."
+        list={
+          <DataTable
+            bare
+            label="Audit log"
+            density="compact"
+            rows={entries}
+            loading={audit.isPending}
+            error={audit.error && { message: audit.error.message }}
+            onRetry={() => void audit.refetch()}
+            rowKey={(e) => e.id}
+            columns={columns}
+            footer={
+              entries && (
+                <LoadMore
+                  shown={entries.length}
+                  hasMore={!!audit.hasNextPage}
+                  loading={audit.isFetchingNextPage}
+                  onLoad={() => void audit.fetchNextPage()}
+                />
+              )
+            }
+            empty={
+              filtered ? (
+                <EmptyState
+                  icon={ScrollText}
+                  title="Nothing matches"
+                  description="Widen the range or clear a filter."
+                />
+              ) : (
+                <EmptyState
+                  icon={ScrollText}
+                  title="Nothing recorded yet"
+                  description="Sign-ins and changes to checks, alerts, members, keys and data appear here."
+                />
+              )
+            }
+          />
         }
       >
-        <Select value={search.actor ?? ALL} onValueChange={(v) => set({ actor: v === ALL ? undefined : v })}>
-          <SelectTrigger aria-label="Who" className="w-full sm:w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>Anyone</SelectItem>
-            <SelectItem value="system">ferricheck itself</SelectItem>
-            {members.data && members.data.length > 0 && (
-              <SelectGroup>
-                <SelectLabel>Members</SelectLabel>
-                {members.data.map((m) => (
-                  <SelectItem key={m.userId} value={m.userId}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
-            {apiKeys.data && apiKeys.data.length > 0 && (
-              <SelectGroup>
-                <SelectLabel>API keys</SelectLabel>
-                {apiKeys.data.map((k) => (
-                  <SelectItem key={k.id} value={k.id}>
-                    {k.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
-          </SelectContent>
-        </Select>
-        <Select value={search.action ?? ALL} onValueChange={(v) => set({ action: v === ALL ? undefined : v })}>
-          <SelectTrigger aria-label="What" className="w-full sm:w-48">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>Every action</SelectItem>
-            {ACTIONS.map((a) => (
-              <SelectItem key={a.value} value={a.value}>
-                {a.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <form
-          className="w-full sm:w-48"
-          onSubmit={(event) => {
-            event.preventDefault();
-            set({ target: target.trim() || undefined });
-          }}
+        <Toolbar
+          end={
+            filtered && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setTarget("");
+                  void navigate({ search: {}, replace: true });
+                }}
+              >
+                <X /> Clear filters
+              </Button>
+            )
+          }
         >
+          <Select value={search.actor ?? ALL} onValueChange={(v) => set({ actor: v === ALL ? undefined : v })}>
+            <SelectTrigger aria-label="Who" className="w-full sm:w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>Anyone</SelectItem>
+              <SelectItem value="system">ferricheck itself</SelectItem>
+              {members.data && members.data.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>Members</SelectLabel>
+                  {members.data.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>
+                      {m.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+              {apiKeys.data && apiKeys.data.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>API keys</SelectLabel>
+                  {apiKeys.data.map((k) => (
+                    <SelectItem key={k.id} value={k.id}>
+                      {k.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+            </SelectContent>
+          </Select>
+          <Select value={search.action ?? ALL} onValueChange={(v) => set({ action: v === ALL ? undefined : v })}>
+            <SelectTrigger aria-label="What" className="w-full sm:w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>Every action</SelectItem>
+              {ACTIONS.map((a) => (
+                <SelectItem key={a.value} value={a.value}>
+                  {a.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <form
+            className="w-full sm:w-48"
+            onSubmit={(event) => {
+              event.preventDefault();
+              set({ target: target.trim() || undefined });
+            }}
+          >
+            <Input
+              aria-label="Resource"
+              placeholder="Resource id, then Enter"
+              value={target}
+              onChange={(event) => setTarget(event.target.value)}
+              onBlur={() => set({ target: target.trim() || undefined })}
+            />
+          </form>
           <Input
-            aria-label="Resource"
-            placeholder="Resource id, then Enter"
-            value={target}
-            onChange={(event) => setTarget(event.target.value)}
-            onBlur={() => set({ target: target.trim() || undefined })}
+            type="date"
+            aria-label="From"
+            className="w-full sm:w-36"
+            value={search.from ?? ""}
+            max={search.to}
+            onChange={(event) => set({ from: event.target.value || undefined })}
           />
-        </form>
-        <Input
-          type="date"
-          aria-label="From"
-          className="w-full sm:w-36"
-          value={search.from ?? ""}
-          max={search.to}
-          onChange={(event) => set({ from: event.target.value || undefined })}
-        />
-        <Input
-          type="date"
-          aria-label="Until"
-          className="w-full sm:w-36"
-          value={search.to ?? ""}
-          min={search.from}
-          onChange={(event) => set({ to: event.target.value || undefined })}
-        />
-      </Toolbar>
-      <DataTable
-        label="Audit log"
-        density="compact"
-        rows={entries}
-        loading={audit.isPending}
-        error={audit.error && { message: audit.error.message }}
-        onRetry={() => void audit.refetch()}
-        rowKey={(e) => e.id}
-        columns={columns}
-        footer={
-          entries && (
-            <LoadMore
-              shown={entries.length}
-              hasMore={!!audit.hasNextPage}
-              loading={audit.isFetchingNextPage}
-              onLoad={() => void audit.fetchNextPage()}
-            />
-          )
-        }
-        empty={
-          filtered ? (
-            <EmptyState icon={ScrollText} title="Nothing matches" description="Widen the range or clear a filter." />
-          ) : (
-            <EmptyState
-              icon={ScrollText}
-              title="Nothing recorded yet"
-              description="Sign-ins and changes to checks, alerts, members, keys and data appear here."
-            />
-          )
-        }
-      />
+          <Input
+            type="date"
+            aria-label="Until"
+            className="w-full sm:w-36"
+            value={search.to ?? ""}
+            min={search.from}
+            onChange={(event) => set({ to: event.target.value || undefined })}
+          />
+        </Toolbar>
+      </SettingsCard>
       <AuditRetention org={org} />
       <AuditStream org={org} />
     </>
@@ -340,30 +352,36 @@ function Audit() {
 
 function AuditRetention({ org }: { org: string }) {
   const settings = useQuery(dataControlsQuery(org));
-  const [days, setDays] = useState<string>();
-  const save = useAction(
-    (controls: Schemas["DataControls"]) =>
-      unwrap(api.PUT("/api/v1/orgs/{org}/data-controls", { params: { path: { org } }, body: controls })),
-    { success: "Retention saved", invalidates: [[...keys.org(org), "data-controls"]], inline: true },
-  );
   if (!settings.data) return null;
-  const { controls, plan, effective } = settings.data;
-  const value = days ?? String(controls.auditRetentionDays ?? "");
+  return <AuditRetentionCard org={org} settings={settings.data} />;
+}
+
+function AuditRetentionCard({ org, settings }: { org: string; settings: Schemas["DataSettings"] }) {
+  const { controls, plan, effective } = settings;
+  const { draft, setDraft, dirty, commit } = useDraft(String(controls.auditRetentionDays ?? ""));
+  const save = useAction(
+    () =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/data-controls", {
+          params: { path: { org } },
+          body: { ...controls, auditRetentionDays: draft.trim() === "" ? null : Number(draft) },
+        }),
+      ),
+    {
+      success: "Retention saved",
+      invalidates: [[...keys.org(org), "data-controls"]],
+      onSuccess: (saved) => commit(String(saved.controls.auditRetentionDays ?? "")),
+      inline: true,
+    },
+  );
   return (
-    <FormSection
+    <SettingsCard
       title="Retention"
       description={`Entries older than this are deleted every hour. Your plan keeps them at most ${plan.auditDays} days.`}
-      actions={
-        <Button
-          size="sm"
-          disabled={save.isPending || days === undefined}
-          onClick={() => save.mutate({ ...controls, auditRetentionDays: value.trim() === "" ? null : Number(value) })}
-        >
-          Save
-        </Button>
-      }
+      save={{ dirty, pending: save.isPending, onSave: () => save.mutate(undefined) }}
+      error={save.error}
+      errorTitle="Retention not saved"
     >
-      <ActionError action={save} title="Retention not saved" />
       <Field>
         <FieldLabel htmlFor="audit-days">Days to keep</FieldLabel>
         <div className="flex items-center gap-2">
@@ -374,15 +392,15 @@ function AuditRetention({ org }: { org: string }) {
             min={1}
             max={plan.auditDays}
             placeholder={String(plan.auditDays)}
-            value={value}
-            onChange={(event) => setDays(event.target.value)}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
             className="w-28"
           />
           <span className="text-muted-foreground">days</span>
         </div>
         <FieldDescription>Now {effective.auditDays} days. Leave blank for the plan's maximum.</FieldDescription>
       </Field>
-    </FormSection>
+    </SettingsCard>
   );
 }
 
@@ -405,57 +423,59 @@ function AuditStream({ org }: { org: string }) {
   );
   const webhooks = channels.data?.filter((c) => c.kind === "webhook") ?? [];
   return (
-    <Section
+    <SettingsCard
       id="stream"
       title="Stream"
       description="Send every entry to a webhook as it is written: signed, retried for about two hours, and logged on the Alerts page like any delivery."
-    >
-      <DataTable
-        label="Audit stream"
-        rows={channels.data ? webhooks : undefined}
-        loading={channels.isPending}
-        rowKey={(c) => c.id}
-        empty={
-          <EmptyState
-            variant="inline"
-            title="No webhooks."
-            description={
-              <>
-                Add one on the{" "}
-                <Link to="/$org/settings/alerts" params={{ org }} className="text-link hover:underline">
-                  Alerts page
-                </Link>{" "}
-                to stream the log to a SIEM or log drain.
-              </>
-            }
-          />
-        }
-        columns={[
-          {
-            id: "name",
-            header: "Webhook",
-            grow: true,
-            cell: (c) => (
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate font-medium">{c.name}</span>
-                <span className="truncate type-meta text-faint">{c.summary}</span>
-              </div>
-            ),
-          },
-          {
-            id: "stream",
-            header: "Streams the log",
-            cell: (c) => (
-              <Switch
-                checked={c.events.includes("audit.recorded")}
-                disabled={!c.enabled || toggle.isPending}
-                onCheckedChange={(on) => toggle.mutate({ channel: c, on })}
-                aria-label={`Stream the audit log to ${c.name}`}
-              />
-            ),
-          },
-        ]}
-      />
-    </Section>
+      list={
+        <DataTable
+          bare
+          label="Audit stream"
+          rows={channels.data ? webhooks : undefined}
+          loading={channels.isPending}
+          rowKey={(c) => c.id}
+          empty={
+            <EmptyState
+              variant="inline"
+              title="No webhooks."
+              description={
+                <>
+                  Add one on the{" "}
+                  <Link to="/$org/settings/alerts" params={{ org }} className="text-link hover:underline">
+                    Alerts page
+                  </Link>{" "}
+                  to stream the log to a SIEM or log drain.
+                </>
+              }
+            />
+          }
+          columns={[
+            {
+              id: "name",
+              header: "Webhook",
+              grow: true,
+              cell: (c) => (
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium">{c.name}</span>
+                  <span className="truncate type-meta text-faint">{c.summary}</span>
+                </div>
+              ),
+            },
+            {
+              id: "stream",
+              header: "Streams the log",
+              cell: (c) => (
+                <Switch
+                  checked={c.events.includes("audit.recorded")}
+                  disabled={!c.enabled || toggle.isPending}
+                  onCheckedChange={(on) => toggle.mutate({ channel: c, on })}
+                  aria-label={`Stream the audit log to ${c.name}`}
+                />
+              ),
+            },
+          ]}
+        />
+      }
+    />
   );
 }

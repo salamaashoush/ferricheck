@@ -1,18 +1,19 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { Lock, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
+import { SettingsCard } from "#/components/app/settings";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
-import { Label } from "#/components/ui/label";
-import { ActionError } from "#/components/app/inline-alert";
 
 /** Where a value is defined: the organization, a project, or one of its environments. */
 export type ValueScope = { projectId: string | null; environmentId: string | null };
@@ -31,37 +32,194 @@ export function atScope(value: { projectId?: string | null; environmentId?: stri
   return (value.projectId ?? null) === scope.projectId && (value.environmentId ?? null) === scope.environmentId;
 }
 
-/**
- * The secrets and variables defined at one scope: variables in clear and
- * editable, secrets write-only. Without `secrets`, only variables are listed
- * and added.
- */
-export function ValuesTable({
+function AddValueDialog({
   org,
+  label,
+  scope,
+  allowSecrets,
+  open,
+  onOpenChange,
+}: {
+  org: string;
+  label: string;
+  scope: ValueScope;
+  allowSecrets: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [secret, setSecret] = useState(false);
+  const where = { projectId: scope.projectId, environmentId: scope.environmentId };
+  const create = useAction(
+    () =>
+      secret
+        ? unwrap(api.POST("/api/v1/orgs/{org}/secrets", { params: { path: { org } }, body: { name, value, ...where } }))
+        : unwrap(
+            api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body: { name, value, ...where } }),
+          ),
+    {
+      success: secret ? `Secret ${name} saved` : `Variable ${name} saved`,
+      invalidates: [
+        [...keys.org(org), "variables"],
+        [...keys.org(org), "secrets"],
+      ],
+      inline: true,
+    },
+  );
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) {
+          setName("");
+          setValue("");
+          setSecret(false);
+        }
+      }}
+      title={`Add to ${label.charAt(0).toLowerCase()}${label.slice(1)}`}
+      description="Checks read it as {{NAME}} or process.env.NAME."
+      submitLabel={secret ? "Add secret" : "Add variable"}
+      errorTitle={secret ? "Secret not saved" : "Variable not saved"}
+      submitDisabled={!name.trim() || !value}
+      onSubmit={() => create.mutateAsync(undefined)}
+    >
+      <Field>
+        <FieldLabel htmlFor="value-name">Name</FieldLabel>
+        <Input
+          id="value-name"
+          placeholder="BASE_URL"
+          value={name}
+          onChange={(e) => setName(valueName(e.target.value))}
+          className="font-mono"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="value-value">Value</FieldLabel>
+        <Input
+          id="value-value"
+          placeholder={secret ? "Never shown again" : "https://staging.example.com"}
+          type={secret ? "password" : "text"}
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          className="font-mono"
+        />
+      </Field>
+      {allowSecrets && (
+        <Field orientation="horizontal" className="justify-between">
+          <div className="flex flex-col gap-1">
+            <FieldLabel htmlFor="value-secret">Secret</FieldLabel>
+            <FieldDescription>Encrypted, never shown again, and scrubbed from every result.</FieldDescription>
+          </div>
+          <Switch id="value-secret" checked={secret} onCheckedChange={setSecret} />
+        </Field>
+      )}
+    </FormDialog>
+  );
+}
+
+function EditValueDialog({
+  org,
+  row,
+  onOpenChange,
+}: {
+  org: string;
+  row: Row | undefined;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [draft, setDraft] = useState(row?.kind === "variable" ? row.value : "");
+  const update = useAction(
+    () =>
+      row?.kind === "secret"
+        ? unwrap(
+            api.PUT("/api/v1/orgs/{org}/secrets/{id}", {
+              params: { path: { org, id: row.id } },
+              body: { value: draft },
+            }),
+          )
+        : unwrap(
+            api.PUT("/api/v1/orgs/{org}/variables/{id}", {
+              params: { path: { org, id: row?.id ?? "" } },
+              body: { value: draft },
+            }),
+          ),
+    {
+      success: "Saved",
+      invalidates: [
+        [...keys.org(org), "variables"],
+        [...keys.org(org), "secrets"],
+      ],
+      inline: true,
+    },
+  );
+  const secret = row?.kind === "secret";
+  return (
+    <FormDialog
+      open={row !== undefined}
+      onOpenChange={onOpenChange}
+      title={secret ? `Replace ${row?.name}` : `Edit ${row?.name}`}
+      description="The next run of every check that reads it gets the new value."
+      submitLabel={secret ? "Replace secret" : "Save variable"}
+      errorTitle="Not saved"
+      submitDisabled={secret && !draft}
+      onSubmit={() => update.mutateAsync(undefined)}
+      size="sm"
+    >
+      <Field>
+        <FieldLabel htmlFor="value-draft">{secret ? "New value" : "Value"}</FieldLabel>
+        <Input
+          id="value-draft"
+          type={secret ? "password" : "text"}
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          className="font-mono"
+        />
+      </Field>
+    </FormDialog>
+  );
+}
+
+/**
+ * The secrets and variables defined at one scope, as a settings card:
+ * variables in clear and editable, secrets write-only. Without `secrets`,
+ * only variables are listed and added. Adding and editing happen in dialogs.
+ */
+export function ValuesCard({
+  org,
+  title,
+  description,
   label,
   scope,
   variables,
   secrets,
   canEdit,
   empty,
+  actions,
+  id,
 }: {
   org: string;
+  title: ReactNode;
+  description?: ReactNode;
+  /** The table's accessible name. */
   label: string;
   scope: ValueScope;
   variables: Schemas["Variable"][];
   secrets?: Schemas["Secret"][];
   canEdit: boolean;
   empty: string;
+  /** More header actions, beside Add. */
+  actions?: ReactNode;
+  id?: string;
 }) {
-  const [editing, setEditing] = useState<string>();
-  const [draft, setDraft] = useState("");
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
-  const [secret, setSecret] = useState(false);
-  const invalidates = [
-    [...keys.org(org), "variables"],
-    [...keys.org(org), "secrets"],
-  ];
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Row>();
   const rows: Row[] = [
     ...variables.map((v): Row => ({
       kind: "variable",
@@ -72,213 +230,130 @@ export function ValuesTable({
     })),
     ...(secrets ?? []).map((s): Row => ({ kind: "secret", id: s.id, name: s.name, updatedAt: s.updatedAt })),
   ].sort((a, b) => a.name.localeCompare(b.name));
-  const where = { projectId: scope.projectId, environmentId: scope.environmentId };
-
-  const create = useAction(
-    () =>
-      secret
-        ? unwrap(api.POST("/api/v1/orgs/{org}/secrets", { params: { path: { org } }, body: { name, value, ...where } }))
-        : unwrap(
-            api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body: { name, value, ...where } }),
-          ),
-    {
-      success: secret ? `Secret ${name} saved` : `Variable ${name} saved`,
-      invalidates,
-      onSuccess: () => {
-        setName("");
-        setValue("");
-      },
-      inline: true,
-    },
-  );
-  const update = useAction(
-    (row: Row) =>
-      row.kind === "secret"
-        ? unwrap(
-            api.PUT("/api/v1/orgs/{org}/secrets/{id}", {
-              params: { path: { org, id: row.id } },
-              body: { value: draft },
-            }),
-          )
-        : unwrap(
-            api.PUT("/api/v1/orgs/{org}/variables/{id}", {
-              params: { path: { org, id: row.id } },
-              body: { value: draft },
-            }),
-          ),
-    {
-      success: "Saved",
-      invalidates,
-      onSuccess: () => {
-        setEditing(undefined);
-        setDraft("");
-      },
-      inline: true,
-    },
-  );
   const remove = useAction(
     (row: Row) =>
       row.kind === "secret"
         ? unwrap(api.DELETE("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id: row.id } } }))
         : unwrap(api.DELETE("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id: row.id } } })),
-    { success: "Deleted", invalidates },
+    {
+      success: "Deleted",
+      invalidates: [
+        [...keys.org(org), "variables"],
+        [...keys.org(org), "secrets"],
+      ],
+      inline: true,
+    },
   );
-  const field = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-
+  const noun = secrets ? "value" : "variable";
   return (
-    <DataTable
-      label={label}
-      rows={rows}
-      rowKey={(row) => `${row.kind}-${row.id}`}
-      empty={<EmptyState variant="inline" title={empty} />}
-      footerWhenEmpty={canEdit}
-      footer={
-        canEdit && (
-          <form
-            method="post"
-            className="flex flex-wrap items-center gap-2 border-t bg-sunken px-4 py-2.5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (name.trim() && value) create.mutate(undefined);
-            }}
-          >
-            <ActionError
-              action={create}
-              title={secret ? "Secret not saved" : "Variable not saved"}
-              className="w-full"
-            />
-            <Input
-              aria-label={`New name in ${label}`}
-              placeholder="BASE_URL"
-              value={name}
-              onChange={(e) => setName(valueName(e.target.value))}
-              className="h-8 w-44 bg-card font-mono text-xs"
-            />
-            <Input
-              aria-label={`New value in ${label}`}
-              placeholder={secret ? "Never shown again" : "https://staging.example.com"}
-              type={secret ? "password" : "text"}
-              autoComplete="off"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              className="h-8 min-w-40 flex-1 bg-card font-mono text-xs"
-            />
-            {secrets && (
-              <div className="flex items-center gap-2">
-                <Switch
-                  id={`${field}-secret`}
-                  aria-label={`Add as a secret to ${label}`}
-                  checked={secret}
-                  onCheckedChange={setSecret}
-                />
-                <Label htmlFor={`${field}-secret`}>Secret</Label>
-              </div>
-            )}
-            <Button type="submit" variant="outline" size="sm" disabled={!name.trim() || !value || create.isPending}>
-              <Plus /> {secret ? "Add secret" : "Add variable"}
-            </Button>
-          </form>
-        )
-      }
-      columns={[
-        {
-          id: "name",
-          header: "Name",
-          cell: (row) => <span className="font-mono type-meta font-medium">{row.name}</span>,
-        },
-        {
-          id: "value",
-          header: "Value",
-          grow: true,
-          cell: (row) =>
-            editing === `${row.kind}-${row.id}` ? (
-              <form
-                method="post"
-                className="flex flex-wrap gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (row.kind === "variable" || draft) update.mutate(row);
-                }}
-              >
-                <ActionError action={update} title="Not saved" className="w-full" />
-                <Input
-                  autoFocus
-                  type={row.kind === "secret" ? "password" : "text"}
-                  autoComplete="off"
-                  aria-label={`New value for ${row.name}`}
-                  placeholder={row.kind === "secret" ? "New value" : undefined}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  className="h-8 flex-1 font-mono text-xs"
-                />
+    <>
+      <SettingsCard
+        id={id}
+        title={title}
+        description={description}
+        hint={canEdit ? undefined : "Only owners and admins can change these."}
+        headerActions={
+          (canEdit || actions) && (
+            <>
+              {actions}
+              {canEdit && (
                 <Button
-                  type="button"
-                  variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    update.reset();
-                    setEditing(undefined);
-                  }}
+                  variant="outline"
+                  onClick={() => setAdding(true)}
+                  aria-label={`Add ${noun} to ${label}`}
                 >
-                  Cancel
+                  <Plus /> Add {noun}
                 </Button>
-                <Button type="submit" size="sm" disabled={update.isPending || (row.kind === "secret" && !draft)}>
-                  Save
-                </Button>
-              </form>
-            ) : row.kind === "secret" ? (
-              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                <Lock className="size-3.5" aria-hidden /> Secret, never shown
-              </span>
-            ) : (
-              <span className="block truncate font-mono type-meta" title={row.value}>
-                {row.value}
-              </span>
-            ),
-        },
-        {
-          id: "updated",
-          header: "Updated",
-          hideBelow: "md",
-          cell: (row) => <Timestamp iso={row.updatedAt} className="text-muted-foreground" />,
-        },
-        ...(canEdit
-          ? [
+              )}
+            </>
+          )
+        }
+        list={
+          <DataTable
+            bare
+            label={label}
+            rows={rows}
+            rowKey={(row) => `${row.kind}-${row.id}`}
+            empty={<EmptyState variant="inline" title={empty} />}
+            columns={[
               {
-                id: "actions",
-                header: <span className="sr-only">Actions</span>,
-                align: "end" as const,
-                cell: (row: Row) =>
-                  editing !== `${row.kind}-${row.id}` && (
-                    <div className="flex justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={row.kind === "secret" ? `Replace ${row.name}` : `Edit ${row.name}`}
-                        onClick={() => {
-                          update.reset();
-                          setEditing(`${row.kind}-${row.id}`);
-                          setDraft(row.kind === "variable" ? row.value : "");
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Confirm
-                        title={`Delete ${row.name}?`}
-                        description="Checks that read it here fall back to a broader scope's value, or fail without one."
-                        action={row.kind === "secret" ? "Delete secret" : "Delete variable"}
-                        onConfirm={() => remove.mutate(row)}
-                      >
-                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${row.name}`}>
-                          <Trash2 />
-                        </Button>
-                      </Confirm>
-                    </div>
+                id: "name",
+                header: "Name",
+                cell: (row) => <span className="font-mono type-meta font-medium">{row.name}</span>,
+              },
+              {
+                id: "value",
+                header: "Value",
+                grow: true,
+                cell: (row) =>
+                  row.kind === "secret" ? (
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <Lock className="size-3.5" aria-hidden /> Secret, never shown
+                    </span>
+                  ) : (
+                    <span className="block truncate font-mono type-meta" title={row.value}>
+                      {row.value}
+                    </span>
                   ),
               },
-            ]
-          : []),
-      ]}
-    />
+              {
+                id: "updated",
+                header: "Updated",
+                hideBelow: "md",
+                cell: (row) => <Timestamp iso={row.updatedAt} className="text-muted-foreground" />,
+              },
+              ...(canEdit
+                ? [
+                    {
+                      id: "actions",
+                      header: <span className="sr-only">Actions</span>,
+                      align: "end" as const,
+                      cell: (row: Row) => (
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={row.kind === "secret" ? `Replace ${row.name}` : `Edit ${row.name}`}
+                            onClick={() => setEditing(row)}
+                          >
+                            <Pencil />
+                          </Button>
+                          <ConfirmDialog
+                            title={`Delete ${row.name}?`}
+                            description="Checks that read it here fall back to a broader scope's value, or fail without one."
+                            action={row.kind === "secret" ? "Delete secret" : "Delete variable"}
+                            onConfirm={() => remove.mutateAsync(row)}
+                          >
+                            <Button variant="ghost" size="icon-sm" aria-label={`Delete ${row.name}`}>
+                              <Trash2 />
+                            </Button>
+                          </ConfirmDialog>
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        }
+      />
+      {canEdit && (
+        <AddValueDialog
+          org={org}
+          label={label}
+          scope={scope}
+          allowSecrets={secrets !== undefined}
+          open={adding}
+          onOpenChange={setAdding}
+        />
+      )}
+      <EditValueDialog
+        key={editing ? `${editing.kind}-${editing.id}` : "none"}
+        org={org}
+        row={editing}
+        onOpenChange={(open) => !open && setEditing(undefined)}
+      />
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
-import { SettingsLayout } from "#/components/app/settings-nav";
+import { SettingsShell } from "#/components/app/settings";
 
 export const Route = createFileRoute("/_app/$org/settings")({
   staticData: { crumb: "Settings" },
@@ -7,10 +7,9 @@ export const Route = createFileRoute("/_app/$org/settings")({
 });
 
 function Settings() {
-  const { org } = Route.useParams();
   return (
-    <SettingsLayout org={org}>
+    <SettingsShell>
       <Outlet />
-    </SettingsLayout>
+    </SettingsShell>
   );
 }

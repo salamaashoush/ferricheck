@@ -5,7 +5,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { meQuery, mfaQuery, sessionsQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
-import { FormSection } from "#/components/app/form";
+import { SettingsCard } from "#/components/app/settings";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
@@ -103,16 +103,16 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
   const description = "A code from an authenticator app, asked for after your password or GitHub and Google sign-in.";
   if (status.isPending) {
     return (
-      <FormSection title="Two-factor authentication" description={description}>
+      <SettingsCard title="Two-factor authentication" description={description}>
         <Skeleton className="h-8 w-64" />
-      </FormSection>
+      </SettingsCard>
     );
   }
   if (status.error || !status.data) {
     return (
-      <FormSection title="Two-factor authentication" description={description}>
+      <SettingsCard title="Two-factor authentication" description={description}>
         <InlineAlert tone="bad" title="Couldn't load your settings" />
-      </FormSection>
+      </SettingsCard>
     );
   }
   const mfa = status.data;
@@ -127,7 +127,7 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
 
   if (mfa.enabled) {
     return (
-      <FormSection
+      <SettingsCard
         title="Two-factor authentication"
         description={description}
         actions={
@@ -169,13 +169,13 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
           label="Current code or a recovery code"
           description="Needed to make new recovery codes or turn this off."
         />
-      </FormSection>
+      </SettingsCard>
     );
   }
 
   if (setup) {
     return (
-      <FormSection
+      <SettingsCard
         title="Two-factor authentication"
         description="Scan the code with your authenticator app, then enter the code it shows."
         actions={
@@ -207,12 +207,12 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
           </div>
         </div>
         <CodeInput id="mfa-confirm-code" value={code} onChange={setCode} />
-      </FormSection>
+      </SettingsCard>
     );
   }
 
   return (
-    <FormSection
+    <SettingsCard
       title="Two-factor authentication"
       description={description}
       actions={
@@ -243,6 +243,6 @@ export function TwoFactor({ hasPassword }: { hasPassword: boolean }) {
           <FieldDescription>Confirms it is you before an authenticator is tied to the account.</FieldDescription>
         </Field>
       )}
-    </FormSection>
+    </SettingsCard>
   );
 }

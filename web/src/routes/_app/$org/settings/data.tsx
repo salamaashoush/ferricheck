@@ -1,19 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { Download } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { dataControlsQuery, keys, orgQuery } from "#/api/queries";
-import { FormSection } from "#/components/app/form";
-import { Narrow, PageHeader } from "#/components/app/page";
+import { PageHeader } from "#/components/app/page";
+import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-import { ActionError } from "#/components/app/inline-alert";
 
 export const Route = createFileRoute("/_app/$org/settings/data")({
   loader: ({ context, params }) =>
@@ -52,13 +50,51 @@ const DAYS: {
   { key: "auditRetentionDays", label: "Audit log", hint: "Exported or streamed copies are yours to keep." },
 ];
 
-function Data() {
-  const { org } = Route.useParams();
-  const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = organization.role === "owner" || organization.role === "admin";
-  const { plan, effective } = settings;
-  const [controls, setControls] = useState<Controls>(settings.controls);
+type Settings = Schemas["DataSettings"];
+type Days = Record<(typeof DAYS)[number]["key"], number | null>;
+type Capture = Record<"traceCapture" | "videoCapture", Allowance | null>;
+
+const READ_ONLY = "Only owners and admins can change this.";
+
+const daysOf = (controls: Controls): Days => ({
+  runRetentionDays: controls.runRetentionDays ?? null,
+  artifactRetentionDays: controls.artifactRetentionDays ?? null,
+  auditRetentionDays: controls.auditRetentionDays ?? null,
+});
+
+const captureOf = (controls: Controls): Capture => ({
+  traceCapture: controls.traceCapture ?? null,
+  videoCapture: controls.videoCapture ?? null,
+});
+
+/** The API replaces every control at once, so a card sends the saved values of the others beside its own. */
+function useSaveControls<T extends Partial<Controls>>(
+  org: string,
+  controls: Controls,
+  success: string,
+  commit: (saved: Controls) => void,
+) {
+  return useAction(
+    (changes: T) =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/data-controls", {
+          params: { path: { org } },
+          body: { ...controls, ...changes },
+        }),
+      ),
+    {
+      success,
+      invalidates: [[...keys.org(org), "data-controls"]],
+      onSuccess: (saved) => commit(saved.controls),
+      inline: true,
+    },
+  );
+}
+
+function Retention({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { controls, plan, effective } = settings;
+  const { draft, update, dirty, commit } = useDraft(daysOf(controls));
+  const save = useSaveControls<Days>(org, controls, "Retention saved", (saved) => commit(daysOf(saved)));
   const limitOf = {
     runRetentionDays: plan.retentionDays,
     artifactRetentionDays: plan.artifactDays,
@@ -69,111 +105,106 @@ function Data() {
     artifactRetentionDays: effective.artifactDays,
     auditRetentionDays: effective.auditDays,
   };
-  // Each section saves the same controls; which one asked says where a failure shows.
-  const save = useAction(
-    (_section: "retention" | "capture") =>
-      unwrap(api.PUT("/api/v1/orgs/{org}/data-controls", { params: { path: { org } }, body: controls })),
-    {
-      success: "Saved",
-      invalidates: [[...keys.org(org), "data-controls"]],
-      onSuccess: (saved) => setControls(saved.controls),
-      inline: true,
-    },
-  );
-
   return (
-    <Narrow>
+    <SettingsCard
+      title="Retention"
+      description="Anything older is deleted every hour. Blank keeps the plan's maximum."
+      hint={admin ? undefined : READ_ONLY}
+      readOnly={!admin}
+      save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
+      error={save.error}
+      errorTitle="Retention not saved"
+    >
+      {DAYS.map(({ key, label, hint }) => (
+        <Field key={key}>
+          <FieldLabel htmlFor={key}>{label}</FieldLabel>
+          <div className="flex items-center gap-2">
+            <Input
+              id={key}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={limitOf[key]}
+              placeholder={String(limitOf[key])}
+              className="w-28"
+              value={draft[key] ?? ""}
+              onChange={(event) => update({ [key]: event.target.value === "" ? null : Number(event.target.value) })}
+            />
+            <span className="text-muted-foreground">days</span>
+          </div>
+          <FieldDescription>
+            {hint} Now {nowOf[key]} days; your plan allows {limitOf[key]}.
+          </FieldDescription>
+        </Field>
+      ))}
+    </SettingsCard>
+  );
+}
+
+function CaptureLimits({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { controls, plan } = settings;
+  const { draft, update, dirty, commit } = useDraft(captureOf(controls));
+  const save = useSaveControls<Capture>(org, controls, "Capture limits saved", (saved) => commit(captureOf(saved)));
+  return (
+    <SettingsCard
+      title="Capture"
+      description="The most any check may keep, tests included. Checks asking for more are refused when saved, and held to it when they run."
+      hint={admin ? undefined : READ_ONLY}
+      readOnly={!admin}
+      save={{ dirty, pending: save.isPending, onSave: () => save.mutate(draft) }}
+      error={save.error}
+      errorTitle="Capture limits not saved"
+    >
+      {(
+        [
+          { key: "traceCapture", label: "Traces", max: plan.trace },
+          { key: "videoCapture", label: "Video", max: plan.video },
+        ] as const
+      ).map(({ key, label, max }) => (
+        <Field key={key}>
+          <FieldLabel>{label}</FieldLabel>
+          <Select
+            value={draft[key] ?? PLAN}
+            disabled={!admin}
+            onValueChange={(value) => update({ [key]: value === PLAN ? null : (value as Allowance) })}
+          >
+            <SelectTrigger aria-label={label} className="w-full sm:w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={PLAN}>
+                As the plan allows ({ALLOWANCES.find((a) => a.value === max)?.label.toLowerCase()})
+              </SelectItem>
+              {ALLOWANCES.filter((a) => RANK[a.value] <= RANK[max]).map((a) => (
+                <SelectItem key={a.value} value={a.value}>
+                  {a.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      ))}
+    </SettingsCard>
+  );
+}
+
+function Data() {
+  const { org } = Route.useParams();
+  const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const admin = organization.role === "owner" || organization.role === "admin";
+  return (
+    <>
       <PageHeader
         title="Data"
         description="What ferricheck keeps for this organization and for how long, within what your plan allows."
       />
-      <FormSection
-        title="Retention"
-        description="Anything older is deleted every hour. Blank keeps the plan's maximum."
-        actions={
-          admin && (
-            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate("retention")}>
-              Save
-            </Button>
-          )
-        }
-      >
-        {save.variables === "retention" && <ActionError action={save} title="Retention not saved" />}
-        {DAYS.map(({ key, label, hint }) => (
-          <Field key={key}>
-            <FieldLabel htmlFor={key}>{label}</FieldLabel>
-            <div className="flex items-center gap-2">
-              <Input
-                id={key}
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={limitOf[key]}
-                placeholder={String(limitOf[key])}
-                className="w-28"
-                disabled={!admin}
-                value={controls[key] ?? ""}
-                onChange={(event) =>
-                  setControls({ ...controls, [key]: event.target.value === "" ? null : Number(event.target.value) })
-                }
-              />
-              <span className="text-muted-foreground">days</span>
-            </div>
-            <FieldDescription>
-              {hint} Now {nowOf[key]} days; your plan allows {limitOf[key]}.
-            </FieldDescription>
-          </Field>
-        ))}
-      </FormSection>
-
-      <FormSection
-        title="Capture"
-        description="The most any check may keep, tests included. Checks asking for more are refused when saved, and held to it when they run."
-        actions={
-          admin && (
-            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate("capture")}>
-              Save
-            </Button>
-          )
-        }
-      >
-        {save.variables === "capture" && <ActionError action={save} title="Capture limits not saved" />}
-        {(
-          [
-            { key: "traceCapture", label: "Traces", max: plan.trace },
-            { key: "videoCapture", label: "Video", max: plan.video },
-          ] as const
-        ).map(({ key, label, max }) => (
-          <Field key={key}>
-            <FieldLabel>{label}</FieldLabel>
-            <Select
-              value={controls[key] ?? PLAN}
-              disabled={!admin}
-              onValueChange={(value) =>
-                setControls({ ...controls, [key]: value === PLAN ? null : (value as Allowance) })
-              }
-            >
-              <SelectTrigger aria-label={label} className="w-full sm:w-64">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={PLAN}>
-                  As the plan allows ({ALLOWANCES.find((a) => a.value === max)?.label.toLowerCase()})
-                </SelectItem>
-                {ALLOWANCES.filter((a) => RANK[a.value] <= RANK[max]).map((a) => (
-                  <SelectItem key={a.value} value={a.value}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        ))}
-      </FormSection>
-
-      <FormSection
+      <Retention org={org} settings={settings} admin={admin} />
+      <CaptureLimits org={org} settings={settings} admin={admin} />
+      <SettingsCard
         title="Export"
         description="Everything the organization holds, as JSON Lines: checks and their history, alerting, incidents, status pages, members, keys, runs and the audit log. Secret values, tokens and channel credentials stay out."
+        hint={admin ? undefined : "Only owners and admins can download it."}
         actions={
           admin && (
             <Button size="sm" variant="outline" asChild>
@@ -188,7 +219,7 @@ function Data() {
           Artifacts are listed on their runs rather than included. Deleting the organization, on the General page,
           removes them from storage too.
         </p>
-      </FormSection>
-    </Narrow>
+      </SettingsCard>
+    </>
   );
 }

@@ -8,8 +8,8 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { meteredUsageQuery, usageQuery } from "#/api/queries";
 import { ChartLegend, UsageChart, usageLegend } from "#/components/app/charts";
-import { FormSection } from "#/components/app/form";
-import { Narrow, PageHeader, Panel, Section } from "#/components/app/page";
+import { PageHeader } from "#/components/app/page";
+import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { statusLabel } from "#/components/app/status";
@@ -71,7 +71,7 @@ function Billing({ org, usage }: { org: string; usage: Schemas["Usage"] }) {
   if (!usage.billingConfigured) return null;
   const owner = role === "owner";
   return (
-    <FormSection
+    <SettingsCard
       title={`${statusLabel(usage.plan)} plan`}
       description={
         billing === "success"
@@ -96,11 +96,8 @@ function Billing({ org, usage }: { org: string; usage: Schemas["Usage"] }) {
           </>
         )
       }
-    >
-      <p className="text-muted-foreground">
-        {owner ? "Billing is managed by Stripe." : "Only owners can change the plan."}
-      </p>
-    </FormSection>
+      hint={owner ? "Billing is managed by Stripe." : "Only owners can change the plan."}
+    />
   );
 }
 
@@ -124,7 +121,7 @@ function Metered({ org }: { org: string }) {
   const publicKinds = metered.byKind.filter((usage) => usage.public);
   const own = metered.pools.filter((pool) => !pool.public);
   return (
-    <Section
+    <SettingsCard
       id="metered"
       title="Metered this month"
       description={`From ${metered.from} to ${metered.to}. Work on ferricheck's locations is billed by worker time; work the platform lost and ran again is never billed.`}
@@ -137,7 +134,7 @@ function Metered({ org }: { org: string }) {
           { label: "Test results", value: count(metered.testResults) },
         ]}
       />
-      <div className="mt-4 flex flex-col gap-4 rounded-lg border bg-card p-4">
+      <div className="flex flex-col gap-4">
         <Meter label="Browser sessions at once (peak)" used={metered.peakSessions} limit={metered.maxSessions} />
         <p className="text-muted-foreground">
           {count(metered.openSessions)} open now. {count(metered.platformJobs)}{" "}
@@ -145,7 +142,7 @@ function Metered({ org }: { org: string }) {
         </p>
       </div>
       {publicKinds.length > 0 && (
-        <Table aria-label="Worker time by kind" className="mt-4">
+        <Table aria-label="Worker time by kind">
           <TableHeader>
             <TableRow>
               <TableHead>Work</TableHead>
@@ -167,7 +164,7 @@ function Metered({ org }: { org: string }) {
         </Table>
       )}
       {own.length > 0 && (
-        <Table aria-label="Your locations" className="mt-4">
+        <Table aria-label="Your locations">
           <TableHeader>
             <TableRow>
               <TableHead>Your location</TableHead>
@@ -188,7 +185,7 @@ function Metered({ org }: { org: string }) {
           </TableBody>
         </Table>
       )}
-    </Section>
+    </SettingsCard>
   );
 }
 
@@ -197,10 +194,10 @@ function Usage() {
   const { data: usage } = useSuspenseQuery(usageQuery(org));
   const total = usage.days.reduce((sum, day) => sum + day.apiRuns + day.browserRuns, 0);
   return (
-    <Narrow>
+    <>
       <PageHeader title="Usage" meta={[`${statusLabel(usage.plan)} plan`]} />
       <Billing org={org} usage={usage} />
-      <FormSection
+      <SettingsCard
         title="Limits"
         description={`Checks run at most ${interval(usage.limits.minIntervalSeconds)} (browser checks ${interval(
           usage.limits.minBrowserIntervalSeconds,
@@ -209,18 +206,16 @@ function Usage() {
         <Meter label="Checks" used={usage.checks} limit={usage.limits.maxChecks} />
         <Meter label="Browser checks" used={usage.browserChecks} limit={usage.limits.maxBrowserChecks} />
         <Meter label="Members" used={usage.members} limit={usage.limits.maxMembers} />
-      </FormSection>
-      <Section
+      </SettingsCard>
+      <SettingsCard
         id="runs"
         title="Runs, last 30 days"
         description={`${count(total)} runs`}
-        actions={<ChartLegend items={usageLegend} />}
+        headerActions={<ChartLegend items={usageLegend} />}
       >
-        <Panel className="px-2 pt-3 pb-1">
-          <UsageChart days={usage.days} />
-        </Panel>
-      </Section>
+        <UsageChart days={usage.days} />
+      </SettingsCard>
       <Metered org={org} />
-    </Narrow>
+    </>
   );
 }
