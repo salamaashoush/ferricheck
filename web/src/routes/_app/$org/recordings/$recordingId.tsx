@@ -8,7 +8,8 @@ import { keys, locationNamesQuery, recordingQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Section } from "#/components/app/page";
+import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { KeyValue } from "#/components/app/key-value";
 import { MODE_HINT, RecorderControls, StepList } from "#/components/app/recorder/panel";
 import { Screen } from "#/components/app/recorder/screen";
 import type { ScreenHandle } from "#/components/app/recorder/screen";
@@ -17,11 +18,11 @@ import type { Connection } from "#/components/app/recorder/socket";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
-import { Remaining } from "#/components/app/time";
+import { Elapsed, Remaining, Timestamp } from "#/components/app/time";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { useAction } from "#/hooks/use-action";
-import { ms } from "#/lib/format";
+import { count, ms } from "#/lib/format";
 
 type Recording = Schemas["Recording"];
 
@@ -41,9 +42,9 @@ export const Route = createFileRoute("/_app/$org/recordings/$recordingId")({
       context.queryClient.ensureQueryData(recordingQuery(params.org, params.recordingId)),
       context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
     ]);
-    return { crumb: host(recording.url) };
+    return { crumb: `Recording on ${host(recording.url)}` };
   },
-  head: () => ({ meta: [{ title: "Recording · ferricheck" }] }),
+  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Recording"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: RecordingPage,
 });
@@ -79,7 +80,11 @@ function ending(recording: Recording, location: string): { tone: Tone; title: st
     case "cancelled":
       return { tone: "neutral", title: "Recording discarded", detail: "Nothing was kept." };
     case "runner_lost":
-      return { tone: "bad", title: "The runner stopped responding", detail: recording.error ?? undefined };
+      return {
+        tone: "bad",
+        title: "The runner stopped responding",
+        detail: `The runner at ${location} went quiet during the recording, so nothing was kept. Record again to start over.`,
+      };
     case "no_runner":
       return {
         tone: "bad",
@@ -238,19 +243,42 @@ function RecordingPage() {
 function Ended({ recording, location }: { recording: Recording; location: string }) {
   const { tone, title, detail } = ending(recording, location);
   return (
-    <>
-      <InlineAlert tone={tone} title={title}>
-        {detail}
-      </InlineAlert>
-      {recording.spec && (
-        <Section
-          id="spec"
-          title="Spec"
-          description={`${recording.actions.length} recorded actions, as a test ferridriver runs unchanged.`}
-        >
-          <CodeBlock code={recording.spec} language="typescript" label="Copy spec" />
+    <DetailLayout>
+      <DetailMain>
+        <InlineAlert tone={tone} title={title}>
+          {detail}
+        </InlineAlert>
+        {recording.spec && (
+          <Section
+            id="spec"
+            title="Spec"
+            description={`${recording.actions.length} recorded actions, as a test ferridriver runs unchanged.`}
+          >
+            <CodeBlock code={recording.spec} language="typescript" label="Copy spec" />
+          </Section>
+        )}
+      </DetailMain>
+      <DetailRail>
+        <Section id="details" title="Details">
+          <Panel className="p-4">
+            <KeyValue
+              items={[
+                { label: "Location", value: location },
+                ...(recording.device ? [{ label: "Device", value: recording.device }] : []),
+                {
+                  label: "Start URL",
+                  value: <span className="font-mono type-meta break-all">{recording.url}</span>,
+                },
+                { label: "Created", value: <Timestamp iso={recording.createdAt} absolute /> },
+                ...(recording.startedAt && recording.endedAt
+                  ? [{ label: "Length", value: <Elapsed from={recording.startedAt} to={recording.endedAt} /> }]
+                  : []),
+                { label: "Actions recorded", value: count(recording.actions.length) },
+              ]}
+            />
+          </Panel>
         </Section>
-      )}
-    </>
+      </DetailRail>
+    </DetailLayout>
   );
 }

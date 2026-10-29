@@ -526,9 +526,14 @@ export const noticesQuery = (org: string, page: string) =>
   });
 
 export const draftsQuery = (org: string) =>
-  queryOptions({
-    queryKey: keys.drafts(org),
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/drafts", { params: { path: { org }, query: { limit: 50 } } })),
+  infiniteQueryOptions({
+    queryKey: [...keys.drafts(org), "list"],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/drafts", { params: { path: { org }, query: { before: pageParam, limit: 50 } } }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
 export const draftQuery = (org: string, id: string) =>
@@ -538,9 +543,16 @@ export const draftQuery = (org: string, id: string) =>
   });
 
 export const recordingsQuery = (org: string) =>
-  queryOptions({
-    queryKey: keys.recordings(org),
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/recordings", { params: { path: { org }, query: { limit: 20 } } })),
+  infiniteQueryOptions({
+    queryKey: [...keys.recordings(org), "list"],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/recordings", {
+          params: { path: { org }, query: { before: pageParam, limit: 50 } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
 export const recordingQuery = (org: string, id: string) =>

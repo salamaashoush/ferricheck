@@ -1,11 +1,11 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { Schemas } from "#/api/client";
-import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { draftsQuery, keys, locationsQuery, projectsQuery } from "#/api/queries";
-import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
@@ -37,7 +37,8 @@ function Drafts() {
   const queryClient = useQueryClient();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const drafts = useQuery(draftsQuery(org));
+  const drafts = useInfiniteQuery(draftsQuery(org));
+  const rows = drafts.data?.pages.flatMap((page) => page.items);
   const [creating, setCreating] = useCreateDialog();
   const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
@@ -157,12 +158,22 @@ function Drafts() {
       </FormDialog>
       <DataTable
         label="Drafts"
-        rows={drafts.data?.items}
+        rows={rows}
         loading={drafts.isPending}
         error={drafts.error}
         onRetry={() => void drafts.refetch()}
         rowKey={(draft) => draft.id}
         columns={columns(org)}
+        footer={
+          rows && (
+            <LoadMore
+              shown={rows.length}
+              hasMore={!!drafts.hasNextPage}
+              loading={drafts.isFetchingNextPage}
+              onLoad={() => void drafts.fetchNextPage()}
+            />
+          )
+        }
         empty={
           <EmptyState
             icon={Sparkles}
@@ -182,20 +193,24 @@ function Drafts() {
 
 function columns(org: string): Column<Schemas["Draft"]>[] {
   return [
+    { id: "status", header: "Status", width: "w-32", cell: (draft) => <StatusBadge status={draft.status} /> },
     {
       id: "goal",
       header: "Goal",
       grow: true,
       cell: (draft) => (
-        <div className="flex min-w-0 items-baseline gap-3">
-          <Link to="/$org/drafts/$draftId" params={{ org, draftId: draft.id }} className={`truncate ${rowLink}`}>
-            {draft.goal}
-          </Link>
-          <span className="hidden truncate font-mono type-meta text-faint lg:inline">{draft.url}</span>
-        </div>
+        <Link to="/$org/drafts/$draftId" params={{ org, draftId: draft.id }} className={`block truncate ${rowLink}`}>
+          {draft.goal}
+        </Link>
       ),
     },
-    { id: "status", header: "Status", width: "w-32", cell: (draft) => <StatusBadge status={draft.status} /> },
+    {
+      id: "url",
+      header: "Start URL",
+      width: "w-72",
+      hideBelow: "lg",
+      cell: (draft) => <Truncate className="font-mono type-meta text-muted-foreground">{draft.url}</Truncate>,
+    },
     {
       id: "started",
       header: "Started",

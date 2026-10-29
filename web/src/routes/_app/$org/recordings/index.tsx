@@ -1,12 +1,12 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { CircleDot } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, locationNamesQuery, locationsQuery, projectsQuery, recordingsQuery, tunnelsQuery } from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
-import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
@@ -41,7 +41,8 @@ function Recordings() {
   const queryClient = useQueryClient();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const recordings = useQuery(recordingsQuery(org));
+  const recordings = useInfiniteQuery(recordingsQuery(org));
+  const rows = recordings.data?.pages.flatMap((page) => page.items);
   const [creating, setCreating] = useCreateDialog();
   const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
@@ -172,12 +173,22 @@ function Recordings() {
       </FormDialog>
       <DataTable
         label="Recordings"
-        rows={recordings.data?.items}
+        rows={rows}
         loading={recordings.isPending}
         error={recordings.error}
         onRetry={() => void recordings.refetch()}
         rowKey={(recording) => recording.id}
         columns={columns(org, locationName)}
+        footer={
+          rows && (
+            <LoadMore
+              shown={rows.length}
+              hasMore={!!recordings.hasNextPage}
+              loading={recordings.isFetchingNextPage}
+              onLoad={() => void recordings.fetchNextPage()}
+            />
+          )
+        }
         empty={
           <EmptyState
             icon={CircleDot}
@@ -232,35 +243,51 @@ function TunnelField({
   );
 }
 
+function host(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 function columns(org: string, locationName: Map<string, string>): Column<Schemas["Recording"]>[] {
   return [
-    {
-      id: "url",
-      header: "Start URL",
-      grow: true,
-      cell: (recording) => (
-        <Link
-          to="/$org/recordings/$recordingId"
-          params={{ org, recordingId: recording.id }}
-          className={`truncate font-mono type-meta ${rowLink}`}
-        >
-          {recording.url}
-        </Link>
-      ),
-    },
-    {
-      id: "location",
-      header: "Location",
-      hideBelow: "md",
-      cell: (recording) => (
-        <span className="text-muted-foreground">{locationName.get(recording.locationId) ?? "Unknown"}</span>
-      ),
-    },
     {
       id: "status",
       header: "Status",
       width: "w-32",
       cell: (recording) => <StatusBadge status={recording.status} />,
+    },
+    {
+      id: "site",
+      header: "Site",
+      grow: true,
+      cell: (recording) => (
+        <Link
+          to="/$org/recordings/$recordingId"
+          params={{ org, recordingId: recording.id }}
+          className={`block truncate ${rowLink}`}
+        >
+          {host(recording.url)}
+        </Link>
+      ),
+    },
+    {
+      id: "url",
+      header: "Start URL",
+      width: "w-72",
+      hideBelow: "lg",
+      cell: (recording) => <Truncate className="font-mono type-meta text-muted-foreground">{recording.url}</Truncate>,
+    },
+    {
+      id: "location",
+      header: "Location",
+      width: "w-40",
+      hideBelow: "md",
+      cell: (recording) => (
+        <span className="text-muted-foreground">{locationName.get(recording.locationId) ?? "Unknown"}</span>
+      ),
     },
     {
       id: "started",

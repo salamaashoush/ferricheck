@@ -1,12 +1,12 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { CircleCheck, CircleX, Compass, PenLine, Play, RotateCcw, Save } from "lucide-react";
-import { api, unwrap } from "#/api/client";
+import { api, sentence, unwrap } from "#/api/client";
 import { draftQuery, keys } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -19,9 +19,9 @@ import { ms } from "#/lib/format";
 export const Route = createFileRoute("/_app/$org/drafts/$draftId")({
   loader: async ({ context, params }) => {
     const draft = await context.queryClient.ensureQueryData(draftQuery(params.org, params.draftId));
-    return { crumb: draft.goal.length > 48 ? `${draft.goal.slice(0, 47)}…` : draft.goal };
+    return { crumb: draft.goal };
   },
-  head: () => ({ meta: [{ title: "AI draft · ferricheck" }] }),
+  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "AI draft"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: DraftDetail,
 });
@@ -37,6 +37,24 @@ const STEP: Record<string, { icon: typeof Compass; text: string; tone?: Tone }> 
 const SETTLED = new Set(["ready", "failed"]);
 
 type Step = { step: string; at: string; error?: string; durationMs?: number };
+
+/**
+ * A failure as a sentence. The runner passes its own errors through as
+ * JSON ("could not open the page: {"kind":"runtime","message":...}");
+ * the message inside is what a person can act on.
+ */
+function readable(error: string): string {
+  const start = error.indexOf("{");
+  if (start >= 0) {
+    try {
+      const inner = JSON.parse(error.slice(start)) as { message?: unknown };
+      if (typeof inner.message === "string") return sentence(`${error.slice(0, start).trim()} ${inner.message}`);
+    } catch {
+      // Not JSON after all; show it as written.
+    }
+  }
+  return sentence(error);
+}
 
 function DraftDetail() {
   const { org, draftId } = Route.useParams();
@@ -57,18 +75,19 @@ function DraftDetail() {
       Try again
     </Button>
   );
+  const meta = [
+    <StatusBadge key="status" status={draft.status} />,
+    <span key="url" className="min-w-0 font-mono type-meta break-all">
+      {draft.url}
+    </span>,
+    draft.attempts > 0 ? `Attempt ${draft.attempts} of 3` : undefined,
+  ];
   return (
     <Page>
       <PageHeader
         lead={<StatusDot status={draft.status} className="size-2.5" />}
         title={draft.goal}
-        meta={[
-          <StatusBadge key="status" status={draft.status} />,
-          <span key="url" className="font-mono type-meta break-all">
-            {draft.url}
-          </span>,
-          `Attempt ${draft.attempts} of 3`,
-        ]}
+        meta={meta}
         actions={
           draft.status === "ready" ? (
             <Button asChild>
@@ -87,79 +106,71 @@ function DraftDetail() {
           title={
             draft.attempts > 0 ? `No passing script after ${draft.attempts} attempts` : "The draft could not start"
           }
-          className="mb-6"
+          className="mb-8"
         >
-          <span className="whitespace-pre-wrap">{draft.error}</span>
+          {draft.error && <span className="break-words">{readable(draft.error)}</span>}
           <p className="mt-1 text-muted-foreground">
             Try again to explore the page afresh and write a new script, with three more attempts.
           </p>
         </InlineAlert>
       )}
-      <DetailLayout>
-        <DetailMain>
-          <Section id="script" title="Script">
-            {draft.script ? (
-              <CodeBlock code={draft.script} language="typescript" label="Copy script" />
-            ) : (
-              <Panel>
-                <EmptyState
-                  icon={PenLine}
-                  title={working ? "Writing the script" : "No script"}
-                  description={
-                    working
-                      ? "It appears here once the model has read the page and written a test."
-                      : "The model did not produce a script for this goal."
-                  }
-                />
-              </Panel>
-            )}
-          </Section>
-        </DetailMain>
-        <DetailRail label="Progress">
-          <Section id="progress" title="Progress">
-            <Panel className="p-4">
-              <Timeline
-                label="Progress"
-                events={steps.map((step, index) => {
-                  const known =
-                    step.step === "explore" && index > 0
-                      ? { icon: RotateCcw, text: "Started again", tone: undefined }
-                      : (STEP[step.step] ?? { icon: Play, text: step.step });
-                  return {
-                    id: String(index),
-                    icon: known.icon,
-                    tone: known.tone,
-                    at: step.at,
-                    title: (
-                      <>
-                        {known.text}
-                        {step.durationMs != null && (
-                          <span className="text-muted-foreground"> in {ms(step.durationMs)}</span>
-                        )}
-                      </>
-                    ),
-                    body: step.error ? (
-                      <p className="max-h-32 overflow-auto font-mono type-meta whitespace-pre-wrap text-bad-foreground">
-                        {step.error}
-                      </p>
-                    ) : undefined,
-                  };
-                })}
+      {(draft.script || working) && (
+        <Section id="script" title="Script">
+          {draft.script ? (
+            <CodeBlock code={draft.script} language="typescript" label="Copy script" />
+          ) : (
+            <Panel>
+              <EmptyState
+                icon={PenLine}
+                title="Writing the script"
+                description="It appears here once the model has read the page and written a test."
               />
-              {working && (
-                <p className="mt-4 flex items-center gap-2 text-muted-foreground">
-                  <Spinner />
-                  {draft.status === "writing"
-                    ? "Writing…"
-                    : draft.status === "trying"
-                      ? "Running the script…"
-                      : "Exploring…"}
-                </p>
-              )}
             </Panel>
-          </Section>
-        </DetailRail>
-      </DetailLayout>
+          )}
+        </Section>
+      )}
+      <Section id="progress" title="Progress">
+        <Narrow>
+          <Timeline
+            label="Progress"
+            events={steps.map((step, index) => {
+              const known =
+                step.step === "explore" && index > 0
+                  ? { icon: RotateCcw, text: "Started again", tone: undefined }
+                  : (STEP[step.step] ?? { icon: Play, text: step.step });
+              return {
+                id: String(index),
+                icon: known.icon,
+                tone: known.tone,
+                at: step.at,
+                title: (
+                  <>
+                    {known.text}
+                    {step.durationMs != null && (
+                      <span className="text-muted-foreground"> in {ms(step.durationMs)}</span>
+                    )}
+                  </>
+                ),
+                body: step.error ? (
+                  <p className="max-h-32 overflow-auto font-mono type-meta break-words whitespace-pre-wrap text-bad-foreground">
+                    {step.error}
+                  </p>
+                ) : undefined,
+              };
+            })}
+          />
+          {working && (
+            <p className="mt-4 flex items-center gap-2 text-muted-foreground">
+              <Spinner />
+              {draft.status === "writing"
+                ? "Writing…"
+                : draft.status === "trying"
+                  ? "Running the script…"
+                  : "Exploring…"}
+            </p>
+          )}
+        </Narrow>
+      </Section>
     </Page>
   );
 }
