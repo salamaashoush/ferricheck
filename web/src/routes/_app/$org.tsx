@@ -52,7 +52,7 @@ function OrgLayout() {
         Skip to content
       </a>
       <AppSidebar me={me} org={org} back={back} />
-      <SidebarInset>
+      <SidebarInset className="min-w-0">
         <TopBar org={org} role={role} live={live} />
         <div id="main" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
