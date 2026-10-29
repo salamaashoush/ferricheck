@@ -1,18 +1,16 @@
-import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "#/api/client";
-import { keys, locationChecksQuery, locationQuery, orgQuery, secretsQuery } from "#/api/queries";
+import { keys, locationQuery, orgQuery, secretsQuery } from "#/api/queries";
 import type { Location } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
-import { ConfirmDialog, Modal } from "#/components/app/dialog";
-import { READ_ONLY, isAdmin, plural, useLocationPatch } from "#/components/app/locations";
+import { READ_ONLY, isAdmin, useLocationPatch } from "#/components/app/locations";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { TlsFields } from "#/components/app/tls-fields";
 import type { TlsValues } from "#/components/app/tls-fields";
 import { useAction } from "#/hooks/use-action";
-import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
@@ -227,126 +225,6 @@ function Tls({ org, location, readOnly }: { org: string; location: Location; rea
   );
 }
 
-function Pause({ org, location }: { org: string; location: Location }) {
-  const paused = location.status === "paused";
-  const save = useAction(
-    (next: boolean) =>
-      unwrap(
-        api.PATCH("/api/v1/orgs/{org}/locations/{id}", {
-          params: { path: { org, id: location.id } },
-          body: { paused: next },
-        }),
-      ),
-    {
-      success: (updated) => (updated.pausedAt ? `${updated.name} paused` : `${updated.name} resumed`),
-      invalidates: [[...keys.org(org), "locations"]],
-      inline: true,
-    },
-  );
-  return (
-    <SettingsCard
-      id="pause"
-      title="Pause location"
-      description="For planned work on the network: scheduled checks here are skipped without alerting and work asked for here is refused, while its runners stay connected. Maintenance windows are for running but not alerting."
-      hint={
-        paused ? "Paused now." : `${plural(location.checks, "check")} ${location.checks === 1 ? "runs" : "run"} here.`
-      }
-      actions={
-        paused ? (
-          <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(false)}>
-            Resume location
-          </Button>
-        ) : (
-          <ConfirmDialog
-            title={`Pause ${location.name}?`}
-            description={`Scheduled checks here are skipped and work waiting here is called off until you resume it. ${plural(location.checks, "check")} ${location.checks === 1 ? "runs" : "run"} here; runs elsewhere continue.`}
-            action="Pause location"
-            destructive={false}
-            onConfirm={() => save.mutateAsync(true)}
-          >
-            <Button size="sm" variant="outline">
-              Pause location…
-            </Button>
-          </ConfirmDialog>
-        )
-      }
-    />
-  );
-}
-
-function Delete({ org, location }: { org: string; location: Location }) {
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const blocked = location.exclusiveChecks > 0;
-  const checks = useQuery({ ...locationChecksQuery(org, location.id), enabled: open && blocked });
-  const remove = useAction(
-    () => unwrap(api.DELETE("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id: location.id } } })),
-    {
-      success: `${location.name} deleted`,
-      invalidates: [[...keys.org(org), "locations"], keys.checks(org)],
-      onSuccess: () => void navigate({ to: "/$org/settings/locations", params: { org } }),
-      inline: true,
-    },
-  );
-  const only = (checks.data ?? []).filter((check) => check.exclusive);
-  return (
-    <>
-      <SettingsCard
-        id="delete"
-        tone="danger"
-        title="Delete location"
-        description="Removes it from every check and stops its runners' tokens. Run history, reports and suite runs keep its name."
-        hint={
-          blocked
-            ? `${plural(location.exclusiveChecks, "check")} ${location.exclusiveChecks === 1 ? "runs" : "run"} only here; move ${location.exclusiveChecks === 1 ? "it" : "them"} first.`
-            : undefined
-        }
-        actions={
-          <Button size="sm" variant="destructive" onClick={() => setOpen(true)}>
-            Delete location…
-          </Button>
-        }
-      />
-      {blocked ? (
-        <Modal
-          open={open}
-          onOpenChange={setOpen}
-          title={`${location.name} cannot be deleted yet`}
-          description={`${plural(location.exclusiveChecks, "check")} ${location.exclusiveChecks === 1 ? "runs" : "run"} only here. Give ${location.exclusiveChecks === 1 ? "it" : "them"} another location first, or delete ${location.exclusiveChecks === 1 ? "it" : "them"}.`}
-        >
-          <ul className="flex flex-col divide-y rounded-md border">
-            {checks.isPending ? (
-              <li className="px-3 py-2.5 text-muted-foreground">Loading checks…</li>
-            ) : (
-              only.map((check) => (
-                <li key={check.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                  <span className="truncate font-medium">{check.name}</span>
-                  <Link
-                    to="/$org/checks/$checkId/edit"
-                    params={{ org, checkId: check.id }}
-                    className="shrink-0 text-link hover:underline"
-                  >
-                    Edit locations
-                  </Link>
-                </li>
-              ))
-            )}
-          </ul>
-        </Modal>
-      ) : (
-        <ConfirmDialog
-          open={open}
-          onOpenChange={setOpen}
-          title={`Delete ${location.name}?`}
-          description={`It is removed from ${plural(location.checks, "check")}, its ${plural(location.runnersTotal, "runner")} stop working and work waiting here is called off. Run history and reports keep its name. This cannot be undone.`}
-          action="Delete location"
-          onConfirm={() => remove.mutateAsync(undefined)}
-        />
-      )}
-    </>
-  );
-}
-
 function LocationSettings() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
@@ -359,8 +237,6 @@ function LocationSettings() {
       <Isolation org={org} location={location} readOnly={readOnly} />
       <OfflineAlert org={org} location={location} readOnly={readOnly} />
       <Tls org={org} location={location} readOnly={readOnly} />
-      {!readOnly && <Pause org={org} location={location} />}
-      {!readOnly && <Delete org={org} location={location} />}
     </>
   );
 }

@@ -99,7 +99,9 @@ export function NetworkSection({
   const failures = useMemo(() => entries.filter(requestFailed).length, [entries]);
   return (
     <>
-      <PanelToolbar description={`${entries.length} requests, ${failures} failed.`}>
+      <PanelToolbar
+        description={`${entries.length} ${entries.length === 1 ? "request" : "requests"}, ${failures} failed.`}
+      >
         <SegmentedControl
           label="Requests to show"
           size="sm"

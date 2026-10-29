@@ -101,6 +101,7 @@ function TestsTab() {
       <PanelToolbar description="Select a test for its attempts and files.">
         <SegmentedControl
           label="Tests"
+          size="sm"
           value={filter}
           onChange={(next) => navigate({ search: (previous) => ({ ...previous, filter: next }), replace: true })}
           items={[

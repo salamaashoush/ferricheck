@@ -45,7 +45,7 @@ const ROW = { default: "h-11", compact: "h-9" } as const;
 
 /** Header cells: 36px on `sunken`, sticky under the top bar (and a detail page's tab bar), a line under them. */
 const HEAD =
-  "sticky top-[var(--sticky-top,3.5rem)] z-(--z-sticky) h-9 bg-sunken type-label text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]";
+  "z-(--z-sticky) h-9 md:sticky md:top-[var(--sticky-top,3.5rem)] bg-sunken type-label text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]";
 
 /**
  * Stretches a link over its row, so the whole row opens the record while

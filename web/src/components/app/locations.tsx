@@ -1,9 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys } from "#/api/queries";
+import { keys, locationChecksQuery } from "#/api/queries";
 import type { Location, QueueDepth, Runner } from "#/api/queries";
 import { CodeBlock, CopyButton } from "#/components/app/code-block";
 import { ConfirmDialog, DialogField, FormDialog, Modal } from "#/components/app/dialog";
@@ -108,11 +109,14 @@ export function LocationHeader({ org, location, admin }: { org: string; location
       }
       actions={
         manage && (
-          <Button asChild>
-            <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
-              <Plus /> Add a runner
-            </Link>
-          </Button>
+          <>
+            <Button asChild>
+              <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
+                <Plus /> Add a runner
+              </Link>
+            </Button>
+            <LocationMenu org={org} location={location} />
+          </>
         )
       }
     />
@@ -152,6 +156,116 @@ export function useLocationPatch(org: string, location: Location, success: strin
     (body: Schemas["LocationPatch"]) =>
       unwrap(api.PATCH("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id: location.id } }, body })),
     { success, invalidates: [[...keys.org(org), "locations"]], inline: true },
+  );
+}
+
+/**
+ * Pause, resume and delete a location, from its header on every tab. A
+ * location some check runs only at explains what blocks deleting it instead
+ * of asking to confirm.
+ */
+export function LocationMenu({ org, location }: { org: string; location: Location }) {
+  const navigate = useNavigate();
+  const [pausing, setPausing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const paused = location.status === "paused";
+  const blocked = location.exclusiveChecks > 0;
+  const checks = useQuery({ ...locationChecksQuery(org, location.id), enabled: deleting && blocked });
+  const only = (checks.data ?? []).filter((check) => check.exclusive);
+  const pause = useAction(
+    (next: boolean) =>
+      unwrap(
+        api.PATCH("/api/v1/orgs/{org}/locations/{id}", {
+          params: { path: { org, id: location.id } },
+          body: { paused: next },
+        }),
+      ),
+    {
+      success: (updated) => (updated.pausedAt ? `${updated.name} paused` : `${updated.name} resumed`),
+      invalidates: [[...keys.org(org), "locations"]],
+      inline: true,
+    },
+  );
+  const remove = useAction(
+    () => unwrap(api.DELETE("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id: location.id } } })),
+    {
+      success: `${location.name} deleted`,
+      invalidates: [[...keys.org(org), "locations"], keys.checks(org)],
+      onSuccess: () => void navigate({ to: "/$org/settings/locations", params: { org } }),
+      inline: true,
+    },
+  );
+  const here = `${plural(location.checks, "check")} ${location.checks === 1 ? "runs" : "run"} here`;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="icon" aria-label="More actions">
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {paused ? (
+            <DropdownMenuItem onSelect={() => pause.mutate(false)}>
+              <Play /> Resume location
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={() => setPausing(true)}>
+              <Pause /> Pause location…
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
+            <Trash2 /> Delete location…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ConfirmDialog
+        open={pausing}
+        onOpenChange={setPausing}
+        title={`Pause ${location.name}?`}
+        description={`Scheduled checks here are skipped without alerting and work waiting here is called off until you resume it, while its runners stay connected. ${here}; runs elsewhere continue. For running without alerting, use a maintenance window instead.`}
+        action="Pause location"
+        destructive={false}
+        onConfirm={() => pause.mutateAsync(true)}
+      />
+      {blocked ? (
+        <Modal
+          open={deleting}
+          onOpenChange={setDeleting}
+          title={`${location.name} cannot be deleted yet`}
+          description={`${plural(location.exclusiveChecks, "check")} ${location.exclusiveChecks === 1 ? "runs" : "run"} only here. Give ${location.exclusiveChecks === 1 ? "it" : "them"} another location first, or delete ${location.exclusiveChecks === 1 ? "it" : "them"}.`}
+        >
+          <ul className="flex flex-col divide-y rounded-md border">
+            {checks.isPending ? (
+              <li className="px-3 py-2.5 text-muted-foreground">Loading checks…</li>
+            ) : (
+              only.map((check) => (
+                <li key={check.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <span className="truncate font-medium">{check.name}</span>
+                  <Link
+                    to="/$org/checks/$checkId/edit"
+                    params={{ org, checkId: check.id }}
+                    className="shrink-0 text-link hover:underline"
+                  >
+                    Edit locations
+                  </Link>
+                </li>
+              ))
+            )}
+          </ul>
+        </Modal>
+      ) : (
+        <ConfirmDialog
+          open={deleting}
+          onOpenChange={setDeleting}
+          title={`Delete ${location.name}?`}
+          description={`It is removed from ${plural(location.checks, "check")}, its ${plural(location.runnersTotal, "runner")} stop working and work waiting here is called off. Run history and reports keep its name. This cannot be undone.`}
+          action="Delete location"
+          onConfirm={() => remove.mutateAsync(undefined)}
+        />
+      )}
+    </>
   );
 }
 

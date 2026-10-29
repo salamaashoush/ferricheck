@@ -430,7 +430,9 @@ thing; a panel that grows its own stack of headed sections is two tabs.
 **Above the tabs**, in the layout route, and the same on every tab:
 
 - PageHeader: status lead, title (the object's name), the meta row of key
-  facts, and the page actions.
+  facts, and the page actions. Actions on the whole object (pause, delete,
+  revoke) sit in its overflow menu there, as a check's do, never in a card
+  at the foot of a Settings tab.
 - The one condition that needs attention, as an InlineAlert (an open
   incident, muted alerts, unreviewed screenshots, a paused location) or a
   Verdict on a run.

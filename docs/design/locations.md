@@ -129,9 +129,10 @@ Settings
   pause or resume, and revoke); Queue (the waiting work by what it needs);
   Scaling (the autoscaler signal with its URL for KEDA, and the warm floor
   with its time zone and windows); Settings (name and region with the ID
-  read-only, isolation, the offline alert, TLS defaults, pause, and
-  delete, which shows the checks that block it instead of a confirm
-  button). Shared locations have no Runners, Scaling or Settings.
+  read-only, isolation, the offline alert and TLS defaults). Pause and
+  delete act on the whole location, so they sit in the header's menu on
+  every tab; delete shows the checks that block it instead of a confirm
+  button. Shared locations have no Runners, Scaling or Settings.
 - **A runner** is a detail page too: status, version, platform and
   connection time; pause and a menu to rename and revoke; the one
   condition (revoked, paused, waiting to connect, outdated with how to

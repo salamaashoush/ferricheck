@@ -108,7 +108,8 @@ test("a runner and its location can be renamed and paused, and both resume", asy
   await expect(page.getByRole("heading", { level: 1, name: "Head office" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByText("Head office")).toBeVisible();
 
-  await page.getByRole("button", { name: "Pause location…" }).click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Pause location…" }).click();
   await page
     .getByRole("alertdialog", { name: "Pause Head office?" })
     .getByRole("button", { name: "Pause location" })
@@ -145,7 +146,8 @@ test("a location is not deleted while a check runs only there, then is", async (
   const check = ((await created.json()) as { id: string }).id;
 
   await open(page, `/${org}/settings/locations/${location}/settings`);
-  await page.getByRole("button", { name: "Delete location…" }).click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete location…" }).click();
   const refused = page.getByRole("dialog", { name: "Lab cannot be deleted yet" });
   await expect(refused.getByText("Intranet login")).toBeVisible();
   await expect(refused.getByRole("link", { name: "Edit locations" })).toBeVisible();
@@ -156,7 +158,8 @@ test("a location is not deleted while a check runs only there, then is", async (
   expect(removed.ok()).toBe(true);
   await page.reload();
   await ready(page);
-  await page.getByRole("button", { name: "Delete location…" }).click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete location…" }).click();
   await page.getByRole("alertdialog", { name: "Delete Lab?" }).getByRole("button", { name: "Delete location" }).click();
   await expect(page.getByText("Lab deleted")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Locations" })).toBeVisible();
