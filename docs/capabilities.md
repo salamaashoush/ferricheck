@@ -26,6 +26,21 @@ older end-to-end tests, and `api.rs`, `execution.rs`, `governance.rs` for
 what needs no browser. The check form's options and the video player are
 covered by `web/e2e/browser-options.test.ts` and `web/e2e/video.test.ts`.
 
+## Scripts
+
+| Capability | Check form | API field | Suite | Test |
+|---|---|---|---|---|
+| A plain script, the journey alone | Script, Plain script | `config.style: script` | `[test] scriptMatch` | `e2e.rs` `plain_scripts_run_as_checks_with_the_check_api`, `web/e2e/plain-scripts.test.ts` |
+| A test file, each test a result | Script, Test file | `config.style: test` (or absent) | `[test] testMatch` | `e2e.rs` `browser_checks_run_through_ferridriver` |
+| A plain script in a sandbox | as above | as above | none | `e2e.rs` `plain_scripts_run_in_a_sandbox` |
+| Numbers and notes on the run | the script: `check.metric()`, `check.note()` | none | the extension's annotations | `e2e.rs` `plain_scripts_run_as_checks_with_the_check_api` |
+| Headers for some hosts only | the script: `check.setHeaders(headers, { hosts })` | none | none | same test |
+| Completion of the check API and a plain script's globals | the editor | `GET /api/v1/editor/types` | none | `api.rs` `the_editor_knows_the_globals_of_each_script_style`, `web/e2e/plain-scripts.test.ts` |
+
+New checks, recordings and AI drafts are plain scripts; a check saved with
+no `style` is a test file. `docs/scripting.md` has the reasons, the check
+API and how it compares with Catchpoint's.
+
 ## Browsers and emulation
 
 | Capability | Check form | API field | Suite | Browsers | Test |

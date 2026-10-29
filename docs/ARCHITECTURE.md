@@ -2,8 +2,9 @@
 
 ferricheck runs synthetic checks against websites and APIs on a schedule,
 opens incidents when they fail, and tells people. Browser checks are
-ferridriver test files; an LLM writes them from a goal and diagnoses them when
-they fail, but never sits in the run path: a scheduled run is a plain script.
+ferridriver scripts, a plain script of steps or a test file; an LLM writes
+them from a goal and diagnoses them when they fail, but never sits in the
+run path: a scheduled run is a plain script.
 
 ## Processes
 
@@ -607,6 +608,15 @@ A browser check's script is a one-file suite of its own: its tests are
 with it, and every attempt of every test is a `test_results` row, so flake,
 duration history and the test page are one implementation for monitors and
 suites.
+
+**Styles.** A check's `style` says how its script is written. A plain
+script (`script`) is written as `check.ts` and named under ferridriver's
+`[test] scriptMatch`, which runs it as one test whose top level is the
+body; a test file (`test`, and every check saved before styles) is
+`check.test.ts` under `testMatch`. Either way the runner writes the check
+API beside it as an extension (`ferricheck-core/src/check_api`), whose
+`check.metric` and `check.note` travel as annotations on the test's result
+and become the run's `metrics` and `notes`, redacted. See `scripting.md`.
 
 **Running.** The runner runs a check the way it runs a suite unit, sharing
 the code that follows ferridriver's stream, matches events to tests,
