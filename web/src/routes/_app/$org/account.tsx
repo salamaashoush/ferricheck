@@ -4,7 +4,7 @@ import { useState } from "react";
 import { LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { meQuery, sessionsQuery } from "#/api/queries";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, Truncate } from "#/components/app/data-table";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
@@ -186,11 +186,17 @@ function Sessions() {
               cell: (session) => (
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Monitor className="size-4 shrink-0 text-faint" />
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate">{session.userAgent ?? "Unknown client"}</span>
-                    <span className="truncate font-mono type-meta text-faint">{session.ip ?? "Unknown address"}</span>
-                  </div>
+                  <Truncate>{session.userAgent ?? "Unknown client"}</Truncate>
                 </div>
+              ),
+            },
+            {
+              id: "address",
+              header: "Address",
+              hideBelow: "md",
+              width: "w-36",
+              cell: (session) => (
+                <span className="font-mono type-meta text-muted-foreground">{session.ip ?? "Unknown"}</span>
               ),
             },
             {

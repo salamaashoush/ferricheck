@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { BellRing, Pencil, Plus, RotateCw, Send, Trash2 } from "lucide-react";
@@ -16,7 +17,7 @@ import {
 } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
-import { DataTable, LoadMore } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { EscalationPolicies } from "#/components/app/escalation-policies";
 import { retireServerError, useAppForm, withForm } from "#/components/app/form";
@@ -1028,19 +1029,34 @@ function Alerts() {
               {
                 id: "name",
                 header: "Channel",
-                grow: true,
+                width: "w-48 max-w-48",
                 cell: (channel) => (
-                  <div className="flex min-w-0 flex-col">
+                  <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate font-medium">{channel.name}</span>
-                    <span className="truncate type-meta text-faint">
-                      {channel.summary}
-                      {channel.events.length > 0 &&
-                        `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
-                    </span>
                     {channel.disabledReason && (
-                      <span className="truncate type-meta text-bad-foreground">Off: {channel.disabledReason}</span>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="shrink-0" tabIndex={0}>
+                            <StatusBadge status="failed" label="Off" />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{channel.disabledReason}</TooltipContent>
+                      </Tooltip>
                     )}
-                  </div>
+                  </span>
+                ),
+              },
+              {
+                id: "summary",
+                header: "Sends to",
+                grow: true,
+                hideBelow: "md",
+                cell: (channel) => (
+                  <Truncate className="text-muted-foreground">
+                    {channel.summary}
+                    {channel.events.length > 0 &&
+                      `; ${channel.events.length} event${channel.events.length === 1 ? "" : "s"}`}
+                  </Truncate>
                 ),
               },
               {

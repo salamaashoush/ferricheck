@@ -5,7 +5,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, maintenanceQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
-import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { WindowStatus, describeScope, describeWhen } from "#/components/app/maintenance-form";
@@ -42,20 +42,26 @@ function Maintenance() {
     {
       id: "name",
       header: "Window",
-      grow: true,
+      width: "w-64 max-w-64",
       cell: (window) => (
-        <div className="flex min-w-0 flex-col">
-          <Link
-            to="/$org/maintenance/$windowId"
-            params={{ org, windowId: window.id }}
-            className={`truncate font-medium ${rowLink}`}
-          >
-            {window.name}
-          </Link>
-          <span className="truncate type-meta text-faint">
-            {describeScope(window, (id) => checkName.get(id) ?? "Deleted check")}
-          </span>
-        </div>
+        <Link
+          to="/$org/maintenance/$windowId"
+          params={{ org, windowId: window.id }}
+          className={`block truncate font-medium ${rowLink}`}
+        >
+          {window.name}
+        </Link>
+      ),
+    },
+    {
+      id: "scope",
+      header: "Covers",
+      grow: true,
+      hideBelow: "md",
+      cell: (window) => (
+        <Truncate className="text-muted-foreground">
+          {describeScope(window, (id) => checkName.get(id) ?? "Deleted check")}
+        </Truncate>
       ),
     },
     {

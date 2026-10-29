@@ -25,7 +25,7 @@ export function EmptyState({
 }) {
   if (variant === "inline") {
     return (
-      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-muted-foreground", className)}>
+      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-6 py-3 text-muted-foreground", className)}>
         <span>
           <span className="font-medium text-foreground">{title}</span>
           {description && <> {description}</>}

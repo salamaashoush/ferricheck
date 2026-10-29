@@ -5,7 +5,7 @@ import { checksQuery, locationsQuery, overviewQuery, projectsQuery } from "#/api
 import type { Schemas } from "#/api/client";
 import { ChartLegend, RunsChart, runsLegend } from "#/components/app/charts";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
-import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -34,16 +34,6 @@ export const Route = createFileRoute("/_app/$org/")({
 
 function plural(n: number, word: string) {
   return `${count(n)} ${word}${n === 1 ? "" : "s"}`;
-}
-
-function NewCheck({ org }: { org: string }) {
-  return (
-    <Button asChild>
-      <Link to="/$org/checks/new" params={{ org }}>
-        <Plus /> New check
-      </Link>
-    </Button>
-  );
 }
 
 function Overview() {
@@ -93,11 +83,7 @@ function Overview() {
 
   return (
     <Page>
-      <PageHeader
-        title="Overview"
-        meta={[plural(counts.total, "check"), plural(locations.length, "location")]}
-        actions={<NewCheck org={org} />}
-      />
+      <PageHeader title="Overview" meta={[plural(counts.total, "check"), plural(locations.length, "location")]} />
 
       {attention.length > 0 ? (
         <InlineAlert
@@ -210,31 +196,40 @@ function incidentColumns(org: string, checks: { id: string; name: string }[]): C
     {
       id: "incident",
       header: "Incident",
-      className: "whitespace-normal",
+      width: "w-60 max-w-60",
       cell: (i) => (
-        <div className="flex min-w-0 items-baseline gap-2">
-          <Link to="/$org/incidents/$incidentId" params={{ org, incidentId: i.id }} className={`shrink-0 ${rowLink}`}>
-            {i.checkId ? (name.get(i.checkId) ?? "Deleted check") : i.title}
-          </Link>
-          {i.checkId && (
-            <span className="hidden truncate text-muted-foreground md:inline">
-              {i.title.replace(/^.*? is failing: /, "")}
-            </span>
-          )}
-        </div>
+        <Link
+          to="/$org/incidents/$incidentId"
+          params={{ org, incidentId: i.id }}
+          className={`block truncate ${rowLink}`}
+        >
+          {i.checkId ? (name.get(i.checkId) ?? "Deleted check") : i.title}
+        </Link>
       ),
+    },
+    {
+      id: "cause",
+      header: "Cause",
+      grow: true,
+      hideBelow: "md",
+      cell: (i) =>
+        i.checkId ? (
+          <Truncate className="text-muted-foreground">{i.title.replace(/^.*? is failing: /, "")}</Truncate>
+        ) : null,
     },
     {
       id: "duration",
       header: "Duration",
       align: "end",
       hideBelow: "sm",
+      width: "w-28",
       cell: (i) => <Elapsed from={i.openedAt} to={i.resolvedAt} />,
     },
     {
       id: "opened",
       header: "Opened",
       align: "end",
+      width: "w-32",
       cell: (i) => <Timestamp iso={i.openedAt} className={`text-muted-foreground ${aboveRowLink}`} />,
     },
   ];

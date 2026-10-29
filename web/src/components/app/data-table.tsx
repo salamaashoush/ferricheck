@@ -158,14 +158,15 @@ export function DataTable<T>({
   if (!loading && rows && rows.length === 0 && empty) {
     return <div className={frame}>{empty}</div>;
   }
-  const edge = "first:pl-4 last:pr-4";
+  // Inside a card the table's edges line up with the card's 24px padding.
+  const edge = bare ? "first:pl-6 last:pr-6" : "first:pl-4 last:pr-4";
   return (
     <div className={frame}>
       <table aria-label={label} aria-busy={loading || undefined} className="w-full caption-bottom text-sm">
         <TableHeader className="[&_tr]:border-b-0">
           <TableRow className="hover:bg-transparent">
             {selection && (
-              <TableHead scope="col" className={cn(HEAD, "w-10 pr-0 pl-4")}>
+              <TableHead scope="col" className={cn(HEAD, "w-10 pr-0", bare ? "pl-6" : "pl-4")}>
                 <SelectAll rows={rows ?? []} rowKey={rowKey} selection={selection} label={label} />
               </TableHead>
             )}
@@ -211,7 +212,7 @@ export function DataTable<T>({
           {loading || !rows
             ? Array.from({ length: skeletonRows }, (_, i) => (
                 <TableRow key={i} className={cn(height, "hover:bg-transparent")}>
-                  {selection && <TableCell className="w-10 pr-0 pl-4" />}
+                  {selection && <TableCell className={cn("w-10 pr-0", bare ? "pl-6" : "pl-4")} />}
                   {columns.map((column) => (
                     <TableCell
                       key={column.id}
@@ -233,7 +234,7 @@ export function DataTable<T>({
                     data-state={selection?.selected.has(key) ? "selected" : undefined}
                   >
                     {selection && (
-                      <TableCell className="w-10 pr-0 pl-4">
+                      <TableCell className={cn("w-10 pr-0", bare ? "pl-6" : "pl-4")}>
                         <Checkbox
                           aria-label="Select row"
                           className={aboveRowLink}

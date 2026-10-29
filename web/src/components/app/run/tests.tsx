@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { SuiteAttempt, SuiteTest } from "#/api/queries";
-import { DataTable, rowLink } from "#/components/app/data-table";
+import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { Section } from "#/components/app/page";
 import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
@@ -55,15 +55,24 @@ export function RunTests({
       header: "Test",
       grow: true,
       cell: (test) => (
-        <div className="flex min-w-0 flex-col py-1">
-          <button type="button" onClick={() => onSelect(test.testId)} className={cn("truncate text-left", rowLink)}>
-            {testTitle(test.titlePath)}
-          </button>
-          {test.error && test.outcome !== "passed" && test.outcome !== "flaky" && (
-            <span className={cn("truncate type-meta", TEXT.bad)}>{test.error.split("\n")[0]}</span>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => onSelect(test.testId)}
+          className={cn("block max-w-full truncate", rowLink)}
+        >
+          {testTitle(test.titlePath)}
+        </button>
       ),
+    },
+    {
+      id: "error",
+      header: "Failure",
+      hideBelow: "lg",
+      width: "w-96 max-w-96",
+      cell: (test) =>
+        test.error && test.outcome !== "passed" && test.outcome !== "flaky" ? (
+          <Truncate className={TEXT.bad}>{test.error.split("\n")[0]}</Truncate>
+        ) : null,
     },
     {
       id: "attempts",

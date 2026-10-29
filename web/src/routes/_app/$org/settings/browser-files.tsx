@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { FileJson, Plus, Trash2, Upload } from "lucide-react";
@@ -6,7 +7,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { browserFilesQuery, keys, projectsQuery } from "#/api/queries";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { size } from "#/components/app/run/common";
@@ -310,57 +311,72 @@ function BrowserFiles() {
               {
                 id: "name",
                 header: "Name",
+                width: "w-48 max-w-48",
+                cell: (file) => <Truncate className="font-mono type-meta font-medium">{file.name}</Truncate>,
+              },
+              {
+                id: "project",
+                header: "Project",
+                hideBelow: "lg",
+                width: "w-32 max-w-32",
                 cell: (file) => (
-                  <div className="flex min-w-0 flex-col py-1">
-                    <span className="truncate font-mono type-meta font-medium">{file.name}</span>
-                    <span className="truncate type-meta text-muted-foreground">
-                      {KINDS[file.kind].label}, {projectName.get(file.projectId) ?? "a project"}
-                    </span>
-                  </div>
+                  <Truncate className="text-muted-foreground">{projectName.get(file.projectId) ?? ""}</Truncate>
                 ),
+              },
+              {
+                id: "kind",
+                header: "Kind",
+                hideBelow: "xl",
+                width: "w-32",
+                cell: (file) => <span className="text-muted-foreground">{KINDS[file.kind].label}</span>,
               },
               {
                 id: "holds",
                 header: "Holds",
                 grow: true,
                 hideBelow: "sm",
-                cell: (file) => (
-                  <div className="flex min-w-0 flex-col py-1">
-                    <span className="truncate text-muted-foreground">{holds(file)}</span>
-                    <span className="truncate type-meta text-faint">
-                      {file.usedBy.length === 0 ? (
-                        "No check uses it"
-                      ) : (
-                        <>
-                          Used by{" "}
-                          {file.usedBy.map((check, index) => (
-                            <span key={check.id}>
-                              {index > 0 && ", "}
-                              <Link
-                                to="/$org/checks/$checkId"
-                                params={{ org, checkId: check.id }}
-                                className="text-link hover:underline"
-                              >
-                                {check.name}
-                              </Link>
+                cell: (file) => <Truncate className="text-muted-foreground">{holds(file)}</Truncate>,
+              },
+              {
+                id: "used",
+                header: "Used by",
+                width: "w-44 max-w-44",
+                cell: (file) =>
+                  file.usedBy.length === 0 ? (
+                    <span className="text-faint">No check uses it</span>
+                  ) : (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Link
+                        to="/$org/checks/$checkId"
+                        params={{ org, checkId: file.usedBy[0]!.id }}
+                        className="min-w-0 truncate text-link hover:underline"
+                      >
+                        {file.usedBy[0]!.name}
+                      </Link>
+                      {file.usedBy.length > 1 && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="shrink-0 text-muted-foreground tabular-nums" tabIndex={0}>
+                              +{file.usedBy.length - 1}
                             </span>
-                          ))}
-                        </>
+                          </TooltipTrigger>
+                          <TooltipContent>{file.usedBy.map((check) => check.name).join(", ")}</TooltipContent>
+                        </Tooltip>
                       )}
                     </span>
-                  </div>
-                ),
+                  ),
               },
               {
                 id: "size",
                 header: "Size",
                 align: "end",
-                hideBelow: "md",
+                hideBelow: "xl",
                 cell: (file) => <span className="text-muted-foreground tabular-nums">{size(file.size)}</span>,
               },
               {
                 id: "updated",
                 header: "Updated",
+                align: "end",
                 hideBelow: "md",
                 cell: (file) => <Timestamp iso={file.updatedAt} className="text-muted-foreground" />,
               },

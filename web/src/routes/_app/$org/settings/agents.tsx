@@ -8,7 +8,7 @@ import { agentsQuery, keys } from "#/api/queries";
 import { scopeSummary } from "#/lib/scopes";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog } from "#/components/app/dialog";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
@@ -96,12 +96,12 @@ function Agents() {
                 header: "Agent",
                 grow: true,
                 cell: (agent) => (
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium">{agent.clientName}</span>
-                    <span className="truncate type-meta text-faint">
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="shrink-0 font-medium">{agent.clientName}</span>
+                    <Truncate className="text-muted-foreground">
                       {agent.clientHost ?? `Self-registered, returns to ${agent.redirectHost}`}
-                    </span>
-                  </div>
+                    </Truncate>
+                  </span>
                 ),
               },
               ...(someoneElse

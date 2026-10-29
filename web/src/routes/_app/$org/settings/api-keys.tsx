@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { cn } from "cn";
 import { apiKeysQuery, keys, projectsQuery } from "#/api/queries";
 import { scopeSummary } from "#/lib/scopes";
 import type { Scope } from "#/lib/scopes";
@@ -86,12 +85,10 @@ function Access({ apiKey, projectName }: { apiKey: Schemas["ApiKey"]; projectNam
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="flex min-w-0 flex-col">
-          <span className={cn("truncate text-muted-foreground", apiKey.scoped && "font-mono type-meta")}>{label}</span>
+        <span className="block min-w-0 truncate text-muted-foreground">
+          {label}
           {limited && (
-            <span className="truncate type-meta text-faint">
-              {limited.length === 1 ? limited[0] : `${limited.length} projects`}
-            </span>
+            <span className="text-faint"> in {limited.length === 1 ? limited[0] : `${limited.length} projects`}</span>
           )}
         </span>
       </TooltipTrigger>

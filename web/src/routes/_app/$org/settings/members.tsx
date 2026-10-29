@@ -1,4 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { initials } from "#/components/app/app-sidebar";
+import { Badge } from "#/components/ui/badge";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { FolderLock, ShieldCheck, Trash2, UserPlus } from "lucide-react";
@@ -8,7 +11,7 @@ import { invitationsQuery, keys, meQuery, membersQuery, projectsQuery } from "#/
 import { StatusBadge } from "#/components/app/status";
 import { Checkbox } from "#/components/ui/checkbox";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, Truncate } from "#/components/app/data-table";
 import { PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard } from "#/components/app/settings";
@@ -107,26 +110,41 @@ function Members() {
                 header: "Name",
                 grow: true,
                 cell: (member) => (
-                  <div className="flex min-w-0 flex-col">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate font-medium">
-                        {member.name}{" "}
-                        {member.userId === me.user.id && (
-                          <span className="font-normal text-muted-foreground">(you)</span>
-                        )}
-                      </span>
-                      {member.suspended && <StatusBadge status="suspended" className="type-meta" />}
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      aria-hidden
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted type-label text-muted-foreground"
+                    >
+                      {initials(member.name)}
                     </span>
-                    <span className="truncate type-meta text-faint">{member.email}</span>
+                    <span className="truncate font-medium">{member.name}</span>
+                    {member.userId === me.user.id && <span className="shrink-0 text-muted-foreground">(you)</span>}
+                    {member.suspended && <StatusBadge status="suspended" className="shrink-0" />}
                     {member.restricted && (
-                      <span className="truncate type-meta text-muted-foreground">
-                        {member.projects.length === 0
-                          ? "No projects"
-                          : `Only ${member.projects.map((p) => `${projectName(p.projectId)} (${roleText(p.role)})`).join(", ")}`}
-                      </span>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
+                            {member.projects.length === 0
+                              ? "No projects"
+                              : `${member.projects.length} ${member.projects.length === 1 ? "project" : "projects"}`}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {member.projects.length === 0
+                            ? "Restricted to no projects yet"
+                            : `Only ${member.projects.map((p) => `${projectName(p.projectId)} (${roleText(p.role)})`).join(", ")}`}
+                        </TooltipContent>
+                      </Tooltip>
                     )}
-                  </div>
+                  </span>
                 ),
+              },
+              {
+                id: "email",
+                header: "Email",
+                hideBelow: "lg",
+                width: "w-56 max-w-56",
+                cell: (member) => <Truncate className="text-muted-foreground">{member.email}</Truncate>,
               },
               {
                 id: "mfa",
