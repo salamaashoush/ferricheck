@@ -47,7 +47,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   expect(next).toMatch(/^fct_/);
   expect(next).not.toBe(token);
 
-  await open(page, `/${org}/checks/new`);
+  await open(page, `/${org}/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Intranet health");
   await page.getByLabel("URL").fill("http://api.example.com:9000/health");
   // The sticky action bar covers the bottom of the viewport, where a scrolled-to control lands.

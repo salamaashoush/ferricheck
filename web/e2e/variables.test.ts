@@ -41,14 +41,15 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await expect(staging.getByText("Secret, never shown")).toBeVisible();
   await expect(page.getByText("s3cr3t-staging")).toHaveCount(0);
 
-  await open(page, `/${org}/checks/new`);
+  await open(page, `/${org}/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Sign-in page (staging)");
   await page.getByRole("combobox", { name: "Environment" }).click();
   await page.getByRole("option", { name: "staging" }).click();
   await page.getByLabel("URL").fill("{{BASE_URL}}/login");
-  await expect(page.getByText("with the values of staging")).toBeVisible();
   await page.getByRole("button", { name: "Run test" }).click();
-  await expect(page.getByRole("region", { name: "Test" }).getByText("Passed").first()).toBeVisible();
+  const results = page.getByRole("region", { name: "Test results" });
+  await expect(results.getByText("with the values of staging")).toBeVisible();
+  await expect(results.getByText("Passed").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Create check" }).click();
   await expect(page.getByRole("heading", { name: "Sign-in page (staging)" })).toBeVisible();

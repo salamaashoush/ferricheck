@@ -26,7 +26,7 @@ test("a recording made in the browser becomes a check that passes", async ({ pag
 
   await page.getByRole("link", { name: "Use as check" }).click();
   await expect(page.getByRole("heading", { name: "New check" })).toBeVisible();
-  const trial = page.locator("section[aria-labelledby=test-heading]");
-  await trial.getByRole("button", { name: "Run test" }).click();
+  await page.getByRole("button", { name: "Run test" }).click();
+  const trial = page.getByRole("region", { name: "Test results" });
   await expect(trial.getByText("Passed")).toBeVisible({ timeout: 90000 });
 });

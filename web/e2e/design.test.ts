@@ -1,5 +1,5 @@
 import { test, expect } from "@ferridriver/test";
-import { open, ready, signUp, unique } from "./support";
+import { apiUrl, open, ready, signUp, unique } from "./support";
 
 test("settings replace the main navigation, and its Settings title leads back", async ({ page }) => {
   const org = await signUp(page, "Navigation");
@@ -72,9 +72,11 @@ test("a dialog keeps a refused submit open with the reason, and closes on succes
   await trigger.click();
   await dialog.getByLabel("Email").fill("not an address");
   await dialog.getByRole("button", { name: "Send invitation" }).click();
-  const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("Invitation not sent");
-  await expect(alert).toContainText("That is not an email address.");
+  // The reason names the field, so it lands on the field rather than over the form.
+  await expect(dialog.getByLabel("Email")).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByLabel("Email")).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveText("That is not an email address.");
+  await expect(dialog.getByText("Invitation not sent")).toHaveCount(0);
   await expect(dialog).toBeVisible();
 
   const email = `jordan-${unique()}@example.com`;
@@ -115,4 +117,107 @@ test("a settings card saves only once changed, and shows a refused save inside i
   await expect(
     page.getByRole("form", { name: "Organization URL" }).getByRole("button", { name: "Save" }),
   ).toBeDisabled();
+});
+
+test("the breadcrumb starts at the sidebar toggle and ends on the page the heading names", async ({ page }) => {
+  const org = await signUp(page, "Trail");
+  await open(page, `/${org}/checks/new?kind=http`);
+  await page.getByLabel("Name").fill("Trail check");
+  await page.getByLabel("URL").fill("https://example.com/");
+  await page.getByRole("button", { name: "Create check" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Trail check" })).toBeVisible();
+  await open(page, `${new URL(page.url()).pathname}/edit`);
+
+  const trail = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(trail.getByRole("listitem")).toHaveText(["Checks", "Trail check", "Edit check"]);
+  await expect(trail.getByRole("link", { name: "Checks" })).toBeVisible();
+  const current = trail.locator("[aria-current=page]");
+  await expect(current).toHaveText("Edit check");
+  await expect(trail.getByRole("link", { name: "Edit check" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit check");
+
+  // From the start edge: the trail begins right after the toggle, not in the middle of the bar.
+  const toggle = await page.locator("header").getByRole("button", { name: "Toggle Sidebar" }).boundingBox();
+  const first = await trail.getByRole("link", { name: "Checks" }).boundingBox();
+  expect(first!.x - (toggle!.x + toggle!.width)).toBeLessThan(40);
+});
+
+test("list filters live in the URL and survive a reload", async ({ page }) => {
+  const org = await signUp(page, "Filters");
+  const headers = { origin: new URL(page.url()).origin };
+  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
+  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  for (const [name, kind, config] of [
+    ["Filtered site", "http", { url: "https://example.com/" }],
+    ["Filtered port", "tcp", { host: "example.com", port: 443 }],
+  ] as const) {
+    const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+      headers,
+      data: {
+        projectId: project!.id,
+        name,
+        kind,
+        config,
+        intervalSeconds: 3600,
+        enabled: false,
+        locations: [location!.id],
+      },
+    });
+    expect(created.status()).toBe(201);
+  }
+  await open(page, `/${org}/checks`);
+  const table = page.getByRole("table", { name: "Checks" });
+  await expect(table.getByRole("link", { name: "Filtered port" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Kind" }).click();
+  await page.getByRole("option", { name: /^TCP/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/kind=/);
+  await expect(table.getByRole("link", { name: "Filtered site" })).toHaveCount(0);
+
+  await page.reload();
+  await ready(page);
+  await expect(page.getByRole("button", { name: "Kind: TCP" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "Filtered port" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "Filtered site" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).not.toHaveURL(/kind=/);
+  await expect(table.getByRole("link", { name: "Filtered site" })).toBeVisible();
+});
+
+test("an audit entry opens in full in a sheet that a link can reach", async ({ page }) => {
+  const org = await signUp(page, "Sheet");
+  await open(page, `/${org}/settings/audit`);
+  await page.getByRole("table", { name: "Audit log" }).getByRole("button", { name: "Created organization" }).click();
+  const sheet = page.getByRole("dialog", { name: "Created organization" });
+  await expect(sheet.getByText("organization.created")).toBeVisible();
+  await expect(sheet.getByRole("region", { name: "Payload" })).toContainText('"name"');
+  await expect(page).toHaveURL(/entry=/);
+
+  const address = page.url();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page).not.toHaveURL(/entry=/);
+  await open(page, address);
+  await expect(page.getByRole("dialog", { name: "Created organization" })).toBeVisible();
+});
+
+test("a check's test results open beside the form only once a test runs", async ({ page }) => {
+  const org = await signUp(page, "Results");
+  await open(page, `/${org}/checks/new`);
+  await page.getByRole("link", { name: /^HTTP/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "New check" })).toBeVisible();
+  const results = page.getByRole("region", { name: "Test results" });
+  await expect(results).toBeHidden();
+
+  await page.getByLabel("URL").fill(`${apiUrl}/healthz`);
+  await page.getByRole("button", { name: "Run test" }).click();
+  await expect(results).toBeVisible();
+  await expect(results.getByText("Passed").first()).toBeVisible();
+
+  await results.getByRole("button", { name: "Close test results" }).click();
+  await expect(results).toBeHidden();
+  await page.getByRole("button", { name: "Run test" }).click();
+  await expect(results.getByText("Passed").first()).toBeVisible();
 });

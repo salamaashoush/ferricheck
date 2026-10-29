@@ -4,7 +4,7 @@ import { open, signUp } from "./support";
 test("a browser check is throttled to a slow network and CPU", async ({ page }) => {
   const org = await signUp(page, "Throttle");
   await open(page, `/${org}/checks/new`);
-  await page.getByText("Browser", { exact: true }).click();
+  await page.getByRole("link", { name: /^Browser/ }).click();
   await page.getByLabel("Name").fill("Checkout on a phone");
   await page.getByRole("button", { name: /^Network/ }).click();
   await page.getByRole("combobox", { name: "Network" }).click();
@@ -55,7 +55,7 @@ test("a browser check keeps every context option it is given", async ({ page }) 
   expect(archive.status()).toBe(201);
 
   await open(page, `/${org}/checks/new`);
-  await page.getByText("Browser", { exact: true }).click();
+  await page.getByRole("link", { name: /^Browser/ }).click();
   await page.getByLabel("Name").fill("Checkout in German");
   await page.getByRole("button", { name: "Firefox", exact: true }).click();
 

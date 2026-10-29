@@ -25,12 +25,13 @@ test("a Jira channel is added and the audit log finds it by what changed", async
 
   await open(page, `/${org}/settings/audit`);
   const log = page.getByRole("table", { name: "Audit log" });
-  await expect(log.getByText("channel.created")).toBeVisible();
-  await page.getByRole("combobox", { name: "What" }).click();
+  await expect(log.getByText("Created alert channel")).toBeVisible();
+  await page.getByRole("button", { name: "Action" }).click();
   await page.getByRole("option", { name: "Alert channels" }).click();
-  await expect(log.getByText("organization.created")).toHaveCount(0);
-  await expect(log.getByText("channel.created")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Export JSON Lines" })).toHaveAttribute(
+  await expect(page).toHaveURL(/action=channel/);
+  await expect(log.getByText("Created organization")).toHaveCount(0);
+  await expect(log.getByText("Created alert channel")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Export" })).toHaveAttribute(
     "href",
     `/api/v1/orgs/${org}/audit/export?action=channel.*`,
   );
@@ -60,7 +61,7 @@ test("a webhook subscribes to events and rotates its signing secret", async ({ p
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await open(page, `/${org}/settings/audit`);
-  await expect(page.getByRole("table", { name: "Audit log" }).getByText("channel.secret_rotated")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Audit log" }).getByText("Rotated alert channel secret")).toBeVisible();
   await expect(page.getByRole("switch", { name: "Stream the audit log to Automation" })).toBeChecked();
 });
 

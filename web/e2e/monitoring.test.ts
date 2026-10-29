@@ -4,6 +4,7 @@ import { apiHost, apiUrl, open, signUp, unique } from "./support";
 test("a failing check opens an incident that can be acknowledged", async ({ page }) => {
   const org = await signUp(page, "Incidents");
   await open(page, `/${org}/checks/new`);
+  await page.getByRole("link", { name: /^HTTP/ }).click();
   await page.getByLabel("Name").fill("Missing page");
   await page.getByLabel("URL").fill(`${apiUrl}/does-not-exist`);
 

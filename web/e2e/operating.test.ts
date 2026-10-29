@@ -54,7 +54,7 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
   await expect(page.getByText("No trust policies")).toBeVisible();
 
   await open(page, `/${org}/settings/audit`);
-  await expect(page.getByText("trust_policy.deleted")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Audit log" }).getByText("Deleted CI trust policy")).toBeVisible();
 });
 
 test("a private location can require sandboxes for its customer code", async ({ page }) => {
