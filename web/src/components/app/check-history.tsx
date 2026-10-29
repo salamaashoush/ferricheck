@@ -9,19 +9,9 @@ import { CodeDiff } from "#/components/app/code/code-diff";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
 import { Timestamp } from "#/components/app/time";
+import { ConfirmDialog, Modal } from "#/components/app/dialog";
 import { useAction } from "#/hooks/use-action";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Skeleton } from "#/components/ui/skeleton";
 
 type Version = Schemas["CheckVersion"];
@@ -83,6 +73,7 @@ export function CheckHistory({ org, check }: { org: string; check: Check }) {
     {
       success: (saved) => `Restored as version ${saved.version}`,
       invalidates: [keys.check(org, check.id), keys.checks(org)],
+      inline: true,
     },
   );
 
@@ -136,39 +127,36 @@ export function CheckHistory({ org, check }: { org: string; check: Check }) {
         </ol>
       </Panel>
 
-      <Dialog open={Boolean(comparing)} onOpenChange={(open) => !open && setComparing(undefined)}>
-        <DialogContent className="sm:max-w-5xl">
-          <DialogHeader>
-            <DialogTitle>
-              Version {comparing?.version} and the current version {current.version}
-            </DialogTitle>
-            <DialogDescription>The older definition on the left.</DialogDescription>
-          </DialogHeader>
-          {comparing && (
-            <CodeDiff
-              before={pretty(comparing.definition)}
-              after={pretty(current.definition)}
-              language="json"
-              className="max-h-[65vh]"
-            />
-          )}
-        </DialogContent>
-      </Dialog>
+      <Modal
+        open={Boolean(comparing)}
+        onOpenChange={(open) => !open && setComparing(undefined)}
+        size="lg"
+        title={
+          <>
+            Version {comparing?.version} and the current version {current.version}
+          </>
+        }
+        description="The older definition on the left."
+      >
+        {comparing && (
+          <CodeDiff
+            before={pretty(comparing.definition)}
+            after={pretty(current.definition)}
+            language="json"
+            className="max-h-[65vh]"
+          />
+        )}
+      </Modal>
 
-      <AlertDialog open={Boolean(restoring)} onOpenChange={(open) => !open && setRestoring(undefined)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Restore version {restoring?.version}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              It is saved as a new version, so the current definition stays in the history and can be restored in turn.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => restoring && restore.mutate(restoring)}>Restore</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={Boolean(restoring)}
+        onOpenChange={(open) => !open && setRestoring(undefined)}
+        title={`Restore version ${restoring?.version ?? ""}?`}
+        description="It is saved as a new version, so the current definition stays in the history and can be restored in turn."
+        action="Restore version"
+        destructive={false}
+        onConfirm={() => restoring && restore.mutateAsync(restoring)}
+      />
     </>
   );
 }

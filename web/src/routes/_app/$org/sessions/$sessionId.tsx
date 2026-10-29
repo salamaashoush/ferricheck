@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { browserSessionQuery, keys, locationsQuery, tunnelQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Section } from "#/components/app/page";
@@ -128,7 +128,7 @@ function SessionPage() {
           {control ? "Stop controlling" : "Take control"}
         </Button>
       )}
-      <Confirm
+      <ConfirmDialog
         title="End this session?"
         description="Its browser closes, and every client connected to it is disconnected."
         action="End session"
@@ -138,7 +138,7 @@ function SessionPage() {
           {end.isPending || session.stopRequested ? <Spinner /> : <Square />}
           End session
         </Button>
-      </Confirm>
+      </ConfirmDialog>
     </>
   ) : undefined;
 

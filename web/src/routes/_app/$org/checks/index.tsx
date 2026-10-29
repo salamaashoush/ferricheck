@@ -93,7 +93,7 @@ function Checks() {
         actions={
           <>
             <Button variant="outline" asChild>
-              <Link to="/$org/recordings" params={{ org }}>
+              <Link to="/$org/recordings" params={{ org }} search={{ create: true }}>
                 <CircleDot /> Record
               </Link>
             </Button>

@@ -17,6 +17,7 @@ import {
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationsQuery, membersQuery } from "#/api/queries";
+import { FormDialog } from "#/components/app/dialog";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
@@ -27,14 +28,6 @@ import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
@@ -87,53 +80,36 @@ function ResolveDialog({
   open,
   onOpenChange,
   onResolve,
-  pending,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onResolve: (note: string) => void;
-  pending: boolean;
+  onResolve: (note: string) => Promise<unknown>;
 }) {
   const [note, setNote] = useState("");
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Resolve this incident?</DialogTitle>
-          <DialogDescription>
-            Everyone who was alerted hears it is over. If the check is still failing, its next failure opens a new
-            incident.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          method="post"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onResolve(note.trim());
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor="resolution">What fixed it</FieldLabel>
-            <Textarea
-              id="resolution"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="Rolled back the 14:02 deploy."
-            />
-            <FieldDescription>Optional. It goes on the timeline.</FieldDescription>
-          </Field>
-          <DialogFooter className="mt-6">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={pending}>
-              {pending && <Spinner />}
-              Resolve incident
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setNote("");
+      }}
+      title="Resolve this incident?"
+      description="Everyone who was alerted hears it is over. If the check is still failing, its next failure opens a new incident."
+      submitLabel="Resolve incident"
+      errorTitle="Incident not resolved"
+      onSubmit={() => onResolve(note.trim())}
+    >
+      <Field>
+        <FieldLabel htmlFor="resolution">What fixed it</FieldLabel>
+        <Textarea
+          id="resolution"
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="Rolled back the 14:02 deploy."
+        />
+        <FieldDescription>Optional. It goes on the timeline.</FieldDescription>
+      </Field>
+    </FormDialog>
   );
 }
 
@@ -153,7 +129,7 @@ function IncidentDetail() {
   const resolve = useAction(
     (note: string) =>
       unwrap(api.POST("/api/v1/orgs/{org}/incidents/{id}/resolve", { params, body: { note: note || null } })),
-    { success: "Resolved", invalidates, onSuccess: () => setResolving(false) },
+    { success: "Resolved", invalidates, inline: true },
   );
   const update = useAction(
     (body: Schemas["IncidentUpdate"]) => unwrap(api.PATCH("/api/v1/orgs/{org}/incidents/{id}", { params, body })),
@@ -214,12 +190,7 @@ function IncidentDetail() {
           )
         }
       />
-      <ResolveDialog
-        open={resolving}
-        onOpenChange={setResolving}
-        onResolve={(note) => resolve.mutate(note)}
-        pending={resolve.isPending}
-      />
+      <ResolveDialog open={resolving} onOpenChange={setResolving} onResolve={(note) => resolve.mutateAsync(note)} />
 
       <DetailLayout>
         <DetailMain>

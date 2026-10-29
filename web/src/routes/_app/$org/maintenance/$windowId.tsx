@@ -4,7 +4,7 @@ import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import { checksQuery, keys, maintenanceWindowQuery } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { MaintenanceForm, WindowStatus, describeWhen, fromWindow } from "#/components/app/maintenance-form";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -42,12 +42,12 @@ function WindowEditor() {
     },
   );
   return (
-    <Page>
+    <Page size="narrow">
       <PageHeader
         title={window.name}
         meta={[<WindowStatus key="status" window={window} />, describeWhen(window)]}
         actions={
-          <Confirm
+          <ConfirmDialog
             title={`Remove ${window.name}?`}
             description="Alerts resume for these checks at once if the window is active."
             action="Remove window"
@@ -56,7 +56,7 @@ function WindowEditor() {
             <Button variant="outline" disabled={remove.isPending}>
               <Trash2 /> Remove window
             </Button>
-          </Confirm>
+          </ConfirmDialog>
         }
       />
       <MaintenanceForm

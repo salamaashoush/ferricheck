@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, locationsQuery, recordingQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Section } from "#/components/app/page";
 import { MODE_HINT, RecorderControls, StepList } from "#/components/app/recorder/panel";
@@ -134,14 +134,14 @@ function RecordingPage() {
   const actions = active ? (
     <>
       {worked ? (
-        <Confirm
+        <ConfirmDialog
           title="Discard this recording?"
           description={`The ${live.steps.length} recorded steps are thrown away and the browser closes.`}
           action="Discard recording"
           onConfirm={() => cancel.mutate(undefined)}
         >
           {discardButton}
-        </Confirm>
+        </ConfirmDialog>
       ) : (
         discardButton
       )}
@@ -153,7 +153,7 @@ function RecordingPage() {
   ) : recording.status === "finished" && recording.spec ? (
     <>
       <Button variant="outline" asChild>
-        <Link to="/$org/recordings" params={{ org }} search={{ project: recording.projectId }}>
+        <Link to="/$org/recordings" params={{ org }} search={{ project: recording.projectId, create: true }}>
           <CircleDot /> Record again
         </Link>
       </Button>
@@ -165,7 +165,7 @@ function RecordingPage() {
     </>
   ) : (
     <Button asChild>
-      <Link to="/$org/recordings" params={{ org }} search={{ project: recording.projectId }}>
+      <Link to="/$org/recordings" params={{ org }} search={{ project: recording.projectId, create: true }}>
         <CircleDot /> Record again
       </Link>
     </Button>

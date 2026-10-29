@@ -2,7 +2,7 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { api, unwrap } from "#/api/client";
 import { keys, orgQuery, suiteRunQuery, visualComparisonsQuery, visualSettingsQuery } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { suiteRunName } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
@@ -70,7 +70,7 @@ function SuiteVisualReview() {
       actions={
         mergeable &&
         organization.role !== "viewer" && (
-          <Confirm
+          <ConfirmDialog
             title={`Merge ${branch}'s baselines into ${settings.branch}?`}
             description={`Every baseline approved on ${branch} replaces ${settings.branch}'s for the same screenshot, and ${branch} is left with none. Do this once the branch is merged.`}
             action="Merge baselines"
@@ -80,7 +80,7 @@ function SuiteVisualReview() {
             <Button variant="outline" disabled={merge.isPending}>
               Merge into {settings.branch}
             </Button>
-          </Confirm>
+          </ConfirmDialog>
         )
       }
       canReview={organization.role !== "viewer"}

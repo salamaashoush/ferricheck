@@ -1,6 +1,5 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { CircleCheck, Plus } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
@@ -9,28 +8,24 @@ import { checksQuery, incidentsQuery, keys, membersQuery } from "#/api/queries";
 import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
-import { InlineAlert } from "#/components/app/inline-alert";
+import { FormDialog } from "#/components/app/dialog";
+import { retireServerError, useAppForm } from "#/components/app/form";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { KindIcon, SEVERITIES, StatusBadge, statusLabel } from "#/components/app/status";
 import type { CheckKind, Severity } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 export const Route = createFileRoute("/_app/$org/incidents/")({
-  validateSearch: z.object({ status: z.enum(["open", "resolved", "all"]).default("open") }),
+  validateSearch: z.object({
+    status: z.enum(["open", "resolved", "all"]).default("open"),
+    create: z.boolean().optional(),
+  }),
   head: () => ({ meta: [{ title: "Incidents · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Incidents,
@@ -90,54 +85,51 @@ type OpenValues = { title: string; checkId: string; severity: Severity | "defaul
 /** Only the text inputs show their own errors; the rest go to the form's alert. */
 const openField = (field: string) => (field === "title" || field === "note" ? field : undefined);
 
-function OpenIncidentForm({ org, onDone }: { org: string; onDone: () => void }) {
+function OpenIncidentDialog({
+  org,
+  open,
+  onOpenChange,
+}: {
+  org: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const checks = useQuery(checksQuery(org));
-  const members = useQuery(membersQuery(org));
-  const [error, setError] = useState<string>();
+  const checks = useQuery({ ...checksQuery(org), enabled: open });
+  const members = useQuery({ ...membersQuery(org), enabled: open });
   const form = useAppForm({
     defaultValues: { title: "", checkId: NONE, severity: "default", assigneeId: NONE, note: "" } as OpenValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
-      setError(undefined);
-      try {
-        const incident = await unwrap(
-          api.POST("/api/v1/orgs/{org}/incidents", {
-            params: { path: { org } },
-            body: {
-              title: value.title,
-              checkId: value.checkId === NONE ? null : value.checkId,
-              severity: value.severity === "default" ? null : value.severity,
-              assigneeId: value.assigneeId === NONE ? null : value.assigneeId,
-              note: value.note.trim() || null,
-            },
-          }),
-        );
-        await queryClient.invalidateQueries({ queryKey: keys.incidents(org) });
-        onDone();
-        await navigate({ to: "/$org/incidents/$incidentId", params: { org, incidentId: incident.id } });
-      } catch (cause) {
-        setError(placeError(form, cause, openField));
-      }
+      const incident = await unwrap(
+        api.POST("/api/v1/orgs/{org}/incidents", {
+          params: { path: { org } },
+          body: {
+            title: value.title,
+            checkId: value.checkId === NONE ? null : value.checkId,
+            severity: value.severity === "default" ? null : value.severity,
+            assigneeId: value.assigneeId === NONE ? null : value.assigneeId,
+            note: value.note.trim() || null,
+          },
+        }),
+      );
+      await queryClient.invalidateQueries({ queryKey: keys.incidents(org) });
+      await navigate({ to: "/$org/incidents/$incidentId", params: { org, incidentId: incident.id } });
     },
   });
   return (
-    <form
-      method="post"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        clearServerErrors(form);
-        void form.handleSubmit();
-      }}
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Open an incident"
+      description="For a problem no check caught yet. It alerts like any other and stays open until someone resolves it."
+      submitLabel="Open incident"
+      errorTitle="Incident not opened"
+      form={form}
+      fieldOf={openField}
     >
       <FieldGroup>
-        {error && (
-          <InlineAlert tone="bad" title="Not opened">
-            {error}
-          </InlineAlert>
-        )}
         <form.AppField
           name="title"
           validators={{ onSubmit: ({ value }) => (value.trim() ? undefined : "Say what is wrong.") }}
@@ -219,15 +211,7 @@ function OpenIncidentForm({ org, onDone }: { org: string; onDone: () => void }) 
           )}
         </form.AppField>
       </FieldGroup>
-      <DialogFooter className="mt-6">
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <form.AppForm>
-          <form.SubmitButton>Open incident</form.SubmitButton>
-        </form.AppForm>
-      </DialogFooter>
-    </form>
+    </FormDialog>
   );
 }
 
@@ -235,7 +219,7 @@ function Incidents() {
   const { org } = Route.useParams();
   const { status } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useCreateDialog();
   const incidents = useInfiniteQuery(incidentsQuery(org, status === "all" ? undefined : status));
   const items = incidents.data?.pages.flatMap((page) => page.items);
   return (
@@ -249,17 +233,7 @@ function Incidents() {
           </Button>
         }
       />
-      <Dialog open={opening} onOpenChange={setOpening}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Open an incident</DialogTitle>
-            <DialogDescription>
-              For a problem no check caught yet. It alerts like any other and stays open until someone resolves it.
-            </DialogDescription>
-          </DialogHeader>
-          {opening && <OpenIncidentForm org={org} onDone={() => setOpening(false)} />}
-        </DialogContent>
-      </Dialog>
+      <OpenIncidentDialog org={org} open={opening} onOpenChange={setOpening} />
       <Toolbar>
         <SegmentedControl
           label="Status"

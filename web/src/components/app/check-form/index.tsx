@@ -4,7 +4,7 @@ import { useStore } from "@tanstack/react-form";
 import { GitCompare } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ApiError } from "#/api/client";
+import { ApiError, sentence } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
   environmentsQuery,
@@ -29,28 +29,20 @@ import { TestPanel } from "#/components/app/check-form/test-panel";
 import { canTunnel, formField, inputFrom } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
 import {
-  ActionBar,
   FormSection,
-  LeaveGuard,
   clearServerErrors,
   placeError,
   retireServerError,
   showServerError,
   useAppForm,
 } from "#/components/app/form";
+import { Modal } from "#/components/app/dialog";
+import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KindIcon, SEVERITIES, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#/components/ui/dialog";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
@@ -183,7 +175,7 @@ export function CheckForm({
       } catch (cause) {
         saved.current = false;
         if (cause instanceof ApiError && cause.status === 409 && version !== undefined) {
-          setConflict(cause.message);
+          setConflict(sentence(cause.message));
           return;
         }
         setError(placeError(form, cause, (field) => formField(value.kind, field)));
@@ -818,16 +810,14 @@ export function CheckForm({
       </div>
 
       {proposal && (
-        <Dialog open={reviewing} onOpenChange={setReviewing}>
-          <DialogContent className="sm:max-w-5xl">
-            <DialogHeader>
-              <DialogTitle>The proposed repair</DialogTitle>
-              <DialogDescription>The script as it is on the left, with the repair on the right.</DialogDescription>
-            </DialogHeader>
-            <form.Subscribe selector={(state) => state.values.browser.script}>
-              {(script) => <CodeDiff before={script} after={proposal} language="typescript" className="max-h-[60vh]" />}
-            </form.Subscribe>
-            <DialogFooter>
+        <Modal
+          open={reviewing}
+          onOpenChange={setReviewing}
+          size="lg"
+          title="The proposed repair"
+          description="The script as it is on the left, with the repair on the right."
+          footer={
+            <>
               <Button type="button" variant="outline" onClick={() => setReviewing(false)}>
                 Keep the current script
               </Button>
@@ -841,9 +831,13 @@ export function CheckForm({
               >
                 Apply the repair
               </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            </>
+          }
+        >
+          <form.Subscribe selector={(state) => state.values.browser.script}>
+            {(script) => <CodeDiff before={script} after={proposal} language="typescript" className="max-h-[60vh]" />}
+          </form.Subscribe>
+        </Modal>
       )}
 
       <LeaveGuard

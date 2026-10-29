@@ -1,29 +1,19 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { CalendarClock, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { CalendarClock, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, maintenanceQuery } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import {
-  MaintenanceForm,
-  WindowStatus,
-  describeScope,
-  describeWhen,
-  newWindow,
-} from "#/components/app/maintenance-form";
-import { Narrow, Page, PageHeader, Section } from "#/components/app/page";
+import { WindowStatus, describeScope, describeWhen } from "#/components/app/maintenance-form";
+import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Skeleton } from "#/components/ui/skeleton";
 import { duration } from "#/lib/format";
-import { localTimeZone } from "#/lib/time-zone";
 
 export const Route = createFileRoute("/_app/$org/maintenance/")({
   loader: ({ context, params }) =>
@@ -40,9 +30,6 @@ function Maintenance() {
   const { org } = Route.useParams();
   const { data: windows } = useSuspenseQuery(maintenanceQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
-  // The server renders without the visitor's time zone; the form starts in it once the browser can say.
-  const [zone, setZone] = useState<string>();
-  useEffect(() => setZone(localTimeZone()), []);
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/maintenance/{id}", { params: { path: { org, id } } })),
     {
@@ -95,7 +82,7 @@ function Maintenance() {
       header: <span className="sr-only">Remove</span>,
       width: "w-10",
       cell: (window) => (
-        <Confirm
+        <ConfirmDialog
           title={`Remove ${window.name}?`}
           description="Alerts resume for these checks at once if the window is active."
           action="Remove window"
@@ -104,7 +91,7 @@ function Maintenance() {
           <Button variant="ghost" size="icon-sm" aria-label={`Remove ${window.name}`} className={aboveRowLink}>
             <Trash2 />
           </Button>
-        </Confirm>
+        </ConfirmDialog>
       ),
     },
   ];
@@ -113,33 +100,34 @@ function Maintenance() {
       <PageHeader
         title="Maintenance"
         description="During a window checks keep running and recording, but nobody is alerted and the runs are marked."
+        actions={
+          <Button asChild>
+            <Link to="/$org/maintenance/new" params={{ org }}>
+              <Plus /> Schedule window
+            </Link>
+          </Button>
+        }
       />
-      <Narrow>
-        {zone ? (
-          <MaintenanceForm
-            org={org}
-            initial={newWindow(zone)}
-            onSaved={(window) => toast.success(`Scheduled ${window.name}`)}
+      <DataTable
+        label="Maintenance windows"
+        rows={windows}
+        rowKey={(window) => window.id}
+        columns={columns}
+        empty={
+          <EmptyState
+            icon={CalendarClock}
+            title="No windows scheduled"
+            description="Schedule one before planned work, so a deploy does not page anyone."
+            action={
+              <Button asChild size="sm">
+                <Link to="/$org/maintenance/new" params={{ org }}>
+                  Schedule window
+                </Link>
+              </Button>
+            }
           />
-        ) : (
-          <Skeleton className="h-96" />
-        )}
-      </Narrow>
-      <Section id="windows" title="Windows">
-        <DataTable
-          label="Maintenance windows"
-          rows={windows}
-          rowKey={(window) => window.id}
-          columns={columns}
-          empty={
-            <EmptyState
-              icon={CalendarClock}
-              title="No windows scheduled"
-              description="Schedule one above before planned work, so a deploy does not page anyone."
-            />
-          }
-        />
-      </Section>
+        }
+      />
     </Page>
   );
 }

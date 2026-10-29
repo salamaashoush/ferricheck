@@ -5,16 +5,7 @@ import { api, unwrap } from "#/api/client";
 import { keys } from "#/api/queries";
 import type { Check } from "#/api/queries";
 import { useAction } from "#/hooks/use-action";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -48,6 +39,7 @@ export function useCheckActions(org: string, check: Check) {
   const remove = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/checks/{id}", { params })), {
     success: "Check deleted",
     invalidates,
+    inline: true,
   });
   return { runNow, toggle, mute, muteFromDialog, remove, duplicate };
 }
@@ -95,12 +87,7 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
               <BellOff /> Unmute alerts
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem
-              onSelect={() => {
-                muteFromDialog.reset();
-                setMuting(true);
-              }}
-            >
+            <DropdownMenuItem onSelect={() => setMuting(true)}>
               <BellOff /> Mute alerts…
             </DropdownMenuItem>
           )}
@@ -114,29 +101,19 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
         open={muting}
         onOpenChange={setMuting}
         subject={check.name}
-        busy={muteFromDialog.isPending}
-        error={muteFromDialog.error}
-        onMute={(body) => muteFromDialog.mutate(body, { onSuccess: () => setMuting(false) })}
+        onMute={(body) => muteFromDialog.mutateAsync(body)}
       />
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {check.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Its runs, artifacts and incidents are deleted with it. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => remove.mutate(undefined, { onSuccess: () => onDeleted?.() })}
-            >
-              Delete check
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`Delete ${check.name}?`}
+        description="Its runs, artifacts and incidents are deleted with it. This cannot be undone."
+        action="Delete check"
+        onConfirm={async () => {
+          await remove.mutateAsync(undefined);
+          onDeleted?.();
+        }}
+      />
     </>
   );
 }

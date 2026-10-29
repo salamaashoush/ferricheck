@@ -9,9 +9,7 @@ import type { Schemas } from "#/api/client";
 import { checksQuery, keys } from "#/api/queries";
 import { Errors } from "#/components/app/check-form/shared";
 import {
-  ActionBar,
   FormSection,
-  LeaveGuard,
   clearServerErrors,
   placeError,
   retireServerError,
@@ -19,8 +17,8 @@ import {
   useAppForm,
   withForm,
 } from "#/components/app/form";
+import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { Narrow } from "#/components/app/page";
 import { StatusBadge } from "#/components/app/status";
 import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
@@ -405,10 +403,6 @@ export function MaintenanceForm({
             : api.POST("/api/v1/orgs/{org}/maintenance", { params: { path: { org } }, body }),
         );
         await queryClient.invalidateQueries({ queryKey: [...keys.org(org), "maintenance"] });
-        if (!window) {
-          form.reset(newWindow(value.timezone));
-          saved.current = false;
-        }
         onSaved(result);
       } catch (cause) {
         saved.current = false;
@@ -422,10 +416,10 @@ export function MaintenanceForm({
       {error}
     </InlineAlert>
   );
-  const submit = (label: ReactNode, size?: "sm") => (
+  const submit = (label: ReactNode) => (
     <form.Subscribe selector={(state) => state.isSubmitting}>
       {(submitting) => (
-        <Button type="submit" size={size} disabled={submitting}>
+        <Button type="submit" disabled={submitting}>
           {submitting && <Spinner />}
           {label}
         </Button>
@@ -442,37 +436,21 @@ export function MaintenanceForm({
         void form.handleSubmit();
       }}
     >
-      {window ? (
-        <>
-          <Narrow>
-            <FormSection title="Window" description="When the work happens, in the time zone it happens in.">
-              <WhenFields form={form} />
-            </FormSection>
-            <FormSection title="Checks" description="Which checks keep running without alerting anyone.">
-              <ScopeFields form={form} checks={checks} />
-            </FormSection>
-            {alert && <div className="mt-6">{alert}</div>}
-          </Narrow>
-          <ActionBar note={dirty ? "Unsaved changes" : undefined}>
-            {onCancel && (
-              <Button type="button" variant="outline" onClick={onCancel}>
-                Cancel
-              </Button>
-            )}
-            {submit("Save window")}
-          </ActionBar>
-        </>
-      ) : (
-        <FormSection
-          title="Schedule a window"
-          description="Checks keep running during it; their runs are marked and nobody is alerted."
-          actions={submit("Schedule window", "sm")}
-        >
-          {alert}
-          <WhenFields form={form} />
-          <ScopeFields form={form} checks={checks} />
-        </FormSection>
-      )}
+      <FormSection title="Window" description="When the work happens, in the time zone it happens in.">
+        <WhenFields form={form} />
+      </FormSection>
+      <FormSection title="Checks" description="Which checks keep running without alerting anyone.">
+        <ScopeFields form={form} checks={checks} />
+      </FormSection>
+      {alert && <div className="mt-6">{alert}</div>}
+      <ActionBar dirty={dirty}>
+        {onCancel && (
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        {submit(window ? "Save window" : "Schedule window")}
+      </ActionBar>
       <LeaveGuard
         shouldBlock={() => dirty && !saved.current}
         description={

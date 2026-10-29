@@ -47,6 +47,7 @@ import { Route as AppOrgIncidentsIndexRouteImport } from './routes/_app/$org/inc
 import { Route as AppOrgIncidentsIncidentIdRouteImport } from './routes/_app/$org/incidents/$incidentId'
 import { Route as AppOrgMaintenanceIndexRouteImport } from './routes/_app/$org/maintenance/index'
 import { Route as AppOrgMaintenanceWindowIdRouteImport } from './routes/_app/$org/maintenance/$windowId'
+import { Route as AppOrgMaintenanceNewRouteImport } from './routes/_app/$org/maintenance/new'
 import { Route as AppOrgRecordingsIndexRouteImport } from './routes/_app/$org/recordings/index'
 import { Route as AppOrgRecordingsRecordingIdRouteImport } from './routes/_app/$org/recordings/$recordingId'
 import { Route as AppOrgRunsIndexRouteImport } from './routes/_app/$org/runs/index'
@@ -64,7 +65,7 @@ import { Route as AppOrgSettingsLocationsRouteImport } from './routes/_app/$org/
 import { Route as AppOrgSettingsMembersRouteImport } from './routes/_app/$org/settings/members'
 import { Route as AppOrgSettingsObservabilityRouteImport } from './routes/_app/$org/settings/observability'
 import { Route as AppOrgSettingsSecretsRouteImport } from './routes/_app/$org/settings/secrets'
-import { Route as AppOrgSettingsSsoRouteImport } from './routes/_app/$org/settings/sso'
+import { Route as AppOrgSettingsSsoRouteRouteImport } from './routes/_app/$org/settings/sso/route'
 import { Route as AppOrgSettingsTunnelsRouteRouteImport } from './routes/_app/$org/settings/tunnels/route'
 import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/settings/usage'
 import { Route as AppOrgSettingsVariablesRouteImport } from './routes/_app/$org/settings/variables'
@@ -75,12 +76,17 @@ import { Route as AppOrgSuitesRunIdRouteRouteImport } from './routes/_app/$org/s
 import { Route as AppOrgChecksCheckIdIndexRouteImport } from './routes/_app/$org/checks/$checkId/index'
 import { Route as AppOrgChecksCheckIdEditRouteImport } from './routes/_app/$org/checks/$checkId/edit'
 import { Route as AppOrgChecksCheckIdVisualRouteImport } from './routes/_app/$org/checks/$checkId/visual'
-import { Route as AppOrgSettingsProjectsProjectIdRouteImport } from './routes/_app/$org/settings/projects/$projectId'
+import { Route as AppOrgSettingsProjectsProjectIdRouteRouteImport } from './routes/_app/$org/settings/projects/$projectId/route'
+import { Route as AppOrgSettingsSsoIndexRouteImport } from './routes/_app/$org/settings/sso/index'
+import { Route as AppOrgSettingsSsoProviderRouteImport } from './routes/_app/$org/settings/sso/provider'
 import { Route as AppOrgSettingsTunnelsIndexRouteImport } from './routes/_app/$org/settings/tunnels/index'
 import { Route as AppOrgSettingsTunnelsTunnelIdRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId'
 import { Route as AppOrgSuitesRunIdIndexRouteImport } from './routes/_app/$org/suites/$runId/index'
 import { Route as AppOrgSuitesRunIdVisualRouteImport } from './routes/_app/$org/suites/$runId/visual'
 import { Route as AppOrgSuitesTestsTestIdRouteImport } from './routes/_app/$org/suites/tests/$testId'
+import { Route as AppOrgSettingsProjectsProjectIdIndexRouteImport } from './routes/_app/$org/settings/projects/$projectId/index'
+import { Route as AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRouteImport } from './routes/_app/$org/settings/projects/$projectId/trust-policies/$policyId'
+import { Route as AppOrgSettingsProjectsProjectIdTrustPoliciesNewRouteImport } from './routes/_app/$org/settings/projects/$projectId/trust-policies/new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -273,6 +279,11 @@ const AppOrgMaintenanceWindowIdRoute =
     path: '/$windowId',
     getParentRoute: () => AppOrgMaintenanceRouteRoute,
   } as any)
+const AppOrgMaintenanceNewRoute = AppOrgMaintenanceNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => AppOrgMaintenanceRouteRoute,
+} as any)
 const AppOrgRecordingsIndexRoute = AppOrgRecordingsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -361,7 +372,7 @@ const AppOrgSettingsSecretsRoute = AppOrgSettingsSecretsRouteImport.update({
   path: '/secrets',
   getParentRoute: () => AppOrgSettingsRouteRoute,
 } as any)
-const AppOrgSettingsSsoRoute = AppOrgSettingsSsoRouteImport.update({
+const AppOrgSettingsSsoRouteRoute = AppOrgSettingsSsoRouteRouteImport.update({
   id: '/sso',
   path: '/sso',
   getParentRoute: () => AppOrgSettingsRouteRoute,
@@ -419,11 +430,22 @@ const AppOrgChecksCheckIdVisualRoute =
     path: '/visual',
     getParentRoute: () => AppOrgChecksCheckIdRouteRoute,
   } as any)
-const AppOrgSettingsProjectsProjectIdRoute =
-  AppOrgSettingsProjectsProjectIdRouteImport.update({
+const AppOrgSettingsProjectsProjectIdRouteRoute =
+  AppOrgSettingsProjectsProjectIdRouteRouteImport.update({
     id: '/projects/$projectId',
     path: '/projects/$projectId',
     getParentRoute: () => AppOrgSettingsRouteRoute,
+  } as any)
+const AppOrgSettingsSsoIndexRoute = AppOrgSettingsSsoIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrgSettingsSsoRouteRoute,
+} as any)
+const AppOrgSettingsSsoProviderRoute =
+  AppOrgSettingsSsoProviderRouteImport.update({
+    id: '/provider',
+    path: '/provider',
+    getParentRoute: () => AppOrgSettingsSsoRouteRoute,
   } as any)
 const AppOrgSettingsTunnelsIndexRoute =
   AppOrgSettingsTunnelsIndexRouteImport.update({
@@ -452,6 +474,24 @@ const AppOrgSuitesTestsTestIdRoute = AppOrgSuitesTestsTestIdRouteImport.update({
   path: '/tests/$testId',
   getParentRoute: () => AppOrgSuitesRouteRoute,
 } as any)
+const AppOrgSettingsProjectsProjectIdIndexRoute =
+  AppOrgSettingsProjectsProjectIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgSettingsProjectsProjectIdRouteRoute,
+  } as any)
+const AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute =
+  AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRouteImport.update({
+    id: '/trust-policies/$policyId',
+    path: '/trust-policies/$policyId',
+    getParentRoute: () => AppOrgSettingsProjectsProjectIdRouteRoute,
+  } as any)
+const AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute =
+  AppOrgSettingsProjectsProjectIdTrustPoliciesNewRouteImport.update({
+    id: '/trust-policies/new',
+    path: '/trust-policies/new',
+    getParentRoute: () => AppOrgSettingsProjectsProjectIdRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -482,12 +522,14 @@ export interface FileRoutesByFullPath {
   '/login/mfa': typeof AuthLoginMfaRoute
   '/$org/': typeof AppOrgIndexRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
+  '/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   '/$org/suites/$runId': typeof AppOrgSuitesRunIdRouteRouteWithChildren
   '/$org/checks/new': typeof AppOrgChecksNewRoute
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
+  '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/$org/recordings/$recordingId': typeof AppOrgRecordingsRecordingIdRoute
   '/$org/runs/$runId': typeof AppOrgRunsRunIdRoute
   '/$org/sessions/$sessionId': typeof AppOrgSessionsSessionIdRoute
@@ -501,7 +543,6 @@ export interface FileRoutesByFullPath {
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
-  '/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
@@ -515,15 +556,20 @@ export interface FileRoutesByFullPath {
   '/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/$org/suites/': typeof AppOrgSuitesIndexRoute
+  '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
-  '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
   '/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
   '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
+  '/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
   '/$org/suites/$runId/': typeof AppOrgSuitesRunIdIndexRoute
+  '/$org/settings/projects/$projectId/': typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  '/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
+  '/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -546,6 +592,7 @@ export interface FileRoutesByTo {
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
+  '/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/$org/recordings/$recordingId': typeof AppOrgRecordingsRecordingIdRoute
   '/$org/runs/$runId': typeof AppOrgRunsRunIdRoute
   '/$org/sessions/$sessionId': typeof AppOrgSessionsSessionIdRoute
@@ -559,7 +606,6 @@ export interface FileRoutesByTo {
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
-  '/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
@@ -575,13 +621,17 @@ export interface FileRoutesByTo {
   '/$org/suites': typeof AppOrgSuitesIndexRoute
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
-  '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
   '/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
   '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/checks/$checkId': typeof AppOrgChecksCheckIdIndexRoute
+  '/$org/settings/sso': typeof AppOrgSettingsSsoIndexRoute
   '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsIndexRoute
   '/$org/suites/$runId': typeof AppOrgSuitesRunIdIndexRoute
+  '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  '/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
+  '/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -615,12 +665,14 @@ export interface FileRoutesById {
   '/_auth/login_/mfa': typeof AuthLoginMfaRoute
   '/_app/$org/': typeof AppOrgIndexRoute
   '/_app/$org/checks/$checkId': typeof AppOrgChecksCheckIdRouteRouteWithChildren
+  '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/_app/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   '/_app/$org/suites/$runId': typeof AppOrgSuitesRunIdRouteRouteWithChildren
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
   '/_app/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
   '/_app/$org/incidents/$incidentId': typeof AppOrgIncidentsIncidentIdRoute
   '/_app/$org/maintenance/$windowId': typeof AppOrgMaintenanceWindowIdRoute
+  '/_app/$org/maintenance/new': typeof AppOrgMaintenanceNewRoute
   '/_app/$org/recordings/$recordingId': typeof AppOrgRecordingsRecordingIdRoute
   '/_app/$org/runs/$runId': typeof AppOrgRunsRunIdRoute
   '/_app/$org/sessions/$sessionId': typeof AppOrgSessionsSessionIdRoute
@@ -634,7 +686,6 @@ export interface FileRoutesById {
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/_app/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
   '/_app/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
-  '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRoute
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/_app/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
@@ -648,15 +699,20 @@ export interface FileRoutesById {
   '/_app/$org/settings/': typeof AppOrgSettingsIndexRoute
   '/_app/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/_app/$org/suites/': typeof AppOrgSuitesIndexRoute
+  '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
   '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/_app/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
-  '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRoute
+  '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
   '/_app/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
   '/_app/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/_app/$org/checks/$checkId/': typeof AppOrgChecksCheckIdIndexRoute
+  '/_app/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/_app/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
   '/_app/$org/suites/$runId/': typeof AppOrgSuitesRunIdIndexRoute
+  '/_app/$org/settings/projects/$projectId/': typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  '/_app/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
+  '/_app/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -689,12 +745,14 @@ export interface FileRouteTypes {
     | '/login/mfa'
     | '/$org/'
     | '/$org/checks/$checkId'
+    | '/$org/settings/sso'
     | '/$org/settings/tunnels'
     | '/$org/suites/$runId'
     | '/$org/checks/new'
     | '/$org/drafts/$draftId'
     | '/$org/incidents/$incidentId'
     | '/$org/maintenance/$windowId'
+    | '/$org/maintenance/new'
     | '/$org/recordings/$recordingId'
     | '/$org/runs/$runId'
     | '/$org/sessions/$sessionId'
@@ -708,7 +766,6 @@ export interface FileRouteTypes {
     | '/$org/settings/members'
     | '/$org/settings/observability'
     | '/$org/settings/secrets'
-    | '/$org/settings/sso'
     | '/$org/settings/usage'
     | '/$org/settings/variables'
     | '/$org/status-pages/$pageId'
@@ -722,15 +779,20 @@ export interface FileRouteTypes {
     | '/$org/settings/'
     | '/$org/status-pages/'
     | '/$org/suites/'
+    | '/$org/settings/projects/$projectId'
     | '/$org/checks/$checkId/edit'
     | '/$org/checks/$checkId/visual'
-    | '/$org/settings/projects/$projectId'
+    | '/$org/settings/sso/provider'
     | '/$org/settings/tunnels/$tunnelId'
     | '/$org/suites/$runId/visual'
     | '/$org/suites/tests/$testId'
     | '/$org/checks/$checkId/'
+    | '/$org/settings/sso/'
     | '/$org/settings/tunnels/'
     | '/$org/suites/$runId/'
+    | '/$org/settings/projects/$projectId/'
+    | '/$org/settings/projects/$projectId/trust-policies/$policyId'
+    | '/$org/settings/projects/$projectId/trust-policies/new'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -753,6 +815,7 @@ export interface FileRouteTypes {
     | '/$org/drafts/$draftId'
     | '/$org/incidents/$incidentId'
     | '/$org/maintenance/$windowId'
+    | '/$org/maintenance/new'
     | '/$org/recordings/$recordingId'
     | '/$org/runs/$runId'
     | '/$org/sessions/$sessionId'
@@ -766,7 +829,6 @@ export interface FileRouteTypes {
     | '/$org/settings/members'
     | '/$org/settings/observability'
     | '/$org/settings/secrets'
-    | '/$org/settings/sso'
     | '/$org/settings/usage'
     | '/$org/settings/variables'
     | '/$org/status-pages/$pageId'
@@ -782,13 +844,17 @@ export interface FileRouteTypes {
     | '/$org/suites'
     | '/$org/checks/$checkId/edit'
     | '/$org/checks/$checkId/visual'
-    | '/$org/settings/projects/$projectId'
+    | '/$org/settings/sso/provider'
     | '/$org/settings/tunnels/$tunnelId'
     | '/$org/suites/$runId/visual'
     | '/$org/suites/tests/$testId'
     | '/$org/checks/$checkId'
+    | '/$org/settings/sso'
     | '/$org/settings/tunnels'
     | '/$org/suites/$runId'
+    | '/$org/settings/projects/$projectId'
+    | '/$org/settings/projects/$projectId/trust-policies/$policyId'
+    | '/$org/settings/projects/$projectId/trust-policies/new'
   id:
     | '__root__'
     | '/'
@@ -821,12 +887,14 @@ export interface FileRouteTypes {
     | '/_auth/login_/mfa'
     | '/_app/$org/'
     | '/_app/$org/checks/$checkId'
+    | '/_app/$org/settings/sso'
     | '/_app/$org/settings/tunnels'
     | '/_app/$org/suites/$runId'
     | '/_app/$org/checks/new'
     | '/_app/$org/drafts/$draftId'
     | '/_app/$org/incidents/$incidentId'
     | '/_app/$org/maintenance/$windowId'
+    | '/_app/$org/maintenance/new'
     | '/_app/$org/recordings/$recordingId'
     | '/_app/$org/runs/$runId'
     | '/_app/$org/sessions/$sessionId'
@@ -840,7 +908,6 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/members'
     | '/_app/$org/settings/observability'
     | '/_app/$org/settings/secrets'
-    | '/_app/$org/settings/sso'
     | '/_app/$org/settings/usage'
     | '/_app/$org/settings/variables'
     | '/_app/$org/status-pages/$pageId'
@@ -854,15 +921,20 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/'
     | '/_app/$org/status-pages/'
     | '/_app/$org/suites/'
+    | '/_app/$org/settings/projects/$projectId'
     | '/_app/$org/checks/$checkId/edit'
     | '/_app/$org/checks/$checkId/visual'
-    | '/_app/$org/settings/projects/$projectId'
+    | '/_app/$org/settings/sso/provider'
     | '/_app/$org/settings/tunnels/$tunnelId'
     | '/_app/$org/suites/$runId/visual'
     | '/_app/$org/suites/tests/$testId'
     | '/_app/$org/checks/$checkId/'
+    | '/_app/$org/settings/sso/'
     | '/_app/$org/settings/tunnels/'
     | '/_app/$org/suites/$runId/'
+    | '/_app/$org/settings/projects/$projectId/'
+    | '/_app/$org/settings/projects/$projectId/trust-policies/$policyId'
+    | '/_app/$org/settings/projects/$projectId/trust-policies/new'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1141,6 +1213,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgMaintenanceWindowIdRouteImport
       parentRoute: typeof AppOrgMaintenanceRouteRoute
     }
+    '/_app/$org/maintenance/new': {
+      id: '/_app/$org/maintenance/new'
+      path: '/new'
+      fullPath: '/$org/maintenance/new'
+      preLoaderRoute: typeof AppOrgMaintenanceNewRouteImport
+      parentRoute: typeof AppOrgMaintenanceRouteRoute
+    }
     '/_app/$org/recordings/': {
       id: '/_app/$org/recordings/'
       path: '/'
@@ -1264,7 +1343,7 @@ declare module '@tanstack/react-router' {
       id: '/_app/$org/settings/sso'
       path: '/sso'
       fullPath: '/$org/settings/sso'
-      preLoaderRoute: typeof AppOrgSettingsSsoRouteImport
+      preLoaderRoute: typeof AppOrgSettingsSsoRouteRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
     }
     '/_app/$org/settings/tunnels': {
@@ -1341,8 +1420,22 @@ declare module '@tanstack/react-router' {
       id: '/_app/$org/settings/projects/$projectId'
       path: '/projects/$projectId'
       fullPath: '/$org/settings/projects/$projectId'
-      preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdRouteImport
+      preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdRouteRouteImport
       parentRoute: typeof AppOrgSettingsRouteRoute
+    }
+    '/_app/$org/settings/sso/': {
+      id: '/_app/$org/settings/sso/'
+      path: '/'
+      fullPath: '/$org/settings/sso/'
+      preLoaderRoute: typeof AppOrgSettingsSsoIndexRouteImport
+      parentRoute: typeof AppOrgSettingsSsoRouteRoute
+    }
+    '/_app/$org/settings/sso/provider': {
+      id: '/_app/$org/settings/sso/provider'
+      path: '/provider'
+      fullPath: '/$org/settings/sso/provider'
+      preLoaderRoute: typeof AppOrgSettingsSsoProviderRouteImport
+      parentRoute: typeof AppOrgSettingsSsoRouteRoute
     }
     '/_app/$org/settings/tunnels/': {
       id: '/_app/$org/settings/tunnels/'
@@ -1378,6 +1471,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/suites/tests/$testId'
       preLoaderRoute: typeof AppOrgSuitesTestsTestIdRouteImport
       parentRoute: typeof AppOrgSuitesRouteRoute
+    }
+    '/_app/$org/settings/projects/$projectId/': {
+      id: '/_app/$org/settings/projects/$projectId/'
+      path: '/'
+      fullPath: '/$org/settings/projects/$projectId/'
+      preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdIndexRouteImport
+      parentRoute: typeof AppOrgSettingsProjectsProjectIdRouteRoute
+    }
+    '/_app/$org/settings/projects/$projectId/trust-policies/$policyId': {
+      id: '/_app/$org/settings/projects/$projectId/trust-policies/$policyId'
+      path: '/trust-policies/$policyId'
+      fullPath: '/$org/settings/projects/$projectId/trust-policies/$policyId'
+      preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRouteImport
+      parentRoute: typeof AppOrgSettingsProjectsProjectIdRouteRoute
+    }
+    '/_app/$org/settings/projects/$projectId/trust-policies/new': {
+      id: '/_app/$org/settings/projects/$projectId/trust-policies/new'
+      path: '/trust-policies/new'
+      fullPath: '/$org/settings/projects/$projectId/trust-policies/new'
+      preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRouteImport
+      parentRoute: typeof AppOrgSettingsProjectsProjectIdRouteRoute
     }
   }
 }
@@ -1443,12 +1557,14 @@ const AppOrgIncidentsRouteRouteWithChildren =
 
 interface AppOrgMaintenanceRouteRouteChildren {
   AppOrgMaintenanceWindowIdRoute: typeof AppOrgMaintenanceWindowIdRoute
+  AppOrgMaintenanceNewRoute: typeof AppOrgMaintenanceNewRoute
   AppOrgMaintenanceIndexRoute: typeof AppOrgMaintenanceIndexRoute
 }
 
 const AppOrgMaintenanceRouteRouteChildren: AppOrgMaintenanceRouteRouteChildren =
   {
     AppOrgMaintenanceWindowIdRoute: AppOrgMaintenanceWindowIdRoute,
+    AppOrgMaintenanceNewRoute: AppOrgMaintenanceNewRoute,
     AppOrgMaintenanceIndexRoute: AppOrgMaintenanceIndexRoute,
   }
 
@@ -1499,6 +1615,22 @@ const AppOrgSessionsRouteRouteChildren: AppOrgSessionsRouteRouteChildren = {
 const AppOrgSessionsRouteRouteWithChildren =
   AppOrgSessionsRouteRoute._addFileChildren(AppOrgSessionsRouteRouteChildren)
 
+interface AppOrgSettingsSsoRouteRouteChildren {
+  AppOrgSettingsSsoProviderRoute: typeof AppOrgSettingsSsoProviderRoute
+  AppOrgSettingsSsoIndexRoute: typeof AppOrgSettingsSsoIndexRoute
+}
+
+const AppOrgSettingsSsoRouteRouteChildren: AppOrgSettingsSsoRouteRouteChildren =
+  {
+    AppOrgSettingsSsoProviderRoute: AppOrgSettingsSsoProviderRoute,
+    AppOrgSettingsSsoIndexRoute: AppOrgSettingsSsoIndexRoute,
+  }
+
+const AppOrgSettingsSsoRouteRouteWithChildren =
+  AppOrgSettingsSsoRouteRoute._addFileChildren(
+    AppOrgSettingsSsoRouteRouteChildren,
+  )
+
 interface AppOrgSettingsTunnelsRouteRouteChildren {
   AppOrgSettingsTunnelsTunnelIdRoute: typeof AppOrgSettingsTunnelsTunnelIdRoute
   AppOrgSettingsTunnelsIndexRoute: typeof AppOrgSettingsTunnelsIndexRoute
@@ -1515,7 +1647,29 @@ const AppOrgSettingsTunnelsRouteRouteWithChildren =
     AppOrgSettingsTunnelsRouteRouteChildren,
   )
 
+interface AppOrgSettingsProjectsProjectIdRouteRouteChildren {
+  AppOrgSettingsProjectsProjectIdIndexRoute: typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute: typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
+  AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute: typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
+}
+
+const AppOrgSettingsProjectsProjectIdRouteRouteChildren: AppOrgSettingsProjectsProjectIdRouteRouteChildren =
+  {
+    AppOrgSettingsProjectsProjectIdIndexRoute:
+      AppOrgSettingsProjectsProjectIdIndexRoute,
+    AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute:
+      AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute,
+    AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute:
+      AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute,
+  }
+
+const AppOrgSettingsProjectsProjectIdRouteRouteWithChildren =
+  AppOrgSettingsProjectsProjectIdRouteRoute._addFileChildren(
+    AppOrgSettingsProjectsProjectIdRouteRouteChildren,
+  )
+
 interface AppOrgSettingsRouteRouteChildren {
+  AppOrgSettingsSsoRouteRoute: typeof AppOrgSettingsSsoRouteRouteWithChildren
   AppOrgSettingsTunnelsRouteRoute: typeof AppOrgSettingsTunnelsRouteRouteWithChildren
   AppOrgSettingsAgentsRoute: typeof AppOrgSettingsAgentsRoute
   AppOrgSettingsAlertsRoute: typeof AppOrgSettingsAlertsRoute
@@ -1527,14 +1681,14 @@ interface AppOrgSettingsRouteRouteChildren {
   AppOrgSettingsMembersRoute: typeof AppOrgSettingsMembersRoute
   AppOrgSettingsObservabilityRoute: typeof AppOrgSettingsObservabilityRoute
   AppOrgSettingsSecretsRoute: typeof AppOrgSettingsSecretsRoute
-  AppOrgSettingsSsoRoute: typeof AppOrgSettingsSsoRoute
   AppOrgSettingsUsageRoute: typeof AppOrgSettingsUsageRoute
   AppOrgSettingsVariablesRoute: typeof AppOrgSettingsVariablesRoute
   AppOrgSettingsIndexRoute: typeof AppOrgSettingsIndexRoute
-  AppOrgSettingsProjectsProjectIdRoute: typeof AppOrgSettingsProjectsProjectIdRoute
+  AppOrgSettingsProjectsProjectIdRouteRoute: typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
 }
 
 const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
+  AppOrgSettingsSsoRouteRoute: AppOrgSettingsSsoRouteRouteWithChildren,
   AppOrgSettingsTunnelsRouteRoute: AppOrgSettingsTunnelsRouteRouteWithChildren,
   AppOrgSettingsAgentsRoute: AppOrgSettingsAgentsRoute,
   AppOrgSettingsAlertsRoute: AppOrgSettingsAlertsRoute,
@@ -1546,11 +1700,11 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
   AppOrgSettingsMembersRoute: AppOrgSettingsMembersRoute,
   AppOrgSettingsObservabilityRoute: AppOrgSettingsObservabilityRoute,
   AppOrgSettingsSecretsRoute: AppOrgSettingsSecretsRoute,
-  AppOrgSettingsSsoRoute: AppOrgSettingsSsoRoute,
   AppOrgSettingsUsageRoute: AppOrgSettingsUsageRoute,
   AppOrgSettingsVariablesRoute: AppOrgSettingsVariablesRoute,
   AppOrgSettingsIndexRoute: AppOrgSettingsIndexRoute,
-  AppOrgSettingsProjectsProjectIdRoute: AppOrgSettingsProjectsProjectIdRoute,
+  AppOrgSettingsProjectsProjectIdRouteRoute:
+    AppOrgSettingsProjectsProjectIdRouteRouteWithChildren,
 }
 
 const AppOrgSettingsRouteRouteWithChildren =

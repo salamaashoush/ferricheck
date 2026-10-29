@@ -4,16 +4,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
 import { useAction } from "#/hooks/use-action";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -26,6 +17,8 @@ import { MuteDialog } from "#/components/app/mute-dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 
 type Action = Schemas["BulkAction"];
+type Request = { action: Action; tags?: string[]; until?: string; reason?: string | null };
+type Result = Schemas["BulkResult"];
 
 function plural(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -36,24 +29,20 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
   const [confirm, setConfirm] = useState(false);
   const [muting, setMuting] = useState(false);
   const [tag, setTag] = useState("");
-  const run = useAction(
-    (body: { action: Action; tags?: string[]; until?: string; reason?: string | null }) =>
-      unwrap(
-        api.POST("/api/v1/orgs/{org}/checks/bulk", { params: { path: { org } }, body: { ids, tags: [], ...body } }),
-      ),
-    {
-      success: (result) =>
-        result.jobs.length > 0
-          ? `Queued ${plural(result.jobs.length, "run")}`
-          : result.checks.length === 0
-            ? "Nothing to change"
-            : `Updated ${plural(result.checks.length, "check")}`,
-      invalidates: [keys.checks(org)],
-    },
-  );
-  const act = (body: { action: Action; tags?: string[]; until?: string; reason?: string | null }, then?: () => void) =>
-    run.mutate(body, { onSuccess: then });
-  const busy = run.isPending;
+  const request = (body: Request) =>
+    unwrap(api.POST("/api/v1/orgs/{org}/checks/bulk", { params: { path: { org } }, body: { ids, tags: [], ...body } }));
+  const success = (result: Result) =>
+    result.jobs.length > 0
+      ? `Queued ${plural(result.jobs.length, "run")}`
+      : result.checks.length === 0
+        ? "Nothing to change"
+        : `Updated ${plural(result.checks.length, "check")}`;
+  const invalidates = [keys.checks(org)];
+  const run = useAction(request, { success, invalidates });
+  // What a dialog asks for, so its failure shows in the dialog.
+  const runFromDialog = useAction(request, { success, invalidates, inline: true });
+  const act = (body: Request, then?: () => void) => run.mutate(body, { onSuccess: then });
+  const busy = run.isPending || runFromDialog.isPending;
   return (
     <div
       role="toolbar"
@@ -139,25 +128,19 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
         open={muting}
         onOpenChange={setMuting}
         subject={plural(ids.length, "check")}
-        busy={busy}
-        onMute={(mute) => act({ action: "mute", ...mute }, () => setMuting(false))}
+        onMute={(mute) => runFromDialog.mutateAsync({ action: "mute", ...mute })}
       />
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {plural(ids.length, "check")}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Their runs, artifacts and incidents are deleted with them. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => act({ action: "delete" }, onClear)}>
-              Delete {plural(ids.length, "check")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`Delete ${plural(ids.length, "check")}?`}
+        description="Their runs, artifacts and incidents are deleted with them. This cannot be undone."
+        action={`Delete ${plural(ids.length, "check")}`}
+        onConfirm={async () => {
+          await runFromDialog.mutateAsync({ action: "delete" });
+          onClear();
+        }}
+      />
     </div>
   );
 }

@@ -7,7 +7,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, orgQuery, suiteRunQuery, suiteTestsQuery } from "#/api/queries";
 import type { SuiteAttempt, SuiteRun, SuiteTest } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -227,7 +227,7 @@ function SuiteRunDetail() {
         actions={
           running &&
           organization.role !== "viewer" && (
-            <Confirm
+            <ConfirmDialog
               title="Cancel this suite run?"
               description="No more tests are handed out, and the workers running some stop at once. The run ends without a verdict."
               action="Cancel run"
@@ -236,7 +236,7 @@ function SuiteRunDetail() {
               <Button variant="outline" disabled={cancel.isPending}>
                 Cancel run
               </Button>
-            </Confirm>
+            </ConfirmDialog>
           )
         }
       />
