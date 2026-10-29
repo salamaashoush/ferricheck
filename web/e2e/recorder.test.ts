@@ -6,8 +6,9 @@ test("a recording made in the browser becomes a check that passes", async ({ pag
   // The app's own sign-in page: a page the embedded runner can reach, and
   // one a fresh browser always lands on.
   const target = new URL("/login", page.url()).href;
-  await open(page, `/${org}/checks`);
-  await page.getByRole("link", { name: "Record" }).click();
+  // Recording is one of the ways to start a check, offered beside the kinds.
+  await open(page, `/${org}/checks/new`);
+  await page.getByRole("link", { name: "Record a journey" }).click();
   await page.getByLabel("Start URL").fill(target);
   await page.getByRole("button", { name: "Start recording" }).click();
   await expect(page.getByRole("heading", { name: /Recording on/ })).toBeVisible();
