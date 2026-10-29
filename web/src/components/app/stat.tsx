@@ -11,28 +11,35 @@ export type StatItem = {
   aside?: ReactNode;
 };
 
+/** Cells per row at each width: two-up on phones, the whole strip in one row at `lg` up to five. */
 const COLUMNS: Record<number, string> = {
-  2: "grid-cols-2",
-  3: "grid-cols-3",
-  4: "grid-cols-2 lg:grid-cols-4",
-  5: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5",
-  6: "grid-cols-2 sm:grid-cols-3",
+  1: "[--cols:1]",
+  2: "[--cols:2]",
+  3: "[--cols:3]",
+  4: "[--cols:2] lg:[--cols:4]",
+  5: "[--cols:2] sm:[--cols:3] lg:[--cols:5]",
+  6: "[--cols:2] sm:[--cols:3]",
 };
 
 /**
  * Key numbers in one bordered strip. The one-pixel gap over a border-coloured
- * background draws the dividers, so any count of cells lines up.
+ * background draws the dividers. Cells wrap and grow, so a row the count does
+ * not fill (five two-up) is shared by the cells in it rather than left with
+ * an empty cell.
  */
 export function StatStrip({ items, loading }: { items: StatItem[]; loading?: boolean }) {
   return (
     <dl
       className={cn(
-        "grid gap-px overflow-hidden rounded-lg border bg-border",
-        COLUMNS[items.length] ?? "grid-cols-2 lg:grid-cols-4",
+        "flex flex-wrap gap-px overflow-hidden rounded-lg border bg-border",
+        COLUMNS[items.length] ?? "[--cols:2] lg:[--cols:4]",
       )}
     >
       {items.map((item) => (
-        <div key={item.label} className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3.5">
+        <div
+          key={item.label}
+          className="flex min-w-0 grow basis-[calc((100%-var(--cols)*1px)/var(--cols))] flex-col gap-1 bg-card px-4 py-3.5"
+        >
           <dt className="truncate type-label text-muted-foreground">{item.label}</dt>
           <dd className="flex items-end justify-between gap-3">
             {loading ? (
