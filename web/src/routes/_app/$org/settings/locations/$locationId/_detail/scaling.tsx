@@ -81,6 +81,11 @@ function Signal({ org, location }: { org: string; location: Location }) {
       <div className="flex flex-col gap-1.5">
         <span className="type-label text-faint">Signal for KEDA or your autoscaler</span>
         <CodeBlock code={`${origin}/api/v1/orgs/${org}/locations/${location.id}/signals`} wrap label="Copy URL" />
+        <p className="max-w-[72ch] type-meta text-muted-foreground">
+          The signal endpoint takes the location&apos;s internal ID, so the address shows it in place of{" "}
+          <span className="font-mono">{location.slug}</span>. Read it with an API key that has{" "}
+          <span className="font-mono">checks:read</span>.
+        </p>
       </div>
     </SettingsCard>
   );
