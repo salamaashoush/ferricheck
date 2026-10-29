@@ -1,33 +1,35 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Download, ScrollText, X } from "lucide-react";
+import { Bot, Download, ScrollText, X } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { apiKeysQuery, auditQuery, channelsQuery, dataControlsQuery, keys, membersQuery } from "#/api/queries";
+import { apiKeysQuery, auditQuery, channelsQuery, keys, membersQuery } from "#/api/queries";
 import type { AuditFilter } from "#/api/queries";
-import { DataTable, LoadMore } from "#/components/app/data-table";
-import type { Column } from "#/components/app/data-table";
-import { EmptyState } from "#/components/app/empty-state";
-import { PageHeader } from "#/components/app/page";
-import { SettingsCard, useDraft } from "#/components/app/settings";
-import { PageSkeleton } from "#/components/app/skeletons";
-import { Timestamp } from "#/components/app/time";
-import { Toolbar } from "#/components/app/toolbar";
-import { useAction } from "#/hooks/use-action";
-import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
-import { Input } from "#/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "#/components/ui/select";
+  ACTION_GROUPS,
+  METHODS,
+  actionLabel,
+  actorName,
+  changes,
+  targetKind,
+  targetName,
+  targetRoute,
+} from "#/components/app/audit";
+import type { AuditEntry } from "#/components/app/audit";
+import { CodeBlock } from "#/components/app/code-block";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
+import type { Column } from "#/components/app/data-table";
+import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
+import { EmptyState } from "#/components/app/empty-state";
+import { DateRangeFilter, FacetFilter, FilterBar, parseDay } from "#/components/app/filter-bar";
+import { PageHeader } from "#/components/app/page";
+import { SettingsCard } from "#/components/app/settings";
+import { PageSkeleton } from "#/components/app/skeletons";
+import { initials } from "#/components/app/app-sidebar";
+import { useAction } from "#/hooks/use-action";
+import { exact, stamp } from "#/lib/format";
+import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/audit")({
@@ -37,6 +39,7 @@ export const Route = createFileRoute("/_app/$org/settings/audit")({
     target: z.string().optional(),
     from: z.string().optional(),
     to: z.string().optional(),
+    entry: z.string().optional(),
   }),
   staticData: { crumb: "Audit log" },
   head: () => ({ meta: [{ title: "Audit log · ferricheck" }] }),
@@ -44,76 +47,52 @@ export const Route = createFileRoute("/_app/$org/settings/audit")({
   component: Audit,
 });
 
-type Entry = Schemas["AuditEntry"];
-
-const ALL = "all";
-
-/** Action prefixes a person filters by; the API matches `prefix.*`. */
-const ACTIONS: { value: string; label: string }[] = [
-  { value: "auth.*", label: "Sign-in and account" },
-  { value: "check.*", label: "Checks" },
-  { value: "checks.*", label: "Deploys and batch runs" },
-  { value: "incident.*", label: "Incidents" },
-  { value: "channel.*", label: "Alert channels" },
-  { value: "alert_route.*", label: "Alert routes" },
-  { value: "escalation_policy.*", label: "Escalation policies" },
-  { value: "notification.*", label: "Deliveries" },
-  { value: "member.*", label: "Members" },
-  { value: "api_key.*", label: "API keys" },
-  { value: "secret.*", label: "Secrets" },
-  { value: "location.*", label: "Locations" },
-  { value: "runner.*", label: "Runners" },
-  { value: "maintenance.*", label: "Maintenance" },
-  { value: "status_page.*", label: "Status pages" },
-  { value: "organization.*", label: "Organization and data" },
-  { value: "draft.*", label: "AI drafts" },
-  { value: "run.*", label: "AI diagnoses" },
-  { value: "billing.*", label: "Billing" },
-  { value: "trust_policy.*", label: "CI trust policies" },
-  { value: "oidc.*", label: "CI token exchanges" },
-  { value: "audit.*", label: "Audit exports" },
-];
-
-const METHODS: Record<string, string> = {
-  session: "web",
-  api_key: "API key",
-  oidc: "CI token",
-  mcp: "MCP",
-  password: "password",
-  github: "GitHub",
-  google: "Google",
-  system: "ferricheck",
-};
-
-function describe(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "none";
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
+/** The first moment of a day in the viewer's zone, or of the day after it. */
+function dayBound(day: string | undefined, after = false): string | undefined {
+  const date = parseDay(day);
+  if (!date) return undefined;
+  if (after) date.setDate(date.getDate() + 1);
+  return date.toISOString();
 }
-
-/** `name: Backups → Nightly backups` for each change, else the entry's own data. */
-function details(entry: Entry): string {
-  const data = (entry.data ?? {}) as Record<string, unknown>;
-  const changes = data.changes as Record<string, { before: unknown; after: unknown }> | undefined;
-  if (changes && Object.keys(changes).length > 0) {
-    return Object.entries(changes)
-      .map(([path, change]) => `${path}: ${describe(change.before)} → ${describe(change.after)}`)
-      .join("; ");
-  }
-  const { changes: _ignored, ...rest } = data;
-  return Object.keys(rest).length ? JSON.stringify(rest) : "";
-}
-
-/** A date input's value as the start (or the end) of that day in UTC. */
-const dayStart = (day?: string) => (day ? `${day}T00:00:00Z` : undefined);
-const dayEnd = (day?: string) =>
-  day ? new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString() : undefined;
 
 function exportUrl(org: string, filter: AuditFilter): string {
   const query = new URLSearchParams(
     Object.entries(filter).filter((entry): entry is [string, string] => Boolean(entry[1])),
   ).toString();
   return `/api/v1/orgs/${org}/audit/export${query ? `?${query}` : ""}`;
+}
+
+function Actor({ entry }: { entry: AuditEntry }) {
+  const name = actorName(entry);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span
+        aria-hidden
+        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted type-label text-muted-foreground"
+      >
+        {entry.actorKind === "system" ? <Bot className="size-3" /> : initials(name)}
+      </span>
+      <Truncate>{name}</Truncate>
+    </span>
+  );
+}
+
+function Target({ org, entry }: { org: string; entry: AuditEntry }) {
+  const name = targetName(entry);
+  const route = targetRoute(entry);
+  if (!name && !route) return null;
+  const label = name ?? targetKind(entry);
+  return route ? (
+    <Link
+      to={route.to}
+      params={{ org, ...route.params }}
+      className={`block truncate text-link hover:underline ${aboveRowLink}`}
+    >
+      {label}
+    </Link>
+  ) : (
+    <Truncate className="text-muted-foreground">{label}</Truncate>
+  );
 }
 
 function Audit() {
@@ -124,283 +103,270 @@ function Audit() {
     actor: search.actor,
     action: search.action,
     target: search.target,
-    from: dayStart(search.from),
-    to: dayEnd(search.to),
+    from: dayBound(search.from),
+    to: dayBound(search.to ?? search.from, true),
   };
   const audit = useInfiniteQuery(auditQuery(org, filter));
   const members = useQuery(membersQuery(org));
   const apiKeys = useQuery(apiKeysQuery(org));
   const entries = audit.data?.pages.flatMap((page) => page.items);
-  const [target, setTarget] = useState(search.target ?? "");
-  const filtered = Object.values(search).some(Boolean);
+  const active = [search.actor, search.action, search.target, search.from || search.to].filter(Boolean).length;
   const set = (change: Partial<typeof search>) =>
     void navigate({ search: (previous) => ({ ...previous, ...change }), replace: true });
+  const index = entries?.findIndex((e) => e.id === search.entry) ?? -1;
+  const open = index >= 0 ? entries![index] : undefined;
+  const show = (entry: AuditEntry | undefined) => entry && set({ entry: entry.id });
 
-  const columns: Column<Entry>[] = [
+  const actors = [
+    { value: "system", label: "ferricheck itself" },
+    ...(members.data ?? []).map((m) => ({ value: m.userId, label: m.name })),
+    ...(apiKeys.data ?? []).map((k) => ({ value: k.id, label: `${k.name} (API key)` })),
+  ];
+
+  const columns: Column<AuditEntry>[] = [
     {
       id: "when",
-      header: "When",
-      cell: (e) => <Timestamp iso={e.createdAt} absolute className="text-muted-foreground" />,
-    },
-    {
-      id: "who",
-      header: "Who",
+      header: "Time",
+      width: "w-36",
       cell: (e) => (
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate">
-            {e.actorKind === "system" ? "ferricheck" : (e.actorName ?? e.actorKey ?? "Unknown")}
-          </span>
-          <span className="truncate type-meta text-faint">
-            {[METHODS[e.authMethod] ?? e.authMethod, e.mcpClient, e.actorKind === "api_key" ? undefined : e.actorEmail]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </div>
+        <time
+          dateTime={e.createdAt}
+          title={exact(e.createdAt)}
+          className="text-muted-foreground tabular-nums"
+          suppressHydrationWarning
+        >
+          {stamp(e.createdAt)}
+        </time>
       ),
     },
-    { id: "action", header: "Action", cell: (e) => <span className="font-mono type-meta">{e.action}</span> },
+    { id: "who", header: "Actor", width: "w-44", cell: (e) => <Actor entry={e} /> },
     {
-      id: "details",
-      header: "Details",
-      hideBelow: "md",
-      grow: true,
+      id: "action",
+      header: "Action",
+      width: "w-56",
       cell: (e) => (
-        <div className="flex min-w-0 flex-col">
-          {e.target && (
-            <button
-              type="button"
-              className="truncate text-left font-mono type-meta text-link hover:underline"
-              title="Show only this"
-              onClick={() => {
-                setTarget(e.target);
-                set({ target: e.target });
-              }}
-            >
-              {e.target}
-            </button>
-          )}
-          <span className="truncate font-mono type-meta text-faint" title={details(e)}>
-            {details(e)}
-          </span>
-        </div>
+        <button type="button" className={`block max-w-full truncate ${rowLink}`} onClick={() => show(e)}>
+          {actionLabel(e.action)}
+        </button>
       ),
     },
-    {
-      id: "from",
-      header: "From",
-      hideBelow: "lg",
-      cell: (e) => (
-        <span className="font-mono type-meta text-faint" title={e.userAgent ?? undefined}>
-          {e.ip ?? ""}
-        </span>
-      ),
-    },
+    { id: "target", header: "Resource", grow: true, hideBelow: "md", cell: (e) => <Target org={org} entry={e} /> },
   ];
 
   return (
     <>
       <PageHeader
         title="Audit log"
-        description="Who changed what, how they signed in and from where. Admins only."
-        actions={
+        description={
+          <>
+            Who changed what, and how they signed in, newest first. Retention is set under{" "}
+            <Link to="/$org/settings/data" params={{ org }} className="text-link hover:underline">
+              Data
+            </Link>
+            .
+          </>
+        }
+      />
+      <FilterBar
+        active={active}
+        onClear={() => void navigate({ search: {}, replace: true })}
+        end={
           <Button variant="outline" asChild>
             <a href={exportUrl(org, filter)} download>
-              <Download /> Export JSON Lines
+              <Download /> Export
             </a>
           </Button>
         }
-      />
-      <SettingsCard
-        id="log"
-        title="Entries"
-        description="Newest first. Filter by who, what, resource or day; the export takes the same filters."
-        list={
-          <DataTable
-            bare
-            label="Audit log"
-            density="compact"
-            rows={entries}
-            loading={audit.isPending}
-            error={audit.error && { message: audit.error.message }}
-            onRetry={() => void audit.refetch()}
-            rowKey={(e) => e.id}
-            columns={columns}
-            footer={
-              entries && (
-                <LoadMore
-                  shown={entries.length}
-                  hasMore={!!audit.hasNextPage}
-                  loading={audit.isFetchingNextPage}
-                  onLoad={() => void audit.fetchNextPage()}
-                />
-              )
-            }
-            empty={
-              filtered ? (
-                <EmptyState
-                  icon={ScrollText}
-                  title="Nothing matches"
-                  description="Widen the range or clear a filter."
-                />
-              ) : (
-                <EmptyState
-                  icon={ScrollText}
-                  title="Nothing recorded yet"
-                  description="Sign-ins and changes to checks, alerts, members, keys and data appear here."
-                />
-              )
-            }
-          />
-        }
       >
-        <Toolbar
-          end={
-            filtered && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setTarget("");
-                  void navigate({ search: {}, replace: true });
-                }}
-              >
-                <X /> Clear filters
-              </Button>
-            )
-          }
-        >
-          <Select value={search.actor ?? ALL} onValueChange={(v) => set({ actor: v === ALL ? undefined : v })}>
-            <SelectTrigger aria-label="Who" className="w-full sm:w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>Anyone</SelectItem>
-              <SelectItem value="system">ferricheck itself</SelectItem>
-              {members.data && members.data.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel>Members</SelectLabel>
-                  {members.data.map((m) => (
-                    <SelectItem key={m.userId} value={m.userId}>
-                      {m.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              )}
-              {apiKeys.data && apiKeys.data.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel>API keys</SelectLabel>
-                  {apiKeys.data.map((k) => (
-                    <SelectItem key={k.id} value={k.id}>
-                      {k.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              )}
-            </SelectContent>
-          </Select>
-          <Select value={search.action ?? ALL} onValueChange={(v) => set({ action: v === ALL ? undefined : v })}>
-            <SelectTrigger aria-label="What" className="w-full sm:w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>Every action</SelectItem>
-              {ACTIONS.map((a) => (
-                <SelectItem key={a.value} value={a.value}>
-                  {a.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <form
-            className="w-full sm:w-48"
-            onSubmit={(event) => {
-              event.preventDefault();
-              set({ target: target.trim() || undefined });
-            }}
-          >
-            <Input
-              aria-label="Resource"
-              placeholder="Resource id, then Enter"
-              value={target}
-              onChange={(event) => setTarget(event.target.value)}
-              onBlur={() => set({ target: target.trim() || undefined })}
+        <FacetFilter
+          title="Actor"
+          multiple={false}
+          options={actors}
+          value={search.actor ? [search.actor] : []}
+          onChange={([actor]) => set({ actor })}
+        />
+        <FacetFilter
+          title="Action"
+          multiple={false}
+          options={ACTION_GROUPS}
+          value={search.action ? [search.action] : []}
+          onChange={([action]) => set({ action })}
+        />
+        <DateRangeFilter value={{ from: search.from, to: search.to }} onChange={(range) => set(range)} />
+        {search.target && (
+          <Button variant="outline" className="shrink-0 gap-1.5 px-3" onClick={() => set({ target: undefined })}>
+            Resource
+            <span className="max-w-40 truncate font-normal">
+              {(entries?.[0] && targetName(entries[0])) ?? search.target}
+            </span>
+            <X aria-label="Remove filter" />
+          </Button>
+        )}
+      </FilterBar>
+      <DataTable
+        label="Audit log"
+        density="compact"
+        rows={entries}
+        loading={audit.isPending}
+        error={audit.error && { message: audit.error.message }}
+        onRetry={() => void audit.refetch()}
+        rowKey={(e) => e.id}
+        activeKey={open?.id}
+        columns={columns}
+        skeletonRows={12}
+        footer={
+          entries && (
+            <LoadMore
+              shown={entries.length}
+              hasMore={!!audit.hasNextPage}
+              loading={audit.isFetchingNextPage}
+              onLoad={() => void audit.fetchNextPage()}
             />
-          </form>
-          <Input
-            type="date"
-            aria-label="From"
-            className="w-full sm:w-36"
-            value={search.from ?? ""}
-            max={search.to}
-            onChange={(event) => set({ from: event.target.value || undefined })}
-          />
-          <Input
-            type="date"
-            aria-label="Until"
-            className="w-full sm:w-36"
-            value={search.to ?? ""}
-            min={search.from}
-            onChange={(event) => set({ to: event.target.value || undefined })}
-          />
-        </Toolbar>
-      </SettingsCard>
-      <AuditRetention org={org} />
-      <AuditStream org={org} />
+          )
+        }
+        empty={
+          active > 0 ? (
+            <EmptyState
+              icon={ScrollText}
+              title="No entries match these filters"
+              description="Widen the dates or clear a filter."
+              action={
+                <Button variant="outline" size="sm" onClick={() => void navigate({ search: {}, replace: true })}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={ScrollText}
+              title="Nothing recorded yet"
+              description="Sign-ins and changes to checks, alerts, members, keys and data appear here."
+            />
+          )
+        }
+      />
+      {open && (
+        <EntrySheet
+          org={org}
+          entry={open}
+          onClose={() => set({ entry: undefined })}
+          onPrevious={index > 0 ? () => show(entries![index - 1]) : undefined}
+          onNext={index < entries!.length - 1 ? () => show(entries![index + 1]) : undefined}
+          onOnlyThis={() => set({ target: open.target, entry: undefined })}
+        />
+      )}
+      <div className="mt-10">
+        <AuditStream org={org} />
+      </div>
     </>
   );
 }
 
-function AuditRetention({ org }: { org: string }) {
-  const settings = useQuery(dataControlsQuery(org));
-  if (!settings.data) return null;
-  return <AuditRetentionCard org={org} settings={settings.data} />;
-}
-
-function AuditRetentionCard({ org, settings }: { org: string; settings: Schemas["DataSettings"] }) {
-  const { controls, plan, effective } = settings;
-  const { draft, setDraft, dirty, commit } = useDraft(String(controls.auditRetentionDays ?? ""));
-  const save = useAction(
-    () =>
-      unwrap(
-        api.PUT("/api/v1/orgs/{org}/data-controls", {
-          params: { path: { org } },
-          body: { ...controls, auditRetentionDays: draft.trim() === "" ? null : Number(draft) },
-        }),
-      ),
-    {
-      success: "Retention saved",
-      invalidates: [[...keys.org(org), "data-controls"]],
-      onSuccess: (saved) => commit(String(saved.controls.auditRetentionDays ?? "")),
-      inline: true,
-    },
-  );
+function EntrySheet({
+  org,
+  entry,
+  onClose,
+  onPrevious,
+  onNext,
+  onOnlyThis,
+}: {
+  org: string;
+  entry: AuditEntry;
+  onClose: () => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  onOnlyThis: () => void;
+}) {
+  const changed = changes(entry);
+  const name = targetName(entry);
+  const route = targetRoute(entry);
   return (
-    <SettingsCard
-      title="Retention"
-      description={`Entries older than this are deleted every hour. Your plan keeps them at most ${plan.auditDays} days.`}
-      save={{ dirty, pending: save.isPending, onSave: () => save.mutate(undefined) }}
-      error={save.error}
-      errorTitle="Retention not saved"
+    <DetailSheet
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={actionLabel(entry.action)}
+      description={<time dateTime={entry.createdAt}>{exact(entry.createdAt)}</time>}
+      onPrevious={onPrevious}
+      onNext={onNext}
+      footer={
+        entry.target && (
+          <Button variant="outline" size="sm" onClick={onOnlyThis}>
+            Show only this resource
+          </Button>
+        )
+      }
     >
-      <Field>
-        <FieldLabel htmlFor="audit-days">Days to keep</FieldLabel>
-        <div className="flex items-center gap-2">
-          <Input
-            id="audit-days"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={plan.auditDays}
-            placeholder={String(plan.auditDays)}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            className="w-28"
-          />
-          <span className="text-muted-foreground">days</span>
-        </div>
-        <FieldDescription>Now {effective.auditDays} days. Leave blank for the plan's maximum.</FieldDescription>
-      </Field>
-    </SettingsCard>
+      <div className="flex flex-col gap-6">
+        <SheetFields>
+          <SheetField label="Actor">
+            <div className="flex flex-col">
+              <span>{actorName(entry)}</span>
+              {entry.actorEmail && entry.actorKind !== "api_key" && (
+                <span className="text-muted-foreground">{entry.actorEmail}</span>
+              )}
+            </div>
+          </SheetField>
+          <SheetField label="Signed in with">
+            {METHODS[entry.authMethod] ?? entry.authMethod}
+            {entry.mcpClient && <span className="text-muted-foreground"> through {entry.mcpClient}</span>}
+          </SheetField>
+          <SheetField label="Action">
+            <code className="font-mono type-meta">{entry.action}</code>
+          </SheetField>
+          {entry.target && (
+            <SheetField label="Resource">
+              <div className="flex flex-col">
+                {route ? (
+                  <Link to={route.to} params={{ org, ...route.params }} className="text-link hover:underline">
+                    {name ?? targetKind(entry)}
+                  </Link>
+                ) : (
+                  name && <span>{name}</span>
+                )}
+                {entry.target !== name && (
+                  <code className="font-mono type-meta break-all text-muted-foreground">{entry.target}</code>
+                )}
+              </div>
+            </SheetField>
+          )}
+          {entry.ip && (
+            <SheetField label="IP address">
+              <code className="font-mono type-meta">{entry.ip}</code>
+            </SheetField>
+          )}
+          {entry.userAgent && (
+            <SheetField label="User agent">
+              <span className="type-meta text-muted-foreground">{entry.userAgent}</span>
+            </SheetField>
+          )}
+        </SheetFields>
+        {changed.length > 0 && (
+          <section aria-labelledby="entry-changes" className="flex flex-col gap-2">
+            <h3 id="entry-changes" className="type-subheading">
+              Changes
+            </h3>
+            <ul className="flex flex-col divide-y rounded-md border">
+              {changed.map((change) => (
+                <li key={change.path} className="flex flex-col gap-1 px-3 py-2">
+                  <code className="font-mono type-meta text-muted-foreground">{change.path}</code>
+                  <span className="break-words">
+                    <span className="text-muted-foreground line-through">{change.before}</span>
+                    <span className="mx-1.5 text-faint">→</span>
+                    {change.after}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section aria-labelledby="entry-payload" className="flex flex-col gap-2">
+          <h3 id="entry-payload" className="type-subheading">
+            Payload
+          </h3>
+          <CodeBlock code={JSON.stringify(entry.data ?? {}, null, 2)} language="json" label="Copy payload" />
+        </section>
+      </div>
+    </DetailSheet>
   );
 }
 
