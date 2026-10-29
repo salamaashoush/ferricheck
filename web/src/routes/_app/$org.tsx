@@ -1,29 +1,60 @@
-import { Outlet, createFileRoute, notFound } from "@tanstack/react-router";
+import { Outlet, createFileRoute, notFound, useLocation } from "@tanstack/react-router";
+import { createIsomorphicFn } from "@tanstack/react-start";
+import { getRequestHeader } from "@tanstack/react-start/server";
+import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useLiveEvents } from "#/hooks/use-live-events";
 import { AppSidebar } from "#/components/app/app-sidebar";
+import { inSettings } from "#/components/app/settings-nav";
+import { ThemeSync } from "#/components/app/theme";
 import { TopBar } from "#/components/app/top-bar";
 import { SidebarInset, SidebarProvider } from "#/components/ui/sidebar";
+
+// The sidebar keeps its collapsed state in a cookie; reading it while
+// rendering on the server keeps a collapsed sidebar from opening and
+// closing again as the page hydrates.
+const sidebarCookie = createIsomorphicFn()
+  .server(() => getRequestHeader("cookie") ?? "")
+  .client(() => document.cookie);
 
 export const Route = createFileRoute("/_app/$org")({
   beforeLoad: ({ context, params }) => {
     const membership = context.me.organizations.find((o) => o.slug === params.org);
     if (!membership && !context.me.user.isStaff) throw notFound();
-    return { role: membership?.role ?? "viewer" };
+    const sidebarOpen = !/(?:^|;\s*)sidebar_state=false/.test(sidebarCookie());
+    return { role: membership?.role ?? "viewer", sidebarOpen };
   },
   component: OrgLayout,
 });
 
+/** The last page outside settings, where settings' Back returns to. */
+function useBackPath(org: string) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const [back, setBack] = useState(`/${org}`);
+  useEffect(() => {
+    if (!inSettings(pathname, org)) setBack(pathname);
+  }, [pathname, org]);
+  return inSettings(back, org) ? `/${org}` : back;
+}
+
 function OrgLayout() {
   const { org } = Route.useParams();
-  const { me } = Route.useRouteContext();
+  const { me, role, sidebarOpen } = Route.useRouteContext();
   const live = useLiveEvents(org);
+  const back = useBackPath(org);
   return (
-    <SidebarProvider style={{ "--sidebar-width": "14.5rem" } as CSSProperties}>
-      <AppSidebar me={me} org={org} />
+    <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "15rem" } as CSSProperties}>
+      <ThemeSync saved={me.user.preferences.theme} />
+      <a
+        href="#main"
+        className="sr-only z-(--z-toast) rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring"
+      >
+        Skip to content
+      </a>
+      <AppSidebar me={me} org={org} back={back} />
       <SidebarInset>
-        <TopBar org={org} live={live} />
-        <div className="flex-1">
+        <TopBar org={org} role={role} live={live} />
+        <div id="main" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </div>
       </SidebarInset>

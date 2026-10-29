@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { checksQuery } from "#/api/queries";
 import { KindIcon } from "#/components/app/status";
-import { Button } from "#/components/ui/button";
+import { SETTINGS_GROUPS } from "#/components/app/settings-nav";
 import {
   CommandDialog,
   CommandEmpty,
@@ -14,6 +14,7 @@ import {
   CommandList,
 } from "#/components/ui/command";
 import { Kbd } from "#/components/ui/kbd";
+import { SidebarMenuButton } from "#/components/ui/sidebar";
 
 const PAGES = [
   { label: "Overview", to: "/$org" },
@@ -25,12 +26,8 @@ const PAGES = [
   { label: "AI drafts", to: "/$org/drafts" },
   { label: "Status pages", to: "/$org/status-pages" },
   { label: "Maintenance", to: "/$org/maintenance" },
-  { label: "Alert channels", to: "/$org/settings/alerts" },
-  { label: "Locations", to: "/$org/settings/locations" },
-  { label: "Tunnels", to: "/$org/settings/tunnels" },
-  { label: "Secrets", to: "/$org/settings/secrets" },
-  { label: "API keys", to: "/$org/settings/api-keys" },
-  { label: "Members", to: "/$org/settings/members" },
+  { label: "Suites", to: "/$org/suites" },
+  { label: "Sessions", to: "/$org/sessions" },
 ] as const;
 
 export function CommandMenu({ org }: { org: string }) {
@@ -53,18 +50,16 @@ export function CommandMenu({ org }: { org: string }) {
   };
   return (
     <>
-      <Button
+      <SidebarMenuButton
         variant="outline"
-        size="sm"
-        className="w-56 justify-between text-muted-foreground"
+        tooltip="Find (⌘K)"
+        className="h-9 text-muted-foreground"
         onClick={() => setOpen(true)}
       >
-        <span className="flex items-center gap-2">
-          <Search className="size-4" />
-          Search
-        </span>
-        <Kbd>⌘K</Kbd>
-      </Button>
+        <Search />
+        <span className="flex-1">Find…</span>
+        <Kbd className="group-data-[collapsible=icon]:hidden">⌘K</Kbd>
+      </SidebarMenuButton>
       <CommandDialog open={open} onOpenChange={setOpen}>
         <CommandInput placeholder="Jump to a check or page…" />
         <CommandList>
@@ -87,6 +82,14 @@ export function CommandMenu({ org }: { org: string }) {
             {PAGES.map((page) => (
               <CommandItem key={page.to} onSelect={() => go(page.to, { org })}>
                 {page.label}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+          <CommandGroup heading="Settings">
+            {SETTINGS_GROUPS.flatMap((group) => group.items).map((item) => (
+              <CommandItem key={item.to} value={`Settings ${item.label}`} onSelect={() => go(item.to, { org })}>
+                <item.icon />
+                {item.label}
               </CommandItem>
             ))}
           </CommandGroup>
