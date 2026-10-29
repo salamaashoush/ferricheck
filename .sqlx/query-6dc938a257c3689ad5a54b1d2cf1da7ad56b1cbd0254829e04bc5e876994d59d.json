@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, email::text AS \"email!\", email_verified_at IS NOT NULL AS \"verified!\", is_staff,\n              password_hash IS NOT NULL AS \"has_password!\", weekly_digest,\n              coalesce((SELECT array_agg(provider ORDER BY provider) FROM identities WHERE user_id = users.id), '{}') AS \"providers!\"\n       FROM users WHERE id = $1",
+  "query": "SELECT id, name, email::text AS \"email!\", email_verified_at IS NOT NULL AS \"verified!\", is_staff,\n              password_hash IS NOT NULL AS \"has_password!\", weekly_digest, theme,\n              coalesce((SELECT array_agg(provider ORDER BY provider) FROM identities WHERE user_id = users.id), '{}') AS \"providers!\"\n       FROM users WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -67,6 +67,17 @@
       },
       {
         "ordinal": 7,
+        "name": "theme",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "theme"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "providers!",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -85,8 +96,9 @@
       false,
       null,
       false,
+      false,
       null
     ]
   },
-  "hash": "4196f79898680c9d117e39d1d98eb54c3007b52a117f683363eed29f308d7924"
+  "hash": "6dc938a257c3689ad5a54b1d2cf1da7ad56b1cbd0254829e04bc5e876994d59d"
 }

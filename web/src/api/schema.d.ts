@@ -6429,6 +6429,7 @@ export interface components {
         Preferences: {
             /** @description Receives the weekly digest email. */
             weeklyDigest: boolean;
+            theme: components["schemas"]["Theme"];
         };
         Project: {
             /** Format: uuid */
@@ -7995,6 +7996,11 @@ export interface components {
              */
             medianMs?: number | null;
         };
+        /**
+         * @description The web app's colour theme; `system` follows the browser.
+         * @enum {string}
+         */
+        Theme: "system" | "light" | "dark";
         /** @description Milliseconds per phase of an HTTP request. */
         Timings: {
             /** Format: int32 */
@@ -8249,6 +8255,7 @@ export interface components {
         UpdateMe: {
             name?: string | null;
             weeklyDigest?: boolean | null;
+            theme?: components["schemas"]["Theme"] | null;
         };
         UpdateMember: {
             role: components["schemas"]["Role"];

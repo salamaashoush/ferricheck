@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE users SET name = coalesce($2, name), weekly_digest = coalesce($3, weekly_digest) WHERE id = $1\n     RETURNING name, weekly_digest",
+  "query": "SELECT name, weekly_digest, theme FROM users WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -24,19 +24,29 @@
             "name": "weekly_digest"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "theme",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "theme"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text",
-        "Bool"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "935e789cc6df7b2800c7fedfa880545543e36fb9922dfb0c6c2d2b649381385a"
+  "hash": "10e5cba3578ed7b6769d596bdd82d5283aef536abd82e7be327897121fd82a54"
 }

@@ -1629,6 +1629,43 @@ async fn staff_set_plans(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_theme_preference_is_kept_on_the_account(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, _) = app.signup("salama@example.com", "Acme").await;
+  let me = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(me.body["user"]["preferences"]["theme"], "system");
+
+  let dark = app
+    .request(
+      Method::PATCH,
+      "/api/v1/me",
+      Some(&cookie),
+      Some(json!({ "theme": "dark" })),
+    )
+    .await;
+  assert_eq!(dark.status, StatusCode::OK, "{}", dark.body);
+  assert_eq!(dark.body["user"]["preferences"]["theme"], "dark");
+  assert_eq!(
+    dark.body["user"]["preferences"]["weeklyDigest"], true,
+    "other preferences are left alone"
+  );
+  let again = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(again.body["user"]["preferences"]["theme"], "dark");
+
+  let unknown = app
+    .request(
+      Method::PATCH,
+      "/api/v1/me",
+      Some(&cookie),
+      Some(json!({ "theme": "sepia" })),
+    )
+    .await;
+  assert!(unknown.status.is_client_error(), "{}", unknown.body);
+  let unchanged = app.get("/api/v1/me", &cookie).await;
+  assert_eq!(unchanged.body["user"]["preferences"]["theme"], "dark");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn weekly_digests_go_out_once(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;

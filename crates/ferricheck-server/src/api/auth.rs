@@ -131,6 +131,34 @@ pub struct User {
 pub struct Preferences {
   /// Receives the weekly digest email.
   pub weekly_digest: bool,
+  pub theme: Theme,
+}
+
+/// The web app's colour theme; `system` follows the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+  System,
+  Light,
+  Dark,
+}
+
+impl Theme {
+  fn as_str(self) -> &'static str {
+    match self {
+      Theme::System => "system",
+      Theme::Light => "light",
+      Theme::Dark => "dark",
+    }
+  }
+
+  fn parse(value: &str) -> Self {
+    match value {
+      "light" => Theme::Light,
+      "dark" => Theme::Dark,
+      _ => Theme::System,
+    }
+  }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -496,7 +524,7 @@ async fn logout(State(state): State<AppState>, client: Client, jar: CookieJar) -
 pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
   let user = sqlx::query!(
     r#"SELECT id, name, email::text AS "email!", email_verified_at IS NOT NULL AS "verified!", is_staff,
-              password_hash IS NOT NULL AS "has_password!", weekly_digest,
+              password_hash IS NOT NULL AS "has_password!", weekly_digest, theme,
               coalesce((SELECT array_agg(provider ORDER BY provider) FROM identities WHERE user_id = users.id), '{}') AS "providers!"
        FROM users WHERE id = $1"#,
     user_id
@@ -523,6 +551,7 @@ pub async fn load_me(state: &AppState, user_id: Uuid) -> ApiResult<Me> {
       providers: user.providers,
       preferences: Preferences {
         weekly_digest: user.weekly_digest,
+        theme: Theme::parse(&user.theme),
       },
     },
     organizations,
@@ -539,6 +568,7 @@ async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Me>> {
 pub struct UpdateMe {
   pub name: Option<String>,
   pub weekly_digest: Option<bool>,
+  pub theme: Option<Theme>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/me", tag = "auth", request_body = UpdateMe, responses((status = 200, body = Me)))]
@@ -552,23 +582,25 @@ async fn update_me(
   let name = body.name.map(|name| non_empty("name", &name, 100)).transpose()?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
-    "SELECT name, weekly_digest FROM users WHERE id = $1 FOR UPDATE",
+    "SELECT name, weekly_digest, theme FROM users WHERE id = $1 FOR UPDATE",
     user_id
   )
   .fetch_one(&mut *tx)
   .await?;
   let after = sqlx::query!(
-    "UPDATE users SET name = coalesce($2, name), weekly_digest = coalesce($3, weekly_digest) WHERE id = $1
-     RETURNING name, weekly_digest",
+    "UPDATE users SET name = coalesce($2, name), weekly_digest = coalesce($3, weekly_digest), theme = coalesce($4, theme)
+     WHERE id = $1
+     RETURNING name, weekly_digest, theme",
     user_id,
     name,
     body.weekly_digest,
+    body.theme.map(Theme::as_str),
   )
   .fetch_one(&mut *tx)
   .await?;
   let changes = audit::diff(
-    &json!({ "name": before.name, "weeklyDigest": before.weekly_digest }),
-    &json!({ "name": after.name, "weeklyDigest": after.weekly_digest }),
+    &json!({ "name": before.name, "weeklyDigest": before.weekly_digest, "theme": before.theme }),
+    &json!({ "name": after.name, "weeklyDigest": after.weekly_digest, "theme": after.theme }),
   );
   if changes.as_object().is_some_and(|changes| !changes.is_empty()) {
     audit::write(

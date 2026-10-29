@@ -18706,12 +18706,16 @@
       "Preferences": {
         "type": "object",
         "required": [
-          "weeklyDigest"
+          "weeklyDigest",
+          "theme"
         ],
         "properties": {
           "weeklyDigest": {
             "type": "boolean",
             "description": "Receives the weekly digest email."
+          },
+          "theme": {
+            "$ref": "#/components/schemas/Theme"
           }
         }
       },
@@ -23186,6 +23190,15 @@
           }
         }
       },
+      "Theme": {
+        "type": "string",
+        "description": "The web app's colour theme; `system` follows the browser.",
+        "enum": [
+          "system",
+          "light",
+          "dark"
+        ]
+      },
       "Timings": {
         "type": "object",
         "description": "Milliseconds per phase of an HTTP request.",
@@ -23871,6 +23884,16 @@
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "theme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Theme"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
