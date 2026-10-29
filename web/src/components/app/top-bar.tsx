@@ -2,7 +2,6 @@ import { Link, useMatches, useNavigate } from "@tanstack/react-router";
 import {
   CalendarClock,
   ChevronDown,
-  ChevronRight,
   CircleAlert,
   KeyRound,
   ListChecks,
@@ -116,38 +115,66 @@ function CreateMenu({ org, role }: { org: string; role: Role }) {
   );
 }
 
-export function TopBar({ org, role, live }: { org: string; role: Role; live: boolean }) {
+/** The trail's separator: a slash, as a path reads, quieter than the names around it. */
+function Slash() {
+  return (
+    <li role="presentation" aria-hidden className="hidden shrink-0 text-border-strong select-none md:block">
+      /
+    </li>
+  );
+}
+
+/**
+ * Where the page sits, read from the start edge: each ancestor a link, the
+ * page itself the last item and not a link. Names truncate at a fixed width
+ * with the full name in a tooltip; below `md` only the page shows.
+ */
+export function Breadcrumbs() {
   const crumbs = useCrumbs();
   return (
-    <header className="sticky top-0 z-(--z-header) grid h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b bg-background/90 px-3 backdrop-blur md:grid-cols-[1fr_auto_1fr] md:px-4">
-      <div className="flex items-center gap-2">
-        <SidebarTrigger />
-        <Separator orientation="vertical" className="hidden h-4 md:block" />
-      </div>
-      <nav aria-label="Breadcrumb" className="min-w-0 md:max-w-[60vw]">
-        <ol className="flex min-w-0 items-center gap-1.5 md:justify-center">
-          {crumbs.map((crumb, i) => {
-            const last = i === crumbs.length - 1;
-            return (
-              <Fragment key={crumb.id}>
-                {i > 0 && <ChevronRight aria-hidden className="hidden size-3.5 shrink-0 text-faint sm:block" />}
-                <li className={cn("min-w-0", !last && "hidden shrink-0 sm:block")}>
-                  {last ? (
-                    <span aria-current="page" className="block truncate font-medium">
-                      {crumb.label}
-                    </span>
-                  ) : (
-                    <Link to={crumb.to} className="text-muted-foreground hover:text-foreground">
-                      {crumb.label}
-                    </Link>
-                  )}
-                </li>
-              </Fragment>
-            );
-          })}
-        </ol>
-      </nav>
-      <div className="flex items-center justify-end gap-3">
+    <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+      <ol className="flex min-w-0 items-center gap-2">
+        {crumbs.map((crumb, i) => {
+          const last = i === crumbs.length - 1;
+          return (
+            <Fragment key={crumb.id}>
+              {i > 0 && <Slash />}
+              <li className={cn("flex min-w-0 items-center", !last && "hidden md:flex")}>
+                {last ? (
+                  <span aria-current="page" title={crumb.label} className="truncate font-medium text-foreground">
+                    {crumb.label}
+                  </span>
+                ) : (
+                  <Link
+                    to={crumb.to}
+                    activeOptions={{ exact: true }}
+                    title={crumb.label}
+                    className="max-w-48 truncate rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    {crumb.label}
+                  </Link>
+                )}
+              </li>
+            </Fragment>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/**
+ * The bar over every app page, 56px like the sidebar's header so their
+ * bottom lines meet: the sidebar toggle and the breadcrumb from the start,
+ * what is global (the live indicator, Create) at the end.
+ */
+export function TopBar({ org, role, live }: { org: string; role: Role; live: boolean }) {
+  return (
+    <header className="sticky top-0 z-(--z-header) flex h-14 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur md:px-4">
+      <SidebarTrigger className="-ml-1 shrink-0" />
+      <Separator orientation="vertical" className="shrink-0 data-[orientation=vertical]:h-4" />
+      <Breadcrumbs />
+      <div className="flex shrink-0 items-center gap-3">
         <Tooltip>
           <TooltipTrigger asChild>
             <span className="hidden items-center gap-1.5 type-meta text-muted-foreground lg:flex" tabIndex={0}>

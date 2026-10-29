@@ -319,6 +319,12 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Keeps what is scrolled to or focused clear of the sticky top bar and
+     a form's sticky ActionBar. */
+  html {
+    scroll-padding-top: 4.5rem;
+    scroll-padding-bottom: 5rem;
+  }
   body {
     @apply bg-background type-body text-foreground antialiased;
   }

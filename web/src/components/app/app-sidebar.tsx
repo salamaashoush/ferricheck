@@ -295,17 +295,23 @@ export function AppSidebar({ me, org, back }: { me: Schemas["Me"]; org: string; 
   const settings = inSettings(pathname, org);
   return (
     <Sidebar collapsible="icon" aria-label={settings ? "Settings" : "Main"}>
-      <SidebarHeader className="gap-1 pb-0">
+      <SidebarHeader className="h-14 justify-center border-b py-0">
         <SidebarMenu>
           <SidebarMenuItem>
             <OrgSwitcher me={me} org={org} />
           </SidebarMenuItem>
-          <SidebarMenuItem className="mt-1">
-            <CommandMenu org={org} />
-          </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarContent>{settings ? <SettingsMenu org={org} back={back} /> : <MainMenu org={org} />}</SidebarContent>
+      <SidebarContent>
+        <SidebarGroup className="pb-0">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <CommandMenu org={org} />
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
+        {settings ? <SettingsMenu org={org} back={back} /> : <MainMenu org={org} />}
+      </SidebarContent>
       <SidebarFooter className="border-t">
         <SidebarMenu>
           <SidebarMenuItem>
