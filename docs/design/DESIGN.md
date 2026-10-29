@@ -653,7 +653,9 @@ maintenance window, the identity provider, a CI trust policy.
 - Editors made of independent parts (the status page editor) are
   SettingsCards, each saving on its own, instead of one ActionBar, grouped
   into the tabs of a detail page (Components, Notices, Settings) rather
-  than stacked.
+  than stacked. Such a page is a detail page at the default width; its
+  form fields keep the 720px form measure inside their cards, and deleting
+  the object is in the header's overflow menu, not a danger card.
 
 ### The check form
 

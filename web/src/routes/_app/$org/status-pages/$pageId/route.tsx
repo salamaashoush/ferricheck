@@ -1,12 +1,11 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
 import { checksQuery, noticesQuery, statusPageQuery } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge } from "#/components/app/status";
-import { Button } from "#/components/ui/button";
+import { StatusPageActions } from "./-editor";
 
 export const Route = createFileRoute("/_app/$org/status-pages/$pageId")({
   loader: async ({ context, params }) => {
@@ -17,7 +16,7 @@ export const Route = createFileRoute("/_app/$org/status-pages/$pageId")({
     ]);
     return { crumb: page.title };
   },
-  pendingComponent: () => <PageSkeleton template="form" />,
+  pendingComponent: () => <PageSkeleton template="detail" />,
   component: StatusPageEditor,
 });
 
@@ -27,7 +26,7 @@ function StatusPageEditor() {
   const notices = useQuery(noticesQuery(org, pageId)).data;
   const params = { org, pageId };
   return (
-    <Page size="narrow">
+    <Page>
       <PageHeader
         title={page.title}
         meta={[
@@ -36,13 +35,7 @@ function StatusPageEditor() {
             /status/{page.slug}
           </span>,
         ]}
-        actions={
-          <Button variant="outline" asChild>
-            <a href={`/status/${page.slug}`} target="_blank" rel="noreferrer">
-              <ExternalLink /> View page
-            </a>
-          </Button>
-        }
+        actions={<StatusPageActions org={org} page={page} />}
       />
       <DetailTabs
         label="Status page"

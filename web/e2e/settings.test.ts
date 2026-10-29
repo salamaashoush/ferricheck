@@ -127,7 +127,9 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Custom domain")).toHaveValue(`status-${id}.example.com`);
 
-  await page.getByRole("button", { name: "Delete page" }).click();
+  // Deleting acts on the whole page, so it is in the header's menu rather than a settings card.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete page…" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete page" }).click();
   await expect(page.getByText("No status pages yet")).toBeVisible();
 });

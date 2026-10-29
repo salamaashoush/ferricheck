@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -19,6 +19,12 @@ import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -83,7 +89,7 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
             {error}
           </InlineAlert>
         )}
-        <FieldGroup>
+        <FieldGroup className="max-w-[720px]">
           <form.AppField name="title">{(field) => <field.TextField label="Title" />}</form.AppField>
           <form.Subscribe selector={(state) => state.values.slug}>
             {(slug) => (
@@ -134,13 +140,16 @@ export function Settings({ org, page }: { org: string; page: Schemas["StatusPage
   );
 }
 
-export function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+/** The page's own actions beside its title: deleting it is not a setting, so it is not a card. */
+export function StatusPageActions({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [deleting, setDeleting] = useState(false);
   const remove = useAction(
     () => unwrap(api.DELETE("/api/v1/orgs/{org}/status-pages/{id}", { params: { path: { org, id: page.id } } })),
     {
       success: `Deleted ${page.title}`,
+      inline: true,
       // Leave first: refetching the deleted page while it is on screen would show not-found.
       onSuccess: async () => {
         await navigate({ to: "/$org/status-pages", params: { org } });
@@ -150,33 +159,33 @@ export function DeletePage({ org, page }: { org: string; page: Schemas["StatusPa
     },
   );
   return (
-    <SettingsCard
-      title="Delete page"
-      description="Its address stops answering at once. Checks and their history stay."
-      tone="danger"
-      hint={
-        page.published ? (
-          <>
-            <span className="font-mono">/status/{page.slug}</span> is published now.
-          </>
-        ) : (
-          "The page is a draft; nobody outside the organization can see it."
-        )
-      }
-      actions={
-        <ConfirmDialog
-          title={`Delete ${page.title}?`}
-          description="The page, its components and its notices are deleted, and anyone visiting its address sees nothing."
-          action="Delete page"
-          onConfirm={() => remove.mutate(undefined)}
-        >
-          <Button variant="destructive" size="sm" disabled={remove.isPending}>
-            {remove.isPending && <Spinner />}
-            Delete page
+    <>
+      <Button variant="outline" asChild>
+        <a href={`/status/${page.slug}`} target="_blank" rel="noreferrer">
+          <ExternalLink /> View page
+        </a>
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="icon" aria-label="More actions">
+            <MoreHorizontal />
           </Button>
-        </ConfirmDialog>
-      }
-    />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
+            <Trash2 /> Delete page…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${page.title}?`}
+        description={`The page, its components and its notices are deleted, and ${page.published ? `/status/${page.slug} stops answering at once` : "its address never goes live"}. Checks and their history stay. This cannot be undone.`}
+        action="Delete page"
+        onConfirm={() => remove.mutateAsync(undefined)}
+      />
+    </>
   );
 }
 
