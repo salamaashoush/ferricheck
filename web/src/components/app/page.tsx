@@ -1,5 +1,3 @@
-import { Link } from "@tanstack/react-router";
-import type { LinkProps } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { Hydrated } from "#/components/app/hydrated";
@@ -127,35 +125,4 @@ export function DetailRail({ children, label = "Details" }: { children: ReactNod
 /** A bordered surface for a block that is not a table: a definition, a chart, a form. */
 export function Panel({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("min-w-0 rounded-lg border bg-card", className)}>{children}</div>;
-}
-
-export type PageTab = { label: string; count?: number } & Pick<LinkProps, "to" | "params" | "search">;
-
-/** Underline tabs under the header; each tab is a route or a search param. */
-export function PageTabs({ tabs, active, aside }: { tabs: PageTab[]; active: string; aside?: ReactNode }) {
-  return (
-    <div className="mb-6 flex flex-wrap-reverse items-end justify-between gap-x-6 gap-y-2 border-b">
-      <nav className="-mb-px flex gap-5 overflow-x-auto" aria-label="Sections">
-        {tabs.map((tab) => (
-          <Link
-            key={tab.label}
-            to={tab.to}
-            params={tab.params}
-            search={tab.search}
-            aria-current={tab.label === active ? "page" : undefined}
-            className={cn(
-              "border-b-2 pb-2.5 font-medium whitespace-nowrap transition-colors focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              tab.label === active
-                ? "border-foreground text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {tab.label}
-            {tab.count !== undefined && <span className="ml-1.5 text-faint tabular-nums">{tab.count}</span>}
-          </Link>
-        ))}
-      </nav>
-      {aside && <div className="pb-2">{aside}</div>}
-    </div>
-  );
 }

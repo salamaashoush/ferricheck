@@ -22,6 +22,9 @@ import { Route as AuthLoginRouteImport } from './routes/_auth/login'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-password'
 import { Route as AuthSignupRouteImport } from './routes/_auth/signup'
 import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email'
+import { Route as DesignIndexRouteImport } from './routes/[_]design/index'
+import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definition'
+import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
 import { Route as StatusSlugRouteImport } from './routes/status.$slug'
 import { Route as AppOrgIndexRouteImport } from './routes/_app/$org/index'
 import { Route as AppOrgAccountRouteImport } from './routes/_app/$org/account'
@@ -191,6 +194,21 @@ const AuthVerifyEmailRoute = AuthVerifyEmailRouteImport.update({
   id: '/verify-email',
   path: '/verify-email',
   getParentRoute: () => AuthRoute,
+} as any)
+const DesignIndexRoute = DesignIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => DesignRoute,
+} as any)
+const DesignDefinitionRoute = DesignDefinitionRouteImport.update({
+  id: '/definition',
+  path: '/definition',
+  getParentRoute: () => DesignRoute,
+} as any)
+const DesignLocationsRoute = DesignLocationsRouteImport.update({
+  id: '/locations',
+  path: '/locations',
+  getParentRoute: () => DesignRoute,
 } as any)
 const StatusSlugRoute = StatusSlugRouteImport.update({
   id: '/status/$slug',
@@ -782,7 +800,7 @@ const AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/_design': typeof DesignRoute
+  '/_design': typeof DesignRouteWithChildren
   '/$org': typeof AppOrgRouteWithChildren
   '/authorize': typeof AppAuthorizeRoute
   '/onboarding': typeof AppOnboardingRoute
@@ -792,7 +810,10 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof AuthResetPasswordRoute
   '/signup': typeof AuthSignupRoute
   '/verify-email': typeof AuthVerifyEmailRoute
+  '/_design/definition': typeof DesignDefinitionRoute
+  '/_design/locations': typeof DesignLocationsRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/_design/': typeof DesignIndexRoute
   '/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
   '/$org/drafts': typeof AppOrgDraftsRouteRouteWithChildren
   '/$org/incidents': typeof AppOrgIncidentsRouteRouteWithChildren
@@ -898,7 +919,6 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/_design': typeof DesignRoute
   '/authorize': typeof AppAuthorizeRoute
   '/onboarding': typeof AppOnboardingRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
@@ -907,7 +927,10 @@ export interface FileRoutesByTo {
   '/reset-password': typeof AuthResetPasswordRoute
   '/signup': typeof AuthSignupRoute
   '/verify-email': typeof AuthVerifyEmailRoute
+  '/_design/definition': typeof DesignDefinitionRoute
+  '/_design/locations': typeof DesignLocationsRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/_design': typeof DesignIndexRoute
   '/$org/account': typeof AppOrgAccountRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
@@ -995,7 +1018,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
   '/_auth': typeof AuthRouteWithChildren
-  '/_design': typeof DesignRoute
+  '/_design': typeof DesignRouteWithChildren
   '/_app/$org': typeof AppOrgRouteWithChildren
   '/_app/authorize': typeof AppAuthorizeRoute
   '/_app/onboarding': typeof AppOnboardingRoute
@@ -1005,7 +1028,10 @@ export interface FileRoutesById {
   '/_auth/reset-password': typeof AuthResetPasswordRoute
   '/_auth/signup': typeof AuthSignupRoute
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
+  '/_design/definition': typeof DesignDefinitionRoute
+  '/_design/locations': typeof DesignLocationsRoute
   '/status/$slug': typeof StatusSlugRoute
+  '/_design/': typeof DesignIndexRoute
   '/_app/$org/checks': typeof AppOrgChecksRouteRouteWithChildren
   '/_app/$org/drafts': typeof AppOrgDraftsRouteRouteWithChildren
   '/_app/$org/incidents': typeof AppOrgIncidentsRouteRouteWithChildren
@@ -1126,7 +1152,10 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/verify-email'
+    | '/_design/definition'
+    | '/_design/locations'
     | '/status/$slug'
+    | '/_design/'
     | '/$org/checks'
     | '/$org/drafts'
     | '/$org/incidents'
@@ -1232,7 +1261,6 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/_design'
     | '/authorize'
     | '/onboarding'
     | '/forgot-password'
@@ -1241,7 +1269,10 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/verify-email'
+    | '/_design/definition'
+    | '/_design/locations'
     | '/status/$slug'
+    | '/_design'
     | '/$org/account'
     | '/$org/admin'
     | '/$org/reports'
@@ -1338,7 +1369,10 @@ export interface FileRouteTypes {
     | '/_auth/reset-password'
     | '/_auth/signup'
     | '/_auth/verify-email'
+    | '/_design/definition'
+    | '/_design/locations'
     | '/status/$slug'
+    | '/_design/'
     | '/_app/$org/checks'
     | '/_app/$org/drafts'
     | '/_app/$org/incidents'
@@ -1450,7 +1484,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
-  DesignRoute: typeof DesignRoute
+  DesignRoute: typeof DesignRouteWithChildren
   StatusSlugRoute: typeof StatusSlugRoute
 }
 
@@ -1546,6 +1580,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/verify-email'
       preLoaderRoute: typeof AuthVerifyEmailRouteImport
       parentRoute: typeof AuthRoute
+    }
+    '/_design/': {
+      id: '/_design/'
+      path: '/'
+      fullPath: '/_design/'
+      preLoaderRoute: typeof DesignIndexRouteImport
+      parentRoute: typeof DesignRoute
+    }
+    '/_design/definition': {
+      id: '/_design/definition'
+      path: '/definition'
+      fullPath: '/_design/definition'
+      preLoaderRoute: typeof DesignDefinitionRouteImport
+      parentRoute: typeof DesignRoute
+    }
+    '/_design/locations': {
+      id: '/_design/locations'
+      path: '/locations'
+      fullPath: '/_design/locations'
+      preLoaderRoute: typeof DesignLocationsRouteImport
+      parentRoute: typeof DesignRoute
     }
     '/status/$slug': {
       id: '/status/$slug'
@@ -2839,22 +2894,28 @@ const AuthRouteChildren: AuthRouteChildren = {
 
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
+interface DesignRouteChildren {
+  DesignDefinitionRoute: typeof DesignDefinitionRoute
+  DesignLocationsRoute: typeof DesignLocationsRoute
+  DesignIndexRoute: typeof DesignIndexRoute
+}
+
+const DesignRouteChildren: DesignRouteChildren = {
+  DesignDefinitionRoute: DesignDefinitionRoute,
+  DesignLocationsRoute: DesignLocationsRoute,
+  DesignIndexRoute: DesignIndexRoute,
+}
+
+const DesignRouteWithChildren =
+  DesignRoute._addFileChildren(DesignRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
-  DesignRoute: DesignRoute,
+  DesignRoute: DesignRouteWithChildren,
   StatusSlugRoute: StatusSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}

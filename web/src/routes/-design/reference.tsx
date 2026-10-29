@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, Outlet } from "@tanstack/react-router";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { BellOff, CircleCheck, Hand, ListChecks, MessageSquare, Pencil, Plus, Trash2, Zap } from "lucide-react";
@@ -25,7 +25,8 @@ import { NetworkWaterfall, StepList } from "#/components/app/run/browser";
 import { Differences, LocationResult, PhaseLegend, Verdict } from "#/components/app/run/common";
 import { HopChain } from "#/components/app/run/http";
 import { KeyValue } from "#/components/app/key-value";
-import { Narrow, Page, PageHeader, PageTabs, Panel, Section } from "#/components/app/page";
+import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { DetailTabs } from "#/components/app/detail-tabs";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton, TableSkeleton } from "#/components/app/skeletons";
@@ -387,23 +388,41 @@ export function DesignReference() {
             </>
           }
         />
-        <PageTabs
-          active="Overview"
-          tabs={[
-            { label: "Overview", to: "/_design" },
-            { label: "Runs", to: "/_design", count: 4320 },
-            { label: "Definition", to: "/_design" },
-          ]}
-          aside={
-            <SegmentedControl
-              label="Time range"
-              value={range}
-              onChange={setRange}
-              size="sm"
-              items={["24h", "7d", "30d", "90d"].map((value) => ({ value, label: value }))}
+        {/* Its own block, so the sticky tab bar lets go where the example ends. */}
+        <div>
+          <Section
+            title="Performance"
+            actions={
+              <SegmentedControl
+                label="Time range"
+                value={range}
+                onChange={setRange}
+                size="sm"
+                items={["24h", "7d", "30d", "90d"].map((value) => ({ value, label: value }))}
+              />
+            }
+          >
+            <StatStrip
+              items={[
+                { label: "Uptime", value: "98.41%", tone: "bad", sub: "23 failed runs" },
+                { label: "p50", value: "212 ms", sub: "average 240 ms" },
+                { label: "p95", value: "1.84 s", sub: "p99 2.90 s" },
+                { label: "Runs", value: "4,320", sub: "12 degraded" },
+              ]}
             />
-          }
-        />
+          </Section>
+          <DetailTabs
+            label="Check"
+            tabs={[
+              { label: "Runs", to: "/_design" },
+              { label: "Locations", to: "/_design/locations", count: 3 },
+              { label: "Definition", to: "/_design/definition" },
+              { label: "Tests", to: "/_design", hidden: true },
+            ]}
+          >
+            <Outlet />
+          </DetailTabs>
+        </div>
 
         <Block title="Inline alerts" note="One per page-level condition, never for field errors.">
           <div className="flex flex-col gap-2">
