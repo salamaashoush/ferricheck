@@ -43,9 +43,9 @@ const HIDE = {
 /** Row heights: 44px for lists people scan, 36px for logs and histories read in bulk. */
 const ROW = { default: "h-11", compact: "h-9" } as const;
 
-/** Header cells: 36px on `sunken`, sticky under the 56px top bar, a line under them. */
+/** Header cells: 36px on `sunken`, sticky under the top bar (and a detail page's tab bar), a line under them. */
 const HEAD =
-  "sticky top-14 z-(--z-sticky) h-9 bg-sunken type-label text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]";
+  "sticky top-[var(--sticky-top,3.5rem)] z-(--z-sticky) h-9 bg-sunken type-label text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]";
 
 /**
  * Stretches a link over its row, so the whole row opens the record while
@@ -333,6 +333,11 @@ export function SelectionBar({
       </div>
     </div>
   );
+}
+
+/** A rule or count under a table's rows, in the strip LoadMore uses: "Online means it called in within the last 2 minutes." */
+export function TableNote({ children }: { children: ReactNode }) {
+  return <div className="flex min-h-11 items-center border-t px-4 py-2 type-meta text-faint">{children}</div>;
 }
 
 /** Cursor pagination under a DataTable: how many rows are shown, and more. */
