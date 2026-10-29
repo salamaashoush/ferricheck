@@ -2,7 +2,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -47,15 +47,22 @@ function Admin() {
             id: "org",
             header: "Organization",
             grow: true,
-            cell: (org) => (
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate font-medium">{org.name}</span>
-                <span className="truncate type-meta text-faint">
-                  {org.slug}
-                  {org.billingStatus && `, ${org.billingStatus.replace("_", " ")}`}
-                </span>
-              </div>
-            ),
+            cell: (org) => <Truncate className="font-medium">{org.name}</Truncate>,
+          },
+          {
+            id: "slug",
+            header: "Slug",
+            width: "w-56",
+            hideBelow: "lg",
+            cell: (org) => <Truncate className="font-mono type-meta text-muted-foreground">{org.slug}</Truncate>,
+          },
+          {
+            id: "billing",
+            header: "Billing",
+            width: "w-28",
+            hideBelow: "md",
+            cell: (org) =>
+              org.billingStatus && <span className="text-muted-foreground">{statusLabel(org.billingStatus)}</span>,
           },
           {
             id: "plan",
