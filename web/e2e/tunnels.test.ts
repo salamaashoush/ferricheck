@@ -35,6 +35,10 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await expect(page.getByText("No agent is connected.")).toBeVisible();
   await expect(page.getByText(token)).toHaveCount(0);
 
+  await page
+    .getByRole("navigation", { name: "Tunnel" })
+    .getByRole("link", { name: /^Allowlist/ })
+    .click();
   await page.getByLabel("Entries").fill("localhost:3000\nAPI.Example.com:9000,8000-8100\n10.1.2.3/8:1-65535");
   await page.getByRole("button", { name: "Save allowlist" }).click();
   await expect(page.getByLabel("Entries")).toHaveValue("localhost:3000\napi.example.com:8000-8100,9000\n10.0.0.0/8:*");

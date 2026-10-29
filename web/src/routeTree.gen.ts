@@ -70,7 +70,7 @@ import { Route as AppOrgSettingsTunnelsRouteRouteImport } from './routes/_app/$o
 import { Route as AppOrgSettingsUsageRouteImport } from './routes/_app/$org/settings/usage'
 import { Route as AppOrgSettingsVariablesRouteImport } from './routes/_app/$org/settings/variables'
 import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/status-pages/index'
-import { Route as AppOrgStatusPagesPageIdRouteImport } from './routes/_app/$org/status-pages/$pageId'
+import { Route as AppOrgStatusPagesPageIdRouteRouteImport } from './routes/_app/$org/status-pages/$pageId/route'
 import { Route as AppOrgSuitesIndexRouteImport } from './routes/_app/$org/suites/index'
 import { Route as AppOrgSuitesRunIdRouteRouteImport } from './routes/_app/$org/suites/$runId/route'
 import { Route as AppOrgChecksCheckIdDetailRouteRouteImport } from './routes/_app/$org/checks/$checkId/_detail/route'
@@ -91,7 +91,11 @@ import { Route as AppOrgSettingsProjectsProjectIdRouteRouteImport } from './rout
 import { Route as AppOrgSettingsSsoIndexRouteImport } from './routes/_app/$org/settings/sso/index'
 import { Route as AppOrgSettingsSsoProviderRouteImport } from './routes/_app/$org/settings/sso/provider'
 import { Route as AppOrgSettingsTunnelsIndexRouteImport } from './routes/_app/$org/settings/tunnels/index'
-import { Route as AppOrgSettingsTunnelsTunnelIdRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId'
+import { Route as AppOrgSettingsTunnelsTunnelIdRouteRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/route'
+import { Route as AppOrgStatusPagesPageIdIndexRouteImport } from './routes/_app/$org/status-pages/$pageId/index'
+import { Route as AppOrgStatusPagesPageIdSplatRouteImport } from './routes/_app/$org/status-pages/$pageId/$'
+import { Route as AppOrgStatusPagesPageIdNoticesRouteImport } from './routes/_app/$org/status-pages/$pageId/notices'
+import { Route as AppOrgStatusPagesPageIdSettingsRouteImport } from './routes/_app/$org/status-pages/$pageId/settings'
 import { Route as AppOrgSuitesRunIdDetailRouteRouteImport } from './routes/_app/$org/suites/$runId/_detail/route'
 import { Route as AppOrgSuitesRunIdVisualRouteImport } from './routes/_app/$org/suites/$runId/visual'
 import { Route as AppOrgSuitesTestsTestIdRouteImport } from './routes/_app/$org/suites/tests/$testId'
@@ -103,6 +107,10 @@ import { Route as AppOrgChecksCheckIdDetailLocationsRouteImport } from './routes
 import { Route as AppOrgChecksCheckIdDetailTestsRouteImport } from './routes/_app/$org/checks/$checkId/_detail/tests'
 import { Route as AppOrgSettingsLocationsLocationIdDetailRouteRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/route'
 import { Route as AppOrgSettingsProjectsProjectIdIndexRouteImport } from './routes/_app/$org/settings/projects/$projectId/index'
+import { Route as AppOrgSettingsTunnelsTunnelIdIndexRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/index'
+import { Route as AppOrgSettingsTunnelsTunnelIdSplatRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/$'
+import { Route as AppOrgSettingsTunnelsTunnelIdAllowlistRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/allowlist'
+import { Route as AppOrgSettingsTunnelsTunnelIdTrafficRouteImport } from './routes/_app/$org/settings/tunnels/$tunnelId/traffic'
 import { Route as AppOrgSuitesRunIdDetailIndexRouteImport } from './routes/_app/$org/suites/$runId/_detail/index'
 import { Route as AppOrgSuitesRunIdDetailSplatRouteImport } from './routes/_app/$org/suites/$runId/_detail/$'
 import { Route as AppOrgSuitesRunIdDetailUnitsRouteImport } from './routes/_app/$org/suites/$runId/_detail/units'
@@ -112,10 +120,14 @@ import { Route as AppOrgSettingsLocationsLocationIdDetailQueueRouteImport } from
 import { Route as AppOrgSettingsLocationsLocationIdDetailRunnersRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/runners'
 import { Route as AppOrgSettingsLocationsLocationIdDetailScalingRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/scaling'
 import { Route as AppOrgSettingsLocationsLocationIdDetailSettingsRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/settings'
-import { Route as AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/$runnerId'
+import { Route as AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/$runnerId/route'
 import { Route as AppOrgSettingsLocationsLocationIdRunnersNewRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/new'
 import { Route as AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRouteImport } from './routes/_app/$org/settings/projects/$projectId/trust-policies/$policyId'
 import { Route as AppOrgSettingsProjectsProjectIdTrustPoliciesNewRouteImport } from './routes/_app/$org/settings/projects/$projectId/trust-policies/new'
+import { Route as AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/$runnerId/index'
+import { Route as AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/$runnerId/$'
+import { Route as AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
+import { Route as AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRouteImport } from './routes/_app/$org/settings/locations/$locationId/runners/$runnerId/connections'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -428,11 +440,12 @@ const AppOrgStatusPagesIndexRoute = AppOrgStatusPagesIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppOrgStatusPagesRouteRoute,
 } as any)
-const AppOrgStatusPagesPageIdRoute = AppOrgStatusPagesPageIdRouteImport.update({
-  id: '/$pageId',
-  path: '/$pageId',
-  getParentRoute: () => AppOrgStatusPagesRouteRoute,
-} as any)
+const AppOrgStatusPagesPageIdRouteRoute =
+  AppOrgStatusPagesPageIdRouteRouteImport.update({
+    id: '/$pageId',
+    path: '/$pageId',
+    getParentRoute: () => AppOrgStatusPagesRouteRoute,
+  } as any)
 const AppOrgSuitesIndexRoute = AppOrgSuitesIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -540,11 +553,35 @@ const AppOrgSettingsTunnelsIndexRoute =
     path: '/',
     getParentRoute: () => AppOrgSettingsTunnelsRouteRoute,
   } as any)
-const AppOrgSettingsTunnelsTunnelIdRoute =
-  AppOrgSettingsTunnelsTunnelIdRouteImport.update({
+const AppOrgSettingsTunnelsTunnelIdRouteRoute =
+  AppOrgSettingsTunnelsTunnelIdRouteRouteImport.update({
     id: '/$tunnelId',
     path: '/$tunnelId',
     getParentRoute: () => AppOrgSettingsTunnelsRouteRoute,
+  } as any)
+const AppOrgStatusPagesPageIdIndexRoute =
+  AppOrgStatusPagesPageIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgStatusPagesPageIdRouteRoute,
+  } as any)
+const AppOrgStatusPagesPageIdSplatRoute =
+  AppOrgStatusPagesPageIdSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => AppOrgStatusPagesPageIdRouteRoute,
+  } as any)
+const AppOrgStatusPagesPageIdNoticesRoute =
+  AppOrgStatusPagesPageIdNoticesRouteImport.update({
+    id: '/notices',
+    path: '/notices',
+    getParentRoute: () => AppOrgStatusPagesPageIdRouteRoute,
+  } as any)
+const AppOrgStatusPagesPageIdSettingsRoute =
+  AppOrgStatusPagesPageIdSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => AppOrgStatusPagesPageIdRouteRoute,
   } as any)
 const AppOrgSuitesRunIdDetailRouteRoute =
   AppOrgSuitesRunIdDetailRouteRouteImport.update({
@@ -608,6 +645,30 @@ const AppOrgSettingsProjectsProjectIdIndexRoute =
     path: '/',
     getParentRoute: () => AppOrgSettingsProjectsProjectIdRouteRoute,
   } as any)
+const AppOrgSettingsTunnelsTunnelIdIndexRoute =
+  AppOrgSettingsTunnelsTunnelIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgSettingsTunnelsTunnelIdRouteRoute,
+  } as any)
+const AppOrgSettingsTunnelsTunnelIdSplatRoute =
+  AppOrgSettingsTunnelsTunnelIdSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => AppOrgSettingsTunnelsTunnelIdRouteRoute,
+  } as any)
+const AppOrgSettingsTunnelsTunnelIdAllowlistRoute =
+  AppOrgSettingsTunnelsTunnelIdAllowlistRouteImport.update({
+    id: '/allowlist',
+    path: '/allowlist',
+    getParentRoute: () => AppOrgSettingsTunnelsTunnelIdRouteRoute,
+  } as any)
+const AppOrgSettingsTunnelsTunnelIdTrafficRoute =
+  AppOrgSettingsTunnelsTunnelIdTrafficRouteImport.update({
+    id: '/traffic',
+    path: '/traffic',
+    getParentRoute: () => AppOrgSettingsTunnelsTunnelIdRouteRoute,
+  } as any)
 const AppOrgSuitesRunIdDetailIndexRoute =
   AppOrgSuitesRunIdDetailIndexRouteImport.update({
     id: '/',
@@ -662,8 +723,8 @@ const AppOrgSettingsLocationsLocationIdDetailSettingsRoute =
     path: '/settings',
     getParentRoute: () => AppOrgSettingsLocationsLocationIdDetailRouteRoute,
   } as any)
-const AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute =
-  AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteImport.update({
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute =
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteImport.update({
     id: '/runners/$runnerId',
     path: '/runners/$runnerId',
     getParentRoute: () => AppOrgSettingsLocationsLocationIdRouteRoute,
@@ -686,6 +747,38 @@ const AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute =
     path: '/trust-policies/new',
     getParentRoute: () => AppOrgSettingsProjectsProjectIdRouteRoute,
   } as any)
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute =
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () =>
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute,
+  } as any)
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute =
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () =>
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute,
+  } as any)
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute =
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRouteImport.update(
+    {
+      id: '/capabilities',
+      path: '/capabilities',
+      getParentRoute: () =>
+        AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute,
+    } as any,
+  )
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute =
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRouteImport.update(
+    {
+      id: '/connections',
+      path: '/connections',
+      getParentRoute: () =>
+        AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute,
+    } as any,
+  )
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -720,6 +813,7 @@ export interface FileRoutesByFullPath {
   '/$org/settings/locations': typeof AppOrgSettingsLocationsRouteRouteWithChildren
   '/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
+  '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
   '/$org/suites/$runId': typeof AppOrgSuitesRunIdRouteRouteWithChildren
   '/$org/checks/new': typeof AppOrgChecksNewRoute
   '/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
@@ -739,7 +833,6 @@ export interface FileRoutesByFullPath {
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
-  '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
   '/$org/drafts/': typeof AppOrgDraftsIndexRoute
   '/$org/incidents/': typeof AppOrgIncidentsIndexRoute
@@ -752,6 +845,7 @@ export interface FileRoutesByFullPath {
   '/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/$org/settings/locations/$locationId': typeof AppOrgSettingsLocationsLocationIdRouteRouteWithChildren
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
+  '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
   '/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
@@ -763,33 +857,44 @@ export interface FileRoutesByFullPath {
   '/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
   '/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
-  '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
+  '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
+  '/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
+  '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
   '/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
   '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/runs/$runId/': typeof AppOrgRunsRunIdIndexRoute
   '/$org/settings/locations/': typeof AppOrgSettingsLocationsIndexRoute
   '/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
+  '/$org/status-pages/$pageId/': typeof AppOrgStatusPagesPageIdIndexRoute
   '/$org/checks/$checkId/$': typeof AppOrgChecksCheckIdDetailSplatRoute
   '/$org/checks/$checkId/definition': typeof AppOrgChecksCheckIdDetailDefinitionRoute
   '/$org/checks/$checkId/history': typeof AppOrgChecksCheckIdDetailHistoryRoute
   '/$org/checks/$checkId/locations': typeof AppOrgChecksCheckIdDetailLocationsRoute
   '/$org/checks/$checkId/tests': typeof AppOrgChecksCheckIdDetailTestsRoute
+  '/$org/settings/tunnels/$tunnelId/$': typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
+  '/$org/settings/tunnels/$tunnelId/allowlist': typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
+  '/$org/settings/tunnels/$tunnelId/traffic': typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
   '/$org/suites/$runId/$': typeof AppOrgSuitesRunIdDetailSplatRoute
   '/$org/suites/$runId/units': typeof AppOrgSuitesRunIdDetailUnitsRoute
   '/$org/checks/$checkId/': typeof AppOrgChecksCheckIdDetailIndexRoute
   '/$org/settings/projects/$projectId/': typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  '/$org/settings/tunnels/$tunnelId/': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
   '/$org/suites/$runId/': typeof AppOrgSuitesRunIdDetailIndexRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   '/$org/settings/locations/$locationId/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
   '/$org/settings/locations/$locationId/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   '/$org/settings/locations/$locationId/runners': typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   '/$org/settings/locations/$locationId/scaling': typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
   '/$org/settings/locations/$locationId/settings': typeof AppOrgSettingsLocationsLocationIdDetailSettingsRoute
-  '/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute
   '/$org/settings/locations/$locationId/runners/new': typeof AppOrgSettingsLocationsLocationIdRunnersNewRoute
   '/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
   '/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
   '/$org/settings/locations/$locationId/': typeof AppOrgSettingsLocationsLocationIdDetailIndexRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/$': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/connections': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -828,7 +933,6 @@ export interface FileRoutesByTo {
   '/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
-  '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
   '/$org/drafts': typeof AppOrgDraftsIndexRoute
   '/$org/incidents': typeof AppOrgIncidentsIndexRoute
@@ -851,30 +955,40 @@ export interface FileRoutesByTo {
   '/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
   '/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
-  '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
+  '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
+  '/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
+  '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
   '/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
   '/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/$org/runs/$runId': typeof AppOrgRunsRunIdIndexRoute
   '/$org/settings/locations': typeof AppOrgSettingsLocationsIndexRoute
   '/$org/settings/sso': typeof AppOrgSettingsSsoIndexRoute
   '/$org/settings/tunnels': typeof AppOrgSettingsTunnelsIndexRoute
+  '/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdIndexRoute
   '/$org/checks/$checkId/$': typeof AppOrgChecksCheckIdDetailSplatRoute
   '/$org/checks/$checkId/definition': typeof AppOrgChecksCheckIdDetailDefinitionRoute
   '/$org/checks/$checkId/history': typeof AppOrgChecksCheckIdDetailHistoryRoute
   '/$org/checks/$checkId/locations': typeof AppOrgChecksCheckIdDetailLocationsRoute
   '/$org/checks/$checkId/tests': typeof AppOrgChecksCheckIdDetailTestsRoute
+  '/$org/settings/tunnels/$tunnelId/$': typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
+  '/$org/settings/tunnels/$tunnelId/allowlist': typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
+  '/$org/settings/tunnels/$tunnelId/traffic': typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
   '/$org/suites/$runId/$': typeof AppOrgSuitesRunIdDetailSplatRoute
   '/$org/suites/$runId/units': typeof AppOrgSuitesRunIdDetailUnitsRoute
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
   '/$org/settings/locations/$locationId/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
   '/$org/settings/locations/$locationId/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   '/$org/settings/locations/$locationId/runners': typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   '/$org/settings/locations/$locationId/scaling': typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
   '/$org/settings/locations/$locationId/settings': typeof AppOrgSettingsLocationsLocationIdDetailSettingsRoute
-  '/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute
   '/$org/settings/locations/$locationId/runners/new': typeof AppOrgSettingsLocationsLocationIdRunnersNewRoute
   '/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
   '/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/$': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId/connections': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute
+  '/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -912,6 +1026,7 @@ export interface FileRoutesById {
   '/_app/$org/settings/locations': typeof AppOrgSettingsLocationsRouteRouteWithChildren
   '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/_app/$org/settings/tunnels': typeof AppOrgSettingsTunnelsRouteRouteWithChildren
+  '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
   '/_app/$org/suites/$runId': typeof AppOrgSuitesRunIdRouteRouteWithChildren
   '/_app/$org/checks/new': typeof AppOrgChecksNewRoute
   '/_app/$org/drafts/$draftId': typeof AppOrgDraftsDraftIdRoute
@@ -931,7 +1046,6 @@ export interface FileRoutesById {
   '/_app/$org/settings/secrets': typeof AppOrgSettingsSecretsRoute
   '/_app/$org/settings/usage': typeof AppOrgSettingsUsageRoute
   '/_app/$org/settings/variables': typeof AppOrgSettingsVariablesRoute
-  '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
   '/_app/$org/drafts/': typeof AppOrgDraftsIndexRoute
   '/_app/$org/incidents/': typeof AppOrgIncidentsIndexRoute
@@ -945,6 +1059,7 @@ export interface FileRoutesById {
   '/_app/$org/checks/$checkId/_detail': typeof AppOrgChecksCheckIdDetailRouteRouteWithChildren
   '/_app/$org/settings/locations/$locationId': typeof AppOrgSettingsLocationsLocationIdRouteRouteWithChildren
   '/_app/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdRouteRouteWithChildren
+  '/_app/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren
   '/_app/$org/suites/$runId/_detail': typeof AppOrgSuitesRunIdDetailRouteRouteWithChildren
   '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/_app/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
@@ -957,34 +1072,45 @@ export interface FileRoutesById {
   '/_app/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
   '/_app/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
-  '/_app/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdRoute
+  '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
+  '/_app/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
+  '/_app/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
   '/_app/$org/suites/$runId/visual': typeof AppOrgSuitesRunIdVisualRoute
   '/_app/$org/suites/tests/$testId': typeof AppOrgSuitesTestsTestIdRoute
   '/_app/$org/runs/$runId/': typeof AppOrgRunsRunIdIndexRoute
   '/_app/$org/settings/locations/': typeof AppOrgSettingsLocationsIndexRoute
   '/_app/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/_app/$org/settings/tunnels/': typeof AppOrgSettingsTunnelsIndexRoute
+  '/_app/$org/status-pages/$pageId/': typeof AppOrgStatusPagesPageIdIndexRoute
   '/_app/$org/settings/locations/$locationId/_detail': typeof AppOrgSettingsLocationsLocationIdDetailRouteRouteWithChildren
   '/_app/$org/checks/$checkId/_detail/$': typeof AppOrgChecksCheckIdDetailSplatRoute
   '/_app/$org/checks/$checkId/_detail/definition': typeof AppOrgChecksCheckIdDetailDefinitionRoute
   '/_app/$org/checks/$checkId/_detail/history': typeof AppOrgChecksCheckIdDetailHistoryRoute
   '/_app/$org/checks/$checkId/_detail/locations': typeof AppOrgChecksCheckIdDetailLocationsRoute
   '/_app/$org/checks/$checkId/_detail/tests': typeof AppOrgChecksCheckIdDetailTestsRoute
+  '/_app/$org/settings/tunnels/$tunnelId/$': typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
+  '/_app/$org/settings/tunnels/$tunnelId/allowlist': typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
+  '/_app/$org/settings/tunnels/$tunnelId/traffic': typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
   '/_app/$org/suites/$runId/_detail/$': typeof AppOrgSuitesRunIdDetailSplatRoute
   '/_app/$org/suites/$runId/_detail/units': typeof AppOrgSuitesRunIdDetailUnitsRoute
   '/_app/$org/checks/$checkId/_detail/': typeof AppOrgChecksCheckIdDetailIndexRoute
   '/_app/$org/settings/projects/$projectId/': typeof AppOrgSettingsProjectsProjectIdIndexRoute
+  '/_app/$org/settings/tunnels/$tunnelId/': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
   '/_app/$org/suites/$runId/_detail/': typeof AppOrgSuitesRunIdDetailIndexRoute
+  '/_app/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   '/_app/$org/settings/locations/$locationId/_detail/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
   '/_app/$org/settings/locations/$locationId/_detail/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   '/_app/$org/settings/locations/$locationId/_detail/runners': typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   '/_app/$org/settings/locations/$locationId/_detail/scaling': typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
   '/_app/$org/settings/locations/$locationId/_detail/settings': typeof AppOrgSettingsLocationsLocationIdDetailSettingsRoute
-  '/_app/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute
   '/_app/$org/settings/locations/$locationId/runners/new': typeof AppOrgSettingsLocationsLocationIdRunnersNewRoute
   '/_app/$org/settings/projects/$projectId/trust-policies/$policyId': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesPolicyIdRoute
   '/_app/$org/settings/projects/$projectId/trust-policies/new': typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRoute
   '/_app/$org/settings/locations/$locationId/_detail/': typeof AppOrgSettingsLocationsLocationIdDetailIndexRoute
+  '/_app/$org/settings/locations/$locationId/runners/$runnerId/$': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute
+  '/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
+  '/_app/$org/settings/locations/$locationId/runners/$runnerId/connections': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute
+  '/_app/$org/settings/locations/$locationId/runners/$runnerId/': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1021,6 +1147,7 @@ export interface FileRouteTypes {
     | '/$org/settings/locations'
     | '/$org/settings/sso'
     | '/$org/settings/tunnels'
+    | '/$org/status-pages/$pageId'
     | '/$org/suites/$runId'
     | '/$org/checks/new'
     | '/$org/drafts/$draftId'
@@ -1040,7 +1167,6 @@ export interface FileRouteTypes {
     | '/$org/settings/secrets'
     | '/$org/settings/usage'
     | '/$org/settings/variables'
-    | '/$org/status-pages/$pageId'
     | '/$org/checks/'
     | '/$org/drafts/'
     | '/$org/incidents/'
@@ -1053,6 +1179,7 @@ export interface FileRouteTypes {
     | '/$org/suites/'
     | '/$org/settings/locations/$locationId'
     | '/$org/settings/projects/$projectId'
+    | '/$org/settings/tunnels/$tunnelId'
     | '/$org/checks/$checkId/edit'
     | '/$org/checks/$checkId/visual'
     | '/$org/runs/$runId/$'
@@ -1064,33 +1191,44 @@ export interface FileRouteTypes {
     | '/$org/runs/$runId/tests'
     | '/$org/runs/$runId/trace'
     | '/$org/settings/sso/provider'
-    | '/$org/settings/tunnels/$tunnelId'
+    | '/$org/status-pages/$pageId/$'
+    | '/$org/status-pages/$pageId/notices'
+    | '/$org/status-pages/$pageId/settings'
     | '/$org/suites/$runId/visual'
     | '/$org/suites/tests/$testId'
     | '/$org/runs/$runId/'
     | '/$org/settings/locations/'
     | '/$org/settings/sso/'
     | '/$org/settings/tunnels/'
+    | '/$org/status-pages/$pageId/'
     | '/$org/checks/$checkId/$'
     | '/$org/checks/$checkId/definition'
     | '/$org/checks/$checkId/history'
     | '/$org/checks/$checkId/locations'
     | '/$org/checks/$checkId/tests'
+    | '/$org/settings/tunnels/$tunnelId/$'
+    | '/$org/settings/tunnels/$tunnelId/allowlist'
+    | '/$org/settings/tunnels/$tunnelId/traffic'
     | '/$org/suites/$runId/$'
     | '/$org/suites/$runId/units'
     | '/$org/checks/$checkId/'
     | '/$org/settings/projects/$projectId/'
+    | '/$org/settings/tunnels/$tunnelId/'
     | '/$org/suites/$runId/'
+    | '/$org/settings/locations/$locationId/runners/$runnerId'
     | '/$org/settings/locations/$locationId/$'
     | '/$org/settings/locations/$locationId/queue'
     | '/$org/settings/locations/$locationId/runners'
     | '/$org/settings/locations/$locationId/scaling'
     | '/$org/settings/locations/$locationId/settings'
-    | '/$org/settings/locations/$locationId/runners/$runnerId'
     | '/$org/settings/locations/$locationId/runners/new'
     | '/$org/settings/projects/$projectId/trust-policies/$policyId'
     | '/$org/settings/projects/$projectId/trust-policies/new'
     | '/$org/settings/locations/$locationId/'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/$'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/connections'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1129,7 +1267,6 @@ export interface FileRouteTypes {
     | '/$org/settings/secrets'
     | '/$org/settings/usage'
     | '/$org/settings/variables'
-    | '/$org/status-pages/$pageId'
     | '/$org/checks'
     | '/$org/drafts'
     | '/$org/incidents'
@@ -1152,30 +1289,40 @@ export interface FileRouteTypes {
     | '/$org/runs/$runId/tests'
     | '/$org/runs/$runId/trace'
     | '/$org/settings/sso/provider'
-    | '/$org/settings/tunnels/$tunnelId'
+    | '/$org/status-pages/$pageId/$'
+    | '/$org/status-pages/$pageId/notices'
+    | '/$org/status-pages/$pageId/settings'
     | '/$org/suites/$runId/visual'
     | '/$org/suites/tests/$testId'
     | '/$org/runs/$runId'
     | '/$org/settings/locations'
     | '/$org/settings/sso'
     | '/$org/settings/tunnels'
+    | '/$org/status-pages/$pageId'
     | '/$org/checks/$checkId/$'
     | '/$org/checks/$checkId/definition'
     | '/$org/checks/$checkId/history'
     | '/$org/checks/$checkId/locations'
     | '/$org/checks/$checkId/tests'
+    | '/$org/settings/tunnels/$tunnelId/$'
+    | '/$org/settings/tunnels/$tunnelId/allowlist'
+    | '/$org/settings/tunnels/$tunnelId/traffic'
     | '/$org/suites/$runId/$'
     | '/$org/suites/$runId/units'
     | '/$org/settings/projects/$projectId'
+    | '/$org/settings/tunnels/$tunnelId'
     | '/$org/settings/locations/$locationId/$'
     | '/$org/settings/locations/$locationId/queue'
     | '/$org/settings/locations/$locationId/runners'
     | '/$org/settings/locations/$locationId/scaling'
     | '/$org/settings/locations/$locationId/settings'
-    | '/$org/settings/locations/$locationId/runners/$runnerId'
     | '/$org/settings/locations/$locationId/runners/new'
     | '/$org/settings/projects/$projectId/trust-policies/$policyId'
     | '/$org/settings/projects/$projectId/trust-policies/new'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/$'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
+    | '/$org/settings/locations/$locationId/runners/$runnerId/connections'
+    | '/$org/settings/locations/$locationId/runners/$runnerId'
   id:
     | '__root__'
     | '/'
@@ -1212,6 +1359,7 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/locations'
     | '/_app/$org/settings/sso'
     | '/_app/$org/settings/tunnels'
+    | '/_app/$org/status-pages/$pageId'
     | '/_app/$org/suites/$runId'
     | '/_app/$org/checks/new'
     | '/_app/$org/drafts/$draftId'
@@ -1231,7 +1379,6 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/secrets'
     | '/_app/$org/settings/usage'
     | '/_app/$org/settings/variables'
-    | '/_app/$org/status-pages/$pageId'
     | '/_app/$org/checks/'
     | '/_app/$org/drafts/'
     | '/_app/$org/incidents/'
@@ -1245,6 +1392,7 @@ export interface FileRouteTypes {
     | '/_app/$org/checks/$checkId/_detail'
     | '/_app/$org/settings/locations/$locationId'
     | '/_app/$org/settings/projects/$projectId'
+    | '/_app/$org/settings/tunnels/$tunnelId'
     | '/_app/$org/suites/$runId/_detail'
     | '/_app/$org/checks/$checkId/edit'
     | '/_app/$org/checks/$checkId/visual'
@@ -1257,34 +1405,45 @@ export interface FileRouteTypes {
     | '/_app/$org/runs/$runId/tests'
     | '/_app/$org/runs/$runId/trace'
     | '/_app/$org/settings/sso/provider'
-    | '/_app/$org/settings/tunnels/$tunnelId'
+    | '/_app/$org/status-pages/$pageId/$'
+    | '/_app/$org/status-pages/$pageId/notices'
+    | '/_app/$org/status-pages/$pageId/settings'
     | '/_app/$org/suites/$runId/visual'
     | '/_app/$org/suites/tests/$testId'
     | '/_app/$org/runs/$runId/'
     | '/_app/$org/settings/locations/'
     | '/_app/$org/settings/sso/'
     | '/_app/$org/settings/tunnels/'
+    | '/_app/$org/status-pages/$pageId/'
     | '/_app/$org/settings/locations/$locationId/_detail'
     | '/_app/$org/checks/$checkId/_detail/$'
     | '/_app/$org/checks/$checkId/_detail/definition'
     | '/_app/$org/checks/$checkId/_detail/history'
     | '/_app/$org/checks/$checkId/_detail/locations'
     | '/_app/$org/checks/$checkId/_detail/tests'
+    | '/_app/$org/settings/tunnels/$tunnelId/$'
+    | '/_app/$org/settings/tunnels/$tunnelId/allowlist'
+    | '/_app/$org/settings/tunnels/$tunnelId/traffic'
     | '/_app/$org/suites/$runId/_detail/$'
     | '/_app/$org/suites/$runId/_detail/units'
     | '/_app/$org/checks/$checkId/_detail/'
     | '/_app/$org/settings/projects/$projectId/'
+    | '/_app/$org/settings/tunnels/$tunnelId/'
     | '/_app/$org/suites/$runId/_detail/'
+    | '/_app/$org/settings/locations/$locationId/runners/$runnerId'
     | '/_app/$org/settings/locations/$locationId/_detail/$'
     | '/_app/$org/settings/locations/$locationId/_detail/queue'
     | '/_app/$org/settings/locations/$locationId/_detail/runners'
     | '/_app/$org/settings/locations/$locationId/_detail/scaling'
     | '/_app/$org/settings/locations/$locationId/_detail/settings'
-    | '/_app/$org/settings/locations/$locationId/runners/$runnerId'
     | '/_app/$org/settings/locations/$locationId/runners/new'
     | '/_app/$org/settings/projects/$projectId/trust-policies/$policyId'
     | '/_app/$org/settings/projects/$projectId/trust-policies/new'
     | '/_app/$org/settings/locations/$locationId/_detail/'
+    | '/_app/$org/settings/locations/$locationId/runners/$runnerId/$'
+    | '/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
+    | '/_app/$org/settings/locations/$locationId/runners/$runnerId/connections'
+    | '/_app/$org/settings/locations/$locationId/runners/$runnerId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1728,7 +1887,7 @@ declare module '@tanstack/react-router' {
       id: '/_app/$org/status-pages/$pageId'
       path: '/$pageId'
       fullPath: '/$org/status-pages/$pageId'
-      preLoaderRoute: typeof AppOrgStatusPagesPageIdRouteImport
+      preLoaderRoute: typeof AppOrgStatusPagesPageIdRouteRouteImport
       parentRoute: typeof AppOrgStatusPagesRouteRoute
     }
     '/_app/$org/suites/': {
@@ -1875,8 +2034,36 @@ declare module '@tanstack/react-router' {
       id: '/_app/$org/settings/tunnels/$tunnelId'
       path: '/$tunnelId'
       fullPath: '/$org/settings/tunnels/$tunnelId'
-      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteImport
+      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRouteImport
       parentRoute: typeof AppOrgSettingsTunnelsRouteRoute
+    }
+    '/_app/$org/status-pages/$pageId/': {
+      id: '/_app/$org/status-pages/$pageId/'
+      path: '/'
+      fullPath: '/$org/status-pages/$pageId/'
+      preLoaderRoute: typeof AppOrgStatusPagesPageIdIndexRouteImport
+      parentRoute: typeof AppOrgStatusPagesPageIdRouteRoute
+    }
+    '/_app/$org/status-pages/$pageId/$': {
+      id: '/_app/$org/status-pages/$pageId/$'
+      path: '/$'
+      fullPath: '/$org/status-pages/$pageId/$'
+      preLoaderRoute: typeof AppOrgStatusPagesPageIdSplatRouteImport
+      parentRoute: typeof AppOrgStatusPagesPageIdRouteRoute
+    }
+    '/_app/$org/status-pages/$pageId/notices': {
+      id: '/_app/$org/status-pages/$pageId/notices'
+      path: '/notices'
+      fullPath: '/$org/status-pages/$pageId/notices'
+      preLoaderRoute: typeof AppOrgStatusPagesPageIdNoticesRouteImport
+      parentRoute: typeof AppOrgStatusPagesPageIdRouteRoute
+    }
+    '/_app/$org/status-pages/$pageId/settings': {
+      id: '/_app/$org/status-pages/$pageId/settings'
+      path: '/settings'
+      fullPath: '/$org/status-pages/$pageId/settings'
+      preLoaderRoute: typeof AppOrgStatusPagesPageIdSettingsRouteImport
+      parentRoute: typeof AppOrgStatusPagesPageIdRouteRoute
     }
     '/_app/$org/suites/$runId/_detail': {
       id: '/_app/$org/suites/$runId/_detail'
@@ -1955,6 +2142,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdIndexRouteImport
       parentRoute: typeof AppOrgSettingsProjectsProjectIdRouteRoute
     }
+    '/_app/$org/settings/tunnels/$tunnelId/': {
+      id: '/_app/$org/settings/tunnels/$tunnelId/'
+      path: '/'
+      fullPath: '/$org/settings/tunnels/$tunnelId/'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdIndexRouteImport
+      parentRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRoute
+    }
+    '/_app/$org/settings/tunnels/$tunnelId/$': {
+      id: '/_app/$org/settings/tunnels/$tunnelId/$'
+      path: '/$'
+      fullPath: '/$org/settings/tunnels/$tunnelId/$'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdSplatRouteImport
+      parentRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRoute
+    }
+    '/_app/$org/settings/tunnels/$tunnelId/allowlist': {
+      id: '/_app/$org/settings/tunnels/$tunnelId/allowlist'
+      path: '/allowlist'
+      fullPath: '/$org/settings/tunnels/$tunnelId/allowlist'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdAllowlistRouteImport
+      parentRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRoute
+    }
+    '/_app/$org/settings/tunnels/$tunnelId/traffic': {
+      id: '/_app/$org/settings/tunnels/$tunnelId/traffic'
+      path: '/traffic'
+      fullPath: '/$org/settings/tunnels/$tunnelId/traffic'
+      preLoaderRoute: typeof AppOrgSettingsTunnelsTunnelIdTrafficRouteImport
+      parentRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRoute
+    }
     '/_app/$org/suites/$runId/_detail/': {
       id: '/_app/$org/suites/$runId/_detail/'
       path: '/'
@@ -2022,7 +2237,7 @@ declare module '@tanstack/react-router' {
       id: '/_app/$org/settings/locations/$locationId/runners/$runnerId'
       path: '/runners/$runnerId'
       fullPath: '/$org/settings/locations/$locationId/runners/$runnerId'
-      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteImport
+      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteImport
       parentRoute: typeof AppOrgSettingsLocationsLocationIdRouteRoute
     }
     '/_app/$org/settings/locations/$locationId/runners/new': {
@@ -2045,6 +2260,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/settings/projects/$projectId/trust-policies/new'
       preLoaderRoute: typeof AppOrgSettingsProjectsProjectIdTrustPoliciesNewRouteImport
       parentRoute: typeof AppOrgSettingsProjectsProjectIdRouteRoute
+    }
+    '/_app/$org/settings/locations/$locationId/runners/$runnerId/': {
+      id: '/_app/$org/settings/locations/$locationId/runners/$runnerId/'
+      path: '/'
+      fullPath: '/$org/settings/locations/$locationId/runners/$runnerId/'
+      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRouteImport
+      parentRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute
+    }
+    '/_app/$org/settings/locations/$locationId/runners/$runnerId/$': {
+      id: '/_app/$org/settings/locations/$locationId/runners/$runnerId/$'
+      path: '/$'
+      fullPath: '/$org/settings/locations/$locationId/runners/$runnerId/$'
+      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRouteImport
+      parentRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute
+    }
+    '/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities': {
+      id: '/_app/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
+      path: '/capabilities'
+      fullPath: '/$org/settings/locations/$locationId/runners/$runnerId/capabilities'
+      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRouteImport
+      parentRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute
+    }
+    '/_app/$org/settings/locations/$locationId/runners/$runnerId/connections': {
+      id: '/_app/$org/settings/locations/$locationId/runners/$runnerId/connections'
+      path: '/connections'
+      fullPath: '/$org/settings/locations/$locationId/runners/$runnerId/connections'
+      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRouteImport
+      parentRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute
     }
   }
 }
@@ -2253,9 +2496,33 @@ const AppOrgSettingsLocationsLocationIdDetailRouteRouteWithChildren =
     AppOrgSettingsLocationsLocationIdDetailRouteRouteChildren,
   )
 
+interface AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteChildren {
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute
+}
+
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteChildren: AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteChildren =
+  {
+    AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute:
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdSplatRoute,
+    AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute:
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdCapabilitiesRoute,
+    AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute:
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdConnectionsRoute,
+    AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute:
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdIndexRoute,
+  }
+
+const AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren =
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute._addFileChildren(
+    AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteChildren,
+  )
+
 interface AppOrgSettingsLocationsLocationIdRouteRouteChildren {
   AppOrgSettingsLocationsLocationIdDetailRouteRoute: typeof AppOrgSettingsLocationsLocationIdDetailRouteRouteWithChildren
-  AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute
+  AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute: typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   AppOrgSettingsLocationsLocationIdRunnersNewRoute: typeof AppOrgSettingsLocationsLocationIdRunnersNewRoute
 }
 
@@ -2263,8 +2530,8 @@ const AppOrgSettingsLocationsLocationIdRouteRouteChildren: AppOrgSettingsLocatio
   {
     AppOrgSettingsLocationsLocationIdDetailRouteRoute:
       AppOrgSettingsLocationsLocationIdDetailRouteRouteWithChildren,
-    AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute:
-      AppOrgSettingsLocationsLocationIdRunnersRunnerIdRoute,
+    AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRoute:
+      AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren,
     AppOrgSettingsLocationsLocationIdRunnersNewRoute:
       AppOrgSettingsLocationsLocationIdRunnersNewRoute,
   }
@@ -2307,14 +2574,39 @@ const AppOrgSettingsSsoRouteRouteWithChildren =
     AppOrgSettingsSsoRouteRouteChildren,
   )
 
+interface AppOrgSettingsTunnelsTunnelIdRouteRouteChildren {
+  AppOrgSettingsTunnelsTunnelIdSplatRoute: typeof AppOrgSettingsTunnelsTunnelIdSplatRoute
+  AppOrgSettingsTunnelsTunnelIdAllowlistRoute: typeof AppOrgSettingsTunnelsTunnelIdAllowlistRoute
+  AppOrgSettingsTunnelsTunnelIdTrafficRoute: typeof AppOrgSettingsTunnelsTunnelIdTrafficRoute
+  AppOrgSettingsTunnelsTunnelIdIndexRoute: typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
+}
+
+const AppOrgSettingsTunnelsTunnelIdRouteRouteChildren: AppOrgSettingsTunnelsTunnelIdRouteRouteChildren =
+  {
+    AppOrgSettingsTunnelsTunnelIdSplatRoute:
+      AppOrgSettingsTunnelsTunnelIdSplatRoute,
+    AppOrgSettingsTunnelsTunnelIdAllowlistRoute:
+      AppOrgSettingsTunnelsTunnelIdAllowlistRoute,
+    AppOrgSettingsTunnelsTunnelIdTrafficRoute:
+      AppOrgSettingsTunnelsTunnelIdTrafficRoute,
+    AppOrgSettingsTunnelsTunnelIdIndexRoute:
+      AppOrgSettingsTunnelsTunnelIdIndexRoute,
+  }
+
+const AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren =
+  AppOrgSettingsTunnelsTunnelIdRouteRoute._addFileChildren(
+    AppOrgSettingsTunnelsTunnelIdRouteRouteChildren,
+  )
+
 interface AppOrgSettingsTunnelsRouteRouteChildren {
-  AppOrgSettingsTunnelsTunnelIdRoute: typeof AppOrgSettingsTunnelsTunnelIdRoute
+  AppOrgSettingsTunnelsTunnelIdRouteRoute: typeof AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren
   AppOrgSettingsTunnelsIndexRoute: typeof AppOrgSettingsTunnelsIndexRoute
 }
 
 const AppOrgSettingsTunnelsRouteRouteChildren: AppOrgSettingsTunnelsRouteRouteChildren =
   {
-    AppOrgSettingsTunnelsTunnelIdRoute: AppOrgSettingsTunnelsTunnelIdRoute,
+    AppOrgSettingsTunnelsTunnelIdRouteRoute:
+      AppOrgSettingsTunnelsTunnelIdRouteRouteWithChildren,
     AppOrgSettingsTunnelsIndexRoute: AppOrgSettingsTunnelsIndexRoute,
   }
 
@@ -2387,14 +2679,35 @@ const AppOrgSettingsRouteRouteChildren: AppOrgSettingsRouteRouteChildren = {
 const AppOrgSettingsRouteRouteWithChildren =
   AppOrgSettingsRouteRoute._addFileChildren(AppOrgSettingsRouteRouteChildren)
 
+interface AppOrgStatusPagesPageIdRouteRouteChildren {
+  AppOrgStatusPagesPageIdSplatRoute: typeof AppOrgStatusPagesPageIdSplatRoute
+  AppOrgStatusPagesPageIdNoticesRoute: typeof AppOrgStatusPagesPageIdNoticesRoute
+  AppOrgStatusPagesPageIdSettingsRoute: typeof AppOrgStatusPagesPageIdSettingsRoute
+  AppOrgStatusPagesPageIdIndexRoute: typeof AppOrgStatusPagesPageIdIndexRoute
+}
+
+const AppOrgStatusPagesPageIdRouteRouteChildren: AppOrgStatusPagesPageIdRouteRouteChildren =
+  {
+    AppOrgStatusPagesPageIdSplatRoute: AppOrgStatusPagesPageIdSplatRoute,
+    AppOrgStatusPagesPageIdNoticesRoute: AppOrgStatusPagesPageIdNoticesRoute,
+    AppOrgStatusPagesPageIdSettingsRoute: AppOrgStatusPagesPageIdSettingsRoute,
+    AppOrgStatusPagesPageIdIndexRoute: AppOrgStatusPagesPageIdIndexRoute,
+  }
+
+const AppOrgStatusPagesPageIdRouteRouteWithChildren =
+  AppOrgStatusPagesPageIdRouteRoute._addFileChildren(
+    AppOrgStatusPagesPageIdRouteRouteChildren,
+  )
+
 interface AppOrgStatusPagesRouteRouteChildren {
-  AppOrgStatusPagesPageIdRoute: typeof AppOrgStatusPagesPageIdRoute
+  AppOrgStatusPagesPageIdRouteRoute: typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
   AppOrgStatusPagesIndexRoute: typeof AppOrgStatusPagesIndexRoute
 }
 
 const AppOrgStatusPagesRouteRouteChildren: AppOrgStatusPagesRouteRouteChildren =
   {
-    AppOrgStatusPagesPageIdRoute: AppOrgStatusPagesPageIdRoute,
+    AppOrgStatusPagesPageIdRouteRoute:
+      AppOrgStatusPagesPageIdRouteRouteWithChildren,
     AppOrgStatusPagesIndexRoute: AppOrgStatusPagesIndexRoute,
   }
 
@@ -2536,3 +2849,12 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+  }
+}

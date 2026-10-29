@@ -51,6 +51,7 @@ test("a published status page shows its components", async ({ page }) => {
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: "Save components" }).click();
   await expect(page.getByText("Components saved")).toBeVisible();
+  await page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Published").click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();

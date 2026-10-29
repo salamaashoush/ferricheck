@@ -61,6 +61,7 @@ test("a new location gets a runner that shows as connected the moment it calls i
   await expect(page.getByText("office-network-1 connected")).toBeVisible();
   await page.getByRole("link", { name: "View runner" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "office-network-1" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Runner" }).getByRole("link", { name: "Connections" }).click();
   await expect(page.getByRole("table", { name: "Connections" }).getByText("Connected now")).toBeVisible();
 
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Office network" }).click();

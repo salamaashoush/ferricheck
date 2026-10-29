@@ -1,0 +1,36 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { orgQuery, tunnelQuery } from "#/api/queries";
+import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
+import { EmptyState } from "#/components/app/empty-state";
+import { SettingsCard } from "#/components/app/settings";
+import { Allowlist } from "./-parts";
+
+export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/allowlist")({
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Tunnel", "Allowlist") }] }),
+  pendingComponent: () => <PanelSkeleton shape="panel" />,
+  component: AllowlistTab,
+});
+
+function AllowlistTab() {
+  const { org, tunnelId } = Route.useParams();
+  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  if (admin && !tunnel.closedAt) return <Allowlist org={org} tunnel={tunnel} />;
+  return (
+    <SettingsCard id="allowlist" title="Allowlist" description="What jobs may reach through the tunnel.">
+      {tunnel.allowlist.length > 0 ? (
+        <ul className="flex flex-col gap-1">
+          {tunnel.allowlist.map((entry) => (
+            <li key={entry} className="font-mono type-meta">
+              {entry}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <EmptyState variant="inline" title="Nothing." description="An empty allowlist reaches nothing." />
+      )}
+    </SettingsCard>
+  );
+}

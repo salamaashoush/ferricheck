@@ -1,23 +1,12 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { Outlet, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { MoreHorizontal, Pause, Pencil, Play, Trash2 } from "lucide-react";
-import {
-  locationInstallQuery,
-  locationNamesQuery,
-  orgQuery,
-  runnerConnectionsQuery,
-  runnerQuery,
-  runnerRunsQuery,
-} from "#/api/queries";
+import { locationInstallQuery, orgQuery, runnerConnectionsQuery, runnerQuery } from "#/api/queries";
 import type { Runner } from "#/api/queries";
-import type { Schemas } from "#/api/client";
-import { DataTable } from "#/components/app/data-table";
-import { EmptyState } from "#/components/app/empty-state";
+import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { KeyValue } from "#/components/app/key-value";
 import {
-  ONLINE_RULE,
   RenameRunnerDialog,
   RevokeRunnerDialog,
   RunnerStatus,
@@ -26,12 +15,10 @@ import {
   useRunnerActions,
 } from "#/components/app/locations";
 import { PageHeader } from "#/components/app/page";
-import { RunsTable } from "#/components/app/runs-table";
-import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusDot } from "#/components/app/status";
-import { Elapsed, Timestamp } from "#/components/app/time";
+import { Timestamp } from "#/components/app/time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -50,154 +37,9 @@ export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/
     );
     return { crumb: runner.name };
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Runner"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: RunnerPage,
 });
-
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
-const KINDS: Record<Schemas["JobKind"], string> = {
-  run: "check runs",
-  trial: "check tests",
-  explore: "AI drafts",
-  recording: "recordings",
-  suite: "suites",
-  session: "browser sessions",
-};
-
-function Capabilities({ runner }: { runner: Runner }) {
-  const caps = runner.capabilities;
-  if (!runner.version) {
-    return (
-      <SettingsCard id="capabilities" title="Capabilities">
-        <EmptyState
-          variant="inline"
-          className="px-0 py-0"
-          title="Not known yet."
-          description="A runner says what it can do each time it calls in."
-        />
-      </SettingsCard>
-    );
-  }
-  const missing = (["chromium", "firefox", "webkit"] as const).filter(
-    (name) => !runner.browsers.some((browser) => browser.name === name),
-  );
-  return (
-    <SettingsCard
-      id="capabilities"
-      title="Capabilities"
-      description="What it said it can do when it last called in. Work it cannot run goes to another runner."
-      hint={
-        caps?.labels?.length ? (
-          <>
-            Labels come from <code className="font-mono type-meta">FERRICHECK_RUNNER_LABELS</code> on the runner.
-          </>
-        ) : undefined
-      }
-    >
-      <KeyValue
-        columns={2}
-        items={[
-          {
-            label: "Runs",
-            value: caps ? caps.kinds.map((kind) => KINDS[kind]).join(", ") : "Anything (an older runner)",
-          },
-          {
-            label: "Browsers",
-            value:
-              runner.browsers.length > 0 ? (
-                <>
-                  {runner.browsers.map((b) => `${BROWSERS[b.name] ?? b.name} ${b.version}`).join(", ")}
-                  {missing.length > 0 && (
-                    <span className="text-faint"> ({missing.map((name) => BROWSERS[name]).join(", ")} not found)</span>
-                  )}
-                </>
-              ) : caps && !caps.browsersProbed ? (
-                "Checking…"
-              ) : (
-                "None found"
-              ),
-          },
-          { label: "ferridriver", value: runner.ferridriverVersion ?? "Not found" },
-          { label: "Platform", value: caps ? `${caps.os} ${caps.arch}` : "Unknown" },
-          {
-            label: "Isolation",
-            value: caps?.isolation === "sandbox" ? "A sandbox per job" : "Processes on the runner",
-          },
-          {
-            label: "Labels",
-            value: caps?.labels?.length ? (
-              <span className="font-mono type-meta">{caps.labels?.join(", ")}</span>
-            ) : (
-              "None"
-            ),
-          },
-          { label: "Tunnels", value: caps?.tunnels ? "Sends a job's traffic through its tunnel" : "No" },
-          { label: "Protocol", value: runner.protocol },
-        ]}
-      />
-    </SettingsCard>
-  );
-}
-
-function Connections({ org, runner }: { org: string; runner: Runner }) {
-  const connections = useQuery(runnerConnectionsQuery(org, runner.locationId, runner.id));
-  return (
-    <SettingsCard
-      id="connections"
-      title="Connections"
-      description="Each stretch it was connected, newest first."
-      hint={`The last 30 days. ${ONLINE_RULE}`}
-      list={
-        <DataTable
-          bare
-          density="compact"
-          label="Connections"
-          rows={connections.data?.items}
-          loading={connections.isPending}
-          error={connections.error}
-          rowKey={(c) => c.connectedAt}
-          empty={<EmptyState variant="inline" title="It has not connected in the last 30 days." />}
-          columns={[
-            {
-              id: "from",
-              header: "Connected",
-              grow: true,
-              cell: (c) => <Timestamp iso={c.connectedAt} absolute className="text-foreground" />,
-            },
-            {
-              id: "to",
-              header: "Until",
-              width: "w-56",
-              cell: (c) =>
-                c.disconnectedAt ? (
-                  <Timestamp iso={c.disconnectedAt} absolute className="text-muted-foreground" />
-                ) : (
-                  <span className="text-ok-foreground">Connected now</span>
-                ),
-            },
-            {
-              id: "for",
-              header: "For",
-              align: "end",
-              width: "w-24",
-              cell: (c) => <Elapsed from={c.connectedAt} to={c.disconnectedAt} className="text-muted-foreground" />,
-            },
-            {
-              id: "version",
-              header: "Version",
-              align: "end",
-              hideBelow: "sm",
-              width: "w-24",
-              cell: (c) =>
-                c.version ? <span className="font-mono type-meta text-muted-foreground">v{c.version}</span> : "",
-            },
-          ]}
-        />
-      }
-    />
-  );
-}
 
 function Condition({
   runner,
@@ -265,8 +107,7 @@ function RunnerPage() {
   const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
   const share = useQuery(runnerConnectionsQuery(org, locationId, runnerId)).data?.onlineShare7d;
   const install = useQuery({ ...locationInstallQuery(org, locationId), enabled: admin });
-  const runs = useQuery(runnerRunsQuery(org, runnerId));
-  const names = useQuery(locationNamesQuery(org));
+  const params = { org, locationId, runnerId };
   const { pause, revoke } = useRunnerActions(org, runner);
   const [renaming, setRenaming] = useState(false);
   const [revoking, setRevoking] = useState(false);
@@ -355,26 +196,16 @@ function RunnerPage() {
           ]}
         />
       </div>
-      <Capabilities runner={runner} />
-      <SettingsCard
-        id="runs"
-        title="Recent runs"
-        description="The last check runs it ran."
-        list={
-          <RunsTable
-            bare
-            org={org}
-            showCheck
-            runs={runs.data?.items}
-            loading={runs.isPending}
-            error={runs.error}
-            onRetry={() => void runs.refetch()}
-            locationName={new Map((names.data ?? []).map((l) => [l.id, l.name]))}
-            empty={<EmptyState variant="inline" title="No runs yet." />}
-          />
-        }
-      />
-      <Connections org={org} runner={runner} />
+      <DetailTabs
+        label="Runner"
+        tabs={[
+          { label: "Runs", to: "/$org/settings/locations/$locationId/runners/$runnerId", params },
+          { label: "Capabilities", to: "/$org/settings/locations/$locationId/runners/$runnerId/capabilities", params },
+          { label: "Connections", to: "/$org/settings/locations/$locationId/runners/$runnerId/connections", params },
+        ]}
+      >
+        <Outlet />
+      </DetailTabs>
       <RenameRunnerDialog
         org={org}
         runner={runner}

@@ -1,40 +1,18 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { ArrowRightLeft, KeyRound, Trash2 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { api, unwrap } from "#/api/client";
-import { keys, orgQuery, projectsQuery, tunnelQuery, tunnelStreamsQuery } from "#/api/queries";
+import { keys } from "#/api/queries";
 import type { Tunnel, TunnelStream } from "#/api/queries";
-import { ConfirmDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { EmptyState } from "#/components/app/empty-state";
-import { PageHeader } from "#/components/app/page";
 import { size } from "#/components/app/run/common";
 import { SettingsCard, useDraft } from "#/components/app/settings";
-import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
-import { AgentCommand, TokenReveal, TunnelStatus, allowlistOf } from "#/components/app/tunnels";
+import { AgentCommand, allowlistOf } from "#/components/app/tunnels";
 import { useAction } from "#/hooks/use-action";
-import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Textarea } from "#/components/ui/textarea";
 import { ms } from "#/lib/format";
-
-export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId")({
-  loader: async ({ context, params }) => {
-    const [tunnel] = await Promise.all([
-      context.queryClient.ensureQueryData(tunnelQuery(params.org, params.tunnelId)),
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
-      context.queryClient.ensureQueryData(projectsQuery(params.org)),
-    ]);
-    return { crumb: tunnel.name };
-  },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Tunnel"} · ferricheck` }] }),
-  pendingComponent: () => <PageSkeleton template="settings" />,
-  component: TunnelPage,
-});
 
 const OUTCOMES: Record<string, { status: string; label: string }> = {
   ok: { status: "passed", label: "Connected" },
@@ -80,7 +58,7 @@ function StreamJob({ org, stream }: { org: string; stream: TunnelStream }) {
   return <span className="text-muted-foreground">{label}</span>;
 }
 
-function streamColumns(org: string): Column<TunnelStream>[] {
+export function streamColumns(org: string): Column<TunnelStream>[] {
   return [
     {
       id: "target",
@@ -137,7 +115,7 @@ function streamColumns(org: string): Column<TunnelStream>[] {
   ];
 }
 
-function Agents({ tunnel }: { tunnel: Tunnel }) {
+export function Agents({ tunnel }: { tunnel: Tunnel }) {
   return (
     <SettingsCard
       id="agents"
@@ -213,7 +191,7 @@ function Agents({ tunnel }: { tunnel: Tunnel }) {
   );
 }
 
-function Allowlist({ org, tunnel }: { org: string; tunnel: Tunnel }) {
+export function Allowlist({ org, tunnel }: { org: string; tunnel: Tunnel }) {
   const { draft, setDraft, dirty, commit } = useDraft(tunnel.allowlist.join("\n"));
   const save = useAction(
     () =>
@@ -257,155 +235,5 @@ function Allowlist({ org, tunnel }: { org: string; tunnel: Tunnel }) {
         </FieldDescription>
       </Field>
     </SettingsCard>
-  );
-}
-
-function TunnelPage() {
-  const { org, tunnelId } = Route.useParams();
-  const navigate = useNavigate();
-  const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const streams = useQuery(tunnelStreamsQuery(org, tunnelId));
-  const [token, setToken] = useState<string>();
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
-  const open = !tunnel.closedAt;
-  const project = projects.find((p) => p.id === tunnel.projectId);
-  const rotate = useAction(
-    () => unwrap(api.POST("/api/v1/orgs/{org}/tunnels/{id}/token", { params: { path: { org, id: tunnelId } } })),
-    {
-      success: "Token rotated",
-      invalidates: [keys.tunnels(org)],
-      onSuccess: (rotated) => setToken(rotated.token),
-      inline: true,
-    },
-  );
-  const remove = useAction(
-    () => unwrap(api.DELETE("/api/v1/orgs/{org}/tunnels/{id}", { params: { path: { org, id: tunnelId } } })),
-    {
-      success: tunnel.ephemeral ? `${tunnel.name} closed` : `${tunnel.name} deleted`,
-      invalidates: [keys.tunnels(org)],
-      onSuccess: () => {
-        if (!tunnel.ephemeral)
-          void navigate({ to: "/$org/settings/tunnels", params: { org }, search: { project: tunnel.projectId } });
-      },
-      inline: true,
-    },
-  );
-  return (
-    <>
-      <PageHeader
-        lead={<StatusDot status={tunnel.closedAt ? "cancelled" : tunnel.connected ? "online" : "offline"} />}
-        title={<span className="font-mono">{tunnel.name}</span>}
-        meta={[
-          <TunnelStatus key="status" tunnel={tunnel} />,
-          tunnel.ephemeral && "Opened for one run",
-          project?.name,
-          !tunnel.ephemeral && `${tunnel.checks} ${tunnel.checks === 1 ? "check" : "checks"}`,
-          tunnel.closedAt ? (
-            <span key="closed">
-              closed <Timestamp iso={tunnel.closedAt} />
-            </span>
-          ) : (
-            <span key="rotated">
-              token issued <Timestamp iso={tunnel.tokenRotatedAt} />
-            </span>
-          ),
-        ]}
-        actions={
-          admin &&
-          open && (
-            <>
-              {!tunnel.ephemeral && (
-                <ConfirmDialog
-                  title={`Rotate the token of ${tunnel.name}?`}
-                  description="Agents using the current token are disconnected at once and refused from then on. Start them again with the new one."
-                  action="Rotate token"
-                  onConfirm={() => rotate.mutateAsync(undefined)}
-                >
-                  <Button variant="outline" disabled={rotate.isPending}>
-                    <KeyRound /> Rotate token
-                  </Button>
-                </ConfirmDialog>
-              )}
-              <ConfirmDialog
-                title={tunnel.ephemeral ? `Close ${tunnel.name}?` : `Delete ${tunnel.name}?`}
-                description={
-                  tunnel.ephemeral
-                    ? "Its agent is dropped and the run's jobs reach nothing through it. What it carried stays listed."
-                    : "Its agents are dropped and its token stops working. A tunnel checks still use cannot be deleted; move them off it first."
-                }
-                action={tunnel.ephemeral ? "Close tunnel" : "Delete tunnel"}
-                onConfirm={() => remove.mutateAsync(undefined)}
-              >
-                <Button variant="ghost" className="text-destructive-foreground" disabled={remove.isPending}>
-                  <Trash2 /> {tunnel.ephemeral ? "Close" : "Delete"}
-                </Button>
-              </ConfirmDialog>
-            </>
-          )
-        }
-      />
-
-      {token && (
-        <SettingsCard
-          id="token"
-          title="New token"
-          description="Agents with the old token were disconnected. Start them again with this one."
-        >
-          <TokenReveal title={`New token for ${tunnel.name}`} name={tunnel.name} token={token} />
-        </SettingsCard>
-      )}
-
-      {admin && open ? (
-        <Allowlist org={org} tunnel={tunnel} />
-      ) : (
-        <SettingsCard id="allowlist" title="Allowlist" description="What jobs may reach through the tunnel.">
-          {tunnel.allowlist.length > 0 ? (
-            <ul className="flex flex-col gap-1">
-              {tunnel.allowlist.map((entry) => (
-                <li key={entry} className="font-mono type-meta">
-                  {entry}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <EmptyState variant="inline" title="Nothing." description="An empty allowlist reaches nothing." />
-          )}
-        </SettingsCard>
-      )}
-
-      <Agents tunnel={tunnel} />
-
-      <SettingsCard
-        id="streams"
-        title="Recent traffic"
-        description="What jobs sent through the tunnel, one row per job, target and outcome, newest first."
-        list={
-          <DataTable
-            bare
-            label="Recent traffic"
-            density="compact"
-            rows={streams.data}
-            loading={streams.isPending}
-            error={streams.error}
-            onRetry={() => void streams.refetch()}
-            rowKey={(stream) => `${stream.jobId}-${stream.host}-${stream.port}-${stream.outcome}`}
-            columns={streamColumns(org)}
-            empty={
-              <EmptyState
-                icon={ArrowRightLeft}
-                title="No traffic yet"
-                description={
-                  tunnel.ephemeral
-                    ? "The run's tests have sent nothing through it."
-                    : "Checks, suites and sessions that use the tunnel show here once they connect."
-                }
-              />
-            }
-          />
-        }
-      />
-    </>
   );
 }

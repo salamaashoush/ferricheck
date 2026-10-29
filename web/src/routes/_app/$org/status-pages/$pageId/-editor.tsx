@@ -1,8 +1,8 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -13,8 +13,6 @@ import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/
 import { SettingsCard } from "#/components/app/settings";
 import { LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
-import { Page, PageHeader } from "#/components/app/page";
-import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
@@ -25,23 +23,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
 
-export const Route = createFileRoute("/_app/$org/status-pages/$pageId")({
-  loader: async ({ context, params }) => {
-    const [page] = await Promise.all([
-      context.queryClient.ensureQueryData(statusPageQuery(params.org, params.pageId)),
-      context.queryClient.ensureQueryData(checksQuery(params.org)),
-    ]);
-    return { crumb: page.title };
-  },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.crumb ?? "Status page"} · ferricheck` }] }),
-  pendingComponent: () => <PageSkeleton template="form" />,
-  component: StatusPageEditor,
-});
-
 const NOTICE_STATUS = ["investigating", "identified", "monitoring", "resolved", "scheduled"] as const;
 const IMPACT = ["none", "minor", "major", "critical"] as const;
 
-function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+export function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string>();
   const saved = useRef(false);
@@ -147,7 +132,7 @@ function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"
   );
 }
 
-function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+export function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const remove = useAction(
@@ -193,7 +178,7 @@ function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetai
   );
 }
 
-function Components({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
+export function Components({ org, page }: { org: string; page: Schemas["StatusPageDetail"] }) {
   const { data: checks } = useSuspenseQuery(checksQuery(org));
   const [components, setComponents] = useState(page.components);
   const [adding, setAdding] = useState("");
@@ -216,99 +201,104 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
   const update = (index: number, patch: Partial<Schemas["Component"]>) =>
     setComponents(components.map((c, i) => (i === index ? { ...c, ...patch } : c)));
   const available = checks.filter((check) => !components.some((c) => c.checkId === check.id));
+  // A tab switch unmounts the list, so unsaved edits ask before they are lost.
+  const dirty = JSON.stringify(components) !== JSON.stringify(page.components);
   return (
-    <SettingsCard
-      title="Components"
-      description="Each shows a check's status under a name your users understand."
-      actions={
-        <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
-          Save components
-        </Button>
-      }
-    >
-      <ActionError action={save} title="Components not saved" />
-      <div className="flex flex-col gap-2">
-        {components.length === 0 && (
-          <EmptyState
-            variant="inline"
-            className="px-0 py-1"
-            title="No components yet."
-            description="Add a check below."
-          />
-        )}
-        {components.map((component, index) => (
-          <div key={component.checkId} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-            <Input
-              aria-label="Name"
-              value={component.name}
-              onChange={(e) => update(index, { name: e.target.value })}
-              className="min-w-0 flex-1 basis-40"
+    <>
+      <LeaveGuard shouldBlock={() => dirty} description="The components have changes that have not been saved." />
+      <SettingsCard
+        title="Components"
+        description="Each shows a check's status under a name your users understand."
+        actions={
+          <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
+            Save components
+          </Button>
+        }
+      >
+        <ActionError action={save} title="Components not saved" />
+        <div className="flex flex-col gap-2">
+          {components.length === 0 && (
+            <EmptyState
+              variant="inline"
+              className="px-0 py-1"
+              title="No components yet."
+              description="Add a check below."
             />
-            <Input
-              aria-label="Group"
-              placeholder="Group"
-              value={component.groupName ?? ""}
-              onChange={(e) => update(index, { groupName: e.target.value })}
-              className="w-32 min-w-0"
-            />
-            <span className="hidden w-32 truncate type-meta text-faint md:block">
-              {checks.find((c) => c.id === component.checkId)?.name}
-            </span>
+          )}
+          {components.map((component, index) => (
+            <div key={component.checkId} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <Input
+                aria-label="Name"
+                value={component.name}
+                onChange={(e) => update(index, { name: e.target.value })}
+                className="min-w-0 flex-1 basis-40"
+              />
+              <Input
+                aria-label="Group"
+                placeholder="Group"
+                value={component.groupName ?? ""}
+                onChange={(e) => update(index, { groupName: e.target.value })}
+                className="w-32 min-w-0"
+              />
+              <span className="hidden w-32 truncate type-meta text-faint md:block">
+                {checks.find((c) => c.id === component.checkId)?.name}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={index === 0}
+                onClick={() => move(index, -1)}
+                aria-label="Up"
+              >
+                <ArrowUp />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={index === components.length - 1}
+                onClick={() => move(index, 1)}
+                aria-label="Down"
+              >
+                <ArrowDown />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setComponents(components.filter((_, i) => i !== index))}
+                aria-label="Remove"
+              >
+                <Trash2 />
+              </Button>
+            </div>
+          ))}
+          <div className="flex gap-2 pt-1">
+            <Select value={adding} onValueChange={setAdding}>
+              <SelectTrigger aria-label="Check to add" className="min-w-0 flex-1">
+                <SelectValue placeholder="Add a check" />
+              </SelectTrigger>
+              <SelectContent>
+                {available.map((check) => (
+                  <SelectItem key={check.id} value={check.id}>
+                    {check.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={index === 0}
-              onClick={() => move(index, -1)}
-              aria-label="Up"
+              variant="outline"
+              disabled={!adding}
+              onClick={() => {
+                const check = checks.find((c) => c.id === adding);
+                if (check) setComponents([...components, { checkId: check.id, name: check.name, groupName: "" }]);
+                setAdding("");
+              }}
             >
-              <ArrowUp />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={index === components.length - 1}
-              onClick={() => move(index, 1)}
-              aria-label="Down"
-            >
-              <ArrowDown />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setComponents(components.filter((_, i) => i !== index))}
-              aria-label="Remove"
-            >
-              <Trash2 />
+              <Plus /> Add
             </Button>
           </div>
-        ))}
-        <div className="flex gap-2 pt-1">
-          <Select value={adding} onValueChange={setAdding}>
-            <SelectTrigger aria-label="Check to add" className="min-w-0 flex-1">
-              <SelectValue placeholder="Add a check" />
-            </SelectTrigger>
-            <SelectContent>
-              {available.map((check) => (
-                <SelectItem key={check.id} value={check.id}>
-                  {check.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="outline"
-            disabled={!adding}
-            onClick={() => {
-              const check = checks.find((c) => c.id === adding);
-              if (check) setComponents([...components, { checkId: check.id, name: check.name, groupName: "" }]);
-              setAdding("");
-            }}
-          >
-            <Plus /> Add
-          </Button>
         </div>
-      </div>
-    </SettingsCard>
+      </SettingsCard>
+    </>
   );
 }
 
@@ -408,7 +398,7 @@ function PostNoticeDialog({
   );
 }
 
-function Notices({ org, page }: { org: string; page: string }) {
+export function Notices({ org, page }: { org: string; page: string }) {
   const notices = useQuery(noticesQuery(org, page));
   const [posting, setPosting] = useState(false);
   const update = useAction(
@@ -479,34 +469,5 @@ function Notices({ org, page }: { org: string; page: string }) {
       />
       <PostNoticeDialog org={org} page={page} open={posting} onOpenChange={setPosting} />
     </>
-  );
-}
-
-function StatusPageEditor() {
-  const { org, pageId } = Route.useParams();
-  const { data: page } = useSuspenseQuery(statusPageQuery(org, pageId));
-  return (
-    <Page size="narrow">
-      <PageHeader
-        title={page.title}
-        meta={[
-          <StatusBadge key="status" status={page.published ? "published" : "draft"} />,
-          <span key="slug" className="font-mono type-meta">
-            /status/{page.slug}
-          </span>,
-        ]}
-        actions={
-          <Button variant="outline" asChild>
-            <a href={`/status/${page.slug}`} target="_blank" rel="noreferrer">
-              <ExternalLink /> View page
-            </a>
-          </Button>
-        }
-      />
-      <Settings org={org} page={page} />
-      <Components org={org} page={page} />
-      <Notices org={org} page={pageId} />
-      <DeletePage org={org} page={page} />
-    </Page>
   );
 }
