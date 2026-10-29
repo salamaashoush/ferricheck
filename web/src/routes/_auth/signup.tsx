@@ -2,9 +2,9 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod";
-import { api, errorMessage, unwrap } from "#/api/client";
+import { api, unwrap } from "#/api/client";
 import { AuthHeader } from "#/components/app/auth-header";
-import { useAppForm } from "#/components/app/form";
+import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { FieldGroup } from "#/components/ui/field";
 import { ProviderButtons } from "#/components/app/providers";
@@ -30,11 +30,13 @@ function Signup() {
   const [error, setError] = useState<string>();
   const form = useAppForm({
     defaultValues: { name: "", email: "", password: "", organization: "" },
+    listeners: { onChange: retireServerError },
     validators: {
       onSubmit: invitation ? schema : schema.extend({ organization: z.string().trim().min(2, "Name your team") }),
     },
     onSubmit: async ({ value }) => {
       setError(undefined);
+      clearServerErrors(form);
       try {
         const me = await unwrap(
           api.POST("/api/v1/auth/signup", {
@@ -48,7 +50,7 @@ function Signup() {
         remember(queryClient, me);
         await navigate({ to: landing(me, redirect) });
       } catch (cause) {
-        setError(errorMessage(cause));
+        setError(placeError(form, cause));
       }
     },
   });
