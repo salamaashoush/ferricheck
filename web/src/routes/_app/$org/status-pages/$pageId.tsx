@@ -9,7 +9,8 @@ import type { Schemas } from "#/api/client";
 import { checksQuery, keys, noticesQuery, statusPageQuery } from "#/api/queries";
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import { SettingsCard } from "#/components/app/settings";
 import { LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { Page, PageHeader } from "#/components/app/page";
@@ -74,27 +75,21 @@ function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"
     },
   });
   const dirty = useStore(form.store, (state) => state.isDirty);
+  const submitting = useStore(form.store, (state) => state.isSubmitting);
   return (
-    <form
-      method="post"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        clearServerErrors(form);
-        void form.handleSubmit();
-      }}
-    >
-      <FormSection
+    <>
+      <SettingsCard
         title="Page"
         description="What your users see at the top, and where it lives."
-        actions={
-          <>
-            {dirty && <span className="mr-auto type-meta text-faint">Unsaved changes</span>}
-            <form.AppForm>
-              <form.SubmitButton size="sm">Save</form.SubmitButton>
-            </form.AppForm>
-          </>
-        }
+        hint={dirty ? "Unsaved changes" : undefined}
+        save={{
+          dirty,
+          pending: submitting,
+          onSave: () => {
+            clearServerErrors(form);
+            return form.handleSubmit();
+          },
+        }}
       >
         {error && (
           <InlineAlert tone="bad" title="Not saved">
@@ -143,12 +138,12 @@ function Settings({ org, page }: { org: string; page: Schemas["StatusPageDetail"
             )}
           </form.AppField>
         </FieldGroup>
-      </FormSection>
+      </SettingsCard>
       <LeaveGuard
         shouldBlock={() => dirty && !saved.current}
         description="The changes to this page's settings are lost if you leave now."
       />
-    </form>
+    </>
   );
 }
 
@@ -168,10 +163,19 @@ function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetai
     },
   );
   return (
-    <FormSection
+    <SettingsCard
       title="Delete page"
       description="Its address stops answering at once. Checks and their history stay."
-      tone="bad"
+      tone="danger"
+      hint={
+        page.published ? (
+          <>
+            <span className="font-mono">/status/{page.slug}</span> is published now.
+          </>
+        ) : (
+          "The page is a draft; nobody outside the organization can see it."
+        )
+      }
       actions={
         <ConfirmDialog
           title={`Delete ${page.title}?`}
@@ -185,17 +189,7 @@ function DeletePage({ org, page }: { org: string; page: Schemas["StatusPageDetai
           </Button>
         </ConfirmDialog>
       }
-    >
-      <p className="text-muted-foreground">
-        {page.published ? (
-          <>
-            <span className="font-mono">/status/{page.slug}</span> is published now.
-          </>
-        ) : (
-          "The page is a draft; nobody outside the organization can see it."
-        )}
-      </p>
-    </FormSection>
+    />
   );
 }
 
@@ -223,7 +217,7 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
     setComponents(components.map((c, i) => (i === index ? { ...c, ...patch } : c)));
   const available = checks.filter((check) => !components.some((c) => c.checkId === check.id));
   return (
-    <FormSection
+    <SettingsCard
       title="Components"
       description="Each shows a check's status under a name your users understand."
       actions={
@@ -314,7 +308,7 @@ function Components({ org, page }: { org: string; page: Schemas["StatusPageDetai
           </Button>
         </div>
       </div>
-    </FormSection>
+    </SettingsCard>
   );
 }
 
@@ -435,46 +429,54 @@ function Notices({ org, page }: { org: string; page: string }) {
   const list = notices.data ?? [];
   return (
     <>
-      <FormSection
+      <SettingsCard
         title="Notices"
         description="Tell your users what is happening, in your words."
-        actions={
-          <Button size="sm" onClick={() => setPosting(true)}>
+        headerActions={
+          <Button size="sm" variant="outline" onClick={() => setPosting(true)}>
             <Plus /> Post notice
           </Button>
         }
-      >
-        {list.length === 0 ? (
-          <p className="text-muted-foreground">No notices. Post one when something affects your users.</p>
-        ) : (
-          <ul className="-mx-6 -mb-6 flex flex-col divide-y border-t">
-            {list.map((notice) => (
-              <li key={notice.id} className="flex flex-col gap-1 px-6 py-3">
-                <div className="flex items-center gap-2">
-                  <StatusBadge status={notice.status} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
-                  <Select value={notice.status} onValueChange={(value) => update.mutate({ ...notice, status: value })}>
-                    <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {NOTICE_STATUS.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {statusLabel(s)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <span className="type-meta text-faint">
-                  {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />
-                </span>
-                {notice.body && <p className="type-prose">{notice.body}</p>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </FormSection>
+        list={
+          list.length === 0 ? (
+            <EmptyState
+              variant="inline"
+              title="No notices."
+              description="Post one when something affects your users."
+            />
+          ) : (
+            <ul className="flex flex-col divide-y">
+              {list.map((notice) => (
+                <li key={notice.id} className="flex flex-col gap-1 px-6 py-3">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={notice.status} />
+                    <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
+                    <Select
+                      value={notice.status}
+                      onValueChange={(value) => update.mutate({ ...notice, status: value })}
+                    >
+                      <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {NOTICE_STATUS.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {statusLabel(s)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <span className="type-meta text-faint">
+                    {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />
+                  </span>
+                  {notice.body && <p className="type-prose">{notice.body}</p>}
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      />
       <PostNoticeDialog org={org} page={page} open={posting} onOpenChange={setPosting} />
     </>
   );
