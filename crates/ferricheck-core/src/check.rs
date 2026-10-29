@@ -219,8 +219,13 @@ impl std::str::FromStr for BrowserName {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserConfig {
-  /// A ferridriver test file: `import { test, expect } from '@ferridriver/test'`.
+  /// A plain script whose top level is the check, or a ferridriver test
+  /// file, as `style` says.
   pub script: String,
+  /// How `script` is written. Absent is a test file, which every check
+  /// saved before plain scripts is.
+  #[serde(default, skip_serializing_if = "ScriptStyle::is_test")]
+  pub style: ScriptStyle,
   #[serde(default)]
   pub browser: BrowserName,
   /// Runs the script on each of these browsers in one run, every test a
@@ -243,6 +248,37 @@ pub struct BrowserConfig {
   /// change does to the run.
   #[serde(default, skip_serializing_if = "crate::visual::VisualOptions::is_default")]
   pub visual: crate::visual::VisualOptions,
+}
+
+/// How a browser check's script is written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptStyle {
+  /// `import { test, expect } from '@ferridriver/test'` and one or more
+  /// `test(...)` calls, each a test of the check.
+  #[default]
+  Test,
+  /// Top-level code, `page`, `context`, `browser`, `request`, `expect` and
+  /// `test` in scope: one test, whose steps are the script's calls.
+  Script,
+}
+
+impl ScriptStyle {
+  #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+  #[must_use]
+  pub const fn is_test(&self) -> bool {
+    matches!(self, Self::Test)
+  }
+
+  /// The file the runner writes the script to.
+  #[must_use]
+  pub const fn file_name(self) -> &'static str {
+    match self {
+      Self::Test => "check.test.ts",
+      Self::Script => "check.ts",
+    }
+  }
 }
 
 impl BrowserConfig {

@@ -1002,6 +1002,14 @@ async fn run_check(runner: &Runner, ctx: &exec::Context, plane: &ControlPlane, j
       ctx,
       job.id,
       exec::browser::Extras {
+        run: exec::browser::RunFacts {
+          check_id: match &job.task {
+            Task::Check { spec } => spec.check_id,
+            _ => None,
+          },
+          attempt: job.attempt,
+          trial: job.kind == JobKind::Trial,
+        },
         capture: job.capture,
         visual: visual.as_ref(),
         live,

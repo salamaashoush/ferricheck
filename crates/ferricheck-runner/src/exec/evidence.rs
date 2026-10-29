@@ -31,6 +31,9 @@ pub struct TestTrace<'a> {
   pub error: Option<&'a str>,
   /// The page's accessibility tree when the test failed.
   pub page_snapshot: Option<&'a str>,
+  /// A plain script's test, whose browser calls outside any `test.step`
+  /// are steps of their own rather than gathered under its title.
+  pub plain: bool,
 }
 
 #[derive(Debug, Default)]
@@ -43,10 +46,18 @@ pub struct Evidence {
   pub counts: Counts,
 }
 
-/// The file name a test's actions are attributed to: actions whose call
-/// site is elsewhere (the runner's own screenshot, attachments) are not the
-/// script's and are left out.
-pub const SCRIPT_FILE: &str = "check.test.ts";
+/// The file names a test's actions are attributed to, one per script style:
+/// actions whose call site is elsewhere (the runner's own screenshot,
+/// attachments, the check API) are not the script's and are left out.
+const SCRIPT_FILES: [&str; 2] = [
+  ferricheck_core::ScriptStyle::Test.file_name(),
+  ferricheck_core::ScriptStyle::Script.file_name(),
+];
+
+fn is_script_file(path: &str) -> bool {
+  let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+  SCRIPT_FILES.contains(&name)
+}
 
 pub fn read(tests: &[TestTrace<'_>], secrets: &Secrets) -> Evidence {
   let mut evidence = Evidence::default();
@@ -204,10 +215,7 @@ fn step_at(steps: &[Step], at_ms: f64) -> Option<&Step> {
 /// The script's own call: a step, or an action whose call site is the script.
 fn is_scripts(action: &Action) -> bool {
   (action.class == "Test" && matches!(action.method.as_str(), "step" | "hook"))
-    || action
-      .stack
-      .first()
-      .is_some_and(|frame| frame.file.ends_with(SCRIPT_FILE))
+    || action.stack.first().is_some_and(|frame| is_script_file(&frame.file))
 }
 
 fn steps(test: &TestTrace<'_>, frames: &[Frame], secrets: &Secrets) -> Vec<Step> {
@@ -229,7 +237,9 @@ fn steps(test: &TestTrace<'_>, frames: &[Frame], secrets: &Secrets) -> Vec<Step>
   // after the test, so every run reads as steps holding actions.
   let mut loose: Vec<Step> = Vec::new();
   for root in roots {
-    if root.class == "Test" {
+    if test.plain {
+      steps.push(build(root));
+    } else if root.class == "Test" {
       if !loose.is_empty() {
         steps.push(group(test.title, std::mem::take(&mut loose), frames, secrets));
       }
@@ -315,7 +325,7 @@ fn step(test: &TestTrace<'_>, action: &Action, all: &[&Action], frames: &[Frame]
     line: action
       .stack
       .iter()
-      .find(|frame| frame.file.ends_with(SCRIPT_FILE))
+      .find(|frame| is_script_file(&frame.file))
       .map(|frame| frame.line),
     error: action.error.as_ref().map(|error| StepError {
       message: secrets.redact(&error.message),
@@ -383,15 +393,20 @@ pub fn title(action: &Action) -> String {
   }
 }
 
-/// `toHaveText` as "to have text".
+/// `toHaveText` as "to have text", `toHaveURL` as "to have URL".
 fn matcher_words(matcher: &str) -> String {
+  let chars: Vec<char> = matcher.chars().collect();
   let mut words = String::new();
-  for c in matcher.chars() {
-    if c.is_ascii_uppercase() {
+  for (i, &c) in chars.iter().enumerate() {
+    let upper = |at: usize| chars.get(at).is_some_and(char::is_ascii_uppercase);
+    if !c.is_ascii_uppercase() || (i > 0 && upper(i - 1)) {
+      words.push(c);
+    } else if upper(i + 1) {
+      words.push(' ');
+      words.push(c);
+    } else {
       words.push(' ');
       words.push(c.to_ascii_lowercase());
-    } else {
-      words.push(c);
     }
   }
   words
@@ -563,7 +578,7 @@ mod tests {
 
   fn at(line: u32) -> Vec<StackFrame> {
     vec![StackFrame {
-      file: format!("/work/{SCRIPT_FILE}"),
+      file: format!("/work/{}", SCRIPT_FILES[0]),
       line,
       column: 3,
     }]
@@ -664,9 +679,17 @@ mod tests {
         offset_ms: 0.0,
         error: Some(ERROR),
         page_snapshot: Some("- main:\n  - heading \"Thank you for your order!\" [level=2]"),
+        plain: false,
       }],
       &secrets(),
     )
+  }
+
+  #[test]
+  fn matchers_read_as_words_and_keep_their_acronyms() {
+    assert_eq!(matcher_words("toHaveText"), "to have text");
+    assert_eq!(matcher_words("toHaveURL"), "to have URL");
+    assert_eq!(matcher_words("toBeOK"), "to be OK");
   }
 
   #[test]
@@ -716,6 +739,7 @@ mod tests {
       offset_ms: 0.0,
       error: None,
       page_snapshot: None,
+      plain: false,
     };
     let evidence = read(
       &[trace("home loads", &loose), trace("checkout works", &stepped)],
@@ -784,6 +808,7 @@ mod tests {
         offset_ms: 0.0,
         error: Some(message),
         page_snapshot: None,
+        plain: false,
       }],
       &secrets(),
     );
@@ -816,6 +841,7 @@ mod tests {
         offset_ms: 0.0,
         error: None,
         page_snapshot: None,
+        plain: false,
       }],
       &secrets(),
     );

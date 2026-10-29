@@ -599,6 +599,12 @@ pub struct RunDetail {
   /// Accessibility checks: what axe-core and the page-quality audits found.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub accessibility: Option<crate::accessibility::AccessibilityAudit>,
+  /// Browser checks: the numbers the script recorded with `check.metric`.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub metrics: Vec<crate::check_api::ScriptMetric>,
+  /// Browser checks: what the script recorded with `check.note`.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub notes: Vec<crate::check_api::ScriptNote>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

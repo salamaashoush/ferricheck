@@ -6,6 +6,7 @@ pub mod assertion;
 pub mod browser;
 pub mod capture;
 pub mod check;
+pub mod check_api;
 pub mod compare;
 pub mod detail;
 pub mod model;
@@ -28,7 +29,7 @@ pub use assertion::{Assertion, AssertionResult, Comparison, Source};
 pub use check::{
   ApiStep, BrowserConfig, BrowserContext, BrowserName, Budget, CheckConfig, ColorScheme, ConfigError, Credentials,
   Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MultistepConfig, Network,
-  NetworkPreset, PerformanceConfig, RecordType, SslConfig, TcpConfig, Viewport,
+  NetworkPreset, PerformanceConfig, RecordType, ScriptStyle, SslConfig, TcpConfig, Viewport,
 };
 pub use model::{
   ChannelKind, CheckKind, ErrorCause, IncidentStatus, Isolation, JobKind, Resource, RetryBackoff, Role, RunStatus,

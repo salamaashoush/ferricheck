@@ -27,10 +27,13 @@ use std::time::{Duration, Instant};
 
 use ferricheck_core::browser::{BrowserFileKind, JobFile};
 use ferricheck_core::capture::{CaptureDirective, Keep};
+use ferricheck_core::check_api::{self, ScriptMetric, ScriptNote};
 use ferricheck_core::detail::{ConsoleEntry, ConsoleSource, NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{ArtifactKind, LiveStep, RunDetail, TestOutcome};
 use ferricheck_core::suite::{ForwardedEvent, Listing, TestKey, UnitResults, UnitTest, exit};
-use ferricheck_core::{BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus, TraceContext};
+use ferricheck_core::{
+  BrowserConfig, BrowserContext, BrowserName, ErrorCause, Network, RunStatus, ScriptStyle, TraceContext,
+};
 use ferridriver_trace::model::{TraceModel, TraceSource};
 use serde::Deserialize;
 use serde_json::json;
@@ -108,8 +111,8 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
   if !context.is_empty() {
     browser["use"] = serde_json::Value::Object(context);
   }
+  let file = config.style.file_name();
   let mut test = json!({
-    "testMatch": ["check.test.ts"],
     "outputDir": "out",
     "trace": "on",
     "screenshot": if launch.screenshot { "on" } else { "off" },
@@ -118,6 +121,10 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
     "retries": 0,
     "browser": browser,
   });
+  match config.style {
+    ScriptStyle::Test => test["testMatch"] = json!([file]),
+    ScriptStyle::Script => test["scriptMatch"] = json!([file]),
+  }
   if !projects.is_empty() {
     test["projects"] = serde_json::Value::Array(projects);
   }
@@ -136,18 +143,15 @@ fn config_json(config: &BrowserConfig, timeout: Duration, secrets: &Secrets, lau
       test["updateSnapshots"] = json!(update.as_str());
     }
   }
-  let mut settings = json!({
+  json!({
     "test": test,
     "scripting": {
       "allowEnv": names,
       "permissions": { "read": ["."], "write": ["./out"], "net": true, "sys": false },
     },
     "secrets": { "env": redacted },
-  });
-  if launch.extension.is_some() {
-    settings["extensions"] = json!({ "paths": [format!("./{CONTEXT_EXTENSION}")] });
-  }
-  settings
+    "extensions": { "paths": [format!("./{CONTEXT_EXTENSION}")] },
+  })
 }
 
 /// `expect.toHaveScreenshot` for a check: where its baselines are, and the
@@ -183,9 +187,9 @@ struct Launch<'a> {
   video: bool,
   /// Whether each test's page is photographed as it ends.
   screenshot: bool,
-  /// The extension written beside the script and loaded, when the run
-  /// needs one.
-  extension: Option<String>,
+  /// The extension written beside the script and loaded: the check API,
+  /// and the automatic fixtures the run needs.
+  extension: String,
   /// The project's storage state, written beside the script.
   storage_state: Option<&'a JobFile>,
   /// Playwright's `proxy` option per browser: the job's egress proxy, the
@@ -249,15 +253,22 @@ fn proxy_from_env() -> Option<serde_json::Value> {
   Some(proxy)
 }
 
-/// A ferridriver extension of automatic fixtures, so the script needs no
-/// change: the run's trace context on requests for the check's trace hosts
-/// (third-party requests are left alone), and the HAR archives a check
-/// replays and records.
+/// The ferridriver extension every browser check loads: the `check` API
+/// over what `run` says of the run, and automatic fixtures, so the script
+/// needs no change: the run's trace context on requests for the check's
+/// trace hosts (third-party requests are left alone), and the HAR archives
+/// a check replays and records.
 fn context_extension(
+  run: &RunFacts,
   trace: Option<(&TraceContext, &[String])>,
   replay: Option<&ferricheck_core::browser::HarReplay>,
   record: bool,
-) -> Option<String> {
+) -> String {
+  let facts = json!({ "checkId": run.check_id, "attempt": run.attempt, "trial": run.trial });
+  let mut extension = format!(
+    "const ferricheckRun = {facts};\n{}",
+    ferricheck_core::check_api::RUNTIME
+  );
   let mut fixtures = Vec::new();
   if let Some((trace, hosts)) = trace {
     fixtures.push(trace_fixture(trace, hosts));
@@ -265,7 +276,10 @@ fn context_extension(
   if replay.is_some() || record {
     fixtures.push(har_fixture(replay, record));
   }
-  (!fixtures.is_empty()).then(|| format!("defineFixtures({{\n{}}});\n", fixtures.concat()))
+  if !fixtures.is_empty() {
+    let _ = write!(extension, "defineFixtures({{\n{}}});\n", fixtures.concat());
+  }
+  extension
 }
 
 fn trace_fixture(trace: &TraceContext, hosts: &[String]) -> String {
@@ -632,9 +646,18 @@ async fn stop_child(child: &mut tokio::process::Child) {
   let _ = child.kill().await;
 }
 
+/// What `check.run` tells a script about its run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunFacts {
+  pub check_id: Option<Uuid>,
+  pub attempt: u16,
+  pub trial: bool,
+}
+
 /// What a run adds beyond the check itself: what to keep, its baselines,
 /// someone watching, the trace context its requests carry.
 pub struct Extras<'a> {
+  pub run: RunFacts,
   pub capture: CaptureDirective,
   /// The job's baselines, already in place.
   pub visual: Option<&'a crate::exec::visual::Prepared>,
@@ -688,7 +711,12 @@ fn launch_for<'a>(config: &BrowserConfig, ctx: &Context, secrets: &Secrets, extr
     visual: extras.visual,
     video: extras.capture.video != Keep::Never,
     screenshot: extras.capture.screenshot != Keep::Never,
-    extension: context_extension(trace, config.context.har.as_ref(), extras.capture.har != Keep::Never),
+    extension: context_extension(
+      &extras.run,
+      trace,
+      config.context.har.as_ref(),
+      extras.capture.har != Keep::Never,
+    ),
     storage_state: extras
       .files
       .iter()
@@ -715,7 +743,7 @@ pub async fn run(
   let started = Instant::now();
   let dir = job_dir(ctx, job);
   let settings = config_json(config, timeout, secrets, &launch).to_string();
-  if let Err(error) = prepare(&dir, &config.script, &settings, launch.extension.as_deref(), files).await {
+  if let Err(error) = prepare(&dir, config, &settings, &launch.extension, files).await {
     return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
   }
   let listing = match list(ctx, &dir, secrets).await {
@@ -723,7 +751,7 @@ pub async fn run(
     Err(outcome) => return *outcome,
   };
   if listing.tests.is_empty() {
-    return Outcome::error(elapsed_ms(started), "the script defines no tests".to_owned());
+    return nothing_listed(config.style, elapsed_ms(started));
   }
   let tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
   let ids: Vec<&str> = tests.iter().map(|test| test.stable_id.as_str()).collect();
@@ -789,12 +817,38 @@ pub async fn run(
     files: Vec::new(),
     results: None,
   };
-  assemble(&mut outcome, &collected, capture, secrets, &dir.join("out")).await;
+  assemble(
+    &mut outcome,
+    &collected,
+    config.style,
+    capture,
+    secrets,
+    &dir.join("out"),
+  )
+  .await;
   outcome.results = Some(UnitResults {
     tests: listing.tests,
     finished: streamed.finished,
   });
   outcome
+}
+
+/// A listing with no tests: a test file that declares none is the check's
+/// fault, and a plain script, always one test, listed as none means a
+/// ferridriver from before plain scripts.
+fn nothing_listed(style: ScriptStyle, duration_ms: u32) -> Outcome {
+  match style {
+    ScriptStyle::Test => Outcome::error(
+      duration_ms,
+      "the script defines no tests: a test file declares them with test(), and a script of steps alone runs as a \
+       plain script (style `script`)"
+        .to_owned(),
+    ),
+    ScriptStyle::Script => Outcome::platform_error(
+      duration_ms,
+      "ferridriver listed nothing to run for the plain script, so it predates plain scripts".to_owned(),
+    ),
+  }
 }
 
 /// `ferridriver test` over the listed tests, writing its stream to `stream`.
@@ -945,6 +999,7 @@ struct View<'a> {
 async fn assemble(
   outcome: &mut Outcome,
   collected: &[Collected],
+  style: ScriptStyle,
   capture: CaptureDirective,
   secrets: &Secrets,
   out: &Path,
@@ -968,6 +1023,7 @@ async fn assemble(
       offset_ms: view.offset_ms,
       error: view.test.error.as_deref(),
       page_snapshot: view.snapshot.as_deref(),
+      plain: style == ScriptStyle::Script,
     })
     .collect();
   let evidence = evidence::read(&test_traces, secrets);
@@ -1010,9 +1066,34 @@ async fn assemble(
   }
   console.truncate(CONSOLE_IN_ROW);
   outcome.detail.console = console;
+  (outcome.detail.metrics, outcome.detail.notes) = recorded(collected, secrets);
   outcome.detail.steps = evidence.steps;
   outcome.detail.page_errors = evidence.page_errors;
   outcome.detail.counts = Some(evidence.counts);
+}
+
+/// What the tests recorded through the check API, each named by its test
+/// when the run has several. Names and values were redacted with the rest
+/// of the event, but as JSON inside a string, whose escapes can hide a
+/// secret from that pass, so they are redacted again once parsed.
+fn recorded(collected: &[Collected], secrets: &Secrets) -> (Vec<ScriptMetric>, Vec<ScriptNote>) {
+  let several = collected.len() > 1;
+  let (mut metrics, mut notes) = (Vec::new(), Vec::new());
+  for test in collected {
+    let title = several.then_some(test.outcome.title.as_str());
+    let (test_metrics, test_notes) = check_api::recorded(&test.annotations, title);
+    metrics.extend(test_metrics.into_iter().map(|metric| ScriptMetric {
+      name: secrets.redact(&metric.name),
+      unit: metric.unit.map(|unit| secrets.redact(&unit)),
+      ..metric
+    }));
+    notes.extend(test_notes.into_iter().map(|note| ScriptNote {
+      name: secrets.redact(&note.name),
+      value: secrets.redact(&note.value),
+      ..note
+    }));
+  }
+  (metrics, notes)
 }
 
 /// ferridriver's name for the screenshot it takes as a test ends, whatever
@@ -1188,16 +1269,14 @@ fn script_console(collected: &[Collected]) -> Vec<ConsoleEntry> {
 
 async fn prepare(
   dir: &Path,
-  script: &str,
+  check: &BrowserConfig,
   config: &str,
-  extension: Option<&str>,
+  extension: &str,
   files: &[JobFile],
 ) -> std::io::Result<()> {
   tokio::fs::create_dir_all(dir).await?;
-  tokio::fs::write(dir.join("check.test.ts"), script).await?;
-  if let Some(extension) = extension {
-    tokio::fs::write(dir.join(CONTEXT_EXTENSION), extension).await?;
-  }
+  tokio::fs::write(dir.join(check.style.file_name()), &check.script).await?;
+  tokio::fs::write(dir.join(CONTEXT_EXTENSION), extension).await?;
   for file in files {
     let name = match file.kind {
       BrowserFileKind::StorageState => STORAGE_STATE,
@@ -1292,6 +1371,8 @@ struct Collected {
   stdout: Vec<String>,
   started_at: Option<chrono::DateTime<chrono::Utc>>,
   attachments: Vec<Attachment>,
+  /// What the script recorded through the check API, among the rest.
+  annotations: Vec<serde_json::Value>,
 }
 
 impl Collected {
@@ -1341,6 +1422,7 @@ fn collect(listing: &Listing, finished: &[ForwardedEvent]) -> Vec<Collected> {
           error: error.clone(),
         },
         error,
+        annotations: outcome["annotations"].as_array().cloned().unwrap_or_default(),
         stdout: outcome["stdout"]
           .as_str()
           .unwrap_or_default()
@@ -1617,7 +1699,7 @@ mod tests {
     let config = browser(&json!({}));
     let launch = Launch {
       video: false,
-      extension: Some(String::new()),
+      extension: String::new(),
       proxy: vec![(BrowserName::Chromium, json!({ "server": "http://proxy.internal:3128" }))],
       ..Launch::default()
     };
@@ -1632,14 +1714,37 @@ mod tests {
       span_id: "00f067aa0ba902b7".into(),
       state: None,
     };
-    let source = context_extension(Some((&trace, &["api.example.com".to_owned()])), None, false).unwrap();
+    let source = context_extension(
+      &RunFacts::default(),
+      Some((&trace, &["api.example.com".to_owned()])),
+      None,
+      false,
+    );
     assert!(
       source.contains("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
       "{source}"
     );
     assert!(source.contains("auto: true"));
     assert!(!source.contains("routeFromHAR"));
-    assert_eq!(context_extension(None, None, false), None);
+  }
+
+  #[test]
+  fn every_run_loads_the_check_api_over_its_own_facts() {
+    let run = RunFacts {
+      check_id: Some(Uuid::nil()),
+      attempt: 2,
+      trial: true,
+    };
+    let source = context_extension(&run, None, None, false);
+    assert!(
+      source.starts_with(
+        r#"const ferricheckRun = {"attempt":2,"checkId":"00000000-0000-0000-0000-000000000000","trial":true};"#
+      ),
+      "{source}"
+    );
+    assert!(source.contains("globalThis.check = Object.freeze("));
+    assert!(!source.contains("ferricheckTrace"));
+    assert!(!source.contains("ferricheckHar"));
   }
 
   #[test]
@@ -1649,7 +1754,7 @@ mod tests {
       not_found: ferricheck_core::browser::HarNotFound::Fallback,
       url: Some("**/api/'quoted'/**".into()),
     };
-    let source = context_extension(None, Some(&replay), true).unwrap();
+    let source = context_extension(&RunFacts::default(), None, Some(&replay), true);
     let record = source.find("update: true").unwrap();
     let answer = source.find("'./replay.har'").unwrap();
     assert!(
@@ -1661,7 +1766,7 @@ mod tests {
       "{source}"
     );
     assert!(source.contains("testInfo.outputPath('network.har')"));
-    let only = context_extension(None, Some(&replay), false).unwrap();
+    let only = context_extension(&RunFacts::default(), None, Some(&replay), false);
     assert!(!only.contains("update: true"));
   }
 
