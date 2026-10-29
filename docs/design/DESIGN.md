@@ -220,7 +220,7 @@ not zoom.
   between fields 20.
 - Inside a modal: 24 horizontal; 24 above the title; 16 between header and
   body; 20 between fields; 24 under the body.
-- Toolbar gaps: 8.
+- Filter bar gaps: 8.
 
 ### Sizes, radii, shadows
 
@@ -390,7 +390,7 @@ page title as a table title).
 
 ### Dashboard
 
-The overview: PageHeader; a status summary InlineAlert (`bad` or
+The overview: PageHeader (no actions: the top bar's Create makes things); a status summary InlineAlert (`bad` or
 `warn` naming what is wrong, or a quiet `ok` "All 7 checks passing");
 StatStrip of four; sections: Recent incidents, Checks worst first (the ten
 that most need a look), Runs chart. With no checks, the page is one
@@ -411,8 +411,9 @@ land on the timeline.
 ### Report
 
 SLA reports: PageHeader with the CSV export as its one outline
-action; Toolbar with the period (a month, or a custom range as two date
-inputs), the target and the time zone, all in the URL; a StatStrip of four
+action; a FilterBar with a Month chip, a Custom range chip (the one
+date-range control), a Target chip and the time zone at its end, all in
+the URL; a StatStrip of four
 (availability, error budget left, checks meeting the target, downtime);
 then "By tag" and "By check" DataTables sharing the figure columns. A
 missed target is the only colour: the availability value in `bad` text and
@@ -429,7 +430,7 @@ can merge); one InlineAlert that says what is left ("3 screenshots need
 review", `warn`), that all is well (`ok`, "All 24 screenshots match their
 baselines"), or why nothing can be approved here (`info`, baselines kept
 in the repository); a StatStrip of four (Changed, New, Approved,
-Rejected). Then a Toolbar (a StatusFilter of Needs review, Changed, New,
+Rejected). Then a FilterBar (a status segment of Needs review, Changed, New,
 Approved, Rejected, All, with counts) over the review itself: the
 SnapshotList in a 300px column and the DiffViewer beside it at `lg`,
 stacked below. Selection lives in the URL (`?snapshot=`, `?mode=`,
@@ -524,8 +525,8 @@ maintenance window, the identity provider, a CI trust policy.
   marks the form saved before navigating so it does not ask.
 - Saving returns to where the person came from (the list or the parent
   settings page) and confirms in a toast.
-- Editors made of independent parts (the status page editor) give each
-  FormSection its own action instead of one ActionBar.
+- Editors made of independent parts (the status page editor) are a stack
+  of SettingsCards, each saving on its own, instead of one ActionBar.
 
 ### The check form
 
@@ -774,7 +775,11 @@ modal.
 - A failure stays in the dialog: an error naming a field (`error.field`)
   lands on that field, anything else in an InlineAlert at the top of the
   body titled `errorTitle`, and focus moves to the invalid field or the
-  alert. Editing the field retires its server error.
+  alert. Editing the field retires its server error. A TanStack form does
+  this through `placeError`; a dialog on plain state wraps each control
+  in `DialogField name="email"`, which gives the control `aria-invalid`
+  and shows the message under it. A server error that names a field must
+  name it (`ApiError::invalid`), never only in its message.
 - Success closes the dialog, confirms in a toast from the action, and the
   list behind it refreshes. To show something once (a new key or token),
   return `KEEP_OPEN` and pass `result`; the dialog then shows it with a
