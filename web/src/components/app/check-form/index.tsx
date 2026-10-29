@@ -290,34 +290,39 @@ export function CheckForm({
               {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
             </form.AppField>
             <div className="grid gap-4 @xl:grid-cols-2">
-              <form.Field
-                name="projectId"
-                listeners={{
-                  onChange: () => {
-                    form.setFieldValue("environmentId", "");
-                    form.setFieldValue("tunnelId", "");
-                  },
-                }}
-              >
-                {(field) => (
-                  <Field>
-                    <FieldLabel>Project</FieldLabel>
-                    <Select value={field.state.value} onValueChange={field.handleChange}>
-                      <SelectTrigger aria-label="Project">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {projects.map((project) => (
-                          <SelectItem key={project.id} value={project.id}>
-                            {project.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FieldDescription>Its variables, secrets and tunnels apply.</FieldDescription>
-                  </Field>
-                )}
-              </form.Field>
+              {projects.length > 1 && (
+                <form.Field
+                  name="projectId"
+                  listeners={{
+                    onChange: () => {
+                      form.setFieldValue("environmentId", "");
+                      form.setFieldValue("tunnelId", "");
+                    },
+                  }}
+                >
+                  {(field) => (
+                    <Field>
+                      <FieldLabel>Project</FieldLabel>
+                      <Select value={field.state.value} onValueChange={field.handleChange}>
+                        <SelectTrigger aria-label="Project">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {projects.map((project) => (
+                            <SelectItem key={project.id} value={project.id}>
+                              {project.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FieldDescription>
+                        Holds the variables and secrets, environments, browser files, CI access and alert routes its
+                        checks use.
+                      </FieldDescription>
+                    </Field>
+                  )}
+                </form.Field>
+              )}
               <form.Field name="environmentId">
                 {(field) => (
                   <Field>

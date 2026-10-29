@@ -221,3 +221,24 @@ test("a check's test results open beside the form only once a test runs", async 
   await page.getByRole("button", { name: "Run test" }).click();
   await expect(results.getByText("Passed").first()).toBeVisible();
 });
+
+test("the check form asks for a project only when there is a choice, and says what it scopes", async ({ page }) => {
+  const org = await signUp(page, "Projects");
+  await open(page, `/${org}/checks/new?kind=http`);
+  await expect(page.getByLabel("Name")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Project" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Environment" })).toBeVisible();
+
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { name: "Storefront" },
+  });
+  expect(created.status()).toBe(201);
+  await open(page, `/${org}/checks/new?kind=http`);
+  await expect(page.getByRole("combobox", { name: "Project" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "Holds the variables and secrets, environments, browser files, CI access and alert routes its checks use.",
+    ),
+  ).toBeVisible();
+});
