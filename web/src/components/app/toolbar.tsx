@@ -41,7 +41,7 @@ export function SearchField({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <InputGroup className="w-full sm:w-64">
+    <InputGroup className="w-full min-w-40 sm:w-64">
       <InputGroupAddon>
         <Search />
       </InputGroupAddon>
@@ -90,7 +90,7 @@ export function SegmentedControl<T extends string>({
   size?: "default" | "sm";
 }) {
   return (
-    <div className="max-w-full overflow-x-auto">
+    <div className="max-w-full shrink-0 overflow-x-auto">
       <ToggleGroup
         type="single"
         variant="outline"

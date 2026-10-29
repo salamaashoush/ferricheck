@@ -1,29 +1,32 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { CircleDot, ListChecks, Plus, Sparkles, X } from "lucide-react";
+import { ListChecks, Plus } from "lucide-react";
 import { z } from "zod";
-import { checksQuery, environmentsQuery, locationsQuery, projectsQuery } from "#/api/queries";
+import { checksQuery, environmentsQuery, projectsQuery } from "#/api/queries";
 import { CheckBulkBar } from "#/components/app/check-bulk";
 import { checkColumns, sortChecks } from "#/components/app/check-columns";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { kindLabel } from "#/components/app/status";
-import { SearchField, SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { KindIcon, kindLabel } from "#/components/app/status";
+import type { CheckKind } from "#/components/app/status";
+import { KIND_GROUPS } from "#/components/app/check-form/kind-picker";
+import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 const STATUSES = ["all", "failing", "degraded", "passing", "paused", "pending"] as const;
-const KINDS = ["http", "tcp", "browser", "performance", "heartbeat"] as const;
+const KINDS = KIND_GROUPS.flatMap((group) => group.kinds) as [CheckKind, ...CheckKind[]];
+const list = z.array(z.string()).optional().catch(undefined);
 
 const search = z.object({
   q: z.string().optional(),
   status: z.enum(STATUSES).default("all"),
-  kind: z.enum(["all", ...KINDS]).default("all"),
-  project: z.string().optional(),
-  tag: z.string().optional(),
+  kind: z.array(z.enum(KINDS)).optional().catch(undefined),
+  project: list,
+  tag: list,
   sort: z.enum(["name", "uptime", "last"]).optional(),
   desc: z.boolean().optional(),
 });
@@ -34,7 +37,6 @@ export const Route = createFileRoute("/_app/$org/checks/")({
     Promise.all([
       context.queryClient.ensureQueryData(checksQuery(params.org)),
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
     ]),
   head: () => ({ meta: [{ title: "Checks · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
@@ -49,10 +51,8 @@ function Checks() {
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: checks } = useSuspenseQuery(checksQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const [query, setQuery] = useState(filters.q ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const locationName = useMemo(() => new Map(locations.map((l) => [l.id, l.name])), [locations]);
   const environments = useQuery(environmentsQuery(org)).data;
   const environmentName = useMemo(() => new Map((environments ?? []).map((e) => [e.id, e.name])), [environments]);
 
@@ -62,9 +62,9 @@ function Checks() {
     const q = filters.q?.toLowerCase();
     const matching = checks
       .filter((check) => filters.status === "all" || check.status === filters.status)
-      .filter((check) => filters.kind === "all" || check.kind === filters.kind)
-      .filter((check) => !filters.project || check.projectId === filters.project)
-      .filter((check) => !filters.tag || check.tags.includes(filters.tag))
+      .filter((check) => !filters.kind?.length || filters.kind.includes(check.kind))
+      .filter((check) => !filters.project?.length || filters.project.includes(check.projectId))
+      .filter((check) => !filters.tag?.length || check.tags.some((tag) => filters.tag!.includes(tag)))
       .filter((check) => !q || check.name.toLowerCase().includes(q) || check.tags.some((tag) => tag.includes(q)));
     return sortChecks(matching, filters.sort && { id: filters.sort, desc: filters.desc ?? false });
   }, [checks, filters]);
@@ -74,16 +74,23 @@ function Checks() {
 
   const counts = useMemo(() => {
     const result: Record<string, number> = { all: checks.length };
-    for (const check of checks) result[check.status] = (result[check.status] ?? 0) + 1;
+    for (const check of checks) {
+      result[check.status] = (result[check.status] ?? 0) + 1;
+      result[`kind:${check.kind}`] = (result[`kind:${check.kind}`] ?? 0) + 1;
+      result[`project:${check.projectId}`] = (result[`project:${check.projectId}`] ?? 0) + 1;
+      for (const tag of check.tags) result[`tag:${tag}`] = (result[`tag:${tag}`] ?? 0) + 1;
+    }
     return result;
   }, [checks]);
+  const tags = useMemo(() => [...new Set(checks.flatMap((check) => check.tags))].sort(), [checks]);
 
-  const filtered =
-    filters.status !== "all" || filters.kind !== "all" || !!filters.project || !!filters.tag || !!filters.q;
+  const active = [filters.kind?.length, filters.project?.length, filters.tag?.length, filters.q].filter(Boolean).length;
+  const filtered = active > 0 || filters.status !== "all";
   const clear = () => {
     setQuery("");
-    set({ q: undefined, status: "all", kind: "all", project: undefined, tag: undefined });
+    set({ q: undefined, status: "all", kind: undefined, project: undefined, tag: undefined });
   };
+  const many = (values: string[]) => (values.length > 0 ? values : undefined);
 
   return (
     <Page>
@@ -91,73 +98,16 @@ function Checks() {
         title="Checks"
         description="Everything ferricheck runs for you, worst first."
         actions={
-          <>
-            <Button variant="outline" asChild>
-              <Link to="/$org/recordings" params={{ org }} search={{ create: true }}>
-                <CircleDot /> Record
-              </Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link to="/$org/drafts" params={{ org }}>
-                <Sparkles /> Write with AI
-              </Link>
-            </Button>
-            <Button asChild>
-              <Link to="/$org/checks/new" params={{ org }}>
-                <Plus /> New check
-              </Link>
-            </Button>
-          </>
+          <Button asChild>
+            <Link to="/$org/checks/new" params={{ org }}>
+              <Plus /> New check
+            </Link>
+          </Button>
         }
       />
 
       {checks.length > 0 && (
-        <Toolbar
-          end={
-            <>
-              <Select value={filters.kind} onValueChange={(kind) => set({ kind: kind as Filters["kind"] })}>
-                <SelectTrigger aria-label="Kind" className="w-36">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All kinds</SelectItem>
-                  {KINDS.map((kind) => (
-                    <SelectItem key={kind} value={kind}>
-                      {kindLabel(kind)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {projects.length > 1 && (
-                <Select
-                  value={filters.project ?? "all"}
-                  onValueChange={(project) => set({ project: project === "all" ? undefined : project })}
-                >
-                  <SelectTrigger aria-label="Project" className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All projects</SelectItem>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </>
-          }
-        >
-          <SearchField
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              set({ q: value || undefined });
-            }}
-            placeholder="Filter by name or tag"
-            label="Filter checks"
-          />
+        <FilterBar active={active} onClear={clear}>
           <SegmentedControl
             label="Status"
             value={filters.status === "pending" ? "all" : filters.status}
@@ -170,22 +120,59 @@ function Checks() {
               { value: "paused", label: "Paused", count: counts.paused ?? 0, tone: "neutral" },
             ]}
           />
-          {filters.tag && (
-            <Button variant="outline" size="sm" onClick={() => set({ tag: undefined })}>
-              Tag: {filters.tag} <X />
-            </Button>
+          <SearchField
+            value={query}
+            onChange={(value) => {
+              setQuery(value);
+              set({ q: value || undefined });
+            }}
+            placeholder="Search checks"
+            label="Filter checks"
+          />
+          <FacetFilter
+            title="Kind"
+            options={KINDS.filter((kind) => counts[`kind:${kind}`]).map((kind) => ({
+              value: kind,
+              label: kindLabel(kind),
+              count: counts[`kind:${kind}`],
+              icon: <KindIcon kind={kind} />,
+            }))}
+            value={filters.kind ?? []}
+            onChange={(kind) => set({ kind: many(kind) as CheckKind[] | undefined })}
+          />
+          {projects.length > 1 && (
+            <FacetFilter
+              title="Project"
+              options={projects.map((project) => ({
+                value: project.id,
+                label: project.name,
+                count: counts[`project:${project.id}`] ?? 0,
+              }))}
+              value={filters.project ?? []}
+              onChange={(project) => set({ project: many(project) })}
+            />
           )}
-        </Toolbar>
+          {tags.length > 0 && (
+            <FacetFilter
+              title="Tag"
+              options={tags.map((tag) => ({ value: tag, label: tag, count: counts[`tag:${tag}`] }))}
+              value={filters.tag ?? []}
+              onChange={(tag) => set({ tag: many(tag) })}
+            />
+          )}
+        </FilterBar>
       )}
-
-      {chosen.length > 0 && <CheckBulkBar org={org} ids={chosen} onClear={() => setSelected(new Set())} />}
 
       <DataTable
         label="Checks"
         selection={{ selected, onChange: setSelected }}
         rows={visible}
         rowKey={(check) => check.id}
-        columns={checkColumns({ org, locationName, environmentName, onTag: (tag) => set({ tag }) })}
+        columns={checkColumns({
+          org,
+          environmentName,
+          onTag: (tag) => set({ tag: [...new Set([...(filters.tag ?? []), tag])] }),
+        })}
         sort={filters.sort && { id: filters.sort, desc: filters.desc ?? false }}
         onSort={(sort) => set({ sort: sort.id as Filters["sort"], desc: sort.desc })}
         empty={
@@ -218,6 +205,7 @@ function Checks() {
           )
         }
       />
+      <CheckBulkBar org={org} ids={chosen} onClear={() => setSelected(new Set())} />
     </Page>
   );
 }

@@ -51,7 +51,6 @@ function Overview() {
   const { data: overview } = useSuspenseQuery(overviewQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
-  const locationName = new Map(locations.map((l) => [l.id, l.name]));
 
   if (checks.length === 0) {
     return (
@@ -88,7 +87,7 @@ function Overview() {
   const { checks: counts, last24h, last7d } = overview;
   const attention = sortChecks(checks).filter((c) => c.status === "failing" || c.status === "degraded");
   const shown = sortChecks(checks).slice(0, 10);
-  const columns = checkColumns({ org, locationName, actions: false }).filter((c) =>
+  const columns = checkColumns({ org, actions: false }).filter((c) =>
     ["name", "status", "uptime", "duration", "last"].includes(c.id),
   );
 

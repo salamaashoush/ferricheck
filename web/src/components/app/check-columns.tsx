@@ -2,9 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { BellOff } from "lucide-react";
 import type { Check } from "#/api/queries";
 import { CheckMenu } from "#/components/app/check-actions";
-import { aboveRowLink, rowLink } from "#/components/app/data-table";
+import { Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { FLAKY_PERCENT, FlakyMark, KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
+import { FLAKY_PERCENT, FlakyMark, KindIcon, StatusBadge } from "#/components/app/status";
+import { Badge } from "#/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { Timestamp } from "#/components/app/time";
 import { interval, ms, percent, when } from "#/lib/format";
@@ -60,19 +61,23 @@ export const STATUS_ORDER: Record<string, number> = { failing: 0, degraded: 1, p
  */
 export function checkColumns({
   org,
-  locationName,
   environmentName,
   onTag,
   actions = true,
 }: {
   org: string;
-  locationName: Map<string, string>;
   /** Names a check's environment beside its name. */
   environmentName?: Map<string, string>;
   onTag?: (tag: string) => void;
   actions?: boolean;
 }): Column<Check>[] {
   const columns: Column<Check>[] = [
+    {
+      id: "status",
+      header: "Status",
+      width: "w-28",
+      cell: (check) => <StatusBadge status={check.status} />,
+    },
     {
       id: "name",
       header: "Name",
@@ -81,15 +86,18 @@ export function checkColumns({
       cell: (check) => {
         const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
         return (
-          <div className="flex min-w-0 items-center gap-3">
-            <StatusDot status={check.status} />
-            <Link to="/$org/checks/$checkId" params={{ org, checkId: check.id }} className={`truncate ${rowLink}`}>
+          <div className="flex min-w-0 items-center gap-2">
+            <Link
+              to="/$org/checks/$checkId"
+              params={{ org, checkId: check.id }}
+              className={`min-w-0 truncate ${rowLink}`}
+            >
               {check.name}
             </Link>
             {check.environmentId && environmentName?.has(check.environmentId) && (
-              <span className="shrink-0 rounded-sm border px-1 font-mono type-meta text-muted-foreground">
+              <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
                 {environmentName.get(check.environmentId)}
-              </span>
+              </Badge>
             )}
             {muted && (
               <Tooltip>
@@ -108,50 +116,45 @@ export function checkColumns({
                 className={aboveRowLink}
               />
             )}
-            {check.tags.length > 0 && (
-              <span className="hidden gap-1 sm:flex">
-                {check.tags.map((tag) =>
-                  onTag ? (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => onTag(tag)}
-                      className={`rounded-sm border px-1 type-meta text-muted-foreground hover:border-border-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${aboveRowLink}`}
-                    >
-                      {tag}
-                    </button>
-                  ) : (
-                    <span key={tag} className="rounded-sm border px-1 type-meta text-muted-foreground">
-                      {tag}
-                    </span>
-                  ),
-                )}
-              </span>
-            )}
-            <span className="hidden min-w-0 items-center gap-1.5 truncate font-mono type-meta text-faint xl:flex">
-              <KindIcon kind={check.kind} className="size-3.5" />
-              {checkTarget(check)}
-            </span>
           </div>
         );
       },
     },
     {
-      id: "status",
-      header: "Status",
-      hideBelow: "md",
-      width: "w-28",
-      cell: (check) => <StatusBadge status={check.status} />,
+      id: "target",
+      header: "Target",
+      hideBelow: "2xl",
+      width: "w-56 max-w-56",
+      cell: (check) => (
+        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          <KindIcon kind={check.kind} className="size-3.5 shrink-0" />
+          <Truncate className="font-mono type-meta">{checkTarget(check)}</Truncate>
+        </span>
+      ),
     },
     {
-      id: "locations",
-      header: "Locations",
-      hideBelow: "lg",
+      id: "tags",
+      header: "Tags",
+      hideBelow: "xl",
+      width: "w-40 max-w-40",
       cell: (check) => (
-        <span className="text-muted-foreground">
-          {check.kind === "heartbeat"
-            ? "Control plane"
-            : check.locations.map((id) => locationName.get(id) ?? "Unknown").join(", ")}
+        <span className="flex min-w-0 gap-1 overflow-hidden">
+          {check.tags.map((tag) =>
+            onTag ? (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => onTag(tag)}
+                className={`shrink-0 rounded-sm border px-1.5 type-meta text-muted-foreground hover:border-border-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${aboveRowLink}`}
+              >
+                {tag}
+              </button>
+            ) : (
+              <span key={tag} className="shrink-0 rounded-sm border px-1.5 type-meta text-muted-foreground">
+                {tag}
+              </span>
+            ),
+          )}
         </span>
       ),
     },
@@ -159,14 +162,23 @@ export function checkColumns({
       id: "schedule",
       header: "Schedule",
       hideBelow: "lg",
-      cell: (check) => <span className="text-muted-foreground">{schedule(check)}</span>,
+      width: "w-32 max-w-32",
+      cell: (check) => <Truncate className="text-muted-foreground">{schedule(check)}</Truncate>,
     },
-    { id: "uptime", header: "Uptime 24h", align: "end", sortable: true, cell: (check) => percent(check.uptime24h) },
+    {
+      id: "uptime",
+      header: "Uptime 24h",
+      align: "end",
+      sortable: true,
+      width: "w-26",
+      cell: (check) => (check.uptime24h == null ? "" : percent(check.uptime24h)),
+    },
     {
       id: "duration",
       header: "Duration",
       align: "end",
-      hideBelow: "md",
+      hideBelow: "2xl",
+      width: "w-22",
       cell: (check) => {
         const last = lastRun(check);
         return last && check.kind !== "heartbeat" ? ms(last.lastDurationMs) : "";
@@ -178,6 +190,7 @@ export function checkColumns({
       align: "end",
       sortable: true,
       hideBelow: "sm",
+      width: "w-30",
       cell: (check) => {
         const last = lastRun(check);
         return last ? (

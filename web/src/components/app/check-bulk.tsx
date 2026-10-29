@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { BellOff, Pause, Play, Tag, Trash2, X, Zap } from "lucide-react";
+import { BellOff, Pause, Play, Tag, Trash2, Zap } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
 import { useAction } from "#/hooks/use-action";
+import { SelectionBar } from "#/components/app/data-table";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { Button } from "#/components/ui/button";
 import {
@@ -44,12 +45,7 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
   const act = (body: Request, then?: () => void) => run.mutate(body, { onSuccess: then });
   const busy = run.isPending || runFromDialog.isPending;
   return (
-    <div
-      role="toolbar"
-      aria-label="Selected checks"
-      className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2"
-    >
-      <span className="mr-1 font-medium tabular-nums">{plural(ids.length, "check")} selected</span>
+    <SelectionBar label="Selected checks" count={ids.length} noun={["check", "checks"]} onClear={onClear}>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => act({ action: "run" })}>
         <Zap /> Run now
       </Button>
@@ -121,9 +117,6 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
       <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>
         <Trash2 /> Delete
       </Button>
-      <Button size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
-        <X /> Clear
-      </Button>
       <MuteDialog
         open={muting}
         onOpenChange={setMuting}
@@ -141,6 +134,6 @@ export function CheckBulkBar({ org, ids, onClear }: { org: string; ids: string[]
           onClear();
         }}
       />
-    </div>
+    </SelectionBar>
   );
 }

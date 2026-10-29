@@ -181,7 +181,7 @@ export function SettingsCard({
     </>
   );
 
-  const frame = cn("mt-6 overflow-hidden rounded-lg border bg-card first:mt-0", tone === "danger" && "border-bad/40");
+  const frame = cn("mt-6 overflow-clip rounded-lg border bg-card first:mt-0", tone === "danger" && "border-bad/40");
 
   if (!save) {
     return (

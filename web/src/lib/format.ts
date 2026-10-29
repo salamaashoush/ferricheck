@@ -1,6 +1,11 @@
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const dateTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 const time = new Intl.DateTimeFormat("en", { timeStyle: "short" });
+const compact = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const precise = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "long",
+});
 const number = new Intl.NumberFormat("en");
 
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -25,6 +30,16 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 
 export function when(iso: string | null | undefined): string {
   return iso ? dateTime.format(new Date(iso)) : "—";
+}
+
+/** "Oct 29, 1:35 PM": a time in a log row, where the year is this one. */
+export function stamp(iso: string): string {
+  return compact.format(new Date(iso));
+}
+
+/** "Oct 29, 2026, 1:35:02 PM GMT+3": a record's own time, to the second and with its zone. */
+export function exact(iso: string): string {
+  return precise.format(new Date(iso));
 }
 
 export function clock(iso: string): string {
