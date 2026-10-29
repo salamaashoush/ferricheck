@@ -1,6 +1,7 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { CalendarClock, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, maintenanceQuery } from "#/api/queries";
@@ -13,6 +14,13 @@ import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { duration } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/maintenance/")({
@@ -35,10 +43,17 @@ function Maintenance() {
     {
       success: "Window removed",
       invalidates: [[...keys.org(org), "maintenance"]],
+      inline: true,
     },
   );
   const checkName = new Map(checks.map((c) => [c.id, c.name]));
   const columns: Column<Schemas["Window"]>[] = [
+    {
+      id: "status",
+      header: "Status",
+      width: "w-28",
+      cell: (window) => <WindowStatus window={window} />,
+    },
     {
       id: "name",
       header: "Window",
@@ -65,12 +80,6 @@ function Maintenance() {
       ),
     },
     {
-      id: "status",
-      header: "Status",
-      width: "w-28",
-      cell: (window) => <WindowStatus window={window} />,
-    },
-    {
       id: "when",
       header: "When",
       hideBelow: "md",
@@ -84,21 +93,10 @@ function Maintenance() {
       cell: (window) => duration(window.startsAt, window.endsAt),
     },
     {
-      id: "remove",
-      header: <span className="sr-only">Remove</span>,
+      id: "actions",
+      header: <span className="sr-only">Actions</span>,
       width: "w-10",
-      cell: (window) => (
-        <ConfirmDialog
-          title={`Remove ${window.name}?`}
-          description="Alerts resume for these checks at once if the window is active."
-          action="Remove window"
-          onConfirm={() => remove.mutate(window.id)}
-        >
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove ${window.name}`} className={aboveRowLink}>
-            <Trash2 />
-          </Button>
-        </ConfirmDialog>
-      ),
+      cell: (window) => <WindowActions org={org} window={window} onRemove={() => remove.mutateAsync(window.id)} />,
     },
   ];
   return (
@@ -135,5 +133,48 @@ function Maintenance() {
         }
       />
     </Page>
+  );
+}
+
+function WindowActions({
+  org,
+  window,
+  onRemove,
+}: {
+  org: string;
+  window: Schemas["Window"];
+  onRemove: () => Promise<unknown>;
+}) {
+  const navigate = useNavigate();
+  const [removing, setRemoving] = useState(false);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${window.name}`} className={aboveRowLink}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => void navigate({ to: "/$org/maintenance/$windowId", params: { org, windowId: window.id } })}
+          >
+            <Pencil /> Edit
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+            <Trash2 /> Remove window…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={setRemoving}
+        title={`Remove ${window.name}?`}
+        description="Alerts resume for these checks at once if the window is active. This cannot be undone."
+        action="Remove window"
+        onConfirm={onRemove}
+      />
+    </>
   );
 }
