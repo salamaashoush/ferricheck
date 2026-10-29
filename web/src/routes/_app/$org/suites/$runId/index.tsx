@@ -2,13 +2,12 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight, ListChecks } from "lucide-react";
 import { z } from "zod";
-import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, orgQuery, suiteRunQuery, suiteTestsQuery } from "#/api/queries";
 import type { SuiteAttempt, SuiteRun, SuiteTest } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
-import { DataTable, rowLink } from "#/components/app/data-table";
+import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -19,7 +18,8 @@ import { StatStrip } from "#/components/app/stat";
 import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
 import { Attempts, SuiteDuration, SuiteProgress, suiteRunName, testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
-import { SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { FilterBar } from "#/components/app/filter-bar";
+import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { useAction } from "#/hooks/use-action";
@@ -179,25 +179,30 @@ function SuiteRunDetail() {
       header: "Test",
       grow: true,
       cell: (test) => (
-        <div className="flex min-w-0 flex-col py-1">
-          <Link
-            from={Route.fullPath}
-            to="."
-            search={(previous) => ({ ...previous, test: test.testId })}
-            replace
-            className={`truncate ${rowLink}`}
-          >
-            {testTitle(test.titlePath)}
-          </Link>
-          {test.error && test.outcome !== "passed" && test.outcome !== "flaky" ? (
-            <span className={cn("truncate type-meta", TEXT.bad)}>{test.error.split("\n")[0]}</span>
-          ) : (
-            <span className="truncate font-mono type-meta text-muted-foreground">
-              {test.line ? `${test.file}:${test.line}` : test.file}
-            </span>
-          )}
-        </div>
+        <Link
+          from={Route.fullPath}
+          to="."
+          search={(previous) => ({ ...previous, test: test.testId })}
+          replace
+          className={`block truncate ${rowLink}`}
+        >
+          {testTitle(test.titlePath)}
+        </Link>
       ),
+    },
+    {
+      id: "detail",
+      header: "Failure or file",
+      hideBelow: "lg",
+      width: "w-96 max-w-96",
+      cell: (test) =>
+        test.error && test.outcome !== "passed" && test.outcome !== "flaky" ? (
+          <Truncate className={TEXT.bad}>{test.error.split("\n")[0]}</Truncate>
+        ) : (
+          <Truncate className="font-mono type-meta text-muted-foreground">
+            {test.line ? `${test.file}:${test.line}` : test.file}
+          </Truncate>
+        ),
     },
     {
       id: "attempts",
@@ -270,7 +275,7 @@ function SuiteRunDetail() {
             </div>
           </Section>
           <Section id="tests" title="Tests">
-            <Toolbar>
+            <FilterBar>
               <SegmentedControl
                 label="Tests"
                 value={filter}
@@ -282,7 +287,7 @@ function SuiteRunDetail() {
                   { value: "all", label: "All", count: run.counts.total },
                 ]}
               />
-            </Toolbar>
+            </FilterBar>
             <DataTable
               label="Tests"
               rows={rows}

@@ -15,7 +15,8 @@ import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { testTitle } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
-import { SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { FilterBar } from "#/components/app/filter-bar";
+import { SegmentedControl } from "#/components/app/toolbar";
 import { DiffViewer, MODES, useNaturalSize, useView } from "#/components/app/visual/diff-viewer";
 import type { Mode } from "#/components/app/visual/diff-viewer";
 import { SnapshotList, stateOf } from "#/components/app/visual/snapshot-list";
@@ -384,7 +385,7 @@ export function VisualReview({
             />
           </div>
           <Section id="screenshots" title="Screenshots">
-            <Toolbar
+            <FilterBar
               end={
                 <>
                   {canReview && chosen.length > 0 && (
@@ -442,7 +443,7 @@ export function VisualReview({
                           : undefined,
                 }))}
               />
-            </Toolbar>
+            </FilterBar>
             {list.length === 0 || !current ? (
               <Panel>
                 <EmptyState

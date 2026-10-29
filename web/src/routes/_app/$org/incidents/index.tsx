@@ -1,11 +1,12 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Plus } from "lucide-react";
+import { useState } from "react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, incidentsQuery, keys, membersQuery } from "#/api/queries";
-import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormDialog } from "#/components/app/dialog";
@@ -15,7 +16,8 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { KindIcon, SEVERITIES, StatusBadge, statusLabel } from "#/components/app/status";
 import type { CheckKind, Severity } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
-import { SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
@@ -24,6 +26,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 export const Route = createFileRoute("/_app/$org/incidents/")({
   validateSearch: z.object({
     status: z.enum(["open", "resolved", "all"]).default("open"),
+    q: z.string().optional(),
+    severity: z
+      .array(z.enum(["critical", "major", "minor"]))
+      .optional()
+      .catch(undefined),
     create: z.boolean().optional(),
   }),
   head: () => ({ meta: [{ title: "Incidents · ferricheck" }] }),
@@ -46,34 +53,48 @@ function columns(org: string): Column<Incident>[] {
     {
       id: "incident",
       header: "Incident",
-      grow: true,
+      width: "w-64 max-w-64",
       cell: (i) => (
         <div className="flex min-w-0 items-center gap-2">
           {i.checkKind && <KindIcon kind={i.checkKind as CheckKind} className="shrink-0" />}
           <Link
             to="/$org/incidents/$incidentId"
             params={{ org, incidentId: i.id }}
-            className={i.checkName ? `shrink-0 ${rowLink}` : `truncate ${rowLink}`}
+            className={`min-w-0 truncate ${rowLink}`}
           >
             {i.checkName ?? i.title}
           </Link>
-          {i.checkName && <span className="hidden truncate text-muted-foreground md:inline">{i.cause ?? i.title}</span>}
         </div>
       ),
+    },
+    {
+      id: "cause",
+      header: "Cause",
+      grow: true,
+      hideBelow: "md",
+      cell: (i) => (i.checkName ? <Truncate className="text-muted-foreground">{i.cause ?? i.title}</Truncate> : null),
     },
     {
       id: "opened",
       header: "Opened",
       align: "end",
       hideBelow: "sm",
+      width: "w-32",
       cell: (i) => <Timestamp iso={i.openedAt} className={`text-muted-foreground ${aboveRowLink}`} />,
     },
-    { id: "duration", header: "Duration", align: "end", cell: (i) => <Elapsed from={i.openedAt} to={i.resolvedAt} /> },
+    {
+      id: "duration",
+      header: "Duration",
+      align: "end",
+      width: "w-28",
+      cell: (i) => <Elapsed from={i.openedAt} to={i.resolvedAt} />,
+    },
     {
       id: "assignee",
       header: "Assignee",
-      hideBelow: "lg",
-      cell: (i) => <span className="text-muted-foreground">{i.assignee ?? ""}</span>,
+      hideBelow: "xl",
+      width: "w-36 max-w-36",
+      cell: (i) => <Truncate className="text-muted-foreground">{i.assignee ?? ""}</Truncate>,
     },
   ];
 }
@@ -217,11 +238,21 @@ function OpenIncidentDialog({
 
 function Incidents() {
   const { org } = Route.useParams();
-  const { status } = Route.useSearch();
+  const { status, q, severity } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const [opening, setOpening] = useCreateDialog();
+  const [query, setQuery] = useState(q ?? "");
   const incidents = useInfiniteQuery(incidentsQuery(org, status === "all" ? undefined : status));
-  const items = incidents.data?.pages.flatMap((page) => page.items);
+  const all = incidents.data?.pages.flatMap((page) => page.items);
+  const needle = q?.toLowerCase();
+  const items = all?.filter(
+    (i) =>
+      (!severity?.length || severity.includes(i.severity)) &&
+      (!needle || [i.title, i.checkName, i.cause].some((text) => text?.toLowerCase().includes(needle))),
+  );
+  const set = (patch: { q?: string; severity?: Severity[] }) =>
+    void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const active = [q, severity?.length].filter(Boolean).length;
   return (
     <Page>
       <PageHeader
@@ -234,18 +265,39 @@ function Incidents() {
         }
       />
       <OpenIncidentDialog org={org} open={opening} onOpenChange={setOpening} />
-      <Toolbar>
+      <FilterBar
+        active={active}
+        onClear={() => {
+          setQuery("");
+          set({ q: undefined, severity: undefined });
+        }}
+      >
         <SegmentedControl
           label="Status"
           value={status}
-          onChange={(value) => navigate({ search: { status: value }, replace: true })}
+          onChange={(value) => navigate({ search: (previous) => ({ ...previous, status: value }), replace: true })}
           items={[
             { value: "open", label: "Open", tone: "bad" },
             { value: "resolved", label: "Resolved", tone: "ok" },
             { value: "all", label: "All" },
           ]}
         />
-      </Toolbar>
+        <SearchField
+          value={query}
+          onChange={(value) => {
+            setQuery(value);
+            set({ q: value || undefined });
+          }}
+          placeholder="Search incidents"
+          label="Filter incidents"
+        />
+        <FacetFilter
+          title="Severity"
+          options={SEVERITIES.map((s) => ({ value: s.value, label: s.label }))}
+          value={severity ?? []}
+          onChange={(value) => set({ severity: value.length > 0 ? value : undefined })}
+        />
+      </FilterBar>
       <DataTable
         label="Incidents"
         rows={items}
@@ -265,15 +317,35 @@ function Incidents() {
           )
         }
         empty={
-          <EmptyState
-            icon={CircleCheck}
-            title={status === "open" ? "All clear" : "No incidents"}
-            description={
-              status === "open"
-                ? "Nothing is failing right now. Incidents open when a check keeps failing."
-                : "Nothing has failed long enough to open an incident."
-            }
-          />
+          active > 0 ? (
+            <EmptyState
+              icon={CircleCheck}
+              title={q ? `No incidents match "${q}"` : "No incidents match these filters"}
+              description="Clear the filters to see every incident."
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setQuery("");
+                    set({ q: undefined, severity: undefined });
+                  }}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={CircleCheck}
+              title={status === "open" ? "All clear" : "No incidents"}
+              description={
+                status === "open"
+                  ? "Nothing is failing right now. Incidents open when a check keeps failing."
+                  : "Nothing has failed long enough to open an incident."
+              }
+            />
+          )
         }
       />
     </Page>

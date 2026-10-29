@@ -1,21 +1,10 @@
 import { Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import type { ReactNode } from "react";
 import { cn } from "cn";
 import { DOT } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-
-/** The row above a list: search, filters, then anything aligned to the end. */
-export function Toolbar({ children, end }: { children: ReactNode; end?: ReactNode }) {
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      {children}
-      {end && <div className="ml-auto flex flex-wrap items-center gap-2">{end}</div>}
-    </div>
-  );
-}
 
 /** List search; `/` focuses it from anywhere on the page. */
 export function SearchField({

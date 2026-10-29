@@ -7,16 +7,14 @@ import type { SlaParams, SlaReport } from "#/api/queries";
 import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
+import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { TimeZonePicker } from "#/components/app/maintenance-form";
 import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, StatusBadge } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
-import { Toolbar } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { count, ms, percent } from "#/lib/format";
 import { fromZonedInput } from "#/lib/time-zone";
 
@@ -196,63 +194,37 @@ function Reports() {
           </Button>
         }
       />
-      <Toolbar>
-        <Select
-          value={period}
-          onValueChange={(value) =>
-            value === "custom"
-              ? set({ month: undefined, from: `${months[0]!.value}-01`, to: new Date().toISOString().slice(0, 10) })
-              : set({ month: value, from: undefined, to: undefined })
+      <FilterBar
+        end={
+          <div className="w-56">
+            <TimeZonePicker value={params.timezone ?? "UTC"} onChange={(tz) => set({ tz })} />
+          </div>
+        }
+      >
+        <FacetFilter
+          title="Month"
+          multiple={false}
+          options={months}
+          value={custom ? [] : [period]}
+          onChange={([month]) => set({ month: month ?? months[0]!.value, from: undefined, to: undefined })}
+        />
+        <DateRangeFilter
+          title="Custom range"
+          value={custom ? { from: search.from, to: search.to } : {}}
+          onChange={(range) =>
+            range.from
+              ? set({ month: undefined, from: range.from, to: range.to ?? range.from })
+              : set({ from: undefined, to: undefined })
           }
-        >
-          <SelectTrigger aria-label="Period" className="w-44">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {months.map((month) => (
-              <SelectItem key={month.value} value={month.value}>
-                {month.label}
-              </SelectItem>
-            ))}
-            <SelectItem value="custom">Custom range</SelectItem>
-          </SelectContent>
-        </Select>
-        {custom && (
-          <>
-            <Input
-              type="date"
-              aria-label="From"
-              className="w-40"
-              value={search.from}
-              max={search.to}
-              onChange={(event) => DATE.test(event.target.value) && set({ from: event.target.value })}
-            />
-            <Input
-              type="date"
-              aria-label="To"
-              className="w-40"
-              value={search.to}
-              min={search.from}
-              onChange={(event) => DATE.test(event.target.value) && set({ to: event.target.value })}
-            />
-          </>
-        )}
-        <Select value={String(params.target)} onValueChange={(value) => set({ target: Number(value) })}>
-          <SelectTrigger aria-label="Target" className="w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {TARGETS.map((target) => (
-              <SelectItem key={target} value={String(target)}>
-                {target}% target
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <div className="w-56">
-          <TimeZonePicker value={params.timezone ?? "UTC"} onChange={(tz) => set({ tz })} />
-        </div>
-      </Toolbar>
+        />
+        <FacetFilter
+          title="Target"
+          multiple={false}
+          options={TARGETS.map((target) => ({ value: String(target), label: `${target}%` }))}
+          value={[String(params.target)]}
+          onChange={([target]) => set({ target: target ? Number(target) : undefined })}
+        />
+      </FilterBar>
 
       <StatStrip
         loading={!data}

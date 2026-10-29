@@ -8,9 +8,9 @@ import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { SuiteRunsTable } from "#/components/app/suites";
-import { SearchField, SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 const STATUSES = ["all", "failed", "passed", "running", "not_judged", "cancelled"] as const;
 
@@ -57,8 +57,13 @@ function Suites() {
         title="Suites"
         description="Test suites run from CI with ferricheck run, each spread across a pool's workers."
       />
-      <Toolbar>
-        <SearchField value={branch} onChange={onBranch} placeholder="Branch" label="Branch" />
+      <FilterBar
+        active={[search.project, search.branch].filter(Boolean).length}
+        onClear={() => {
+          onBranch("");
+          set({ project: undefined, status: "all" });
+        }}
+      >
         <SegmentedControl
           label="Status"
           value={search.status}
@@ -71,25 +76,17 @@ function Suites() {
             { value: "not_judged", label: "Not judged", tone: "neutral" },
           ]}
         />
+        <SearchField value={branch} onChange={onBranch} placeholder="Search branches" label="Branch" />
         {projects.length > 1 && (
-          <Select
-            value={search.project ?? "all"}
-            onValueChange={(project) => set({ project: project === "all" ? undefined : project })}
-          >
-            <SelectTrigger aria-label="Project" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All projects</SelectItem>
-              {projects.map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <FacetFilter
+            title="Project"
+            multiple={false}
+            options={projects.map((project) => ({ value: project.id, label: project.name }))}
+            value={search.project ? [search.project] : []}
+            onChange={([project]) => set({ project })}
+          />
         )}
-      </Toolbar>
+      </FilterBar>
       <SuiteRunsTable
         org={org}
         runs={runs.data?.pages.flatMap((page) => page.items)}

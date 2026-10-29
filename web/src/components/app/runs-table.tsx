@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { RunSummary } from "#/api/queries";
-import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { FlakyMark, StatusBadge, runStatus } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -40,7 +40,7 @@ export function RunsTable({
     {
       id: "status",
       header: "Status",
-      width: "w-36",
+      width: "w-32",
       cell: (run) => (
         <span className="inline-flex items-center gap-2">
           <StatusBadge status={runStatus(run)} />
@@ -53,40 +53,55 @@ export function RunsTable({
           {
             id: "check",
             header: "Check",
-            cell: (run: RunSummary) => <span className="font-medium">{run.checkName}</span>,
+            width: "w-56 max-w-56",
+            cell: (run: RunSummary) => (
+              <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`block truncate ${rowLink}`}>
+                {run.checkName}
+              </Link>
+            ),
           },
         ]
       : []),
     {
-      id: "started",
-      header: "Started",
+      id: "result",
+      header: "Result",
       grow: true,
-      cell: (run) => (
-        <div className="flex min-w-0 items-baseline gap-3">
-          <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`shrink-0 ${rowLink} font-normal`}>
-            <Timestamp iso={run.startedAt} />
-          </Link>
-          {run.error && <span className="hidden truncate text-muted-foreground lg:inline">{run.error}</span>}
-        </div>
-      ),
+      hideBelow: "md",
+      cell: (run) => (run.error ? <Truncate className="text-muted-foreground">{run.error}</Truncate> : null),
     },
     {
       id: "location",
       header: "Location",
-      hideBelow: "sm",
+      hideBelow: "lg",
+      width: "w-32 max-w-32",
       cell: (run) => (
-        <span className="text-muted-foreground">
+        <Truncate className="text-muted-foreground">
           {run.locationId ? (locationName.get(run.locationId) ?? "Unknown") : "Control plane"}
-        </span>
+        </Truncate>
       ),
     },
     {
       id: "trigger",
       header: "Trigger",
-      hideBelow: "md",
+      hideBelow: "xl",
+      width: "w-32",
       cell: (run) => <span className="text-muted-foreground">{trigger(run)}</span>,
     },
-    { id: "duration", header: "Duration", align: "end", cell: (run) => ms(run.durationMs) },
+    { id: "duration", header: "Duration", align: "end", width: "w-24", cell: (run) => ms(run.durationMs) },
+    {
+      id: "started",
+      header: "Started",
+      align: "end",
+      width: "w-32",
+      cell: (run) =>
+        showCheck ? (
+          <Timestamp iso={run.startedAt} className={`text-muted-foreground ${aboveRowLink}`} />
+        ) : (
+          <Link to="/$org/runs/$runId" params={{ org, runId: run.id }} className={`${rowLink} font-normal`}>
+            <Timestamp iso={run.startedAt} />
+          </Link>
+        ),
+    },
   ];
   return (
     <DataTable

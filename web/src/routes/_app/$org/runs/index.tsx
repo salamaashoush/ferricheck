@@ -7,7 +7,8 @@ import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader } from "#/components/app/page";
 import { RunsTable } from "#/components/app/runs-table";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { FilterBar } from "#/components/app/filter-bar";
+import { SegmentedControl } from "#/components/app/toolbar";
 
 export const Route = createFileRoute("/_app/$org/runs/")({
   validateSearch: z.object({ status: z.enum(["all", "failures", "flaky"]).default("failures") }),
@@ -38,7 +39,7 @@ function Runs() {
   return (
     <Page>
       <PageHeader title="Runs" description="Every result from every check, newest first." />
-      <Toolbar>
+      <FilterBar>
         <SegmentedControl
           label="Runs"
           value={status}
@@ -49,7 +50,7 @@ function Runs() {
             { value: "all", label: "All" },
           ]}
         />
-      </Toolbar>
+      </FilterBar>
       <RunsTable
         org={org}
         showCheck
