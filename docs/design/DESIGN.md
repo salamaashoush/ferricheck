@@ -301,8 +301,8 @@ not zoom.
 
 **Settings swap.** Inside settings (`/$org/settings/*` and
 `/$org/account`) the sidebar's content is replaced by the settings menu:
-Back (to the last page visited outside settings, or Overview), the
-heading Settings, then groups Organization (General, Members, Usage, Audit
+one row, an arrow and the word Settings, that leads back to the last page
+visited outside settings (or Overview), then groups Organization (General, Members, Usage, Audit
 log), Monitoring (Alerts, Locations, Tunnels, Observability, Data),
 Configuration (Variables, Secrets, Browser files), Access (API keys,
 Connected agents, Single sign-on) and You (Account). The switcher, Find

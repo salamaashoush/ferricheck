@@ -1,7 +1,7 @@
 import { test, expect } from "@ferridriver/test";
 import { open, ready, signUp, unique } from "./support";
 
-test("settings replace the main navigation, and Back returns to it", async ({ page }) => {
+test("settings replace the main navigation, and its Settings title leads back", async ({ page }) => {
   const org = await signUp(page, "Navigation");
   await open(page, `/${org}/checks`);
   const sidebar = page.locator("[data-sidebar=sidebar]").first();
@@ -11,7 +11,7 @@ test("settings replace the main navigation, and Back returns to it", async ({ pa
   await sidebar.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Incidents" })).toHaveCount(0);
-  await expect(sidebar.getByRole("link", { name: "Back" })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Back from settings" })).toBeVisible();
   // One menu: the settings pages are listed once, in the sidebar, and nowhere beside it.
   await expect(page.getByRole("link", { name: "API keys" })).toHaveCount(1);
 
@@ -19,7 +19,7 @@ test("settings replace the main navigation, and Back returns to it", async ({ pa
   await expect(page.getByRole("heading", { level: 1, name: "Members" })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Members" })).toHaveAttribute("aria-current", "page");
 
-  await sidebar.getByRole("link", { name: "Back" }).click();
+  await sidebar.getByRole("link", { name: "Back from settings" }).click();
   await expect(page).toHaveURL(new RegExp(`/${org}/checks(\\?|$)`));
   await expect(sidebar.getByRole("link", { name: "Incidents" })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Members" })).toHaveCount(0);

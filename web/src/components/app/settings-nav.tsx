@@ -75,22 +75,23 @@ export function inSettings(pathname: string, org: string) {
   return pathname.startsWith(`/${org}/settings`) || pathname.startsWith(`/${org}/account`);
 }
 
-/** The sidebar's content inside settings: a way back, then every settings page. */
+/** The sidebar's content inside settings: a way back titled Settings, then every settings page. */
 export function SettingsMenu({ org, back }: { org: string; back: string }) {
   return (
     <>
       <SidebarGroup className="pb-1">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild tooltip="Back" className="h-9 text-muted-foreground">
+            <SidebarMenuButton asChild tooltip="Back from settings" className="h-9 font-medium">
               <Link to={back}>
                 <ArrowLeft />
-                <span>Back</span>
+                <span>
+                  <span className="sr-only">Back from </span>Settings
+                </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <h2 className="mt-2 px-2 type-heading group-data-[collapsible=icon]:sr-only">Settings</h2>
       </SidebarGroup>
       {SETTINGS_GROUPS.map((group) => (
         <SidebarGroup key={group.label} className="py-1">
