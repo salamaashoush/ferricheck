@@ -4,7 +4,7 @@ import { CircleDot } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, locationsQuery, projectsQuery, recordingsQuery, tunnelsQuery } from "#/api/queries";
+import { keys, locationNamesQuery, locationsQuery, projectsQuery, recordingsQuery, tunnelsQuery } from "#/api/queries";
 import { DevicePicker } from "#/components/app/check-form/browser-fields";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -13,7 +13,7 @@ import { FormDialog } from "#/components/app/dialog";
 import { useAppForm } from "#/components/app/form";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
-import { StatusBadge } from "#/components/app/status";
+import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { Button } from "#/components/ui/button";
@@ -43,7 +43,7 @@ function Recordings() {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const recordings = useQuery(recordingsQuery(org));
   const [creating, setCreating] = useCreateDialog();
-  const online = locations.find((l) => l.runnersOnline > 0) ?? locations[0];
+  const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
     defaultValues: {
       url: "https://",
@@ -72,7 +72,8 @@ function Recordings() {
       await navigate({ to: "/$org/recordings/$recordingId", params: { org, recordingId: recording.id } });
     },
   });
-  const locationName = new Map(locations.map((l) => [l.id, l.name]));
+  const { data: named } = useQuery(locationNamesQuery(org));
+  const locationName = new Map((named ?? locations).map((l) => [l.id, l.name]));
   return (
     <Page>
       <PageHeader
@@ -107,7 +108,7 @@ function Recordings() {
                     <SelectContent>
                       {locations.map((l) => (
                         <SelectItem key={l.id} value={l.id}>
-                          {l.runnersOnline === 0 ? `${l.name} (no runner online)` : l.name}
+                          {l.status === "online" ? l.name : `${l.name} (${statusLabel(l.status).toLowerCase()})`}
                         </SelectItem>
                       ))}
                     </SelectContent>

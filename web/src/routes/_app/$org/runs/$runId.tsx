@@ -8,7 +8,7 @@ import { api, unwrap } from "#/api/client";
 import {
   checkQuery,
   keys,
-  locationsQuery,
+  locationNamesQuery,
   runContextQuery,
   runNetworkQuery,
   runQuery,
@@ -77,7 +77,7 @@ export const Route = createFileRoute("/_app/$org/runs/$runId")({
   loader: async ({ context, params }) => {
     const [run] = await Promise.all([
       context.queryClient.ensureQueryData(runQuery(params.org, params.runId)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
       context.queryClient.ensureQueryData(runContextQuery(params.org, params.runId)),
     ]);
     return { crumb: run.checkName };
@@ -101,7 +101,7 @@ function RunDetail() {
   const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
   const { data: run } = useSuspenseQuery(runQuery(org, runId));
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const { data: context } = useSuspenseQuery(runContextQuery(org, runId));
   const hasLog = run.artifacts.some((a) => a.name === "detail.json.gz");
   const { data: network } = useQuery({ ...runNetworkQuery(org, runId), enabled: hasLog });

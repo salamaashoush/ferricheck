@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
-import { locationsQuery, testQuery } from "#/api/queries";
+import { locationNamesQuery, testQuery } from "#/api/queries";
 import type { TestDetail } from "#/api/queries";
 import { ChartLegend, TestDurationChart, testDurationLegend } from "#/components/app/charts";
 import { DataTable, rowLink } from "#/components/app/data-table";
@@ -61,7 +61,7 @@ function TestPage() {
   const { org, testId } = Route.useParams();
   const { data: test } = useSuspenseQuery(testQuery(org, testId));
   const monitor = test.checkId != null;
-  const { data: locations } = useQuery({ ...locationsQuery(org), enabled: monitor });
+  const { data: locations } = useQuery({ ...locationNamesQuery(org), enabled: monitor });
   const locationName = (id: string | null | undefined) => locations?.find((l) => l.id === id)?.name ?? "";
   const latest = test.history[0];
   const trend = [...test.history].reverse().map((run) => ({

@@ -69,6 +69,8 @@ const TONE: Record<string, Tone> = {
   cancelled: "neutral",
   skipped: "neutral",
   interrupted: "neutral",
+  never_connected: "info",
+  revoked: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {
@@ -105,6 +107,7 @@ const LABEL: Record<string, string> = {
   writing: "Writing",
   trying: "Trying",
   ready: "Ready",
+  never_connected: "Never connected",
 };
 
 /**
@@ -130,9 +133,23 @@ export function StatusDot({ status, tone, className }: { status?: string; tone?:
   return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", DOT[t], className)} />;
 }
 
-/** Dot and word in the tone's text colour: the one way status is written. */
-export function StatusBadge({ status, label, className }: { status: string; label?: string; className?: string }) {
-  const tone = toneOf(status);
+/**
+ * Dot and word in the tone's text colour: the one way status is written.
+ * `tone` overrides the status's own where the same word is calm in one
+ * place and a problem in another (an offline location nothing runs at).
+ */
+export function StatusBadge({
+  status,
+  label,
+  tone: override,
+  className,
+}: {
+  status: string;
+  label?: string;
+  tone?: Tone;
+  className?: string;
+}) {
+  const tone = override ?? toneOf(status);
   return (
     <span className={cn("inline-flex items-center gap-1.5 font-medium whitespace-nowrap", TEXT[tone], className)}>
       <StatusDot tone={tone} />

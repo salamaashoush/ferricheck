@@ -23,7 +23,7 @@ export function QuickStart({ org }: { org: string }) {
   const [vitals, setVitals] = useState(true);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const location = locations.find((l) => l.runnersOnline > 0) ?? locations[0];
+  const location = locations.find((l) => l.status === "online") ?? locations[0];
 
   const start = async () => {
     setError(undefined);

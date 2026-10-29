@@ -1,5 +1,5 @@
 import { test, expect } from "@ferridriver/test";
-import { open, signUp } from "./support";
+import { open, ready, signUp } from "./support";
 
 test("a project trusts CI id tokens through a policy it can edit and delete", async ({ page }) => {
   const org = await signUp(page, "Federation");
@@ -63,27 +63,34 @@ test("a private location can require sandboxes for its customer code", async ({ 
   const shared = page.getByRole("table", { name: "Shared locations" });
   await expect(shared.getByRole("columnheader", { name: "Isolation" })).toBeVisible();
 
-  await page.getByRole("button", { name: "New private location" }).click();
+  await page.getByRole("button", { name: "New location" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("Office network");
   await dialog.getByRole("button", { name: "Create location" }).click();
-  const isolation = page.getByRole("form", { name: "Isolation of Office network" });
+  await expect(page.getByRole("heading", { level: 1, name: "Add a runner" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Office network" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Settings" }).click();
+
+  // A boolean that takes effect at once saves as it changes.
+  const isolation = page.getByRole("region", { name: "Isolation" });
   const sandboxes = isolation.getByRole("switch", { name: "Run customer code only in sandboxes" });
   await expect(sandboxes).not.toBeChecked();
   await sandboxes.click();
-  await isolation.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Isolation saved")).toBeVisible();
+  await expect(page.getByText("Customer code runs only in sandboxes here")).toBeVisible();
 
-  await open(page, `/${org}/settings/locations`);
+  await page.reload();
+  await ready(page);
   await expect(
     page
-      .getByRole("form", { name: "Isolation of Office network" })
+      .getByRole("region", { name: "Isolation" })
       .getByRole("switch", { name: "Run customer code only in sandboxes" }),
   ).toBeChecked();
-  await page.getByRole("button", { name: "Add runner" }).click();
-  await dialog.getByLabel("Runner name").fill("office-1");
-  await dialog.getByRole("button", { name: "Add runner" }).click();
-  await expect(dialog.getByText("FERRICHECK_SANDBOX=docker")).toBeVisible();
+  await page.getByRole("link", { name: "Add a runner" }).click();
+  const token = page.getByRole("region", { name: "Name and token" });
+  await token.getByLabel("Name").fill("office-1");
+  await token.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText("Token for office-1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("FERRICHECK_SANDBOX=docker")).toBeVisible();
 });
 
 test("usage shows metered work against the plan's limits", async ({ page }) => {

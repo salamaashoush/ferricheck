@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
 import { GitCompare, Play } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, sentence } from "#/api/client";
@@ -42,6 +42,7 @@ import {
 import { Modal } from "#/components/app/dialog";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
+import { LocationHint, LocationStatus, locationGroups } from "#/components/app/locations";
 import { SEVERITIES, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import type { CheckKind } from "#/components/app/status";
@@ -467,39 +468,46 @@ export function CheckForm({
                 {(field) => (
                   <FieldSet>
                     <FieldLegend variant="label">Locations</FieldLegend>
-                    <div className="flex flex-col divide-y rounded-md border">
-                      {locations.map((location) => (
-                        <label
-                          key={location.id}
-                          htmlFor={`loc-${location.id}`}
-                          className="flex h-11 cursor-pointer items-center gap-3 px-3 first:rounded-t-md last:rounded-b-md hover:bg-muted/50"
-                        >
-                          <Checkbox
-                            id={`loc-${location.id}`}
-                            checked={field.state.value.includes(location.id)}
-                            onCheckedChange={(checked) =>
-                              field.handleChange(
-                                checked
-                                  ? [...field.state.value, location.id]
-                                  : field.state.value.filter((id) => id !== location.id),
-                              )
-                            }
-                          />
-                          <span className="min-w-0 flex-1 truncate font-medium">{location.name}</span>
-                          <span className="flex shrink-0 items-center gap-1.5 type-meta text-muted-foreground">
-                            <span
-                              aria-hidden
-                              className={cn(
-                                "size-1.5 rounded-full",
-                                location.runnersOnline > 0 ? "bg-ok" : "bg-neutral",
+                    <div className="flex flex-col divide-y overflow-clip rounded-md border">
+                      {locationGroups(locations).map((group) => (
+                        <Fragment key={group.label}>
+                          {group.label && (
+                            <div className="flex h-9 items-center bg-sunken px-3 type-label text-muted-foreground">
+                              {group.label}
+                            </div>
+                          )}
+                          {group.locations.map((location) => (
+                            <label
+                              key={location.id}
+                              htmlFor={`loc-${location.id}`}
+                              className="flex h-11 cursor-pointer items-center gap-3 px-3 hover:bg-muted/50"
+                            >
+                              <Checkbox
+                                id={`loc-${location.id}`}
+                                checked={field.state.value.includes(location.id)}
+                                onCheckedChange={(checked) =>
+                                  field.handleChange(
+                                    checked
+                                      ? [...field.state.value, location.id]
+                                      : field.state.value.filter((id) => id !== location.id),
+                                  )
+                                }
+                              />
+                              <span className="min-w-0 flex-1 truncate font-medium">{location.name}</span>
+                              {location.region && (
+                                <span className="hidden shrink-0 type-meta text-muted-foreground sm:inline">
+                                  {location.region}
+                                </span>
                               )}
-                            />
-                            {location.private ? "Private" : location.region}
-                            {location.runnersOnline === 0 && ", offline"}
-                          </span>
-                        </label>
+                              <span className="w-36 shrink-0 text-right type-meta">
+                                <LocationStatus location={location} />
+                              </span>
+                            </label>
+                          ))}
+                        </Fragment>
                       ))}
                     </div>
+                    <LocationHint locations={locations.filter((l) => field.state.value.includes(l.id))} />
                     <Errors meta={field.state.meta} />
                   </FieldSet>
                 )}

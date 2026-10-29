@@ -41,6 +41,7 @@ function stale(org: string, type: string, data: Payload): QueryKey[] {
     case "job.completed":
       return data.jobId ? [[...keys.org(org), "jobs", data.jobId]] : [];
     case "location.updated":
+    case "runner.updated":
       return [[...keys.org(org), "locations"]];
     case "observability.updated":
       return [[...keys.org(org), "observability"]];
@@ -82,6 +83,7 @@ const EVENTS = [
   "session.updated",
   "job.completed",
   "location.updated",
+  "runner.updated",
   "observability.updated",
   "config.updated",
   "agent.updated",

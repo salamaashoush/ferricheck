@@ -25,6 +25,7 @@ export function RunsTable({
   showCheck = false,
   empty,
   pages,
+  bare = false,
 }: {
   org: string;
   runs: RunSummary[] | undefined;
@@ -35,6 +36,8 @@ export function RunsTable({
   showCheck?: boolean;
   empty: ReactNode;
   pages?: { hasMore: boolean; loading: boolean; onLoad: () => void };
+  /** Inside a settings card, which gives it the frame. */
+  bare?: boolean;
 }) {
   const columns: Column<RunSummary>[] = [
     {
@@ -106,6 +109,7 @@ export function RunsTable({
   return (
     <DataTable
       label="Runs"
+      bare={bare}
       density="compact"
       rows={runs}
       rowKey={(run) => run.id}

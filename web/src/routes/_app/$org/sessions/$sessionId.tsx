@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { CircleDot, Hand, Link2, Square, Eye } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { browserSessionQuery, keys, locationsQuery, tunnelQuery } from "#/api/queries";
+import { browserSessionQuery, keys, locationNamesQuery, tunnelQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -29,7 +29,7 @@ export const Route = createFileRoute("/_app/$org/sessions/$sessionId")({
   loader: async ({ context, params }) => {
     const [session] = await Promise.all([
       context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.sessionId)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
     ]);
     if (session.tunnelId) await context.queryClient.prefetchQuery(tunnelQuery(params.org, session.tunnelId));
     return { crumb: sessionTitle(session) };
@@ -90,7 +90,7 @@ function SessionPage() {
     // Live events refresh this; polling covers a dropped event stream.
     refetchInterval: (query) => (query.state.data && OPEN.has(query.state.data.status) ? 3000 : false),
   });
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const location = locations.find((l) => l.id === session.locationId)?.name ?? "the location";
   const active = OPEN.has(session.status);
   const [control, setControl] = useState(false);

@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
 import { z } from "zod";
-import { locationsQuery, orgRunsQuery } from "#/api/queries";
+import { locationNamesQuery, orgRunsQuery } from "#/api/queries";
 import { EmptyState } from "#/components/app/empty-state";
 import { Page, PageHeader } from "#/components/app/page";
 import { RunsTable } from "#/components/app/runs-table";
@@ -12,7 +12,7 @@ import { SegmentedControl } from "#/components/app/toolbar";
 
 export const Route = createFileRoute("/_app/$org/runs/")({
   validateSearch: z.object({ status: z.enum(["all", "failures", "flaky"]).default("failures") }),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationsQuery(params.org)),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
   head: () => ({ meta: [{ title: "Runs · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Runs,
@@ -34,7 +34,7 @@ function Runs() {
   const { org } = Route.useParams();
   const { status } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const runs = useInfiniteQuery(orgRunsQuery(org, status));
   return (
     <Page>

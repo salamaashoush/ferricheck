@@ -10,7 +10,7 @@ import { TrialResult } from "#/components/app/check-form/trial-result";
 import { configOf, tunnelOf, variablesOf } from "#/components/app/check-form/values";
 import type { Assertion, CheckValues } from "#/components/app/check-form/values";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { StatusBadge } from "#/components/app/status";
+import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ms } from "#/lib/format";
@@ -56,7 +56,7 @@ export function TestPanel({
 }) {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const environment = useQuery(environmentsQuery(org)).data?.find((e) => e.id === values.environmentId);
-  const fallback = locations.find((l) => l.runnersOnline > 0)?.id ?? locations[0]?.id;
+  const fallback = locations.find((l) => l.status === "online")?.id ?? locations[0]?.id;
   const [chosen, setChosen] = useState<string[]>(() =>
     values.locations.length > 0 ? values.locations : fallback ? [fallback] : [],
   );
@@ -168,7 +168,7 @@ export function TestPanel({
         <div role="group" aria-label="Locations to test from" className="flex min-w-0 flex-1 flex-wrap gap-1.5">
           {locations.map((location) => {
             const on = chosen.includes(location.id);
-            const offline = location.runnersOnline === 0;
+            const offline = location.status !== "online";
             return (
               <button
                 key={location.id}
@@ -182,7 +182,7 @@ export function TestPanel({
               >
                 <span aria-hidden className={cn("size-1.5 rounded-full", offline ? "bg-neutral" : "bg-ok")} />
                 {location.name}
-                {offline && <span className="sr-only">(no runner online)</span>}
+                {offline && <span className="sr-only">({statusLabel(location.status).toLowerCase()})</span>}
               </button>
             );
           })}

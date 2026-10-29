@@ -8,7 +8,7 @@ import {
   checkStatsQuery,
   checkTestsQuery,
   environmentsQuery,
-  locationsQuery,
+  locationNamesQuery,
   tunnelQuery,
   visualComparisonsQuery,
   vitalsQuery,
@@ -56,7 +56,7 @@ export const Route = createFileRoute("/_app/$org/checks/$checkId/")({
   loader: async ({ context, params, deps }) => {
     const [check] = await Promise.all([
       context.queryClient.ensureQueryData(checkQuery(params.org, params.checkId)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
       context.queryClient.prefetchQuery(checkStatsQuery(params.org, params.checkId, deps.window)),
     ]);
     if (check.tunnelId) await context.queryClient.prefetchQuery(tunnelQuery(params.org, check.tunnelId));
@@ -292,7 +292,7 @@ function CheckDetail() {
   const { window, runs: runFilter } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: check } = useSuspenseQuery(checkQuery(org, checkId));
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const stats = useQuery(checkStatsQuery(org, checkId, window));
   const history = useQuery(checkStatsQuery(org, checkId, "90d"));
   const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });

@@ -39,7 +39,7 @@ function Drafts() {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const drafts = useQuery(draftsQuery(org));
   const [creating, setCreating] = useCreateDialog();
-  const online = locations.find((l) => l.runnersOnline > 0) ?? locations[0];
+  const online = locations.find((l) => l.status === "online") ?? locations[0];
   const form = useAppForm({
     defaultValues: {
       goal: "",

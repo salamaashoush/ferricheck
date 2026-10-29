@@ -2,7 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MonitorPlay } from "lucide-react";
-import { browserSessionsQuery, locationsQuery } from "#/api/queries";
+import { browserSessionsQuery, locationNamesQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -16,7 +16,7 @@ import { OPEN, kindLabel, sessionTitle, startedBy } from "#/lib/browser-sessions
 import type { BrowserSession } from "#/lib/browser-sessions";
 
 export const Route = createFileRoute("/_app/$org/sessions/")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationsQuery(params.org)),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
   head: () => ({ meta: [{ title: "Sessions · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Sessions,
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/_app/$org/sessions/")({
 
 function Sessions() {
   const { org } = Route.useParams();
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const sessions = useQuery({
     ...browserSessionsQuery(org),
     // Live events refresh this; polling covers a dropped event stream.

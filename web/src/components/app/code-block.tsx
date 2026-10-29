@@ -5,6 +5,37 @@ import { highlight } from "#/components/app/code/highlight";
 import type { CodeLanguage } from "#/components/app/code/languages";
 import { Button } from "#/components/ui/button";
 
+/** Copies `value` and says so for a moment; the one copy control, in a code block or beside an inline value. */
+export function CopyButton({
+  value,
+  label = "Copy",
+  className,
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={copied ? "Copied" : label}
+      title={copied ? "Copied" : label}
+      className={cn("text-muted-foreground", className)}
+      onClick={() =>
+        void navigator.clipboard.writeText(value).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        })
+      }
+    >
+      {copied ? <Check /> : <Copy />}
+    </Button>
+  );
+}
+
 /** Code or a command, with a copy button; scrolls sideways rather than wrapping. */
 export function CodeBlock({
   code,
@@ -20,7 +51,6 @@ export function CodeBlock({
   wrap?: boolean;
   language?: CodeLanguage;
 }) {
-  const [copied, setCopied] = useState(false);
   const content = useMemo(() => highlight(code, language), [code, language]);
   return (
     <div className={cn("group relative min-w-0 rounded-md border bg-sunken", className)}>
@@ -32,20 +62,7 @@ export function CodeBlock({
       >
         {content}
       </pre>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={copied ? "Copied" : label}
-        className="absolute top-1 right-1 text-muted-foreground"
-        onClick={() =>
-          void navigator.clipboard.writeText(code).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          })
-        }
-      >
-        {copied ? <Check /> : <Copy />}
-      </Button>
+      <CopyButton value={code} label={label} className="absolute top-1 right-1" />
     </div>
   );
 }

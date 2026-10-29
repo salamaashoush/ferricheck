@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { incidentQuery, keys, locationsQuery, membersQuery } from "#/api/queries";
+import { incidentQuery, keys, locationNamesQuery, membersQuery } from "#/api/queries";
 import { FormDialog } from "#/components/app/dialog";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
@@ -37,7 +37,7 @@ export const Route = createFileRoute("/_app/$org/incidents/$incidentId")({
   loader: async ({ context, params }) => {
     const [incident] = await Promise.all([
       context.queryClient.ensureQueryData(incidentQuery(params.org, params.incidentId)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
       context.queryClient.ensureQueryData(membersQuery(params.org)),
     ]);
     return { crumb: incident.checkName ?? incident.title };
@@ -116,7 +116,7 @@ function ResolveDialog({
 function IncidentDetail() {
   const { org, incidentId } = Route.useParams();
   const { data: incident } = useSuspenseQuery(incidentQuery(org, incidentId));
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const { data: members } = useSuspenseQuery(membersQuery(org));
   const [comment, setComment] = useState("");
   const [resolving, setResolving] = useState(false);

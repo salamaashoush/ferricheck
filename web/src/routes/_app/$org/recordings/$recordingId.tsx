@@ -4,7 +4,7 @@ import { useCallback, useRef } from "react";
 import { CircleDot, Save, Square, X } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, locationsQuery, recordingQuery } from "#/api/queries";
+import { keys, locationNamesQuery, recordingQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -39,7 +39,7 @@ export const Route = createFileRoute("/_app/$org/recordings/$recordingId")({
   loader: async ({ context, params }) => {
     const [recording] = await Promise.all([
       context.queryClient.ensureQueryData(recordingQuery(params.org, params.recordingId)),
-      context.queryClient.ensureQueryData(locationsQuery(params.org)),
+      context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
     ]);
     return { crumb: host(recording.url) };
   },
@@ -103,7 +103,7 @@ function RecordingPage() {
     // Live events refresh this; polling covers a dropped event stream.
     refetchInterval: (query) => (query.state.data && ACTIVE.has(query.state.data.status) ? 3000 : false),
   });
-  const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const location = locations.find((l) => l.id === recording.locationId)?.name ?? "the location";
   const active = ACTIVE.has(recording.status);
   const screen = useRef<ScreenHandle>(null);

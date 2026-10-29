@@ -68,7 +68,7 @@ function NewCheck() {
   }
 
   // Default to locations that have a runner, so a first check runs at once.
-  const online = locations.filter((l) => l.runnersOnline > 0).map((l) => l.id);
+  const online = locations.filter((l) => l.status === "online").map((l) => l.id);
   const initial = defaults(
     draft?.projectId ?? recording?.projectId ?? projects[0]?.id ?? "",
     recording ? [recording.locationId] : online.slice(0, 1),

@@ -54,15 +54,82 @@ export const locationsQuery = (org: string) =>
     staleTime: 15_000,
   });
 
+/** Every location work ever ran at, deleted ones too, for naming where past work ran. */
+export const locationNamesQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", "with-deleted"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/locations", { params: { path: { org }, query: { deleted: true } } })),
+    staleTime: 15_000,
+  });
+
+export const locationQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id } } })),
+  });
+
+/** Its runners, the ones revoked in the last 30 days after the rest. */
 export const runnersQuery = (org: string, location: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", location, "runners"],
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/locations/{id}/runners", {
-          params: { path: { org, id: location } },
+          params: { path: { org, id: location }, query: { revoked: true } },
         }),
       ),
+  });
+
+export const locationChecksQuery = (org: string, location: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "checks"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/locations/{id}/checks", { params: { path: { org, id: location } } })),
+  });
+
+export const locationQueueQuery = (org: string, location: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "queue"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/locations/{id}/queue", { params: { path: { org, id: location } } })),
+    refetchInterval: 15_000,
+  });
+
+export const locationSignalsQuery = (org: string, location: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "signals"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/locations/{id}/signals", { params: { path: { org, id: location } } })),
+    refetchInterval: 15_000,
+  });
+
+export const locationInstallQuery = (org: string, location: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "install"],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/locations/{id}/install", { params: { path: { org, id: location } } })),
+    staleTime: Infinity,
+  });
+
+/** Kept under its location's key, so a runner event refreshes it with the list. */
+export const runnerQuery = (org: string, location: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "runners", id],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/runners/{id}", { params: { path: { org, id } } })),
+  });
+
+export const runnerConnectionsQuery = (org: string, location: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "runners", id, "connections"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/runners/{id}/connections", { params: { path: { org, id } } })),
+  });
+
+export const runnerRunsQuery = (org: string, runner: string) =>
+  queryOptions({
+    queryKey: [...keys.runs(org), "runner", runner],
+    queryFn: () =>
+      load(api.GET("/api/v1/orgs/{org}/runs", { params: { path: { org }, query: { runner, limit: 10 } } })),
   });
 
 export const tunnelsQuery = (org: string, project: string, closed = false) =>
@@ -610,6 +677,8 @@ export type SlaReport = Schemas["SlaReport"];
 export type EscalationPolicy = Schemas["EscalationPolicy"];
 export type Location = Schemas["Location"];
 export type Runner = Schemas["Runner"];
+export type LocationCheck = Schemas["LocationCheck"];
+export type QueueDepth = Schemas["QueueDepth"];
 export type Tunnel = Schemas["Tunnel"];
 export type TunnelStream = Schemas["TunnelStream"];
 export type SuiteRunSummary = Schemas["SuiteRunSummary"];
