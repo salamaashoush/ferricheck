@@ -36,7 +36,7 @@ export function FilterBar({
 }) {
   return (
     <div role="search" className="mb-3 flex flex-wrap items-center gap-2 md:flex-nowrap md:contain-inline-size">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 md:flex-nowrap md:overflow-x-auto md:p-0.5">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 md:-m-0.5 md:flex-nowrap md:overflow-x-auto md:p-0.5">
         {children}
         {active > 0 && onClear && (
           <Button variant="ghost" className="shrink-0 text-muted-foreground" onClick={onClear}>

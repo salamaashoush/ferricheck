@@ -77,7 +77,7 @@ function Sessions() {
         {table(
           ended,
           "Recent sessions",
-          <EmptyState icon={MonitorPlay} title="Nothing yet" description="Ended sessions are kept for 30 days." />,
+          <EmptyState variant="inline" title="Nothing yet." description="Ended sessions are kept for 30 days." />,
         )}
       </Section>
     </Page>

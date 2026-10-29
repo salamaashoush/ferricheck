@@ -785,7 +785,7 @@ export function CheckForm({
         </div>
       </aside>
 
-      <ActionBar wide note={dirty ? "Unsaved changes" : undefined}>
+      <ActionBar wide dirty={dirty}>
         {onCancel && (
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
