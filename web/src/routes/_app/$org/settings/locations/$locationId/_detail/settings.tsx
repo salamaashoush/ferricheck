@@ -1,59 +1,33 @@
 import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
-import { api, errorMessage, unwrap } from "#/api/client";
-import type { Schemas } from "#/api/client";
+import { api, unwrap } from "#/api/client";
 import { keys, locationChecksQuery, locationQuery, orgQuery, secretsQuery } from "#/api/queries";
 import type { Location } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
-import { DataTable, aboveRowLink } from "#/components/app/data-table";
-import { ConfirmDialog, DialogField, FormDialog, Modal } from "#/components/app/dialog";
-import { EmptyState } from "#/components/app/empty-state";
-import { LocationHeader, locationTitle, plural } from "#/components/app/locations";
-import { TimeZonePicker } from "#/components/app/maintenance-form";
+import { ConfirmDialog, Modal } from "#/components/app/dialog";
+import { READ_ONLY, isAdmin, plural, useLocationPatch } from "#/components/app/locations";
+import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { SettingsCard, useDraft } from "#/components/app/settings";
-import { PageSkeleton } from "#/components/app/skeletons";
 import { TlsFields } from "#/components/app/tls-fields";
 import type { TlsValues } from "#/components/app/tls-fields";
-import { MultiSegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "#/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 
-export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/settings")({
+export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/_detail/settings")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(secretsQuery(params.org)),
-  head: ({ matches }) => ({ meta: [{ title: locationTitle(matches, "Settings") }] }),
-  pendingComponent: () => <PageSkeleton template="settings" />,
+  head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Location", "Settings") }] }),
+  pendingComponent: () => <PanelSkeleton shape="panel" />,
   component: LocationSettings,
 });
-
-type Window = Schemas["MinimumWindow"];
-type Schedule = Schemas["MinimumSchedule"];
-
-const READ_ONLY = "Only owners and admins can change this.";
-
-function usePatch(org: string, location: Location, success: string) {
-  return useAction(
-    (body: Schemas["LocationPatch"]) =>
-      unwrap(api.PATCH("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id: location.id } }, body })),
-    { success, invalidates: [[...keys.org(org), "locations"]], inline: true },
-  );
-}
 
 function General({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
   const router = useRouter();
   const { draft, update, dirty, commit } = useDraft({ name: location.name, region: location.region });
-  const save = usePatch(org, location, "Location saved");
+  const save = useLocationPatch(org, location, "Location saved");
   return (
     <SettingsCard
       id="general"
@@ -155,7 +129,7 @@ function OfflineAlert({ org, location, readOnly }: { org: string; location: Loca
     alerting: location.offlineAlertMinutes != null,
     minutes: location.offlineAlertMinutes ?? 10,
   });
-  const save = usePatch(org, location, "Offline alert saved");
+  const save = useLocationPatch(org, location, "Offline alert saved");
   return (
     <SettingsCard
       id="alert"
@@ -220,7 +194,7 @@ function Tls({ org, location, readOnly }: { org: string; location: Location; rea
   const secrets = useQuery(secretsQuery(org));
   const secretNames = (secrets.data ?? []).filter((s) => !s.projectId).map((s) => s.name);
   const { draft, setDraft, dirty, commit } = useDraft(tlsOf(location));
-  const save = usePatch(org, location, "TLS defaults saved");
+  const save = useLocationPatch(org, location, "TLS defaults saved");
   return (
     <SettingsCard
       id="tls"
@@ -249,242 +223,6 @@ function Tls({ org, location, readOnly }: { org: string; location: Location; rea
       errorTitle="TLS defaults not saved"
     >
       <TlsFields id={`location-${location.id}-tls`} value={draft} onChange={setDraft} secretNames={secretNames} />
-    </SettingsCard>
-  );
-}
-
-const DAYS = [
-  { value: "1", label: "Mon" },
-  { value: "2", label: "Tue" },
-  { value: "3", label: "Wed" },
-  { value: "4", label: "Thu" },
-  { value: "5", label: "Fri" },
-  { value: "6", label: "Sat" },
-  { value: "7", label: "Sun" },
-] as const;
-
-function days(window: Window): string {
-  const set = [...window.days].sort().join("");
-  if (set === "1234567") return "Every day";
-  if (set === "12345") return "Weekdays";
-  if (set === "67") return "Weekends";
-  return [...window.days]
-    .sort()
-    .map((day) => DAYS[day - 1]?.label)
-    .join(", ");
-}
-
-const blank = (): Window => ({ days: [1, 2, 3, 4, 5], start: "08:00", end: "18:00", workers: 1 });
-
-function WindowDialog({
-  open,
-  onOpenChange,
-  initial,
-  onSave,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initial?: Window;
-  onSave: (window: Window) => Promise<unknown>;
-}) {
-  const [draft, setDraft] = useState<Window>(initial ?? blank());
-  const [seen, setSeen] = useState(open);
-  if (open !== seen) {
-    setSeen(open);
-    if (open) setDraft(initial ?? blank());
-  }
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={initial ? "Edit window" : "Add a window"}
-      description="An autoscaler keeps at least this many runners up during the window, whatever the queue."
-      submitLabel={initial ? "Save window" : "Add window"}
-      errorTitle="Window not saved"
-      onSubmit={() => onSave({ ...draft, end: draft.end === "00:00" ? "24:00" : draft.end })}
-    >
-      <Field>
-        <FieldLabel>Days</FieldLabel>
-        <MultiSegmentedControl
-          label="Days"
-          items={DAYS.map((day) => ({ value: day.value, label: day.label }))}
-          value={draft.days.map(String) as (typeof DAYS)[number]["value"][]}
-          onChange={(next) => setDraft({ ...draft, days: next.map(Number) })}
-        />
-      </Field>
-      <div className="grid gap-5 sm:grid-cols-3">
-        <DialogField name="minimumSchedule.windows.0.start">
-          {(error) => (
-            <Field data-invalid={error ? true : undefined}>
-              <FieldLabel htmlFor="window-start">From</FieldLabel>
-              <Input
-                id="window-start"
-                type="time"
-                value={draft.start}
-                onChange={(e) => setDraft({ ...draft, start: e.target.value })}
-              />
-            </Field>
-          )}
-        </DialogField>
-        <DialogField name="minimumSchedule.windows.0.end">
-          {(error) => (
-            <Field data-invalid={error ? true : undefined}>
-              <FieldLabel htmlFor="window-end">To</FieldLabel>
-              <Input
-                id="window-end"
-                type="time"
-                value={draft.end === "24:00" ? "00:00" : draft.end}
-                onChange={(e) => setDraft({ ...draft, end: e.target.value })}
-              />
-            </Field>
-          )}
-        </DialogField>
-        <DialogField name="minimumSchedule.windows.0.workers">
-          {(error) => (
-            <Field data-invalid={error ? true : undefined}>
-              <FieldLabel htmlFor="window-workers">Runners</FieldLabel>
-              <Input
-                id="window-workers"
-                type="number"
-                min={0}
-                value={draft.workers}
-                onChange={(e) => setDraft({ ...draft, workers: Math.max(0, Number(e.target.value) || 0) })}
-              />
-            </Field>
-          )}
-        </DialogField>
-      </div>
-      <FieldDescription>
-        Read in the schedule&apos;s time zone. A window ending at 00:00 runs to midnight; split one that crosses
-        midnight in two.
-      </FieldDescription>
-    </FormDialog>
-  );
-}
-
-function WarmFloor({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
-  const schedule = location.minimumSchedule;
-  const save = usePatch(org, location, "Warm floor saved");
-  const [editing, setEditing] = useState<number | "new">();
-  const [removing, setRemoving] = useState<number>();
-  const write = (next: Schedule) => save.mutateAsync({ minimumSchedule: next });
-  const windows = schedule.windows.map((window, index) => ({ window, index }));
-  return (
-    <SettingsCard
-      id="warm-floor"
-      title="Warm floor"
-      description="Runners an autoscaler keeps up whatever the queue, by time of day, so a burst of scheduled checks never meets a location scaled to nothing."
-      hint={
-        readOnly
-          ? READ_ONLY
-          : `Asks for ${plural(location.desiredMinimum, "runner")} now. The location's signal reports it as desiredMinimum.`
-      }
-      readOnly={readOnly}
-      headerActions={
-        !readOnly && (
-          <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
-            <Plus /> Add window
-          </Button>
-        )
-      }
-      list={
-        <DataTable
-          bare
-          label="Warm floor windows"
-          rows={windows}
-          rowKey={(row) => String(row.index)}
-          empty={
-            <EmptyState
-              variant="inline"
-              title="No windows."
-              description="Without one an autoscaler may scale this location to nothing."
-            />
-          }
-          columns={[
-            { id: "days", header: "Days", grow: true, cell: ({ window }) => days(window) },
-            {
-              id: "from",
-              header: "From",
-              width: "w-24",
-              cell: ({ window }) => <span className="tabular-nums">{window.start}</span>,
-            },
-            {
-              id: "to",
-              header: "To",
-              width: "w-24",
-              cell: ({ window }) => <span className="tabular-nums">{window.end}</span>,
-            },
-            {
-              id: "workers",
-              header: "Runners",
-              align: "end",
-              width: "w-24",
-              cell: ({ window }) => window.workers,
-            },
-            {
-              id: "actions",
-              header: <span className="sr-only">Actions</span>,
-              width: "w-10",
-              className: aboveRowLink,
-              cell: ({ window, index }) =>
-                !readOnly && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Actions for ${days(window)}, ${window.start}`}
-                      >
-                        <MoreHorizontal />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => setEditing(index)}>
-                        <Pencil /> Edit…
-                      </DropdownMenuItem>
-                      <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(index)}>
-                        <Trash2 /> Delete…
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ),
-            },
-          ]}
-        />
-      }
-    >
-      <Field className="sm:max-w-sm">
-        <FieldLabel>Time zone</FieldLabel>
-        <TimeZonePicker
-          value={schedule.timezone}
-          onChange={(timezone) =>
-            void write({ ...schedule, timezone }).catch((error: unknown) => toast.error(errorMessage(error)))
-          }
-        />
-        <FieldDescription>Windows follow its clock, daylight saving included.</FieldDescription>
-      </Field>
-      <WindowDialog
-        open={editing !== undefined}
-        onOpenChange={(open) => !open && setEditing(undefined)}
-        initial={typeof editing === "number" ? schedule.windows[editing] : undefined}
-        onSave={(window) =>
-          write({
-            ...schedule,
-            windows:
-              typeof editing === "number"
-                ? schedule.windows.map((w, i) => (i === editing ? window : w))
-                : [...schedule.windows, window],
-          })
-        }
-      />
-      <ConfirmDialog
-        open={removing !== undefined}
-        onOpenChange={(open) => !open && setRemoving(undefined)}
-        title="Delete this window?"
-        description="An autoscaler stops keeping runners up for it."
-        action="Delete window"
-        onConfirm={() => write({ ...schedule, windows: schedule.windows.filter((_, i) => i !== removing) })}
-      />
     </SettingsCard>
   );
 }
@@ -613,14 +351,12 @@ function LocationSettings() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = isAdmin(organization);
   const readOnly = !admin || !location.private;
   return (
     <>
-      <LocationHeader org={org} location={location} active="Settings" admin={admin} />
       <General org={org} location={location} readOnly={readOnly} />
       <Isolation org={org} location={location} readOnly={readOnly} />
-      <WarmFloor org={org} location={location} readOnly={readOnly} />
       <OfflineAlert org={org} location={location} readOnly={readOnly} />
       <Tls org={org} location={location} readOnly={readOnly} />
       {!readOnly && <Pause org={org} location={location} />}

@@ -1,61 +1,26 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Server } from "lucide-react";
 import { api, unwrap } from "#/api/client";
-import type { Schemas } from "#/api/client";
-import {
-  keys,
-  locationChecksQuery,
-  locationInstallQuery,
-  locationQuery,
-  locationQueueQuery,
-  locationSignalsQuery,
-  orgQuery,
-} from "#/api/queries";
-import type { Location, LocationCheck, QueueDepth } from "#/api/queries";
-import { CodeBlock } from "#/components/app/code-block";
-import { DataTable, rowLink } from "#/components/app/data-table";
+import { keys, locationInstallQuery, locationQuery, locationQueueQuery, orgQuery } from "#/api/queries";
+import type { Location, QueueDepth } from "#/api/queries";
+import { DetailTabs } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { KeyValue } from "#/components/app/key-value";
-import { LocationHeader, locationTitle, UpgradeModal, load, plural } from "#/components/app/locations";
+import { LocationHeader, UpgradeModal, isAdmin, load, needs, plural } from "#/components/app/locations";
 import { Panel } from "#/components/app/page";
-import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { ago } from "#/lib/format";
 
-export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/")({
-  head: ({ matches }) => ({ meta: [{ title: locationTitle(matches) }] }),
+export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/_detail")({
   pendingComponent: () => <PageSkeleton template="settings" />,
-  component: Overview,
+  component: LocationDetail,
 });
-
-const KINDS: Record<Schemas["JobKind"], string> = {
-  run: "Check run",
-  trial: "Check test",
-  explore: "AI draft",
-  recording: "Recording",
-  suite: "Suite unit",
-  session: "Browser session",
-};
-
-const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
-
-/** What a group of waiting work needs, in words. */
-function needs(row: QueueDepth): string {
-  const parts = [KINDS[row.kind]];
-  const browsers = row.browsers?.length ? row.browsers : row.browser ? [row.browser] : [];
-  if (browsers.length > 0) parts.push(browsers.map((b) => BROWSERS[b] ?? b).join(" and "));
-  if (row.labels.length > 0) parts.push(`labels ${row.labels.join(", ")}`);
-  if (row.isolation === "sandbox") parts.push("sandboxed");
-  return parts.join(", ");
-}
 
 /** The one thing about the location that needs a look, if anything does. */
 function Condition({
@@ -149,170 +114,11 @@ function Condition({
   return null;
 }
 
-function WaitingWork({
-  queue,
-  online,
-}: {
-  queue: { data?: QueueDepth[]; isPending: boolean; error: Error | null };
-  online: boolean;
-}) {
-  return (
-    <SettingsCard
-      id="waiting"
-      title="Waiting work"
-      description="Work due here that no runner has taken yet, by what it needs."
-      list={
-        <DataTable
-          bare
-          density="compact"
-          label="Waiting work"
-          rows={queue.data}
-          loading={queue.isPending}
-          error={queue.error}
-          rowKey={(row) => `${row.kind}-${row.browser}-${row.browsers?.join()}-${row.labels.join()}-${row.priority}`}
-          empty={<EmptyState variant="inline" title="Nothing waiting." description="Runners here keep up." />}
-          columns={[
-            { id: "needs", header: "Needs", grow: true, cell: (row) => needs(row) },
-            {
-              id: "queued",
-              header: "Queued",
-              align: "end",
-              width: "w-20",
-              cell: (row) => <span className="tabular-nums">{row.queued}</span>,
-            },
-            {
-              id: "oldest",
-              header: "Waiting since",
-              align: "end",
-              hideBelow: "sm",
-              cell: (row) =>
-                row.oldestDueAt ? <Timestamp iso={row.oldestDueAt} className="text-muted-foreground" /> : "",
-            },
-            {
-              id: "runner",
-              header: "A runner here",
-              width: "w-36",
-              cell: (row) =>
-                !online ? (
-                  <span className="text-muted-foreground">None online</span>
-                ) : row.satisfiable ? (
-                  <span className="text-muted-foreground">Can run it</span>
-                ) : (
-                  <StatusBadge status="degraded" label="None can" />
-                ),
-            },
-          ]}
-        />
-      }
-    />
-  );
-}
-
-function Scaling({ org, location }: { org: string; location: Location }) {
-  const signals = useQuery(locationSignalsQuery(org, location.id));
-  // The server cannot know the address the browser used; fill it in after hydration.
-  const [origin, setOrigin] = useState("https://ferricheck.example.com");
-  useEffect(() => setOrigin(window.location.origin), []);
-  const signal = signals.data;
-  return (
-    <SettingsCard
-      id="scaling"
-      title="Scaling"
-      description="What an autoscaler reads for this location: how many runners it should run now, never fewer than the warm floor."
-      hint={
-        <Link
-          to="/$org/settings/locations/$locationId/settings"
-          params={{ org, locationId: location.id }}
-          hash="warm-floor"
-          className="text-link hover:underline"
-        >
-          Set the warm floor
-        </Link>
-      }
-    >
-      <KeyValue
-        columns={2}
-        items={[
-          { label: "Runners online", value: signal ? signal.workers : "…" },
-          { label: "Runners wanted now", value: signal ? signal.desiredWorkers : "…" },
-          { label: "Warm floor now", value: location.desiredMinimum },
-          {
-            label: "Free job slots",
-            value: signal ? load(signal.slots.cpu.free, signal.slots.cpu.total) : "…",
-          },
-        ]}
-      />
-      <div className="flex flex-col gap-1.5">
-        <span className="type-label text-faint">Signal for KEDA or your autoscaler</span>
-        <CodeBlock code={`${origin}/api/v1/orgs/${org}/locations/${location.id}/signals`} wrap label="Copy URL" />
-      </div>
-    </SettingsCard>
-  );
-}
-
-function Checks({ org, location }: { org: string; location: Location }) {
-  const checks = useQuery(locationChecksQuery(org, location.id));
-  return (
-    <SettingsCard
-      id="checks"
-      title="Checks here"
-      description="This organization's checks that run at this location."
-      hint={
-        location.private && location.exclusiveChecks > 0
-          ? `${plural(location.exclusiveChecks, "check")} ${location.exclusiveChecks === 1 ? "runs" : "run"} nowhere else, so the location cannot be deleted until ${location.exclusiveChecks === 1 ? "it moves" : "they move"}.`
-          : undefined
-      }
-      list={
-        <DataTable<LocationCheck>
-          bare
-          label="Checks here"
-          rows={checks.data}
-          loading={checks.isPending}
-          error={checks.error}
-          onRetry={() => void checks.refetch()}
-          rowKey={(check) => check.id}
-          empty={<EmptyState variant="inline" title="No check runs here yet." />}
-          columns={[
-            {
-              id: "name",
-              header: "Check",
-              grow: true,
-              cell: (check) => (
-                <span className="flex min-w-0 items-center gap-2">
-                  <Link
-                    to="/$org/checks/$checkId"
-                    params={{ org, checkId: check.id }}
-                    className={`truncate ${rowLink}`}
-                  >
-                    {check.name}
-                  </Link>
-                  {!check.enabled && <StatusBadge status="paused" className="shrink-0" />}
-                </span>
-              ),
-            },
-            {
-              id: "where",
-              header: "Locations",
-              width: "w-36",
-              cell: (check) =>
-                check.exclusive ? (
-                  <span>Only here</span>
-                ) : (
-                  <span className="text-muted-foreground">Also elsewhere</span>
-                ),
-            },
-          ]}
-        />
-      }
-    />
-  );
-}
-
-function Overview() {
+function LocationDetail() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = isAdmin(organization);
   const manage = admin && location.private;
   const queue = useQuery({ ...locationQueueQuery(org, locationId), enabled: admin });
   const install = useQuery({ ...locationInstallQuery(org, locationId), enabled: manage });
@@ -333,9 +139,10 @@ function Overview() {
     .filter((at): at is string => Boolean(at))
     .sort()[0];
   const noRunners = location.private && location.runnersTotal === 0;
+  const params = { org, locationId };
   return (
     <>
-      <LocationHeader org={org} location={location} active="Overview" admin={admin} />
+      <LocationHeader org={org} location={location} admin={admin} />
       {noRunners ? (
         <Panel>
           <EmptyState
@@ -345,7 +152,7 @@ function Overview() {
             action={
               manage && (
                 <Button asChild size="sm">
-                  <Link to="/$org/settings/locations/$locationId/runners/new" params={{ org, locationId }}>
+                  <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
                     Add a runner
                   </Link>
                 </Button>
@@ -392,9 +199,40 @@ function Overview() {
           />
         </div>
       )}
-      {admin && !noRunners && <WaitingWork queue={queue} online={location.runnersOnline > 0} />}
-      {location.private && !noRunners && <Scaling org={org} location={location} />}
-      <Checks org={org} location={location} />
+      <DetailTabs
+        label="Location"
+        tabs={[
+          { label: "Checks", to: "/$org/settings/locations/$locationId", params, count: location.checks },
+          {
+            label: "Runners",
+            to: "/$org/settings/locations/$locationId/runners",
+            params,
+            count: location.runnersTotal,
+            hidden: !location.private,
+          },
+          {
+            label: "Queue",
+            to: "/$org/settings/locations/$locationId/queue",
+            params,
+            count: location.queued,
+            hidden: !admin,
+          },
+          {
+            label: "Scaling",
+            to: "/$org/settings/locations/$locationId/scaling",
+            params,
+            hidden: !location.private,
+          },
+          {
+            label: "Settings",
+            to: "/$org/settings/locations/$locationId/settings",
+            params,
+            hidden: !location.private,
+          },
+        ]}
+      >
+        <Outlet />
+      </DetailTabs>
       {manage && install.data && (
         <UpgradeModal
           open={upgrading}

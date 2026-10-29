@@ -2,11 +2,12 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
-import type { Location, Runner } from "#/api/queries";
+import type { Location, QueueDepth, Runner } from "#/api/queries";
 import { CodeBlock, CopyButton } from "#/components/app/code-block";
 import { ConfirmDialog, DialogField, FormDialog, Modal } from "#/components/app/dialog";
-import { PageHeader, PageTabs } from "#/components/app/page";
+import { PageHeader } from "#/components/app/page";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
@@ -23,15 +24,6 @@ import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Switch } from "#/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
-
-/** The page title of a location's view, named after the location its route loaded. */
-export function locationTitle(matches: { loaderData?: unknown }[], view?: string): string {
-  const name = matches
-    .map((match) => (match.loaderData as { crumb?: string } | undefined)?.crumb)
-    .filter(Boolean)
-    .at(-1);
-  return `${view ? `${view} of ` : ""}${name ?? "Location"} · ferricheck`;
-}
 
 /** Written in the help wherever status shows, so the word has one meaning. */
 export const ONLINE_RULE = "Online means it called in within the last 2 minutes.";
@@ -95,62 +87,71 @@ export function LocationId({ slug }: { slug: string }) {
   );
 }
 
-/** The header every view of one location shares, and its tabs. */
-export function LocationHeader({
-  org,
-  location,
-  active,
-  admin,
-}: {
-  org: string;
-  location: Location;
-  active: "Overview" | "Runners" | "Settings";
-  admin: boolean;
-}) {
+/** The header every view of one location shares. */
+export function LocationHeader({ org, location, admin }: { org: string; location: Location; admin: boolean }) {
   const params = { org, locationId: location.id };
   const manage = location.private && admin;
   return (
-    <>
-      <PageHeader
-        lead={<StatusDot status={location.status} tone={locationTone(location)} className="size-2.5" />}
-        title={location.name}
-        badge={<Badge variant="outline">{location.private ? "Private" : "Shared"}</Badge>}
-        meta={[
-          <LocationStatus key="status" location={location} />,
-          <LocationId key="id" slug={location.slug} />,
-          location.region || null,
-          plural(location.checks, "check"),
-          location.isolation === "sandbox" ? "Sandboxed" : null,
-        ]}
-        description={
-          location.private ? undefined : "Run by this server's operator for every organization. You see your own work."
-        }
-        actions={
-          manage && (
-            <Button asChild>
-              <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
-                <Plus /> Add a runner
-              </Link>
-            </Button>
-          )
-        }
-      />
-      {location.private && (
-        <PageTabs
-          active={active}
-          tabs={[
-            { label: "Overview", to: "/$org/settings/locations/$locationId", params },
-            {
-              label: "Runners",
-              to: "/$org/settings/locations/$locationId/runners",
-              params,
-              count: location.runnersTotal,
-            },
-            { label: "Settings", to: "/$org/settings/locations/$locationId/settings", params },
-          ]}
-        />
-      )}
-    </>
+    <PageHeader
+      lead={<StatusDot status={location.status} tone={locationTone(location)} className="size-2.5" />}
+      title={location.name}
+      badge={<Badge variant="outline">{location.private ? "Private" : "Shared"}</Badge>}
+      meta={[
+        <LocationStatus key="status" location={location} />,
+        <LocationId key="id" slug={location.slug} />,
+        location.region || null,
+        plural(location.checks, "check"),
+        location.isolation === "sandbox" ? "Sandboxed" : null,
+      ]}
+      description={
+        location.private ? undefined : "Run by this server's operator for every organization. You see your own work."
+      }
+      actions={
+        manage && (
+          <Button asChild>
+            <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
+              <Plus /> Add a runner
+            </Link>
+          </Button>
+        )
+      }
+    />
+  );
+}
+
+const JOB_KINDS: Record<Schemas["JobKind"], string> = {
+  run: "Check run",
+  trial: "Check test",
+  explore: "AI draft",
+  recording: "Recording",
+  suite: "Suite unit",
+  session: "Browser session",
+};
+
+const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+
+/** What a group of waiting work needs, in words. */
+export function needs(row: QueueDepth): string {
+  const parts = [JOB_KINDS[row.kind]];
+  const browsers = row.browsers?.length ? row.browsers : row.browser ? [row.browser] : [];
+  if (browsers.length > 0) parts.push(browsers.map((b) => BROWSERS[b] ?? b).join(" and "));
+  if (row.labels.length > 0) parts.push(`labels ${row.labels.join(", ")}`);
+  if (row.isolation === "sandbox") parts.push("sandboxed");
+  return parts.join(", ");
+}
+
+export const READ_ONLY = "Only owners and admins can change this.";
+
+/** Who may change a location: owners and admins of an unrestricted organization. */
+export function isAdmin(organization: { restricted: boolean; role: string }): boolean {
+  return !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+}
+
+export function useLocationPatch(org: string, location: Location, success: string) {
+  return useAction(
+    (body: Schemas["LocationPatch"]) =>
+      unwrap(api.PATCH("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id: location.id } }, body })),
+    { success, invalidates: [[...keys.org(org), "locations"]], inline: true },
   );
 }
 

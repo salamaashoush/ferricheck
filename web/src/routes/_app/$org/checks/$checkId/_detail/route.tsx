@@ -1,10 +1,9 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, Pencil, Zap } from "lucide-react";
+import { Link, Outlet, createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { ArrowRight, Pencil, Zap } from "lucide-react";
 import { z } from "zod";
 import {
   checkQuery,
-  checkRunsQuery,
   checkStatsQuery,
   checkTestsQuery,
   environmentsQuery,
@@ -13,10 +12,9 @@ import {
   visualComparisonsQuery,
   vitalsQuery,
 } from "#/api/queries";
-import type { Check, CheckTest } from "#/api/queries";
+import type { Check } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
-import { CheckHistory } from "#/components/app/check-history";
 import {
   ChartLegend,
   LatencyChart,
@@ -28,242 +26,38 @@ import {
   vitalsLegend,
 } from "#/components/app/charts";
 import { checkTarget, schedule } from "#/components/app/check-columns";
-import { CodeBlock } from "#/components/app/code-block";
-import { DataTable, rowLink } from "#/components/app/data-table";
-import { EmptyState } from "#/components/app/empty-state";
+import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { KeyValue } from "#/components/app/key-value";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
-import { RunsTable } from "#/components/app/runs-table";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, TEXT, kindLabel } from "#/components/app/status";
-import { testTitle } from "#/components/app/suites";
-import { Timestamp } from "#/components/app/time";
+import { FLAKY_PERCENT, KindIcon, StatusBadge, StatusDot, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
-import { count, interval, ms, percent, when } from "#/lib/format";
+import { count, ms, percent, when } from "#/lib/format";
 
 const WINDOWS = ["24h", "7d", "30d", "90d"] as const;
+const SHARED = ["window"] as const;
 
-export const Route = createFileRoute("/_app/$org/checks/$checkId/")({
-  validateSearch: z.object({
-    window: z.enum(WINDOWS).default("24h"),
-    runs: z.enum(["all", "failures", "flaky"]).default("all"),
-  }),
+export const Route = createFileRoute("/_app/$org/checks/$checkId/_detail")({
+  validateSearch: z.object({ window: z.enum(WINDOWS).default("24h") }),
+  search: { middlewares: [stripSearchParams({ window: "24h" })] },
   loaderDeps: ({ search }) => ({ window: search.window }),
+  // ensureQueryData answers from the cache, so the loader re-running on every
+  // tab switch never refetches what the header and summary already show.
   loader: async ({ context, params, deps }) => {
+    const queries = context.queryClient;
     const [check] = await Promise.all([
-      context.queryClient.ensureQueryData(checkQuery(params.org, params.checkId)),
-      context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
-      context.queryClient.prefetchQuery(checkStatsQuery(params.org, params.checkId, deps.window)),
+      queries.ensureQueryData(checkQuery(params.org, params.checkId)),
+      queries.ensureQueryData(locationNamesQuery(params.org)),
+      queries.ensureQueryData(checkStatsQuery(params.org, params.checkId, deps.window)).catch(() => undefined),
     ]);
-    if (check.tunnelId) await context.queryClient.prefetchQuery(tunnelQuery(params.org, check.tunnelId));
-    return { name: check.name };
+    if (check.tunnelId) await queries.ensureQueryData(tunnelQuery(params.org, check.tunnelId)).catch(() => undefined);
   },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.name ?? "Check"} · ferricheck` }] }),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: CheckDetail,
 });
-
-function AssertionList({ assertions }: { assertions: Schemas["Assertion"][] }) {
-  if (assertions.length === 0) return null;
-  return (
-    <div>
-      <div className="mb-1 type-label text-faint">Fails when any of these does not hold</div>
-      <ul className="flex flex-col gap-1">
-        {assertions.map((a, i) => (
-          <li key={i} className="font-mono type-meta">
-            {a.source.replaceAll("_", " ")} {a.property && <span className="text-muted-foreground">{a.property} </span>}
-            {a.comparison.replaceAll("_", " ")} {a.target}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Definition({ check }: { check: Check }) {
-  switch (check.kind) {
-    case "http":
-      return (
-        <div className="flex flex-col gap-4">
-          <KeyValue
-            columns={2}
-            items={[
-              {
-                label: "Request",
-                value: (
-                  <span className="font-mono type-meta break-all">{`${check.config.method ?? "GET"} ${check.config.url}`}</span>
-                ),
-              },
-              { label: "Timeout", value: ms(check.timeoutMs) },
-            ]}
-          />
-          <AssertionList assertions={check.config.assertions ?? []} />
-        </div>
-      );
-    case "tcp":
-      return (
-        <div className="flex flex-col gap-4">
-          <KeyValue
-            columns={2}
-            items={[
-              {
-                label: "Address",
-                value: <span className="font-mono type-meta">{`${check.config.host}:${check.config.port}`}</span>,
-              },
-              { label: "Timeout", value: ms(check.timeoutMs) },
-              ...(check.config.send
-                ? [
-                    {
-                      label: "Sends",
-                      value: <span className="font-mono type-meta break-all">{check.config.send}</span>,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-          <AssertionList assertions={check.config.assertions ?? []} />
-        </div>
-      );
-    case "browser":
-      return <CodeBlock code={check.config.script} language="typescript" label="Copy script" />;
-    case "performance":
-      return (
-        <KeyValue
-          columns={2}
-          items={[
-            { label: "Page", value: <span className="font-mono type-meta break-all">{check.config.url}</span> },
-            { label: "Device", value: <span className="capitalize">{check.config.device ?? "desktop"}</span> },
-            {
-              label: "Budgets",
-              value:
-                (check.config.budgets ?? [])
-                  .map((b) => `${b.metric.replace("_", " ").toUpperCase()} at most ${b.max}`)
-                  .join(", ") || "None",
-            },
-          ]}
-        />
-      );
-    case "dns":
-      return (
-        <div className="flex flex-col gap-4">
-          <KeyValue
-            columns={2}
-            items={[
-              {
-                label: "Query",
-                value: (
-                  <span className="font-mono type-meta break-all">{`${check.config.recordType ?? "A"} ${check.config.name}`}</span>
-                ),
-              },
-              {
-                label: "Asks",
-                value: check.config.nameserver ? (
-                  <span className="font-mono type-meta">{check.config.nameserver}</span>
-                ) : (
-                  "The runner's resolver"
-                ),
-              },
-            ]}
-          />
-          <AssertionList assertions={check.config.assertions ?? []} />
-        </div>
-      );
-    case "ssl":
-      return (
-        <div className="flex flex-col gap-4">
-          <KeyValue
-            columns={2}
-            items={[
-              {
-                label: "Server",
-                value: (
-                  <span className="font-mono type-meta">{`${check.config.host}:${check.config.port ?? 443}`}</span>
-                ),
-              },
-              { label: "Verifies as", value: check.config.serverName ?? check.config.host },
-            ]}
-          />
-          <AssertionList assertions={check.config.assertions ?? []} />
-        </div>
-      );
-    case "accessibility": {
-      const limits = check.config.maxViolations;
-      const allowed = (["critical", "serious", "moderate", "minor"] as const)
-        .filter((impact) => limits?.[impact] != null)
-        .map((impact) => `${impact} at most ${limits?.[impact]}`)
-        .join(", ");
-      const quality = check.config.pageQuality;
-      return (
-        <KeyValue
-          columns={2}
-          items={[
-            { label: "Page", value: <span className="font-mono type-meta break-all">{check.config.url}</span> },
-            { label: "Device", value: check.config.device ?? "Desktop" },
-            {
-              label: "Standards",
-              value: (check.config.tags ?? []).length > 0 ? (check.config.tags ?? []).join(", ") : "Every rule",
-            },
-            { label: "Violations allowed", value: allowed || "Any number" },
-            ...((check.config.ignoreRules ?? []).length > 0
-              ? [
-                  {
-                    label: "Ignores",
-                    value: <span className="font-mono type-meta">{(check.config.ignoreRules ?? []).join(", ")}</span>,
-                  },
-                ]
-              : []),
-            ...(quality
-              ? [
-                  {
-                    label: "Page quality",
-                    value:
-                      [
-                        quality.seo != null && `SEO at least ${quality.seo}`,
-                        quality.bestPractices != null && `best practices at least ${quality.bestPractices}`,
-                      ]
-                        .filter(Boolean)
-                        .join(", ") || "Reported",
-                  },
-                ]
-              : []),
-          ]}
-        />
-      );
-    }
-    case "multistep":
-      return (
-        <ol className="flex flex-col gap-2">
-          {check.config.steps.map((step, i) => (
-            <li key={i} className="flex flex-col gap-0.5">
-              <span>
-                <span className="mr-2 text-faint tabular-nums">{i + 1}</span>
-                {step.name}
-              </span>
-              <span className="pl-5 font-mono type-meta break-all text-muted-foreground">
-                {`${step.method ?? "GET"} ${step.url}`}
-                {(step.extract ?? []).length > 0 && `, sets ${(step.extract ?? []).map((e) => e.name).join(", ")}`}
-              </span>
-            </li>
-          ))}
-        </ol>
-      );
-    case "heartbeat":
-      return check.pingUrl ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-muted-foreground">
-            Expected every {interval(check.config.periodSeconds)}, with {check.config.graceSeconds ?? 0} seconds grace.
-            Ping this URL when your job succeeds, or <code className="font-mono type-meta">/fail</code> after it when it
-            fails.
-          </p>
-          <CodeBlock code={`curl -fsS --retry 3 ${check.pingUrl}`} label="Copy command" />
-        </div>
-      ) : null;
-  }
-}
 
 /** One entry per day for the last 90, so days without runs show as no data. */
 function ninetyDays(series: Schemas["Point"][]) {
@@ -289,26 +83,22 @@ function where(check: Check) {
 
 function CheckDetail() {
   const { org, checkId } = Route.useParams();
-  const { window, runs: runFilter } = Route.useSearch();
+  const { window } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: check } = useSuspenseQuery(checkQuery(org, checkId));
-  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const stats = useQuery(checkStatsQuery(org, checkId, window));
   const history = useQuery(checkStatsQuery(org, checkId, "90d"));
   const vitals = useQuery({ ...vitalsQuery(org, checkId, window), enabled: check.kind === "performance" });
-  const runs = useInfiniteQuery(checkRunsQuery(org, checkId, runFilter));
   const tests = useQuery({ ...checkTestsQuery(org, checkId), enabled: check.kind === "browser" });
   const visual = useQuery({ ...visualComparisonsQuery(org, { check: checkId }), enabled: check.kind === "browser" });
   const unreviewed = visual.data?.summary.unreviewed ?? 0;
   const { runNow } = useCheckActions(org, check);
-  const locationName = new Map(locations.map((l) => [l.id, l.name]));
   const environment = useQuery({ ...environmentsQuery(org), enabled: Boolean(check.environmentId) }).data?.find(
     (e) => e.id === check.environmentId,
   );
   const tunnel = useQuery({ ...tunnelQuery(org, check.tunnelId ?? ""), enabled: Boolean(check.tunnelId) }).data;
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
   const daily = window === "30d" || window === "90d";
-  const perLocation = new Map((stats.data?.locations ?? []).map((l) => [l.locationId, l]));
   const total = stats.data?.total;
   const days = ninetyDays(history.data?.series ?? []);
 
@@ -514,193 +304,31 @@ function CheckDetail() {
         </Panel>
       </Section>
 
-      <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {check.kind !== "heartbeat" && (
-          <Section id="locations" title="Locations">
-            <DataTable
-              label="Locations"
-              rows={check.locations}
-              rowKey={(id) => id}
-              columns={locationColumns(check, locationName, perLocation)}
-            />
-          </Section>
-        )}
-        <div className={check.kind === "heartbeat" ? "lg:col-span-2" : undefined}>
-          <Section
-            id="definition"
-            title="Definition"
-            actions={
-              <Link
-                to="/$org/checks/$checkId/edit"
-                params={{ org, checkId }}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                Edit
-              </Link>
-            }
-          >
-            <Panel className="p-4">
-              <Definition check={check} />
-            </Panel>
-          </Section>
-        </div>
-      </div>
-
-      {check.kind === "browser" && (tests.data?.length ?? 0) > 0 && (
-        <Section
-          id="tests"
-          title="Tests"
-          description="Each test in the script over the check's latest 50 runs. Flaky means it failed, then passed on a retry."
-          actions={
-            (visual.data?.summary.total ?? 0) > 0 && (
-              <Button variant="outline" asChild>
-                <Link to="/$org/checks/$checkId/visual" params={{ org, checkId }}>
-                  Visual review
-                </Link>
-              </Button>
-            )
-          }
-        >
-          <DataTable<CheckTest>
-            label="Tests"
-            density="compact"
-            rows={tests.data}
-            rowKey={(test) => test.testId}
-            columns={[
-              { id: "latest", header: "Latest", width: "w-28", cell: (test) => <StatusBadge status={test.latest} /> },
-              {
-                id: "test",
-                header: "Test",
-                grow: true,
-                cell: (test) => (
-                  <Link
-                    to="/$org/suites/tests/$testId"
-                    params={{ org, testId: test.testId }}
-                    className={`truncate ${rowLink}`}
-                  >
-                    {testTitle(test.titlePath)}
-                  </Link>
-                ),
-              },
-              {
-                id: "flaky",
-                header: "Flake rate",
-                align: "end",
-                cell: (test) => (
-                  <span className={test.stats.flakeRate * 100 >= FLAKY_PERCENT ? TEXT.warn : "text-muted-foreground"}>
-                    {percent(test.stats.flakeRate * 100)}
-                  </span>
-                ),
-              },
-              {
-                id: "failed",
-                header: "Failed",
-                align: "end",
-                hideBelow: "sm",
-                cell: (test) => (test.stats.failed > 0 ? count(test.stats.failed) : null),
-              },
-              { id: "runs", header: "Runs", align: "end", hideBelow: "md", cell: (test) => count(test.stats.runs) },
-              { id: "median", header: "Median", align: "end", cell: (test) => ms(test.stats.medianMs) },
-            ]}
-          />
-        </Section>
-      )}
-
-      <Section id="history" title="History" description="Every saved definition, newest first.">
-        <CheckHistory org={org} check={check} />
-      </Section>
-
-      <Section
-        id="runs"
-        title="Recent runs"
-        actions={
-          <SegmentedControl
-            label="Runs"
-            size="sm"
-            value={runFilter}
-            onChange={(value) => navigate({ search: (prev) => ({ ...prev, runs: value }), replace: true })}
-            items={[
-              { value: "all", label: "All" },
-              { value: "failures", label: "Failures" },
-              { value: "flaky", label: "Flaky" },
-            ]}
-          />
-        }
+      <DetailTabs
+        label="Check"
+        shared={SHARED}
+        tabs={[
+          { label: "Runs", to: "/$org/checks/$checkId", params: { org, checkId } },
+          {
+            label: "Locations",
+            to: "/$org/checks/$checkId/locations",
+            params: { org, checkId },
+            count: check.locations.length,
+            hidden: check.kind === "heartbeat",
+          },
+          { label: "Definition", to: "/$org/checks/$checkId/definition", params: { org, checkId } },
+          {
+            label: "Tests",
+            to: "/$org/checks/$checkId/tests",
+            params: { org, checkId },
+            count: tests.data?.length,
+            hidden: check.kind !== "browser",
+          },
+          { label: "History", to: "/$org/checks/$checkId/history", params: { org, checkId } },
+        ]}
       >
-        <RunsTable
-          org={org}
-          runs={runs.data?.pages.flatMap((page) => page.items)}
-          locationName={locationName}
-          loading={runs.isPending}
-          error={runs.error}
-          onRetry={() => void runs.refetch()}
-          pages={{
-            hasMore: !!runs.hasNextPage,
-            loading: runs.isFetchingNextPage,
-            onLoad: () => void runs.fetchNextPage(),
-          }}
-          empty={
-            <EmptyState
-              icon={Activity}
-              title={
-                runFilter === "failures" ? "No failed runs" : runFilter === "flaky" ? "No flaky runs" : "No runs yet"
-              }
-              description={
-                runFilter === "failures"
-                  ? "Every run in the history passed."
-                  : runFilter === "flaky"
-                    ? "No run has needed a retry to pass."
-                    : check.kind === "heartbeat"
-                      ? "A run is recorded each time the job pings, or misses its deadline."
-                      : "The first run starts within one interval, or now with Run now."
-              }
-            />
-          }
-        />
-      </Section>
+        <Outlet />
+      </DetailTabs>
     </Page>
   );
-}
-
-function locationColumns(
-  check: Check,
-  locationName: Map<string, string>,
-  perLocation: Map<string, Schemas["LocationStats"]>,
-) {
-  const state = (id: string) => check.states.find((s) => s.locationId === id);
-  return [
-    {
-      id: "location",
-      header: "Location",
-      cell: (id: string) => <span className="font-medium">{locationName.get(id) ?? "Unknown"}</span>,
-    },
-    { id: "status", header: "Status", cell: (id: string) => <StatusBadge status={state(id)?.status ?? "pending"} /> },
-    {
-      id: "uptime",
-      header: "Uptime",
-      align: "end" as const,
-      cell: (id: string) => percent(perLocation.get(id)?.uptime),
-    },
-    {
-      id: "p95",
-      header: "p95",
-      align: "end" as const,
-      hideBelow: "sm" as const,
-      cell: (id: string) => ms(perLocation.get(id)?.p95Ms),
-    },
-    {
-      id: "last",
-      header: "Last run",
-      align: "end" as const,
-      hideBelow: "md" as const,
-      cell: (id: string) => {
-        const s = state(id);
-        return s ? (
-          <Timestamp iso={s.lastRunAt} className="text-muted-foreground" />
-        ) : (
-          <span className="text-faint">Pending</span>
-        );
-      },
-    },
-  ];
 }

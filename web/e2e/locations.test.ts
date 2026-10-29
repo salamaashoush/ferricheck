@@ -113,7 +113,9 @@ test("a runner and its location can be renamed and paused, and both resume", asy
     .getByRole("button", { name: "Pause location" })
     .click();
   await expect(page.getByText("Head office paused")).toBeVisible();
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Overview" }).click();
+  const checksTab = page.getByRole("navigation", { name: "Location" }).getByRole("link", { name: /^Checks/ });
+  await checksTab.click();
+  await expect(page.getByText("No check runs here yet")).toBeVisible();
   await expect(
     page.getByText("Scheduled checks here are skipped without alerting, and work asked for here is refused."),
   ).toBeVisible();
