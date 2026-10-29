@@ -49,7 +49,12 @@ function RunLink({ org, testId, run }: { org: string; testId: string; run: Histo
   }
   if (run.runId) {
     return (
-      <Link to="/$org/runs/$runId" params={{ org, runId: run.runId }} search={{ test: testId }} className={className}>
+      <Link
+        to="/$org/runs/$runId/tests"
+        params={{ org, runId: run.runId }}
+        search={{ test: testId }}
+        className={className}
+      >
         <Timestamp iso={run.createdAt} />
       </Link>
     );

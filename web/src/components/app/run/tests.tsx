@@ -3,7 +3,7 @@ import { cn } from "cn";
 import type { SuiteAttempt, SuiteTest } from "#/api/queries";
 import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
-import { Section } from "#/components/app/page";
+import { PanelToolbar } from "#/components/app/detail-tabs";
 import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
 import { Attempts, testTitle } from "#/components/app/suites";
 import { Button } from "#/components/ui/button";
@@ -84,15 +84,14 @@ export function RunTests({
     { id: "duration", header: "Duration", align: "end", cell: (test) => ms(test.durationMs) },
   ];
   return (
-    <Section
-      id="tests"
-      title="Tests"
-      description={
-        retried
-          ? "Each test with its attempts across this run's retries. Select one for its files."
-          : "Select a test for its files and its history."
-      }
-    >
+    <>
+      <PanelToolbar
+        description={
+          retried
+            ? "Each test with its attempts across this run's retries. Select one for its files."
+            : "Select a test for its files and its history."
+        }
+      />
       <DataTable label="Tests" density="compact" rows={tests} rowKey={(test) => test.testId} columns={columns} />
       <Sheet open={!!open} onOpenChange={(next) => !next && onSelect(undefined)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
@@ -119,6 +118,6 @@ export function RunTests({
           )}
         </SheetContent>
       </Sheet>
-    </Section>
+    </>
   );
 }

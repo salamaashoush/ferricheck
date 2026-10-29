@@ -59,6 +59,10 @@ test("a failed browser run opens on its failing step, frame and requests", async
   await expect(frame).toBeVisible();
   await expect.poll(() => frame.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 
+  await page
+    .getByRole("navigation", { name: "Run" })
+    .getByRole("link", { name: /^Network/ })
+    .click();
   const requests = page.getByRole("table", { name: "Requests" });
   await expect(requests.getByText("/readyz")).toBeVisible();
   await expect(requests.getByText("200")).toBeVisible();
@@ -111,6 +115,10 @@ test.describe('account', () => {
     .toBe("failed");
 
   await open(page, `/${org}/runs/${run!.id}`);
+  await page
+    .getByRole("navigation", { name: "Run" })
+    .getByRole("link", { name: /^Tests/ })
+    .click();
   const tests = page.getByRole("table", { name: "Tests" });
   await expect(tests.getByRole("row").filter({ hasText: "sign-in page loads" })).toContainText("Passed");
   await expect(tests.getByRole("row").filter({ hasText: "account › shows a welcome banner" })).toContainText("Failed");
