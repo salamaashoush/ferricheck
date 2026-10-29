@@ -819,6 +819,13 @@ submit says what is missing.
 - Mono (`font-mono`) for names that are code: secret and variable names,
   slugs, environments, URLs.
 - `autoComplete="off"` and `spellCheck={false}` on names, codes and tokens.
+- **Dates and times** are `DateTimeField` (`form.tsx`): an outline button
+  with a calendar icon and the day ("Oct 31, 2026") that opens the
+  registry `calendar` in a popover, and a 112px time field beside it. The
+  value is a wall-clock `YYYY-MM-DDTHH:MM`; the zone it is read in is
+  always said in the description ("In Europe/Berlin."), and an end says
+  how long after the start it falls. No native `datetime-local` or `date`
+  inputs.
 - Width follows the expected answer: a single-input settings card uses
   `max-w-sm`; selects for short choices `sm:w-48` to `sm:w-64`.
 

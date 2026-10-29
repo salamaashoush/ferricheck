@@ -33,7 +33,7 @@ import { fromZonedInput, timeZones, toZonedInput } from "#/lib/time-zone";
 
 type Recurrence = Schemas["Recurrence"];
 
-/** Start and end are wall-clock times in `timezone`, as `datetime-local` holds them. */
+/** Start and end are wall-clock times in `timezone`, as `YYYY-MM-DDTHH:MM`. */
 export type WindowValues = {
   name: string;
   startsAt: string;
@@ -90,6 +90,16 @@ function inputFrom(values: WindowValues): Schemas["WindowInput"] {
     tags: some ? tagList(values.tags) : [],
     checkIds: some ? values.checkIds : [],
   };
+}
+
+/** "In UTC, 2 h after it starts." under the end, so the window's length is in view as it changes. */
+function lasting(startsAt: string, endsAt: string, timezone: string): string {
+  const minutes = (Date.parse(`${endsAt}:00Z`) - Date.parse(`${startsAt}:00Z`)) / 60_000;
+  if (!Number.isFinite(minutes) || minutes <= 0) return `In ${timezone}.`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const length = [hours && `${hours} h`, rest && `${rest} min`].filter(Boolean).join(" ");
+  return `In ${timezone}, ${length} after it starts.`;
 }
 
 const weekday = (local: string) =>
@@ -187,14 +197,20 @@ const WhenFields = withForm({
         <form.AppField name="name">
           {(field) => <field.TextField label="Name" placeholder="Database upgrade" />}
         </form.AppField>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <form.AppField name="startsAt">
-            {(field) => <field.TextField label="Starts" type="datetime-local" />}
-          </form.AppField>
-          <form.AppField name="endsAt">
-            {(field) => <field.TextField label="Ends" type="datetime-local" />}
-          </form.AppField>
-        </div>
+        <form.Subscribe
+          selector={(state) => [state.values.timezone, state.values.startsAt, state.values.endsAt] as const}
+        >
+          {([timezone, startsAt, endsAt]) => (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <form.AppField name="startsAt">
+                {(field) => <field.DateTimeField label="Starts" description={`In ${timezone}.`} />}
+              </form.AppField>
+              <form.AppField name="endsAt">
+                {(field) => <field.DateTimeField label="Ends" description={lasting(startsAt, endsAt, timezone)} />}
+              </form.AppField>
+            </div>
+          )}
+        </form.Subscribe>
         <div className="grid gap-4 sm:grid-cols-2">
           <form.Field name="timezone">
             {(field) => (

@@ -52,6 +52,54 @@ test("a maintenance window is changed to cover a tag every day", async ({ page }
   await expect(page.getByText(/^Daily, /)).toBeVisible();
 });
 
+test("a maintenance window's times are picked on a calendar in the window's time zone", async ({ page }) => {
+  const org = await signUp(page, "Calendar");
+  await open(page, `/${org}/maintenance/new`);
+  await page.getByLabel("Name").fill("Card network upgrade");
+  await page.getByRole("combobox", { name: "Time zone" }).click();
+  await page.getByPlaceholder("Search time zones").fill("Europe/Berlin");
+  await page.getByRole("option", { name: "Europe/Berlin" }).click();
+  await expect(page.getByText("In Europe/Berlin.")).toBeVisible();
+
+  const next = new Date();
+  next.setDate(1);
+  next.setMonth(next.getMonth() + 1);
+  const months = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+  const month = months[next.getMonth()]!;
+  const short = month.slice(0, 3);
+  for (const which of ["Starts", "Ends"]) {
+    await page.getByRole("button", { name: `${which}, date` }).click();
+    await page.getByRole("button", { name: /next month/i }).click();
+    await page.getByRole("button", { name: new RegExp(`${month} 15(th)?, ${next.getFullYear()}`) }).click();
+    await expect(page.getByRole("button", { name: /next month/i })).toHaveCount(0);
+  }
+  await page.getByLabel("Starts, time").fill("02:00");
+  await page.getByLabel("Ends, time").fill("04:30");
+  await expect(page.getByRole("button", { name: "Starts, date" })).toHaveText(`${short} 15, ${next.getFullYear()}`);
+  await expect(page.getByText("In Europe/Berlin, 2 h 30 min after it starts.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Schedule window" }).click();
+  await expect(page.getByRole("link", { name: "Card network upgrade" })).toBeVisible();
+  await expect(
+    page.getByText(
+      `${short} 15, ${next.getFullYear()}, 2:00 AM to ${short} 15, ${next.getFullYear()}, 4:30 AM Europe/Berlin`,
+    ),
+  ).toBeVisible();
+});
+
 test("an API key says when it expires", async ({ page }) => {
   const org = await signUp(page, "Keys");
   await open(page, `/${org}/settings/api-keys`);

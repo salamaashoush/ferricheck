@@ -1,14 +1,16 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
 import type { AnyFieldApi, AnyFormApi } from "@tanstack/react-form";
-import { ChevronDown, Eye, EyeOff } from "lucide-react";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { Calendar as CalendarIcon, ChevronDown, Eye, EyeOff } from "lucide-react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
 import { Button } from "#/components/ui/button";
+import { Calendar } from "#/components/ui/calendar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
-import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
 import { Textarea } from "#/components/ui/textarea";
@@ -143,6 +145,73 @@ function SwitchField({ label, description }: { label: string; description?: Reac
         {description && <FieldDescription>{description}</FieldDescription>}
       </div>
       <Switch id={field.name} checked={field.state.value} onCheckedChange={field.handleChange} />
+    </Field>
+  );
+}
+
+const dateLabel = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
+
+/**
+ * A wall-clock date and time held as `YYYY-MM-DDTHH:MM`, the shape a
+ * `datetime-local` input uses: a calendar in a popover for the day and a
+ * time field beside it. The value names no zone; the form says which one
+ * in `description`.
+ */
+function DateTimeField({ label, description }: { label: string; description?: ReactNode }) {
+  const field = useFieldContext<string>();
+  const labelId = useId();
+  const [open, setOpen] = useState(false);
+  const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+  const [date = "", time = ""] = (field.state.value ?? "").split("T");
+  // Noon UTC, so the day shown is the day held whatever the browser's own zone.
+  const day = date ? new Date(`${date}T12:00:00Z`) : undefined;
+  const local = day && new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
+  const set = (nextDate: string, nextTime: string) => field.handleChange(`${nextDate}T${nextTime || "00:00"}`);
+  return (
+    <Field data-invalid={invalid || undefined}>
+      <FieldTitle id={labelId}>{label}</FieldTitle>
+      <div role="group" aria-labelledby={labelId} className="flex gap-2">
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={`${label}, date`}
+              aria-invalid={invalid}
+              className="min-w-0 flex-1 justify-start font-normal"
+            >
+              <CalendarIcon className="text-muted-foreground" />
+              <span className="truncate">{day ? dateLabel.format(day) : "Pick a date"}</span>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-auto p-0" align="start">
+            <Calendar
+              mode="single"
+              selected={local}
+              defaultMonth={local}
+              onSelect={(picked) => {
+                if (!picked) return;
+                const pad = (n: number) => String(n).padStart(2, "0");
+                set(`${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`, time);
+                field.handleBlur();
+                setOpen(false);
+              }}
+              autoFocus
+            />
+          </PopoverContent>
+        </Popover>
+        <Input
+          type="time"
+          aria-label={`${label}, time`}
+          value={time}
+          onChange={(event) => set(date, event.target.value)}
+          onBlur={field.handleBlur}
+          aria-invalid={invalid}
+          className="w-28 shrink-0 appearance-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
+        />
+      </div>
+      {description && !invalid && <FieldDescription>{description}</FieldDescription>}
+      {invalid && <FieldError errors={issues(field.state.meta.errors as Errors)} />}
     </Field>
   );
 }
@@ -301,6 +370,6 @@ export function placeError(
 export const { useAppForm, withForm } = createFormHook({
   fieldContext,
   formContext,
-  fieldComponents: { TextField, PasswordField, NumberField, TextareaField, SwitchField },
+  fieldComponents: { TextField, PasswordField, NumberField, TextareaField, SwitchField, DateTimeField },
   formComponents: { SubmitButton },
 });
