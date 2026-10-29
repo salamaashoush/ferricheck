@@ -25,6 +25,14 @@ test("the reports page shows each check's availability and exports it", async ({
     /\/reports\/sla\.csv\?month=\d{4}-\d{2}&target=99\.99&timezone=UTC$/,
   );
 
+  // The zone is a chip like the rest of the bar, not a select at its end.
+  await page.getByRole("button", { name: "Time zone: UTC" }).click();
+  await page.getByPlaceholder("Time zone").fill("Europe/Berlin");
+  await page.getByRole("option", { name: "Europe/Berlin" }).click();
+  await expect(page).toHaveURL(/tz=Europe%2FBerlin/);
+  await expect(page.getByRole("button", { name: "Time zone: Europe/Berlin" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", /timezone=Europe%2FBerlin$/);
+
   await page.getByRole("button", { name: "Custom range" }).click();
   await page.getByRole("button", { name: "Last 7 days" }).click();
   await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}|to=.*from=/);

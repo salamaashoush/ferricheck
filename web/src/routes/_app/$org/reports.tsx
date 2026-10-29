@@ -1,6 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download, ListChecks } from "lucide-react";
+import { useMemo } from "react";
 import { z } from "zod";
 import { slaReportQuery } from "#/api/queries";
 import type { SlaParams, SlaReport } from "#/api/queries";
@@ -8,7 +9,6 @@ import { DataTable, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
-import { TimeZonePicker } from "#/components/app/maintenance-form";
 import { Page, PageHeader, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
@@ -16,7 +16,7 @@ import { KindIcon, StatusBadge } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
 import { count, ms, percent } from "#/lib/format";
-import { fromZonedInput } from "#/lib/time-zone";
+import { fromZonedInput, timeZones } from "#/lib/time-zone";
 
 const TARGETS = [99, 99.5, 99.9, 99.95, 99.99];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -76,9 +76,10 @@ function recentMonths(now = new Date()): { value: string; label: string }[] {
 
 type Figures = SlaReport["overall"];
 
-/** "62%" of the budget left, or how far past it the range went. */
+/** "62%" of the budget left, or how far past it the range went: "120% over", then "216× over" past ten times. */
 function budget(value: number | null | undefined): string {
   if (value == null) return "";
+  if (value <= -10) return `${count(Math.round(1 - value))}× over`;
   if (value < 0) return `${Math.ceil(-value * 100)}% over`;
   return `${Math.floor(value * 100)}%`;
 }
@@ -136,6 +137,7 @@ function Reports() {
   const data = report.data;
   const custom = search.from !== undefined;
   const months = recentMonths();
+  const zones = useMemo(() => timeZones().map((zone) => ({ value: zone, label: zone })), []);
   const period = custom ? "custom" : (search.month ?? months[0]!.value);
   const csv = `/api/v1/orgs/${org}/reports/sla.csv?${new URLSearchParams(
     Object.entries(params).map(([key, value]) => [key, String(value)]),
@@ -194,13 +196,7 @@ function Reports() {
           </Button>
         }
       />
-      <FilterBar
-        end={
-          <div className="w-56">
-            <TimeZonePicker value={params.timezone ?? "UTC"} onChange={(tz) => set({ tz })} />
-          </div>
-        }
-      >
+      <FilterBar>
         <FacetFilter
           title="Month"
           multiple={false}
@@ -223,6 +219,13 @@ function Reports() {
           options={TARGETS.map((target) => ({ value: String(target), label: `${target}%` }))}
           value={[String(params.target)]}
           onChange={([target]) => set({ target: target ? Number(target) : undefined })}
+        />
+        <FacetFilter
+          title="Time zone"
+          multiple={false}
+          options={zones}
+          value={[params.timezone ?? "UTC"]}
+          onChange={([tz]) => set({ tz: tz && tz !== "UTC" ? tz : undefined })}
         />
       </FilterBar>
 

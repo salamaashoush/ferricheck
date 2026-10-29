@@ -531,12 +531,13 @@ change and land on the timeline.
 
 SLA reports: PageHeader with the CSV export as its one outline
 action; a FilterBar with a Month chip, a Custom range chip (the one
-date-range control), a Target chip and the time zone at its end, all in
-the URL; a StatStrip of four
+date-range control), a Target chip and a Time zone chip (a searchable
+single-value FacetFilter, UTC when unset), all in the URL; a StatStrip of four
 (availability, error budget left, checks meeting the target, downtime);
 then "By tag" and "By check" DataTables sharing the figure columns. A
 missed target is the only colour: the availability value in `bad` text and
-a Missed badge, and a budget past zero reads "120% over" in `bad`.
+a Missed badge, and a budget past zero reads "120% over" in `bad`
+(past ten times the budget, a multiple: "216× over").
 
 ### Review
 
