@@ -229,7 +229,8 @@ not zoom.
   form fields use the default; `sm` is for card footers, card header
   actions, table rows and empty states. Controls side by side share a
   height. Icon buttons are square at the same height.
-- Table rows 44 (`compact` 36), header 40. Sidebar items 36. Top bar 56.
+- Table rows 44 (`compact` 36), header 36. Sidebar items 36. Top bar and
+  sidebar header 56, so their bottom lines meet.
 - Radii (`--radius` 8px): `rounded-sm` 4 (badges, bars), `rounded-md` 6
   (controls, nav items, tiles), `rounded-lg` 8 (cards, tables, popovers),
   `rounded-xl` 12 (modals). Pills are full.
@@ -259,8 +260,9 @@ not zoom.
 
 ```
 +-----------+-----------------------------------------------------------+
-| [A] Acme v|  [=]            Settings > API keys          * Live [Create v]|  top bar 56
-| [Find… ⌘K]|-----------------------------------------------------------|
+| [A] Acme v|  [=] | Settings / API keys                * Live [Create v]|  top bar 56
+|-----------|-----------------------------------------------------------|  one line
+| [Find… ⌘K]|                                                           |
 |           |                                                           |
 | Monitor   |        page content (Page: 1184 wide, or 880 narrow)      |
 |  Overview |                                                           |
@@ -278,10 +280,12 @@ not zoom.
 **Sidebar** (`AppSidebar`, shadcn `sidebar`, 240px, `collapsible="icon"`):
 
 - On `sunken` with a right border.
-- Header: the organization switcher (a 28px square with the
-  organization's initial on `primary`, the name, the plan, a chevrons icon;
-  its menu lists organizations with a check on the current one, then
-  Organization settings and New organization), then Find.
+- Header, 56px with a bottom line level with the top bar's: the
+  organization switcher (a 28px square with the organization's initial on
+  `primary`, the name, the plan, a chevrons icon; its menu lists
+  organizations with a check on the current one, then Organization
+  settings and New organization). Find opens the content, above the first
+  group.
 - Find opens the command menu (⌘K): checks, pages and every settings page.
 - Content: grouped navigation with a 16px icon per item and a `type-label`
   group label: Monitor (Overview, Checks, Incidents, Runs, Reports), Test
@@ -311,11 +315,29 @@ The same groups feed the command menu, from `SETTINGS_GROUPS` in
 `settings-nav.tsx`.
 
 **Top bar** (`TopBar`, 56px, sticky, `background` at 90% with a blur and a
-bottom border): the sidebar toggle at the start; the breadcrumb centred
-(from the matched routes: a section route names itself with `staticData: {
-crumb }`, a detail route returns `{ crumb }` from its loader; below `sm`
-only the last crumb shows); at the end the live indicator (a static 6px dot
-and "Live" or "Connecting") and the Create menu.
+bottom border, 16px side padding, 12px gaps). From the start edge: the
+sidebar toggle, a 16px vertical line, then the breadcrumb, which takes the
+remaining width. At the end, only what is global: the live indicator (a
+static 6px dot and "Live" or "Connecting", from `lg`) and the Create menu.
+Page actions never go in the bar; they sit beside the H1 because they act
+on what the H1 names.
+
+**Breadcrumb** (`Breadcrumbs` in `top-bar.tsx`, research.md section 12):
+
+- Read from the matched routes: a section route names itself with
+  `staticData: { crumb }`, a detail route returns `{ crumb }` from its
+  loader, so the trail renders on the server with the object's real name.
+- Ancestors are links in `muted-foreground`, `foreground` on hover, each
+  at most 192px wide and truncated with the full name in its title. The
+  last item is the current page: plain text in `foreground` at 500,
+  `aria-current="page"`, never a link, truncated to the space left.
+- Separators are a slash in `border-strong`, 8px either side.
+- Below `md` only the current page shows; the sidebar sheet is the way up.
+- **The H1 repeats the last crumb word for word.** The bar stays in view
+  after the H1 scrolls away, and the H1 carries the description, status
+  and actions, so both are needed; making them identical keeps one name
+  per page. A page whose H1 would differ changes its crumb (New check,
+  Edit check), never the other way round.
 
 **Create menu.** A primary `sm` button "Create" with a chevron, hidden for
 viewers. Items that open a page go there (Check, Maintenance window); items
@@ -348,10 +370,17 @@ document.
 ### List page
 
 `Page` → `PageHeader` (title, one-line description, at most one primary
-action that creates the thing listed: "Schedule window", "Open incident",
-"New recording") → `Toolbar` (search first, then a StatusFilter, then
-selects, then a right-aligned slot; filters live in the URL) → `DataTable`
-→ cursor pagination ("Load more", "Showing 25").
+action that creates the thing listed: "New check", "Open incident",
+"New recording") → `FilterBar` → `DataTable` straight on the page →
+`LoadMore` inside the table's frame. No card around the table and no
+heading over it: the H1 is the table's title (Primer: never repeat the
+page title as a table title).
+
+- **One home per action.** The page's create action is its one primary
+  button; the top bar's Create menu reaches the same page or dialog from
+  anywhere. Alternative ways to make the same thing (record a journey,
+  write with AI) live where the choice is made, on the first step of New
+  check, not as extra header buttons.
 
 - Creating opens the page's FormDialog or links to the page's `/new`
   route; never a form above or below the table.
@@ -495,9 +524,47 @@ maintenance window, the identity provider, a CI trust policy.
   marks the form saved before navigating so it does not ask.
 - Saving returns to where the person came from (the list or the parent
   settings page) and confirms in a toast.
-- The check form keeps its right-hand Try it panel at `xl`; editors made of
-  independent parts (the status page editor) give each FormSection its own
-  action instead of one ActionBar.
+- Editors made of independent parts (the status page editor) give each
+  FormSection its own action instead of one ActionBar.
+
+### The check form
+
+New check is two steps; Edit check is the second step alone. Research and
+the options considered are in research.md section 12.
+
+1. **Kind.** `/checks/new` without `?kind=` shows `KindPicker`: three
+   families of three in three columns at `lg` (APIs and jobs: HTTP,
+   Multistep API, Heartbeat; Browser: Browser, Performance,
+   Accessibility; Network: TCP, DNS, SSL certificate), so the grid is
+   always full. Each tile is a link (`?kind=http`), 76px tall: a 36px
+   bordered icon square, the kind's name at 500 and one line saying what
+   it checks. Under a line, "Record a journey" and "Write with AI", the
+   other ways to start a browser check. A draft or a recording skips the
+   step (it is a browser check).
+2. **Form.** The H1 is "New check" (or "Edit check"); the meta row names
+   the kind with its icon and offers Change kind. Then a grid:
+   - a sticky section index at `xl`, 180px, one 32px row per section
+     with a 2px `foreground` rule on the current one, which is the last
+     section whose heading has passed the top bar;
+   - the form, one column of FormSections 720px wide (Details, the kind's
+     own section, Variables, Evidence and Visual comparisons where they
+     apply, Schedule, Alerting). A browser check's form takes the full
+     page width instead, because its script editor needs it;
+   - the ActionBar across the bottom: Unsaved changes, then Cancel, Run
+     test (outline) and the primary.
+3. **Test results.** Nothing is reserved for them until a test runs. Run
+   test (or Cmd+Enter in the script editor) opens a results column beside
+   the form at `xl` (400px, 460px at `2xl`; the index gives way to it),
+   sticky under the top bar and scrolling on its own; below `xl` it
+   stacks under the form and scrolls into view. It names where the run
+   used values from, lets locations be toggled and the test run again,
+   shows one tab per location, says when the form changed since the run,
+   and closes with its X; closed, it keeps the last results.
+
+Fields inside a FormSection use container queries (`@xl:grid-cols-2`,
+`@xl:grid-cols-3`), so a row stacks when the results narrow the form,
+whatever the viewport. A row's fields either all have a description or
+none does, so their inputs and help text line up.
 
 **OptionGroup.** A full-width trigger row (12px padding, `type-label` heading
     over a `muted-foreground` summary truncated to one line, a chevron that
@@ -576,8 +643,9 @@ Decide by the size of the input and what it changes:
      the identity provider, a CI trust policy.
 5. **A ConfirmDialog** before anything that destroys data or cannot be
    undone, or changes many things at once.
-6. **A sheet** only for inspecting a record without leaving the list (none
-   yet); never for a form or a confirmation.
+6. **A sheet** (`DetailSheet`) only for inspecting a record without
+   leaving the list, such as an audit entry; never for a form or a
+   confirmation.
 
 When in doubt between a modal and a page: a modal holds one group of
 fields, and at most one long picker (an API key's scopes) may make it
@@ -750,29 +818,97 @@ modal.
 
 ### Table
 
-`DataTable` over shadcn `table`:
+`DataTable` (`data-table.tsx`), the only table. Measurements and the
+reasoning for them are in research.md section 12.
 
-- Columns take `align: "end"` for numbers, `hideBelow` for narrow screens,
-  and `grow` for the one column that takes the spare width and truncates.
-- The whole row is a link: the primary cell's `<Link>` takes `rowLink`,
-  which stretches it over the row; controls in other cells take
-  `aboveRowLink`.
-- `density`: default 44px rows, `compact` 36px (run history, logs).
-- Header 40px on `sunken`, `type-label` `muted-foreground`, sentence case.
-  Numbers right-aligned, tabular, with units. Empty cells are blank. At
-  most one actions column, last, with no visible header.
-- `loading` draws skeleton rows of the final height; `empty` and `error`
-  are slots; `bare` drops the frame inside a card.
-- Sorting sets `aria-sort`. Pagination is by cursor.
+- **Placement.** On a list page the table sits straight on the page under
+  its FilterBar, in its own `rounded-lg` border. In a settings page with
+  several sections it is a SettingsCard's `list` with `bare`, and the
+  card's title names the set ("People", "Webhooks"), never the page's own
+  title again.
+- **Rows.** One line per cell, always. `default` 44px for lists people scan
+  and act on; `compact` 36px for logs and histories read in bulk (audit,
+  runs, assertions, network). Cells 12px apart (`px-3`), 16px at the
+  table's edges. Secondary facts go in their own quieter column, a
+  tooltip or the detail sheet, never a second line.
+- **Header.** 36px on `sunken`, `type-label` in `muted-foreground`,
+  sentence case, a 1px line under it. It sticks under the top bar
+  (`top-14`) while rows scroll past, which is why the frame uses
+  `overflow-clip` rather than `overflow-hidden`.
+- **Columns.** Status first where the record has one (a StatusBadge),
+  then the name (500 weight, the row's link), then facts. One column
+  `grow`s and truncates; the rest have widths that fit their content.
+  Numbers and times align to the end in tabular figures, with units.
+  Empty cells are blank. At most one actions column, last, 40px, with an
+  `sr-only` header. Columns that matter less hide below a breakpoint
+  (`hideBelow`), so the table fits the content width at 1280px; it never
+  widens the page (`contain-inline-size`).
+- **Text.** Long values truncate with `Truncate`, which shows the full
+  value in a tooltip only when it was cut. Monospace only for values that
+  are code: URLs and request targets, ids, header and variable names,
+  status codes, action codes in a detail. Names, people, labels and times
+  are never mono.
+- **Rows that open something.** A row that has a page is one real link
+  stretched over the row (`rowLink`); a row whose record is read in place
+  opens a DetailSheet from a button with the same class, and the open row
+  is `accent` (`activeKey`). Controls in other cells take `aboveRowLink`.
+- **States.** `loading` draws skeleton rows of the final height;
+  `error` shows an EmptyState with Try again inside the frame; `empty`
+  is an EmptyState inside the frame: the create action when the list has
+  nothing, "No checks match these filters" with Clear filters when
+  filters hid everything.
+- **More rows.** Cursor pagination: `LoadMore` in a 44px strip inside the
+  frame, "Showing 50" and an outline Load more. No page numbers; the API
+  pages by cursor and the newest rows are what people read.
+- **Selection.** `selection` adds a 40px checkbox column with select-all in
+  the header. Selected rows are `muted`. Actions on them float in a
+  `SelectionBar` at the bottom of the viewport (popover material, the
+  count, the actions as `sm` outline buttons, a clear button), so
+  selecting never moves the rows.
+- **Narrow screens.** Below `md` the frame scrolls sideways and nothing
+  sticks.
+
+### Detail sheet
+
+`DetailSheet` (`detail-sheet.tsx`) on shadcn `sheet`: 520px from the end
+edge, full width on phones. A header with the record's title
+(`type-heading`), its exact time or subject in `type-meta`, and Previous
+and Next (`k` and `j`) when it was opened from a table; a body that
+scrolls on its own; an optional footer strip on `sunken` with one action.
+Fields are `SheetFields`: label (128px, `muted-foreground`) beside value,
+a line between. A payload is a CodeBlock, pretty-printed. The open record
+is in the URL (`?entry=`), so a link lands on it.
 
 ### Filter bar
 
-`Toolbar`: search (at least 240px, `/` focuses it), then a StatusFilter
-(SegmentedControl with a tone dot and count: All, Failing 2, Degraded,
-Passing, Paused; for incidents Open, Resolved, All), then selects, then a
-right-aligned slot. Filters are URL search params; a filter that is set
-shows as a chip-like pressed segment or a select showing its value, and
-"Clear filters" appears once any is set. Wraps on mobile, never overflows.
+`FilterBar` (`filter-bar.tsx`), the row over every list:
+
+```
+[All 35|Failing 6|Degraded|Passing 24|Paused 3] [Search checks   ] (+ Kind) (Project | Storefront) (+ Tag)  Clear filters      [Export]
+```
+
+- In order: a status segment where status is the question the list
+  answers (a SegmentedControl with a tone dot and a count per status,
+  always one selected); search (240px, shrinking to 160px before anything
+  else does; `/` focuses it); one `FacetFilter` per other dimension; a
+  `DateRangeFilter` where time matters; "Clear filters" (ghost) once any
+  is set; then, at the end, what acts on the whole list (Export).
+- **FacetFilter**: a 36px outline button. Unset it is dashed with a
+  PlusCircle and the dimension's name ("Kind") in `muted-foreground`. Set,
+  it is solid: the name, a 16px line, and the values (two by name, then
+  "3 selected"). Its popover is a Command list, searchable past seven
+  options: a checkbox (or a radio dot when the API takes one value), the
+  option, its count in `faint` tabular figures, and Clear filter.
+- **DateRangeFilter**: the same chip with a calendar icon, showing a
+  preset's name ("Last 7 days") or the days ("Oct 12 – Oct 29"). Its
+  popover has presets (Today, Last 7, 30 and 90 days, Any time) beside
+  a two-month range calendar. Days are inclusive and in the viewer's
+  zone.
+- Every value lives in the URL (arrays for facets), so a filtered view
+  can be linked and Back undoes a filter.
+- One line from `md`: chips are as wide as their label, search gives way
+  first, and if a list still has too many chips they scroll sideways
+  rather than wrap. No native date inputs, no selects in a filter bar.
 
 ### Tabs
 
@@ -1041,4 +1177,24 @@ Before merging a change to a route:
 10. Keyboard: tab through the page and any dialog it opens; focus is visible,
     trapped in dialogs and restored after.
 11. `bun run contrast` passes after any change to `styles.css`.
-12. No horizontal overflow at 390px.
+12. No horizontal overflow at 390px, and none at 1280px with the sidebar
+    open.
+13. One grid: the H1, the filter bar, the table and every card share the
+    page's start edge; nothing is centred on its own inside the default
+    width.
+14. The top bar's last crumb is plain text equal to the H1; the trail
+    starts at the toggle, never centred.
+15. No control wraps onto a second line at 1280px: filter bars, page
+    actions, ActionBars and table rows stay on one line.
+16. No orphan grid items: a grid's item count fills its rows (three
+    families of three kinds, two-column rows of two), or it is a list.
+17. No reserved empty columns: a panel appears when it has content (test
+    results), never as a placeholder.
+18. One heading per level: a card or table never repeats the H1 or the
+    heading above it; a list page's table has no heading of its own.
+19. Table rows are 44px or 36px, one line per cell; headers 36px.
+20. Text measures: descriptions and help at most 72 characters wide; form
+    columns 720px; settings column 880px.
+21. A row of fields either all have descriptions or none do.
+22. One way to do each thing: one table, one filter bar, one date range
+    control, one detail sheet, one place for each action.

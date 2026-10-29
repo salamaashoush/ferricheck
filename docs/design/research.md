@@ -287,7 +287,9 @@ own.
   Cancel for destructive confirmations, type-to-confirm for the worst ones.
 - Menu and modal materials for overlays; lines, not shadows, in the page.
 - The sidebar that swaps to the settings menu, with Find and the user menu
-  in it, and a top bar with the title centred and Create at the end.
+  in it, and a top bar with Create at the end. (Its centred title was a
+  recollection, not a source; section 12 replaces it with a trail from
+  the start edge.)
 
 **What it does not.** Geist's blue primary buttons in marketing, its
 animated status dots (ferricheck's never move), title case labels
@@ -335,6 +337,155 @@ tokens, colour roles without measured contrast, a theme choice kept only in
 local storage (ferricheck keeps it on the account), and a sheet for every
 short form (ferricheck uses a centred modal, as Geist does, and keeps
 sheets for inspecting).
+
+## 12. Top bar, tables and the create flow, third pass (2026-10-29)
+
+The second pass left three defects the owner named: the breadcrumb centred
+in the top bar, tables that stacked two lines per cell inside a card that
+repeated the page title, and a check form split between a form column and
+an empty test column. This pass read primary sources for each before
+designing. Repositories were cloned and read from disk (shadcn/ui,
+primer/design, primer/react, radix-ui/themes); dashboards that need a login
+are described from their public docs, and anything not verified from a
+source is marked "unverified".
+
+### Top bar and breadcrumbs
+
+- **shadcn/ui sidebar-07 and sidebar-08** (`apps/v4/registry/new-york-v4/blocks`):
+  the inset header is `h-16` (`h-12` collapsed), `gap-2 px-4`, holding the
+  `SidebarTrigger` (`-ml-1`), a 16px vertical separator, then the
+  `Breadcrumb` at the start edge. The first crumbs are hidden below 768px.
+  No actions live in the bar. It lines up with the sidebar header because
+  the header is the same height.
+- **shadcn/ui dashboard-01** puts the page title (`h1 text-base
+  font-medium`) in a 48px bar with actions at `ml-auto`, and no breadcrumb.
+  **sidebar-16** runs a 56px sticky bar over the whole width.
+- **shadcn/ui Breadcrumb**: chevron separators at 14px, the last item a
+  `span` with `aria-current="page"`, not a link.
+- **Primer Breadcrumbs** (primer.style/components/breadcrumbs, its CSS): the
+  separator is a slash (a border rotated 15deg); "the last item as the
+  user's current context"; long trails collapse into a menu; on narrow
+  viewports one parent link replaces the trail. Crumb text "should match
+  the heading element".
+- **Primer PageHeader** (primer.style/components/page-header): where the
+  breadcrumb sits in the same header as the title, the title is the last
+  segment and is not repeated as a crumb. Its DataTable guidance: "Don't
+  repeat or rephrase the title in the page header as the table title."
+- **Vercel dashboard** (changelog 2026-01-22 and 2026-02-26): the scope
+  selector sits top left; page actions such as Create Deployment sit in
+  the page header row (unverified: slashes between scopes). **Linear**
+  keeps identity at the top left and Display options top right.
+
+Options considered:
+
+1. Trail centred (the second pass, from a recollection of Vercel): reads
+   as a window title, detaches from the sidebar it continues, and moves
+   with the width of the actions beside it. Rejected; no source does it.
+2. Page title in the bar with actions (dashboard-01): loses the way up for
+   detail pages three levels deep (Checks / Checkout API / Edit check).
+3. Trail from the start edge after the toggle (sidebar-07, Primer, GitHub).
+   **Chosen.** It continues the sidebar's reading line, it is the shape in
+   every source that shows a trail, and the last crumb as plain text
+   follows both shadcn and Primer.
+
+Separator: a slash, as Primer and GitHub draw it and as a path reads; it
+is lighter than a chevron at 14px. Height: 56px, the second pass's value
+and sidebar-16's, matched by giving the sidebar header the same 56px and a
+bottom line, so both lines meet.
+
+The H1 repeats the last crumb, word for word. Primer's rule against
+repeating applies to a trail inside the same header as the title; here
+the trail is sticky chrome that stays in view after the H1 scrolls away,
+and the H1 carries the description, the status lead and the page actions.
+Making them identical turns the repetition into a checkable rule (crumb
+text equals the H1, as Primer asks) instead of two names for one page.
+
+Page actions stay beside the H1 (Vercel, Primer PageHeader.Actions); the
+bar holds only what is global: the live indicator and Create.
+
+### Tables and filter bars
+
+- **Primer DataTable** (CSS, 12px text, 20px line height): condensed 28px
+  (4x8 padding), normal 36px (8x12), spacious 44px (12x16). Headers are
+  semibold on a muted fill, sentence case. Numbers right-aligned in
+  tabular figures; empty cells blank.
+- **Radix Themes Table**: size 1 is 36px (8px padding), size 2 is 44px
+  (12px), size 3 is 48px at 16px text.
+- **shadcn/ui Table**: header 40px, cells `p-2` at 14px, about 36px rows.
+  dashboard-01 sticks the header (`sticky top-0 bg-muted`) and opens a row
+  in a drawer from the right.
+- **shadcn/ui tasks example**: a toolbar of search (`w-[150px]
+  lg:w-[250px]`), dashed outline buttons with a PlusCircle per facet
+  (`h-8 border-dashed`), the chosen values after a separator (two by name,
+  then "N selected"), a Popover holding a Command list with checkboxes and
+  counts, and a ghost Reset.
+- **Geist Table and Calendar** (vercel.com/geist): an em dash for unknown
+  values, presets beside a two-month calendar (last 3, 7, 14 days, last
+  month).
+- **Vercel Deployments and Logs** (docs): Deployments filters by Branch,
+  Date range, Environment and Status dropdowns over the list; Logs opens a
+  row in a right panel with a shareable URL.
+- **Audit logs**: time, actor, action, target and IP are the common
+  columns (Vercel, GitHub, Tailscale, Cloudflare); Tailscale shows readable
+  labels with the diff in the detail; Vercel's export keeps the dotted
+  code and previous and next values.
+
+Options considered for density: one height (Geist) is simpler but either
+crams lists people scan or wastes space in logs; three (Primer) is more
+than ferricheck needs. **Chosen: two.** 44px for lists people scan and act
+on (checks, incidents, settings lists), Primer spacious and Radix size 2;
+36px for logs and histories read in bulk (audit, runs, assertions), Primer
+normal and Radix size 1. Header 36px on `sunken`.
+
+Options considered for filters: a facet sidebar with a query language
+(Vercel Logs, GitHub audit) suits a log product with dozens of fields;
+Linear's operator chips (is, is not, any of) are more than ferricheck's
+filters, which are all "any of". **Chosen: the shadcn tasks pattern with
+Vercel Deployments' set of dimensions:** a status segment where status is
+the main question (it shows the counts), search, then one dashed chip per
+facet that fills with its values, a single date-range chip with presets
+and a two-month calendar, Clear once anything is set, and every value in
+the URL. It is one row at 1280px because chips are as wide as their label.
+
+Where a table sits: on the page, directly under the filter bar, when it is
+what the page is about (lists, the audit log), as Primer's DataTable
+guidance and Vercel Deployments do; inside a SettingsCard only when it is
+one of several sections of a settings page, and then the card's title
+names the set rather than repeating the page.
+
+Detail: a 520px sheet from the end edge (dashboard-01, Vercel Logs),
+addressed in the URL, with previous and next.
+
+### The create flow with a test before saving
+
+- **Grafana Synthetic Monitoring**: "Choose a check type" first (four
+  types), then one form per type in five clickable steps, Test beside the
+  form, Save from any step.
+- **Datadog API tests** (docs.datadoghq.com/synthetics/api_tests): the
+  type first, then one scrolling page of sections; Send shows the
+  response "on the right side of your screen" and offers assertions from
+  it.
+- **Checkly** (checklyhq.com/docs): browser checks are written in an
+  editor that is its own surface, with Run before Create.
+- **Vercel new project**: one centred column, advanced settings collapsed.
+
+Options considered:
+
+1. The second pass: a form column and a permanent Test column at `xl`. The
+   column was empty until a test ran, and a third of the page went unused.
+2. Steps (Grafana): good for five equal steps, but a check's sections are
+   unequal (Details is three fields, Request can be most of the work) and
+   people edit any of them in any order.
+3. Kind first, one scrolling form with a section index, results docked
+   beside it when a test runs (Datadog's layout, Grafana's kind step).
+   **Chosen.** The kind decides every field after it, so it is a step of
+   its own, a grid of three families of three (no orphan). The form is one
+   column 720px wide with a sticky index of its sections. Run test sits in
+   the sticky ActionBar with Create; running opens the results as a column
+   beside the form (400px at `xl`, 460px at `2xl`) that closes again, and
+   below `xl` they stack under the form. A browser check's form takes the
+   page width, because its script editor needs it, as Checkly gives code
+   its own surface.
 
 ## Screenshots
 
