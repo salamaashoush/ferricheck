@@ -18,12 +18,13 @@ import { ConfirmDialog, FormDialog, Modal } from "#/components/app/dialog";
 import { DataTable, LoadMore, SelectionBar, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormSection } from "#/components/app/form";
+import { FormSection, useAppForm } from "#/components/app/form";
 import { ActionBar } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { NetworkWaterfall, StepList } from "#/components/app/run/browser";
 import { Differences, LocationResult, PhaseLegend, Verdict } from "#/components/app/run/common";
 import { HopChain } from "#/components/app/run/http";
+import { InlineSelect } from "#/components/app/inline-select";
 import { KeyValue } from "#/components/app/key-value";
 import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { DetailTabs } from "#/components/app/detail-tabs";
@@ -31,7 +32,7 @@ import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton, TableSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
+import { KindIcon, SEVERITIES, StatusBadge, StatusDot } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
@@ -326,6 +327,58 @@ function DialogsDemo() {
   );
 }
 
+function InlineDemo() {
+  const [severity, setSeverity] = useState("major");
+  const [assignee, setAssignee] = useState("none");
+  return (
+    <Panel className="p-4">
+      <KeyValue
+        items={[
+          {
+            label: "Severity",
+            value: (
+              <InlineSelect
+                label="Severity"
+                value={severity}
+                onChange={setSeverity}
+                options={SEVERITIES.map((option) => ({ ...option, icon: <StatusDot status={option.value} /> }))}
+              />
+            ),
+          },
+          {
+            label: "Assignee",
+            value: (
+              <InlineSelect
+                label="Assignee"
+                value={assignee}
+                onChange={setAssignee}
+                options={[
+                  { value: "none", label: "Nobody" },
+                  { value: "salama", label: "Salama Ashoush" },
+                ]}
+              />
+            ),
+          },
+        ]}
+      />
+    </Panel>
+  );
+}
+
+function DateTimeDemo() {
+  const form = useAppForm({ defaultValues: { startsAt: "2026-10-31T02:00", endsAt: "2026-10-31T04:30" } });
+  return (
+    <Panel className="grid gap-4 p-4 sm:grid-cols-2">
+      <form.AppField name="startsAt">
+        {(field) => <field.DateTimeField label="Starts" description="In Europe/Berlin." />}
+      </form.AppField>
+      <form.AppField name="endsAt">
+        {(field) => <field.DateTimeField label="Ends" description="In Europe/Berlin, 2 h 30 min after it starts." />}
+      </form.AppField>
+    </Panel>
+  );
+}
+
 function Block({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
   return (
     <Section id={title.toLowerCase().replaceAll(" ", "-")} title={title} description={note}>
@@ -465,6 +518,17 @@ export function DesignReference() {
           />
           <div className="mt-3">
             <StatStrip
+              items={[
+                { label: "Uptime", value: "100%", sub: "0 failed runs" },
+                { label: "p50", value: "1 ms", sub: "average 0 ms" },
+                { label: "p95", value: "2 ms", sub: "p99 2 ms" },
+                { label: "Runs", value: "303", sub: "0 degraded" },
+                { label: "Flaky", value: "0.0%", sub: "five stats: the last row is shared, never left with a hole" },
+              ]}
+            />
+          </div>
+          <div className="mt-3">
+            <StatStrip
               loading
               items={[
                 { label: "Uptime", value: "", sub: "" },
@@ -494,6 +558,15 @@ export function DesignReference() {
               </div>
               <Panel className="px-2 pt-3 pb-1">
                 <RunsChart series={series} />
+              </Panel>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="type-label text-muted-foreground">Response time, a few milliseconds</span>
+                <ChartLegend items={latencyLegend()} />
+              </div>
+              <Panel className="px-2 pt-3 pb-1">
+                <LatencyChart series={series.map((point) => ({ ...point, p50Ms: 1, p95Ms: 2 }))} />
               </Panel>
             </div>
           </div>
@@ -818,6 +891,16 @@ export function DesignReference() {
               </Button>
             </div>
           </Panel>
+        </Block>
+
+        <Block
+          title="Edited in place, dates and times"
+          note="InlineSelect saves on change; DateTimeField says its zone."
+        >
+          <div className="grid gap-6 lg:grid-cols-2">
+            <InlineDemo />
+            <DateTimeDemo />
+          </div>
         </Block>
 
         <Block title="Settings card" note="One setting or a small group, with its own save in the footer.">
