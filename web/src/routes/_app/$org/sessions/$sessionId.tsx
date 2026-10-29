@@ -9,7 +9,7 @@ import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
-import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Section } from "#/components/app/page";
+import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { Screen } from "#/components/app/recorder/screen";
 import type { ScreenHandle } from "#/components/app/recorder/screen";
 import { useRecorderSocket } from "#/components/app/recorder/socket";
@@ -70,7 +70,11 @@ function ending(session: BrowserSession, location: string): { tone: Tone; title:
     case "cancelled":
       return { tone: "neutral", title: "Session cancelled" };
     case "runner_lost":
-      return { tone: "bad", title: "The runner stopped responding", detail: session.error ?? undefined };
+      return {
+        tone: "bad",
+        title: "The runner stopped responding",
+        detail: `The runner at ${location} went quiet, so the session ended and its browser is gone.`,
+      };
     case "no_runner":
       return {
         tone: "bad",
@@ -214,10 +218,14 @@ function SessionPage() {
           </DetailRail>
         </DetailLayout>
       ) : (
-        <>
-          <Ended session={session} location={location} />
-          <Details org={org} session={session} location={location} />
-        </>
+        <DetailLayout>
+          <DetailMain>
+            <Ended session={session} location={location} />
+          </DetailMain>
+          <DetailRail label="Session">
+            <Details org={org} session={session} location={location} />
+          </DetailRail>
+        </DetailLayout>
       )}
     </Page>
   );
@@ -227,35 +235,37 @@ function Details({ org, session, location }: { org: string; session: BrowserSess
   const tunnel = useQuery({ ...tunnelQuery(org, session.tunnelId ?? ""), enabled: Boolean(session.tunnelId) }).data;
   return (
     <Section title="Details">
-      <KeyValue
-        items={[
-          { label: "Started by", value: startedBy(session) },
-          { label: "Kind", value: kindLabel(session) },
-          { label: "Location", value: location },
-          ...(tunnel
-            ? [
-                {
-                  label: "Tunnel",
-                  value: (
-                    <Link
-                      to="/$org/settings/tunnels/$tunnelId"
-                      params={{ org, tunnelId: tunnel.id }}
-                      className="font-mono text-link hover:underline"
-                    >
-                      {tunnel.name}
-                    </Link>
-                  ),
-                },
-              ]
-            : []),
-          ...(session.url
-            ? [{ label: "Opened on", value: <span className="break-all font-mono">{session.url}</span> }]
-            : []),
-          { label: "Created", value: <Timestamp iso={session.createdAt} /> },
-          { label: "Idle timeout", value: ms(session.idleSeconds * 1000) },
-          { label: "Time limit", value: ms(session.maxSeconds * 1000) },
-        ]}
-      />
+      <Panel className="p-4">
+        <KeyValue
+          items={[
+            { label: "Started by", value: startedBy(session) },
+            { label: "Kind", value: kindLabel(session) },
+            { label: "Location", value: location },
+            ...(tunnel
+              ? [
+                  {
+                    label: "Tunnel",
+                    value: (
+                      <Link
+                        to="/$org/settings/tunnels/$tunnelId"
+                        params={{ org, tunnelId: tunnel.id }}
+                        className="font-mono text-link hover:underline"
+                      >
+                        {tunnel.name}
+                      </Link>
+                    ),
+                  },
+                ]
+              : []),
+            ...(session.url
+              ? [{ label: "Opened on", value: <span className="break-all font-mono">{session.url}</span> }]
+              : []),
+            { label: "Created", value: <Timestamp iso={session.createdAt} absolute /> },
+            { label: "Idle timeout", value: ms(session.idleSeconds * 1000) },
+            { label: "Time limit", value: ms(session.maxSeconds * 1000) },
+          ]}
+        />
+      </Panel>
     </Section>
   );
 }

@@ -561,10 +561,17 @@ export const recordingQuery = (org: string, id: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/recordings/{id}", { params: { path: { org, id } } })),
   });
 
-export const browserSessionsQuery = (org: string) =>
-  queryOptions({
-    queryKey: [...keys.sessions(org), "list"],
-    queryFn: () => load(api.GET("/api/v1/orgs/{org}/sessions", { params: { path: { org }, query: { limit: 50 } } })),
+export const browserSessionsQuery = (org: string, open = false) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.sessions(org), "list", { open }],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/sessions", {
+          params: { path: { org }, query: { before: pageParam, limit: 50, open: open || undefined } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
 export const browserSessionQuery = (org: string, id: string) =>
