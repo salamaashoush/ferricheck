@@ -1,46 +1,26 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, ListChecks } from "lucide-react";
-import { z } from "zod";
+import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, orgQuery, suiteRunQuery, suiteTestsQuery } from "#/api/queries";
-import type { SuiteAttempt, SuiteRun, SuiteTest } from "#/api/queries";
+import { keys, orgQuery, suiteRunQuery } from "#/api/queries";
+import type { SuiteRun } from "#/api/queries";
+import { DetailTabs } from "#/components/app/detail-tabs";
 import { ConfirmDialog } from "#/components/app/dialog";
-import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
-import type { Column } from "#/components/app/data-table";
-import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
-import { StatusBadge, StatusDot, TEXT, toneOf } from "#/components/app/status";
-import { Attempts, SuiteDuration, SuiteProgress, suiteRunName, testTitle } from "#/components/app/suites";
+import { StatusBadge, StatusDot } from "#/components/app/status";
+import { SuiteDuration, SuiteProgress, suiteRunName } from "#/components/app/suites";
 import { Timestamp } from "#/components/app/time";
-import { FilterBar } from "#/components/app/filter-bar";
-import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "#/components/ui/sheet";
 import { useAction } from "#/hooks/use-action";
-import { count, ms } from "#/lib/format";
+import { count } from "#/lib/format";
 
-const FILTERS = ["failed", "flaky", "slow", "all"] as const;
-type Filter = (typeof FILTERS)[number];
-
-export const Route = createFileRoute("/_app/$org/suites/$runId/")({
-  validateSearch: z.object({
-    filter: z.enum(FILTERS).optional(),
-    test: z.string().optional(),
-  }),
-  loader: async ({ context, params }) => {
-    const [run] = await Promise.all([
-      context.queryClient.ensureQueryData(suiteRunQuery(params.org, params.runId)),
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
-    ]);
-    return { name: suiteRunName(run) };
-  },
-  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.name ?? "Suite run"} · ferricheck` }] }),
+export const Route = createFileRoute("/_app/$org/suites/$runId/_detail")({
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(orgQuery(params.org)),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: SuiteRunDetail,
 });
@@ -136,30 +116,11 @@ function ScreenshotsAlert({ org, runId, visual }: { org: string; runId: string; 
   );
 }
 
-function shown(tests: SuiteTest[], filter: Filter): SuiteTest[] {
-  switch (filter) {
-    case "failed":
-      return tests.filter((test) => test.outcome === "failed");
-    case "flaky":
-      return tests.filter((test) => test.outcome === "flaky");
-    case "slow":
-      return [...tests].sort((a, b) => (b.durationMs ?? -1) - (a.durationMs ?? -1));
-    case "all":
-      return tests;
-  }
-}
-
 function SuiteRunDetail() {
   const { org, runId } = Route.useParams();
-  const search = Route.useSearch();
-  const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
   const { data: run } = useSuspenseQuery(suiteRunQuery(org, runId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const tests = useQuery(suiteTestsQuery(org, runId));
-  const filter: Filter = search.filter ?? (run.counts.failed > 0 ? "failed" : run.counts.flaky > 0 ? "flaky" : "all");
-  const rows = tests.data ? shown(tests.data, filter) : undefined;
-  const selected = tests.data?.find((test) => test.testId === search.test);
   const running = run.status === "running";
   const cancel = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/suite-runs/{id}/cancel", { params: { path: { org, id: runId } } })),
@@ -169,50 +130,6 @@ function SuiteRunDetail() {
       onSuccess: () => void queryClient.invalidateQueries({ queryKey: suiteRunQuery(org, runId).queryKey }),
     },
   );
-  const artifactUrl = (attempt: SuiteAttempt, name: string) =>
-    `/api/v1/orgs/${org}/suite-runs/${runId}/results/${attempt.resultId}/artifacts/${name}`;
-
-  const columns: Column<SuiteTest>[] = [
-    { id: "outcome", header: "Outcome", width: "w-28", cell: (test) => <StatusBadge status={test.outcome} /> },
-    {
-      id: "test",
-      header: "Test",
-      grow: true,
-      cell: (test) => (
-        <Link
-          from={Route.fullPath}
-          to="."
-          search={(previous) => ({ ...previous, test: test.testId })}
-          replace
-          className={`block truncate ${rowLink}`}
-        >
-          {testTitle(test.titlePath)}
-        </Link>
-      ),
-    },
-    {
-      id: "detail",
-      header: "Failure or file",
-      hideBelow: "lg",
-      width: "w-96 max-w-96",
-      cell: (test) =>
-        test.error && test.outcome !== "passed" && test.outcome !== "flaky" ? (
-          <Truncate className={TEXT.bad}>{test.error.split("\n")[0]}</Truncate>
-        ) : (
-          <Truncate className="font-mono type-meta text-muted-foreground">
-            {test.line ? `${test.file}:${test.line}` : test.file}
-          </Truncate>
-        ),
-    },
-    {
-      id: "attempts",
-      header: "Attempts",
-      align: "end",
-      hideBelow: "sm",
-      cell: (test) => (test.attempts.length > 1 ? count(test.attempts.length) : null),
-    },
-    { id: "duration", header: "Duration", align: "end", cell: (test) => ms(test.durationMs) },
-  ];
 
   return (
     <Page>
@@ -274,84 +191,15 @@ function SuiteRunDetail() {
               />
             </div>
           </Section>
-          <Section id="tests" title="Tests">
-            <FilterBar>
-              <SegmentedControl
-                label="Tests"
-                value={filter}
-                onChange={(next) => navigate({ search: (previous) => ({ ...previous, filter: next }), replace: true })}
-                items={[
-                  { value: "failed", label: "Failed", tone: "bad", count: run.counts.failed },
-                  { value: "flaky", label: "Flaky", tone: "warn", count: run.counts.flaky },
-                  { value: "slow", label: "Slowest" },
-                  { value: "all", label: "All", count: run.counts.total },
-                ]}
-              />
-            </FilterBar>
-            <DataTable
-              label="Tests"
-              rows={rows}
-              rowKey={(test) => test.testId}
-              loading={tests.isPending}
-              error={tests.error}
-              onRetry={() => void tests.refetch()}
-              columns={columns}
-              skeletonRows={6}
-              empty={
-                <EmptyState
-                  icon={ListChecks}
-                  title={filter === "failed" ? "No failed tests" : filter === "flaky" ? "No flaky tests" : "No tests"}
-                  description={running ? "Results appear here as each test finishes." : undefined}
-                />
-              }
-            />
-          </Section>
-          <Section id="units" title="Units" description="Groups of tests, each handed to one worker as it frees up.">
-            <DataTable
-              label="Units"
-              density="compact"
-              rows={run.units}
-              rowKey={(unit) => unit.id}
-              columns={[
-                {
-                  id: "ordinal",
-                  header: "Unit",
-                  width: "w-16",
-                  cell: (unit) => <span className="tabular-nums">{unit.ordinal}</span>,
-                },
-                { id: "status", header: "Status", width: "w-28", cell: (unit) => <StatusBadge status={unit.status} /> },
-                {
-                  id: "error",
-                  header: "Note",
-                  grow: true,
-                  cell: (unit) => (
-                    <span className="truncate text-muted-foreground" title={unit.error ?? undefined}>
-                      {unit.error ?? (unit.delivery > 1 ? `Delivery ${unit.delivery}, after a lost worker` : null)}
-                    </span>
-                  ),
-                },
-                {
-                  id: "runner",
-                  header: "Worker",
-                  hideBelow: "md",
-                  cell: (unit) => <span className="text-muted-foreground">{unit.runner}</span>,
-                },
-                { id: "tests", header: "Tests", align: "end", cell: (unit) => count(unit.tests) },
-                {
-                  id: "duration",
-                  header: "Duration",
-                  align: "end",
-                  hideBelow: "sm",
-                  cell: (unit) =>
-                    unit.startedAt ? (
-                      <SuiteDuration
-                        run={{ createdAt: unit.startedAt, startedAt: unit.startedAt, finishedAt: unit.finishedAt }}
-                      />
-                    ) : null,
-                },
-              ]}
-            />
-          </Section>
+          <DetailTabs
+            label="Suite run"
+            tabs={[
+              { label: "Tests", to: "/$org/suites/$runId", params: { org, runId }, count: run.counts.total },
+              { label: "Units", to: "/$org/suites/$runId/units", params: { org, runId }, count: run.units.length },
+            ]}
+          >
+            <Outlet />
+          </DetailTabs>
         </DetailMain>
         <DetailRail>
           <Section id="details" title="Details">
@@ -413,36 +261,6 @@ function SuiteRunDetail() {
           </Section>
         </DetailRail>
       </DetailLayout>
-      <Sheet
-        open={!!selected}
-        onOpenChange={(open) =>
-          !open && navigate({ search: (previous) => ({ ...previous, test: undefined }), replace: true })
-        }
-      >
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-          {selected && (
-            <>
-              <SheetHeader>
-                <SheetTitle className="flex items-center gap-2">
-                  <StatusDot tone={toneOf(selected.outcome)} />
-                  {testTitle(selected.titlePath)}
-                </SheetTitle>
-                <SheetDescription className="font-mono type-meta">
-                  {selected.line ? `${selected.file}:${selected.line}` : selected.file}
-                </SheetDescription>
-              </SheetHeader>
-              <div className="flex flex-col gap-4 px-4 pb-6">
-                <Attempts attempts={selected.attempts} artifactUrl={artifactUrl} />
-                <Button variant="outline" size="sm" className="self-start" asChild>
-                  <Link to="/$org/suites/tests/$testId" params={{ org, testId: selected.testId }}>
-                    History across runs
-                  </Link>
-                </Button>
-              </div>
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
     </Page>
   );
 }
