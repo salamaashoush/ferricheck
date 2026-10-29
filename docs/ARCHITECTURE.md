@@ -1047,13 +1047,35 @@ target's name has before handing it to the proxy.
 
 The location health loop runs every 30 seconds, after a two-minute grace at
 startup so an outage of the control plane is not read as one of every
-location. It claims locations and runners with `FOR UPDATE SKIP LOCKED`. A
-location whose runners have all been silent for its `offline_alert_minutes`
-is marked and reported once; a runner calling in again clears it with a
-recovery message sharing the alert's deduplication key. A runner older than
-the control plane is reported once per pair of versions. These alerts go
-through the outbox to the channels the organization picked for them, or by
-email to its owners and admins.
+location. It claims locations, runners and connections with `FOR UPDATE
+SKIP LOCKED`. A location whose runners have all been silent for its
+`offline_alert_minutes`, or one with checks whose runners never connected
+once that long has passed since it was made, is marked and reported once;
+a runner calling in again clears it with a recovery message sharing the
+alert's deduplication key. Paused and deleted locations are not reported.
+A runner older than the control plane is reported once per pair of
+versions. These alerts go through the outbox to the channels the
+organization picked for them, or by email to its owners and admins.
+
+A runner calling in after two minutes of silence opens a row in
+`runner_connections` (the claim's update returns the previous
+`last_seen_at` through `RETURNING old`, so two calls at once open one);
+the health loop closes it once the runner has been silent two minutes, at
+the time it was last heard from, and publishes `runner.updated`. Status is
+computed when read, in one place (`api/locations.rs`): online within two
+minutes, offline after, never connected, paused, revoked.
+
+A paused location or runner is offered nothing: the claim's ranking
+excludes them, so their runners stay parked on the location's wakeups
+until a resume wakes them. A paused location's schedules move on without
+queuing, its queued work is called off, retries go elsewhere, and work
+asked for there is refused with `409 location_paused`. Deleting a location
+is soft and refused while a check runs only there: it leaves every check,
+its runners' tokens are revoked, its queued and held work is called off,
+and the row keeps `deleted_at`. Rollups, suite runs and sessions keep
+referencing it through foreign keys that no longer cascade and are checked
+at commit, so an organization's deletion, which reaches them by a second
+path, still succeeds, and a stray hard delete of a location fails.
 
 ## Alerting
 

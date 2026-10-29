@@ -90,8 +90,8 @@ colour (`text-ok-foreground`) and a tint (`bg-ok-subtle`):
 - `bad` red: failing, failed, open incident, outage, missing or rejected
   screenshots. `destructive` is the same red for destructive actions.
 - `info` blue: running, queued, exploring, scheduled maintenance, a new
-  screenshot.
-- `neutral` grey: paused, pending, unknown.
+  screenshot, a location or runner that never connected.
+- `neutral` grey: paused, pending, unknown, offline, revoked.
 - `uptime-ok` (a quieter green so a healthy bar stays calm) and
   `uptime-none` (no data).
 
@@ -631,7 +631,8 @@ Decide by the size of the input and what it changes:
    - create an API key (the key is then revealed in the same modal);
    - add a variable, a secret, a domain, a group role, a SCIM token;
    - invite a member, set a member's project access;
-   - add an environment, rename one; add a runner or a private location;
+   - add an environment, rename one; add a private location, rename a
+     runner, add a warm-floor window;
    - add a browser file, replace a secret's value;
    - add or edit an alert channel, a route, an escalation policy;
    - create a project, a tunnel, a status page (which then opens its editor);
@@ -641,7 +642,13 @@ Decide by the size of the input and what it changes:
    fields, sections, or repeating rows such as conditions), needs a preview
    or a test run, or is worth linking to:
    - a check (new and edit), a status page's editor, a maintenance window,
-     the identity provider, a CI trust policy.
+     the identity provider, a CI trust policy;
+   - adding a runner to a location. It is an exception to "a few fields":
+     the form is one name, but the page around it is instructions, a token
+     shown once, install commands per platform, and a connection state that
+     turns live when the runner calls in. An admin sends its link to
+     whoever runs the machines, and it must survive a reload while they do.
+     Its parts are SettingsCards, as an editor of independent parts is.
 5. **A ConfirmDialog** before anything that destroys data or cannot be
    undone, or changes many things at once.
 6. **A sheet** (`DetailSheet`) only for inspecting a record without
@@ -918,7 +925,8 @@ is in the URL (`?entry=`), so a link lands on it.
 ### Tabs
 
 Underline tabs with a 2px `foreground` indicator. `PageTabs` for
-route-level views under the header; the registry's `line` tabs for views of
+route-level views under the header (a location's Overview, Runners and
+Settings, each a route, sharing one header); the registry's `line` tabs for views of
 one object's data. Never for filtering a list. Counts go in a `faint` number
 after the label.
 
@@ -927,7 +935,27 @@ after the label.
 - **StatusDot**: 8px circle (10px as a title lead), colour from the status
   map, no animation, `aria-hidden` when a label is beside it.
 - **StatusBadge**: dot plus label in the status text colour, always with
-  text. Labels come from one map in `status.tsx`.
+  text. Labels come from one map in `status.tsx`. `tone` overrides the
+  status's own tone where one word is calm in one place and a problem in
+  another (below).
+- **Locations and runners** share one vocabulary, computed on the server
+  so the list, the location and runner pages, the check form's picker and
+  the alerts agree:
+  - Online (`ok`): called in within the last 2 minutes; a location is
+    online while any of its runners is.
+  - Offline: called in before, not within 2 minutes. A location reads
+    `bad` when checks run there or its offline alert is on (the API's
+    `attention`), `neutral` otherwise, so an unused lab never paints the
+    page red. A runner reads `neutral`; its location carries the alarm.
+  - Never connected (`info`): no runner ever called in. A location turns
+    `bad` once checks run there and the offline alert's delay has passed,
+    which is when its admins are told.
+  - Paused (`neutral`): takes no work; it wins over the others.
+  - Revoked (`neutral`, runners only): its token stopped working; listed
+    for 30 days.
+  - Outdated is a plain `Badge` beside any of them, never a status.
+  The rule "Online means it called in within the last 2 minutes" is
+  written in the footer of every runner list.
 - Plain `Badge` (`outline`, `secondary`) for facts that are not status:
   a provider, "Off", a plan.
 
@@ -973,6 +1001,8 @@ after the label.
   `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
   horizontal scroll, or `wrap` for long single values (keys, tokens).
+  `CopyButton` is that copy button alone, for one value shown inline (a
+  location's ID in a header's meta row, a read-only field).
 
 ### Specialist components
 
@@ -1110,7 +1140,8 @@ current specifications.
 - Errors say what happened and what to do, in that order, without "Oops",
   exclamation marks or blame, and never "Something went wrong" when the
   server said more. Include the request ID in mono when there is one.
-- Status words: checks are Passing, Degraded, Failing, Paused; runs Passed,
+- Status words: locations and runners are Online, Offline, Never
+  connected, Paused (runners also Revoked); checks are Passing, Degraded, Failing, Paused; runs Passed,
   Degraded, Failed; incidents Open, Acknowledged, Resolved; screenshots
   Passed, Changed, New, Missing; reviews Unreviewed, Approved, Rejected.
 - Empty states name the next action: "No checks yet. Create one to start

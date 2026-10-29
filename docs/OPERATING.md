@@ -73,8 +73,13 @@ without an endpoint, nothing is exported.
 A private location is a set of runners you run; they only call out to the
 control plane, over HTTPS, so nothing needs to be opened inbound.
 
-1. Create the location under Settings, Locations, add a runner and copy its
-   token.
+1. Create the location under Settings, Locations. Its Add a runner page
+   creates a token and shows the commands for Docker, Compose, Kubernetes,
+   a Linux service and the binary with it filled in, then turns to
+   connected when the runner calls in. Set `FERRICHECK_RUNNER_IMAGE` on the
+   control plane (for example `registry.example.com/ferricheck:0.9.0`) so
+   those commands name your image, and `FERRICHECK_SANDBOX_IMAGE` so a
+   sandboxed location's commands carry the job image.
 2. Start the runner where it can reach the services to watch:
 
    ```bash
@@ -385,8 +390,8 @@ settings yet.
   `FERRICHECK_CA_FILE=/etc/ssl/corp-ca.pem` (`--ca-file`). They are trusted
   beside the public roots for the control plane connection and for every
   HTTP, multistep and SSL check.
-- One location's services: set the location's Network defaults (a trusted
-  CA, a client certificate and its key) on the Locations page. Checks at
+- One location's services: set the location's TLS defaults (a trusted
+  CA, a client certificate and its key) on its Settings tab. Checks at
   the location use them unless they set their own.
 - One check: its Options (HTTP), its certificate fields (SSL) or the
   section under its steps (multistep). A multistep step may also carry its
@@ -414,8 +419,11 @@ config = { url = "https://intranet.corp.example.com/health", tls = {
 ### When a location loses its runners
 
 A private location whose runners have all been silent for its alert delay
-(10 minutes by default, set per location on the Locations page, or off) is
-reported once, and again when a runner is back. A runner older than the
+(10 minutes by default, set on the location's Settings tab, or off) is
+reported once, and again when a runner is back. So is one with checks whose
+runners never connected, once that delay has passed since it was made. A
+paused location is not reported: pause one (its Settings tab) for planned
+network work, and its scheduled checks are skipped rather than failed. A runner older than the
 control plane is reported once per version. The reports go to the channels
 chosen under Settings, Observability, Location alerts; with none chosen,
 the organization's owners and admins are emailed. PagerDuty and other
