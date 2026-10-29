@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { checksQuery, keys, noticesQuery, statusPageQuery } from "#/api/queries";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
 import { PanelToolbar } from "#/components/app/detail-tabs";
@@ -346,21 +346,31 @@ function PostNoticeDialog({
     >
       <Field>
         <FieldLabel htmlFor="notice-title">Title</FieldLabel>
-        <Input
-          id="notice-title"
-          placeholder="Slow checkout for some customers"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
+        <DialogField name="title">
+          {(error) => (
+            <Input
+              id="notice-title"
+              placeholder="Slow checkout for some customers"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
       <Field>
         <FieldLabel htmlFor="notice-body">Message</FieldLabel>
-        <Textarea
-          id="notice-body"
-          placeholder="What users see, and what you are doing about it"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
+        <DialogField name="body">
+          {(error) => (
+            <Textarea
+              id="notice-body"
+              placeholder="What users see, and what you are doing about it"
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>

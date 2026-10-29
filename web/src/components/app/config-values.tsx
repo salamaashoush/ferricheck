@@ -4,7 +4,7 @@ import { Lock, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys } from "#/api/queries";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { SettingsCard } from "#/components/app/settings";
@@ -87,28 +87,38 @@ function AddValueDialog({
     >
       <Field>
         <FieldLabel htmlFor="value-name">Name</FieldLabel>
-        <Input
-          id="value-name"
-          placeholder="BASE_URL"
-          value={name}
-          onChange={(e) => setName(valueName(e.target.value))}
-          className="font-mono"
-          autoComplete="off"
-          spellCheck={false}
-        />
+        <DialogField name="name">
+          {(error) => (
+            <Input
+              id="value-name"
+              placeholder="BASE_URL"
+              value={name}
+              onChange={(e) => setName(valueName(e.target.value))}
+              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
       <Field>
         <FieldLabel htmlFor="value-value">Value</FieldLabel>
-        <Input
-          id="value-value"
-          placeholder={secret ? "Never shown again" : "https://staging.example.com"}
-          type={secret ? "password" : "text"}
-          autoComplete="off"
-          spellCheck={false}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          className="font-mono"
-        />
+        <DialogField name="value">
+          {(error) => (
+            <Input
+              id="value-value"
+              placeholder={secret ? "Never shown again" : "https://staging.example.com"}
+              type={secret ? "password" : "text"}
+              autoComplete="off"
+              spellCheck={false}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              className="font-mono"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
       {allowSecrets && (
         <Field orientation="horizontal" className="justify-between">
@@ -172,15 +182,20 @@ function EditValueDialog({
     >
       <Field>
         <FieldLabel htmlFor="value-draft">{secret ? "New value" : "Value"}</FieldLabel>
-        <Input
-          id="value-draft"
-          type={secret ? "password" : "text"}
-          autoComplete="off"
-          spellCheck={false}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          className="font-mono"
-        />
+        <DialogField name="value">
+          {(error) => (
+            <Input
+              id="value-draft"
+              type={secret ? "password" : "text"}
+              autoComplete="off"
+              spellCheck={false}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              className="font-mono"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );

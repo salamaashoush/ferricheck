@@ -8,7 +8,7 @@ import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { domainsQuery, groupRolesQuery, keys, projectsQuery, scimTokensQuery, ssoQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
-import { ConfirmDialog, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -173,14 +173,19 @@ function AddDomainDialog({
     >
       <Field>
         <FieldLabel htmlFor="sso-domain">Domain</FieldLabel>
-        <Input
-          id="sso-domain"
-          placeholder="acme.com"
-          value={domain}
-          onChange={(e) => setDomain(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-        />
+        <DialogField name="domain">
+          {(error) => (
+            <Input
+              id="sso-domain"
+              placeholder="acme.com"
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );
@@ -357,15 +362,20 @@ function MapGroupDialog({
     >
       <Field>
         <FieldLabel htmlFor="group-name">Group name</FieldLabel>
-        <Input
-          id="group-name"
-          placeholder="Group, as the provider names it"
-          value={group}
-          onChange={(e) => setGroup(e.target.value)}
-          className="font-mono"
-          autoComplete="off"
-          spellCheck={false}
-        />
+        <DialogField name="group">
+          {(error) => (
+            <Input
+              id="group-name"
+              placeholder="Group, as the provider names it"
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
@@ -533,13 +543,18 @@ function CreateScimTokenDialog({
     >
       <Field>
         <FieldLabel htmlFor="scim-token-name">Token name</FieldLabel>
-        <Input
-          id="scim-token-name"
-          placeholder="Okta"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-        />
+        <DialogField name="name">
+          {(error) => (
+            <Input
+              id="scim-token-name"
+              placeholder="Okta"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoComplete="off"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );

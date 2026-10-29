@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, meQuery, orgQuery, projectsQuery } from "#/api/queries";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard, useDraft } from "#/components/app/settings";
@@ -199,13 +199,18 @@ function NewProjectDialog({
     >
       <Field>
         <FieldLabel htmlFor="project-name">Name</FieldLabel>
-        <Input
-          id="project-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Storefront"
-          autoComplete="off"
-        />
+        <DialogField name="name">
+          {(error) => (
+            <Input
+              id="project-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Storefront"
+              autoComplete="off"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );

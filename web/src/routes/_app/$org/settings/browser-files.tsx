@@ -6,7 +6,7 @@ import { FileJson, Plus, Trash2, Upload } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { browserFilesQuery, keys, projectsQuery } from "#/api/queries";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
@@ -79,18 +79,23 @@ function JsonInput({
   const [chosen, setChosen] = useState<string>();
   return (
     <div className="flex flex-col gap-2">
-      <Textarea
-        id={id}
-        rows={6}
-        spellCheck={false}
-        placeholder={placeholder}
-        className="max-h-64 font-mono text-xs"
-        value={value}
-        onChange={(event) => {
-          setChosen(undefined);
-          onChange(event.target.value);
-        }}
-      />
+      <DialogField name="content">
+        {(error) => (
+          <Textarea
+            id={id}
+            rows={6}
+            spellCheck={false}
+            placeholder={placeholder}
+            className="max-h-64 font-mono text-xs"
+            value={value}
+            onChange={(event) => {
+              setChosen(undefined);
+              onChange(event.target.value);
+            }}
+            aria-invalid={Boolean(error) || undefined}
+          />
+        )}
+      </DialogField>
       <div className="flex items-center gap-3">
         <input
           ref={picker}
@@ -176,15 +181,19 @@ function AddFileDialog({
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
           <FieldLabel htmlFor="file-name">Name</FieldLabel>
-          <Input
-            id="file-name"
-            placeholder={kind === "har" ? "checkout.har" : "signed-in"}
-            value={name}
-            onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9._-]/g, "-"))}
-            className="font-mono"
-            autoComplete="off"
-          />
-          <FieldDescription>Letters, digits, dots, dashes and underscores.</FieldDescription>
+          <DialogField name="name" description="Letters, digits, dots, dashes and underscores.">
+            {(error) => (
+              <Input
+                id="file-name"
+                placeholder={kind === "har" ? "checkout.har" : "signed-in"}
+                value={name}
+                onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9._-]/g, "-"))}
+                className="font-mono"
+                autoComplete="off"
+                aria-invalid={Boolean(error) || undefined}
+              />
+            )}
+          </DialogField>
         </Field>
         <Field>
           <FieldLabel>Project</FieldLabel>

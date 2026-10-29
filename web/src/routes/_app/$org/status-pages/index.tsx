@@ -9,7 +9,7 @@ import { keys, statusPagesQuery } from "#/api/queries";
 import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FormDialog } from "#/components/app/dialog";
+import { DialogField, FormDialog } from "#/components/app/dialog";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge } from "#/components/app/status";
@@ -106,13 +106,18 @@ function NewPageDialog({
     >
       <Field>
         <FieldLabel htmlFor="new-page-title">Title</FieldLabel>
-        <Input
-          id="new-page-title"
-          placeholder="Acme Status"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          autoComplete="off"
-        />
+        <DialogField name="title">
+          {(error) => (
+            <Input
+              id="new-page-title"
+              placeholder="Acme Status"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              autoComplete="off"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );

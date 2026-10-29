@@ -17,7 +17,7 @@ import {
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { incidentQuery, keys, locationNamesQuery, membersQuery } from "#/api/queries";
-import { FormDialog } from "#/components/app/dialog";
+import { DialogField, FormDialog } from "#/components/app/dialog";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
 import { KeyValue } from "#/components/app/key-value";
 import { DetailLayout, DetailMain, DetailRail, Page, PageHeader, Panel, Section } from "#/components/app/page";
@@ -28,7 +28,7 @@ import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { Textarea } from "#/components/ui/textarea";
@@ -101,13 +101,17 @@ function ResolveDialog({
     >
       <Field>
         <FieldLabel htmlFor="resolution">What fixed it</FieldLabel>
-        <Textarea
-          id="resolution"
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="Rolled back the 14:02 deploy."
-        />
-        <FieldDescription>Optional. It goes on the timeline.</FieldDescription>
+        <DialogField name="note" description="Optional. It goes on the timeline.">
+          {(error) => (
+            <Textarea
+              id="resolution"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Rolled back the 14:02 deploy."
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );

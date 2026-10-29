@@ -15,7 +15,7 @@ import {
   visualSettingsQuery,
 } from "#/api/queries";
 import { ValuesCard, atScope } from "#/components/app/config-values";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
@@ -24,7 +24,7 @@ import { TrustPolicies } from "#/components/app/trust-policies";
 import { VisualSettingsSection } from "#/components/app/visual/settings";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 
 export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/")({
@@ -51,18 +51,27 @@ function EnvironmentNameField({ value, onChange }: { value: string; onChange: (v
   return (
     <Field>
       <FieldLabel htmlFor="environment-name">Name</FieldLabel>
-      <Input
-        id="environment-name"
-        placeholder="staging"
-        value={value}
-        onChange={(e) => onChange(environmentName(e.target.value))}
-        className="font-mono"
-        autoComplete="off"
-        spellCheck={false}
-      />
-      <FieldDescription>
-        What <code className="font-mono">ferricheck deploy --environment</code> and the check form call it.
-      </FieldDescription>
+      <DialogField
+        name="name"
+        description={
+          <>
+            What <code className="font-mono">ferricheck deploy --environment</code> and the check form call it.
+          </>
+        }
+      >
+        {(error) => (
+          <Input
+            id="environment-name"
+            placeholder="staging"
+            value={value}
+            onChange={(e) => onChange(environmentName(e.target.value))}
+            className="font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={Boolean(error) || undefined}
+          />
+        )}
+      </DialogField>
     </Field>
   );
 }

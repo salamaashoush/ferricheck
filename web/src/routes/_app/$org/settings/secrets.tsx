@@ -5,7 +5,7 @@ import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { environmentsQuery, keys, projectsQuery, secretsQuery } from "#/api/queries";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
@@ -50,20 +50,32 @@ function SecretValue({
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      {multiline ? (
-        <Textarea
-          id={id}
-          rows={5}
-          spellCheck={false}
-          placeholder="-----BEGIN PRIVATE KEY-----"
-          className="max-h-60 font-mono text-xs"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          autoComplete="off"
-        />
-      ) : (
-        <Input id={id} type="password" value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off" />
-      )}
+      <DialogField name="value">
+        {(error) =>
+          multiline ? (
+            <Textarea
+              id={id}
+              rows={5}
+              spellCheck={false}
+              placeholder="-----BEGIN PRIVATE KEY-----"
+              className="max-h-60 font-mono text-xs"
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              autoComplete="off"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          ) : (
+            <Input
+              id={id}
+              type="password"
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              autoComplete="off"
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )
+        }
+      </DialogField>
     </Field>
   );
 }
@@ -124,16 +136,22 @@ function AddSecretDialog({
     >
       <Field>
         <FieldLabel htmlFor="secret-name">Name</FieldLabel>
-        <Input
-          id="secret-name"
-          placeholder="API_TOKEN"
-          value={name}
-          onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))}
-          className="font-mono"
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <FieldDescription>Capitals, digits and underscores; checks read it by this name.</FieldDescription>
+        <DialogField name="name" description="Capitals, digits and underscores; checks read it by this name.">
+          {(error) => (
+            <>
+              <Input
+                id="secret-name"
+                placeholder="API_TOKEN"
+                value={name}
+                onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))}
+                className="font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={Boolean(error) || undefined}
+              />
+            </>
+          )}
+        </DialogField>
       </Field>
       <SecretValue id="secret-value" label="Value" value={value} onChange={setValue} multiline={multiline} />
       <Multiline id="secret-multiline" checked={multiline} onChange={setMultiline} />

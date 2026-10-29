@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { FormDialog } from "#/components/app/dialog";
+import { DialogField, FormDialog } from "#/components/app/dialog";
 import { SegmentedControl } from "#/components/app/toolbar";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldLabel } from "#/components/ui/field";
 import { Textarea } from "#/components/ui/textarea";
 
 const DURATIONS = [
@@ -60,14 +60,18 @@ export function MuteDialog({
       </Field>
       <Field>
         <FieldLabel htmlFor="mute-reason">Reason</FieldLabel>
-        <Textarea
-          id="mute-reason"
-          maxLength={280}
-          placeholder="The sandbox it depends on flaps; the payments team is on it"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-        />
-        <FieldDescription>Shown on the check while it is muted, with your name.</FieldDescription>
+        <DialogField name="reason" description="Shown on the check while it is muted, with your name.">
+          {(error) => (
+            <Textarea
+              id="mute-reason"
+              maxLength={280}
+              placeholder="The sandbox it depends on flaps; the payments team is on it"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              aria-invalid={Boolean(error) || undefined}
+            />
+          )}
+        </DialogField>
       </Field>
     </FormDialog>
   );

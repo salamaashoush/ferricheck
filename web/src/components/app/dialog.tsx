@@ -14,7 +14,7 @@ import {
   AlertDialogTrigger,
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
-import { FieldError } from "#/components/ui/field";
+import { FieldDescription, FieldError } from "#/components/ui/field";
 import {
   Dialog,
   DialogClose,
@@ -131,10 +131,13 @@ const DialogFields = createContext<FieldErrors | null>(null);
  */
 export function DialogField({
   name,
+  description,
   children,
 }: {
   /** The API's name for the field, as `error.field` reports it. */
   name: string;
+  /** Help under the control, which a server error replaces while it stands. */
+  description?: ReactNode;
   children: (error: string | undefined) => ReactNode;
 }) {
   const fields = useContext(DialogFields);
@@ -143,7 +146,7 @@ export function DialogField({
   return (
     <>
       {children(error)}
-      {error && <FieldError>{error}</FieldError>}
+      {error ? <FieldError>{error}</FieldError> : description && <FieldDescription>{description}</FieldDescription>}
     </>
   );
 }
