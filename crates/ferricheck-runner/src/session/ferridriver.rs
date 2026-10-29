@@ -487,7 +487,11 @@ async fn recorder(
   updates: mpsc::UnboundedSender<(u64, RunnerEvent)>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) {
-  let args = json!({ "language": "ts", "target": "test", "title": task.title, "url": task.url });
+  let target = match task.style {
+    ferricheck_core::ScriptStyle::Test => "test",
+    ferricheck_core::ScriptStyle::Script => "plain",
+  };
+  let args = json!({ "language": "ts", "target": target, "title": task.title, "url": task.url });
   let started = connection.send("recorder.start", args).await;
   let result = async {
     started?;
@@ -659,6 +663,7 @@ mod tests {
       url: Some("https://example.com".into()),
       recorder: true,
       title: "recorded on example.com".into(),
+      style: ferricheck_core::ScriptStyle::Script,
       viewport: Some(Viewport {
         width: 390,
         height: 844,

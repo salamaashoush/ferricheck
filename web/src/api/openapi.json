@@ -560,7 +560,7 @@
         "tags": [
           "editor"
         ],
-        "summary": "Declarations for `@ferridriver/test`, which scripts import.",
+        "summary": "Declarations for `@ferridriver/test`, which scripts import, and for the\nglobals a check's script sees.",
         "operationId": "editor_types",
         "responses": {
           "200": {
@@ -10740,7 +10740,11 @@
         "properties": {
           "script": {
             "type": "string",
-            "description": "A ferridriver test file: `import { test, expect } from '@ferridriver/test'`."
+            "description": "A plain script whose top level is the check, or a ferridriver test\nfile, as `style` says."
+          },
+          "style": {
+            "$ref": "#/components/schemas/ScriptStyle",
+            "description": "How `script` is written. Absent is a test file, which every check\nsaved before plain scripts is."
           },
           "browser": {
             "$ref": "#/components/schemas/BrowserName"
@@ -14419,11 +14423,35 @@
           }
         }
       },
+      "EditorGlobals": {
+        "type": "object",
+        "required": [
+          "test",
+          "script"
+        ],
+        "properties": {
+          "test": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A test file: the check API."
+          },
+          "script": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A plain script: the check API, and the page and the rest of a test's\nfixtures."
+          }
+        }
+      },
       "EditorTypes": {
         "type": "object",
         "required": [
           "version",
-          "files"
+          "files",
+          "globals"
         ],
         "properties": {
           "version": {
@@ -14435,6 +14463,10 @@
             "items": {
               "$ref": "#/components/schemas/TypesFile"
             }
+          },
+          "globals": {
+            "$ref": "#/components/schemas/EditorGlobals",
+            "description": "The files among `files` declaring the globals each script style\nsees, which the editor loads as part of the script."
           }
         }
       },
@@ -18517,6 +18549,7 @@
                 "locationId",
                 "url",
                 "status",
+                "style",
                 "actions",
                 "maxSeconds",
                 "idleSeconds",
@@ -18578,6 +18611,10 @@
                     "null"
                   ],
                   "description": "The recorded test, once it finished."
+                },
+                "style": {
+                  "$ref": "#/components/schemas/ScriptStyle",
+                  "description": "How `spec` is written, the style a check made from it takes."
                 },
                 "actions": {
                   "type": "array",
@@ -19800,6 +19837,7 @@
           "locationId",
           "url",
           "status",
+          "style",
           "actions",
           "maxSeconds",
           "idleSeconds",
@@ -19861,6 +19899,10 @@
               "null"
             ],
             "description": "The recorded test, once it finished."
+          },
+          "style": {
+            "$ref": "#/components/schemas/ScriptStyle",
+            "description": "How `spec` is written, the style a check made from it takes."
           },
           "actions": {
             "type": "array",
@@ -20903,6 +20945,20 @@
                 "type": "null"
               }
             ]
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptMetric"
+            },
+            "description": "Browser checks: the numbers the script recorded with `check.metric`."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptNote"
+            },
+            "description": "Browser checks: what the script recorded with `check.note`."
           }
         }
       },
@@ -21617,6 +21673,66 @@
           "tunnels:write",
           "visual:approve",
           "admin"
+        ]
+      },
+      "ScriptMetric": {
+        "type": "object",
+        "description": "A number a script recorded with `check.metric`.",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "test": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The test that recorded it, when the run has more than one."
+          }
+        }
+      },
+      "ScriptNote": {
+        "type": "object",
+        "description": "A text a script recorded with `check.note`.",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "test": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ScriptStyle": {
+        "type": "string",
+        "description": "How a browser check's script is written.",
+        "enum": [
+          "test",
+          "script"
         ]
       },
       "Secret": {

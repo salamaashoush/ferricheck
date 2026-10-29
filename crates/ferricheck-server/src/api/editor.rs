@@ -26,7 +26,23 @@ pub struct EditorTypes {
   /// The ferridriver version the declarations describe.
   pub version: &'static str,
   pub files: Vec<TypesFile>,
+  /// The files among `files` declaring the globals each script style
+  /// sees, which the editor loads as part of the script.
+  pub globals: EditorGlobals,
 }
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct EditorGlobals {
+  /// A test file: the check API.
+  pub test: Vec<String>,
+  /// A plain script: the check API, and the page and the rest of a test's
+  /// fixtures.
+  pub script: Vec<String>,
+}
+
+/// Where the check API's declarations sit among the files.
+const CHECK_API: &str = "node_modules/@ferricheck/check/index.d.ts";
+const SCRIPT_GLOBALS: &str = "node_modules/@ferridriver/test/script.d.ts";
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct TypesFile {
@@ -36,7 +52,8 @@ pub struct TypesFile {
   pub content: &'static str,
 }
 
-/// Declarations for `@ferridriver/test`, which scripts import.
+/// Declarations for `@ferridriver/test`, which scripts import, and for the
+/// globals a check's script sees.
 #[utoipa::path(
   get,
   path = "/api/v1/editor/types",
@@ -58,12 +75,25 @@ async fn types() -> impl IntoResponse {
         content,
       }))
     })
+    .chain(std::iter::once(TypesFile {
+      path: CHECK_API.to_owned(),
+      content: ferricheck_core::check_api::DECLARATIONS,
+    }))
+    .collect::<Vec<_>>();
+  let script = [SCRIPT_GLOBALS, CHECK_API]
+    .into_iter()
+    .filter(|path| files.iter().any(|file| file.path == *path))
+    .map(str::to_owned)
     .collect();
   (
     [(header::CACHE_CONTROL, "public, max-age=3600")],
     Json(EditorTypes {
       version: ferridriver_types::VERSION,
       files,
+      globals: EditorGlobals {
+        test: vec![CHECK_API.to_owned()],
+        script,
+      },
     }),
   )
 }

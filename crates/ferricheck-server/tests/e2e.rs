@@ -603,6 +603,282 @@ test('signs up', async ({{ page }}) => {{
   .await;
 }
 
+const API_KEY: &str = "key-for-the-acme-api-only";
+
+/// Each request a site saw, by path, with the `x-api-key` it carried.
+type Seen = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+/// A shop whose cart answers on `localhost` and whose pixel loads from
+/// `127.0.0.1`, recording the `x-api-key` each request arrived with.
+async fn shop_and_pixel() -> (u16, Seen) {
+  let seen: Seen = Arc::default();
+  let record = |path: &'static str, seen: Seen| {
+    move |headers: HeaderMap| {
+      let seen = seen.clone();
+      async move {
+        let key = headers
+          .get("x-api-key")
+          .and_then(|v| v.to_str().ok())
+          .map(str::to_owned);
+        seen.lock().unwrap().push((path.to_owned(), key));
+        StatusCode::OK
+      }
+    }
+  };
+  let pixel = serve(Router::new().route("/pixel", get(record("pixel", seen.clone())))).await;
+  let page = PAGE.replace(
+    "<p id=\"out\"></p>",
+    &format!(
+      "<p id=\"out\"></p><img alt=\"\" src=\"http://127.0.0.1:{}/pixel\">",
+      pixel.port()
+    ),
+  );
+  let shop = serve(
+    Router::new()
+      .route("/", get(move || std::future::ready(axum::response::Html(page.clone()))))
+      .route("/api/cart", get(record("cart", seen.clone()))),
+  )
+  .await;
+  (shop.port(), seen)
+}
+
+/// A plain script, pasted with no import and no `test()`, runs as a check:
+/// each browser call a step of its own on the line it was written on, the
+/// failing one named with its line, the check API recording metrics and
+/// notes and scoping a header to one host, the same API in a test file,
+/// and the run's secrets in none of what it keeps.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (port, seen) = shop_and_pixel().await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    sqlx::query!("UPDATE organizations SET plan = 'team' WHERE slug = $1", org)
+      .execute(&pool)
+      .await
+      .unwrap();
+    let project = app.project(&cookie, &org).await;
+    let (location, token) = app.location(&cookie, &org).await;
+    for (name, value) in [("SIGNUP_EMAIL", SECRET), ("API_KEY", API_KEY)] {
+      let secret = app
+        .post(
+          &format!("/api/v1/orgs/{org}/secrets"),
+          &cookie,
+          json!({ "name": name, "value": value }),
+        )
+        .await;
+      assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+    }
+
+    let shutdown = CancellationToken::new();
+    let runner = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        token,
+        concurrency: 3,
+        browsers: 3,
+        ferridriver: ferridriver(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+
+    let passing = format!(
+      r"await check.setHeaders({{ 'x-api-key': process.env.API_KEY }}, {{ hosts: ['localhost'] }});
+check.note('attempt', check.run.attempt);
+await page.goto('http://localhost:{port}/');
+await page.getByLabel('Email').fill(process.env.SIGNUP_EMAIL);
+await page.getByRole('button', {{ name: 'Sign up' }}).click();
+await expect(page.locator('#out')).toHaveText('Signed up ' + process.env.SIGNUP_EMAIL);
+await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource').length)).toBeGreaterThan(1);
+check.metric('cart items', 3);
+check.metric('checkout', 812.5, {{ unit: 'ms' }});
+check.note('signed up as', process.env.SIGNUP_EMAIL);
+"
+    );
+    let failing = format!(
+      r"await page.goto('http://localhost:{port}/');
+await page.getByLabel('Email').fill(process.env.SIGNUP_EMAIL);
+await page.getByRole('button', {{ name: 'Sign up' }}).click();
+await expect(page.locator('#out')).toHaveText('Welcome back ' + process.env.SIGNUP_EMAIL, {{ timeout: 2000 }});
+"
+    );
+    let test_file = format!(
+      r"import {{ test, expect }} from '@ferridriver/test';
+test('records through the same API', async ({{ page }}) => {{
+  await page.goto('http://localhost:{port}/');
+  check.metric('cart items', 5);
+  check.note('style', 'test');
+}});
+"
+    );
+    let checks = format!("/api/v1/orgs/{org}/checks");
+    let create = |name: &str, script: String, style: Option<&str>| {
+      let mut config = json!({ "script": script, "capture": { "trace": "on_failure", "video": "on_failure" } });
+      if let Some(style) = style {
+        config["style"] = json!(style);
+      }
+      app.post(
+        &checks,
+        &cookie,
+        json!({ "projectId": project, "name": name, "kind": "browser", "config": config,
+                "intervalSeconds": 3600, "locations": [location] }),
+      )
+    };
+    let good = create("Signup (script)", passing, Some("script")).await;
+    assert_eq!(good.status, StatusCode::CREATED, "{}", good.body);
+    assert_eq!(good.body["config"]["style"], "script", "{}", good.body);
+    let bad = create("Signup (script, broken)", failing, Some("script")).await;
+    assert_eq!(bad.status, StatusCode::CREATED, "{}", bad.body);
+    let file = create("Signup (test file)", test_file, None).await;
+    assert_eq!(file.status, StatusCode::CREATED, "{}", file.body);
+    assert!(
+      file.body["config"].get("style").is_none(),
+      "a test file is the default: {}",
+      file.body
+    );
+
+    let latest = |id: String| {
+      let url = format!("/api/v1/orgs/{org}/checks/{id}/runs");
+      let (app, cookie, org) = (&app, &cookie, &org);
+      async move {
+        let run = eventually("a browser run", || async {
+          app.get(&url, cookie).await.body["items"]
+            .as_array()
+            .and_then(|items| items.first().cloned())
+        })
+        .await;
+        let id = run["id"].as_str().unwrap().to_owned();
+        let url = format!("/api/v1/orgs/{org}/runs/{id}");
+        (url.clone(), app.get(&url, cookie).await.body)
+      }
+    };
+
+    let (_, passed) = latest(good.body["id"].as_str().unwrap().to_owned()).await;
+    assert_eq!(passed["status"], "passed", "{passed}");
+    let detail = &passed["detail"];
+    assert_eq!(detail["tests"][0]["title"], "check", "{detail}");
+    let steps = detail["steps"].as_array().unwrap();
+    let lines: Vec<(&str, u64)> = steps
+      .iter()
+      .map(|s| (s["title"].as_str().unwrap(), s["line"].as_u64().unwrap_or(0)))
+      .collect();
+    assert_eq!(
+      lines,
+      [
+        (format!("Navigate to http://localhost:{port}/").as_str(), 3),
+        ("Fill \"<secret>SIGNUP_EMAIL</secret>\" into getByLabel('Email')", 4),
+        ("Click getByRole('button', { name: 'Sign up' })", 5),
+        ("Expect locator('#out') to have text", 6),
+        ("Expect \"poll toBeGreaterThan\"", 7),
+      ],
+      "every call is a step of its own, on its line: {lines:?}"
+    );
+    assert!(
+      steps[..4].iter().all(|s| s.get("children").is_none()),
+      "a call is a step, not a group: {detail}"
+    );
+    assert_eq!(
+      detail["metrics"],
+      json!([{ "name": "cart items", "value": 3.0 }, { "name": "checkout", "value": 812.5, "unit": "ms" }])
+    );
+    assert_eq!(
+      detail["notes"],
+      json!([{ "name": "attempt", "value": "0" }, { "name": "signed up as", "value": "<secret>SIGNUP_EMAIL</secret>" }])
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+      seen.contains(&("cart".to_owned(), Some(API_KEY.to_owned()))),
+      "{seen:?}"
+    );
+    assert!(
+      seen.contains(&("pixel".to_owned(), None)),
+      "the pixel's host is not the API's: {seen:?}"
+    );
+    assert!(
+      !passed.to_string().contains(SECRET) && !passed.to_string().contains(API_KEY),
+      "{passed}"
+    );
+
+    let (runs, failed) = latest(bad.body["id"].as_str().unwrap().to_owned()).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    let detail = &failed["detail"];
+    let steps = detail["steps"].as_array().unwrap();
+    let failing = steps
+      .iter()
+      .find(|s| s["status"] == "failed")
+      .unwrap_or_else(|| panic!("{detail}"));
+    assert_eq!(failing["line"], 4, "the failing call is on line 4: {failing}");
+    assert_eq!(failing["category"], "expect");
+    assert_eq!(detail["verdict"]["stepId"], failing["id"]);
+    let error = failed["error"].as_str().unwrap();
+    assert!(error.contains("Welcome back <secret>SIGNUP_EMAIL</secret>"), "{error}");
+    let artifacts = failed["artifacts"].as_array().unwrap();
+    let kinds: Vec<&str> = artifacts.iter().map(|a| a["kind"].as_str().unwrap()).collect();
+    for kind in ["trace", "video", "screenshot", "detail"] {
+      assert!(kinds.contains(&kind), "{kind} missing from {kinds:?}");
+    }
+    let network = app.get(&format!("{runs}/network"), &cookie).await;
+    assert!(
+      network.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["url"].as_str().unwrap().contains("/api/cart")),
+      "{}",
+      network.body
+    );
+    assert!(!failed.to_string().contains(SECRET), "the run leaks the secret");
+    assert!(
+      !network.body.to_string().contains(SECRET),
+      "the network log leaks the secret"
+    );
+    for artifact in artifacts {
+      let name = artifact["name"].as_str().unwrap();
+      let (status, _, bytes) = app.raw(&format!("{runs}/artifacts/{name}"), &cookie, None).await;
+      assert_eq!(status, StatusCode::OK, "{name}");
+      assert!(!artifact_text(name, &bytes).contains(SECRET), "{name} leaks the secret");
+    }
+    let tests = app.get(&format!("{runs}/tests"), &cookie).await;
+    assert_eq!(
+      tests.body[0]["titlePath"],
+      json!(["check.ts", "check"]),
+      "{}",
+      tests.body
+    );
+    assert_eq!(tests.body[0]["line"], 1, "{}", tests.body);
+    assert!(
+      !tests.body.to_string().contains(SECRET),
+      "the run's tests leak the secret"
+    );
+
+    let (_, recorded) = latest(file.body["id"].as_str().unwrap().to_owned()).await;
+    assert_eq!(recorded["status"], "passed", "{recorded}");
+    assert_eq!(
+      recorded["detail"]["metrics"],
+      json!([{ "name": "cart items", "value": 5.0 }])
+    );
+    assert_eq!(
+      recorded["detail"]["notes"],
+      json!([{ "name": "style", "value": "test" }])
+    );
+
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
 /// Stands in for the Messages API: answers every request with a script that
 /// passes on the test page, and counts the requests.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -949,7 +1225,7 @@ test.describe('checkout', () => {{
 
 async fn fake_model(site: SocketAddr, calls: Arc<std::sync::atomic::AtomicUsize>) -> SocketAddr {
   let script = format!(
-    "import {{ test, expect }} from '@ferridriver/test';\ntest('welcome', async ({{ page }}) => {{\n  await page.goto('http://{site}/');\n  await expect(page.getByRole('heading', {{ name: 'Welcome to Acme' }})).toBeVisible();\n}});\n"
+    "await page.goto('http://{site}/');\nawait expect(page.getByRole('heading', {{ name: 'Welcome to Acme' }})).toBeVisible();\n"
   );
   serve(Router::new().route(
     "/v1/messages",
@@ -2179,8 +2455,13 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     .await;
     assert_eq!(finished["endedReason"], "stopped", "{finished}");
     let spec = finished["spec"].as_str().unwrap();
+    // A recording is the steps alone, the style a new check starts in.
+    assert_eq!(finished["style"], "script", "{finished}");
+    assert!(
+      spec.starts_with(&format!("await page.goto('http://{site}/');\n")) && !spec.contains("import "),
+      "{spec}"
+    );
     for line in [
-      "import { test, expect } from '@ferridriver/test';",
       &format!("page.goto('http://{site}/')"),
       "fill('salama@example.com')",
       "getByRole('button', { name: 'Sign up' })",
@@ -2196,7 +2477,8 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
         &format!("/api/v1/orgs/{org}/checks/test"),
         &cookie,
         json!({ "projectId": project, "locationId": location, "kind": "browser",
-                "config": { "script": spec, "context": { "viewport": { "width": 800, "height": 600 } } } }),
+                "config": { "script": spec, "style": finished["style"],
+                            "context": { "viewport": { "width": 800, "height": 600 } } } }),
       )
       .await;
     assert_eq!(trial.status, StatusCode::ACCEPTED, "{}", trial.body);
@@ -3768,6 +4050,84 @@ test('leaves only through its proxy', async ({{ page }}) => {{
       "{}",
       runners.body
     );
+    shutdown.cancel();
+    runner.await.unwrap().unwrap();
+  })
+  .await;
+}
+
+/// A plain script runs the same in a sandbox: the ferridriver of the job
+/// image runs it as one test whose calls are steps on their own lines, the
+/// check API records through the extension written beside it, and the
+/// secret it reads is in none of what comes back.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn plain_scripts_run_in_a_sandbox(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (site, visits) = private_site("the office").await;
+
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let secret = app
+      .post(
+        &format!("/api/v1/orgs/{org}/secrets"),
+        &cookie,
+        json!({ "name": "API_TOKEN", "value": API_TOKEN }),
+      )
+      .await;
+    assert_eq!(secret.status, StatusCode::CREATED, "{}", secret.body);
+    let shutdown = CancellationToken::new();
+    let (location, runner) = sandboxed_pool(&app, &cookie, &org, plane, true, 60, &shutdown).await;
+
+    let script = format!(
+      r"await page.goto('http://{site}/');
+await expect(page.locator('#where')).toHaveText('served by the office');
+check.note('token', process.env.API_TOKEN);
+check.metric('visits', 1);
+"
+    );
+    let created = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Sandboxed script", "kind": "browser",
+                "config": { "script": script, "style": "script" },
+                "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let run = sandboxed_run(&app, &org, created.body["id"].as_str().unwrap(), &cookie).await;
+    assert_eq!(run["status"], "passed", "{run}");
+    let id = run["id"].as_str().unwrap();
+    let detail = app.get(&format!("/api/v1/orgs/{org}/runs/{id}"), &cookie).await.body;
+    let steps: Vec<(&str, u64)> = detail["detail"]["steps"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|s| (s["title"].as_str().unwrap(), s["line"].as_u64().unwrap_or(0)))
+      .collect();
+    assert_eq!(
+      steps,
+      [
+        (format!("Navigate to http://{site}/").as_str(), 1),
+        ("Expect locator('#where') to have text", 2),
+      ],
+      "{detail}"
+    );
+    assert_eq!(
+      detail["detail"]["notes"],
+      json!([{ "name": "token", "value": "<secret>API_TOKEN</secret>" }])
+    );
+    assert_eq!(detail["detail"]["metrics"], json!([{ "name": "visits", "value": 1.0 }]));
+    assert!(
+      !detail.to_string().contains(API_TOKEN),
+      "the run leaks the secret: {detail}"
+    );
+    assert_eq!(visits.load(Ordering::SeqCst), 1);
+    container_gone(&app, id).await;
     shutdown.cancel();
     runner.await.unwrap().unwrap();
   })

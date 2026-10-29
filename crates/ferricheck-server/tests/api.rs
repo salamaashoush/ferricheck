@@ -2703,3 +2703,36 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
     assert!(actions.contains(&action), "{action} not audited: {actions:?}");
   }
 }
+
+/// The editor gets the check API and, for a plain script, the page and the
+/// rest of a test's fixtures as globals, from the runners' ferridriver.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_editor_knows_the_globals_of_each_script_style(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, _) = app.signup("salama@example.com", "Acme").await;
+  let types = app.get("/api/v1/editor/types", &cookie).await;
+  assert_eq!(types.status, StatusCode::OK, "{}", types.body);
+  let paths: Vec<&str> = types.body["files"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|file| file["path"].as_str().unwrap())
+    .collect();
+  let check_api = "node_modules/@ferricheck/check/index.d.ts";
+  let script = "node_modules/@ferridriver/test/script.d.ts";
+  assert!(paths.contains(&check_api) && paths.contains(&script), "{paths:?}");
+  assert_eq!(types.body["globals"]["test"], json!([check_api]));
+  assert_eq!(types.body["globals"]["script"], json!([script, check_api]));
+  let api = types.body["files"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|file| file["path"] == check_api)
+    .unwrap();
+  assert!(
+    api["content"]
+      .as_str()
+      .unwrap()
+      .contains("declare const check: FerricheckCheck;")
+  );
+}

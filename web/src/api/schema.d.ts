@@ -324,7 +324,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Declarations for `@ferridriver/test`, which scripts import. */
+        /**
+         * Declarations for `@ferridriver/test`, which scripts import, and for the
+         *     globals a check's script sees.
+         */
         get: operations["editor_types"];
         put?: never;
         post?: never;
@@ -3642,8 +3645,16 @@ export interface components {
             version: string;
         };
         BrowserConfig: {
-            /** @description A ferridriver test file: `import { test, expect } from '@ferridriver/test'`. */
+            /**
+             * @description A plain script whose top level is the check, or a ferridriver test
+             *     file, as `style` says.
+             */
             script: string;
+            /**
+             * @description How `script` is written. Absent is a test file, which every check
+             *     saved before plain scripts is.
+             */
+            style?: components["schemas"]["ScriptStyle"];
             browser?: components["schemas"]["BrowserName"];
             /**
              * @description Runs the script on each of these browsers in one run, every test a
@@ -4856,10 +4867,24 @@ export interface components {
             locationId: string;
             browser?: components["schemas"]["BrowserName"];
         };
+        EditorGlobals: {
+            /** @description A test file: the check API. */
+            test: string[];
+            /**
+             * @description A plain script: the check API, and the page and the rest of a test's
+             *     fixtures.
+             */
+            script: string[];
+        };
         EditorTypes: {
             /** @description The ferridriver version the declarations describe. */
             version: string;
             files: components["schemas"]["TypesFile"][];
+            /**
+             * @description The files among `files` declaring the globals each script style
+             *     sees, which the editor loads as part of the script.
+             */
+            globals: components["schemas"]["EditorGlobals"];
         };
         EnvOverride: {
             name: string;
@@ -6367,6 +6392,8 @@ export interface components {
                 error?: string | null;
                 /** @description The recorded test, once it finished. */
                 spec?: string | null;
+                /** @description How `spec` is written, the style a check made from it takes. */
+                style: components["schemas"]["ScriptStyle"];
                 /** @description ferridriver's recorded actions, once it finished. */
                 actions: Record<string, never>[];
                 /** Format: int32 */
@@ -6794,6 +6821,8 @@ export interface components {
             error?: string | null;
             /** @description The recorded test, once it finished. */
             spec?: string | null;
+            /** @description How `spec` is written, the style a check made from it takes. */
+            style: components["schemas"]["ScriptStyle"];
             /** @description ferridriver's recorded actions, once it finished. */
             actions: Record<string, never>[];
             /** Format: int32 */
@@ -7150,6 +7179,10 @@ export interface components {
             /** @description Multistep checks: each request in order, up to the one that failed. */
             apiSteps?: components["schemas"]["ApiStepResult"][];
             accessibility?: components["schemas"]["AccessibilityAudit"] | null;
+            /** @description Browser checks: the numbers the script recorded with `check.metric`. */
+            metrics?: components["schemas"]["ScriptMetric"][];
+            /** @description Browser checks: what the script recorded with `check.note`. */
+            notes?: components["schemas"]["ScriptNote"][];
         };
         RunDiff: {
             /** @description Top-level steps matched by position and title. */
@@ -7391,6 +7424,26 @@ export interface components {
         };
         /** @enum {string} */
         Scope: "checks:read" | "checks:write" | "runs:trigger" | "suites:run" | "sessions:run" | "incidents:read" | "incidents:write" | "alerting:read" | "alerting:write" | "status_pages:read" | "status_pages:write" | "secrets:write" | "tunnels:write" | "visual:approve" | "admin";
+        /** @description A number a script recorded with `check.metric`. */
+        ScriptMetric: {
+            name: string;
+            /** Format: double */
+            value: number;
+            unit?: string | null;
+            /** @description The test that recorded it, when the run has more than one. */
+            test?: string | null;
+        };
+        /** @description A text a script recorded with `check.note`. */
+        ScriptNote: {
+            name: string;
+            value: string;
+            test?: string | null;
+        };
+        /**
+         * @description How a browser check's script is written.
+         * @enum {string}
+         */
+        ScriptStyle: "test" | "script";
         Secret: {
             /** Format: uuid */
             id: string;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,\n                                   max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,\n                                   client, tunnel_id)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)\n     RETURNING id",
+  "query": "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,\n                                   max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,\n                                   client, tunnel_id, script_style)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)\n     RETURNING id",
   "describe": {
     "columns": [
       {
@@ -33,12 +33,13 @@
         "Uuid",
         "Text",
         "Text",
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "0f12a4cce3a48fcb2b09752b65dd8e8d6d7d1359430b9781b18af395700dcd9e"
+  "hash": "b9abfccdf5f79e20282a0150bfe3cce70571e601bd7148d0562153d150427d9b"
 }

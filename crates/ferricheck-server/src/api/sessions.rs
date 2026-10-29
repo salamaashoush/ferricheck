@@ -33,7 +33,7 @@ use ferricheck_core::session::{
   Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, SessionEnd, SessionOutcome, SessionTask,
   decode_binary,
 };
-use ferricheck_core::{Role, SessionKind, Viewport};
+use ferricheck_core::{Role, ScriptStyle, SessionKind, Viewport};
 use futures::{SinkExt as _, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -608,8 +608,8 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
   let id = sqlx::query_scalar!(
     "INSERT INTO browser_sessions (org_id, project_id, location_id, kind, recorder, name, url, device, viewport,
                                    max_seconds, idle_seconds, created_by, api_key_id, agent_grant_id, started_via,
-                                   client, tunnel_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                                   client, tunnel_id, script_style)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
      RETURNING id",
     access.org_id,
     new.project_id,
@@ -630,6 +630,8 @@ pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) 
     access.actor.auth_method(access.client.mcp.is_some()),
     client,
     new.tunnel_id,
+    // A recorder writes the steps alone, the style a new check starts in.
+    if new.recorder { "script" } else { "test" },
   )
   .fetch_one(&mut *tx)
   .await?;
@@ -992,7 +994,7 @@ pub(crate) async fn end_all(state: &AppState, ended: &[(Uuid, SessionEnd, &str)]
 pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTask> {
   let row = sqlx::query!(
     "UPDATE browser_sessions SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')
-     RETURNING org_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds",
+     RETURNING org_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style",
     id,
   )
   .fetch_optional(&state.db)
@@ -1027,6 +1029,11 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     url: row.url,
     recorder: row.recorder,
     title: format!("recorded on {host}"),
+    style: if row.script_style == "script" {
+      ScriptStyle::Script
+    } else {
+      ScriptStyle::Test
+    },
     viewport,
     user_agent: device
       .map(|device| device.user_agent.clone())

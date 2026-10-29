@@ -69,10 +69,15 @@ pub struct DiagnosisInput<'a> {
   pub recent_statuses: &'a [String],
 }
 
-const SCRIPT_GUIDE: &str = r"You write browser checks for ferricheck. A check is a ferridriver test file: Playwright's
-API, run natively. Rules:
-- Start with: import { test, expect } from '@ferridriver/test';
-- One or a few test() blocks, each a user journey; async ({ page }) => { ... }.
+const SCRIPT_GUIDE: &str = r"You write browser checks for ferricheck: Playwright's API, run natively by ferridriver.
+A check you write is a plain script, the user's journey as top-level code with no import and no test():
+  await page.goto('https://shop.example.com/');
+  await page.getByRole('link', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+page, context, browser, request, expect and test are in scope; every call is a step of the run, and
+test.step('name', async () => { ... }) names a group of them. A check whose config has style test (or no
+style) is a test file instead: import { test, expect } from '@ferridriver/test' and test() blocks of
+async ({ page }) => { ... }. Repair a script in the style it is written in. Rules:
 - Locate by role, label, placeholder or visible text (page.getByRole('button', { name: 'Sign in' }),
   page.getByLabel('Email')), never by generated CSS classes or deep XPath.
 - Assert outcomes users care about with web-first assertions: await expect(locator).toBeVisible(),
@@ -80,6 +85,7 @@ API, run natively. Rules:
 - Secrets are environment variables: process.env.APP_PASSWORD. Never inline credentials.
 - A sign-in that asks for an authenticator code: import { totp } from '@ferridriver/test' and fill
   totp(process.env.MFA_SECRET!), the secret being the base32 key or otpauth:// link the account was set up with.
+- check.metric('name', number) and check.note('name', text) record what the journey measured on the run.
 - Keep it fast: no screenshots in the script (the runner records traces), no console.log noise.
 Reply with the complete file in one ```ts block and nothing else.";
 

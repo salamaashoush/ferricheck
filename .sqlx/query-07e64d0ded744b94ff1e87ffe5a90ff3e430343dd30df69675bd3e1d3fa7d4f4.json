@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE browser_sessions SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n     RETURNING org_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds",
+  "query": "UPDATE browser_sessions SET status = 'starting' WHERE id = $1 AND status IN ('queued', 'starting')\n     RETURNING org_id, kind, recorder, url, device, viewport, max_seconds, idle_seconds, script_style",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "idle_seconds"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "script_style",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "script_style"
+          }
+        }
       }
     ],
     "parameters": {
@@ -105,8 +116,9 @@
       true,
       true,
       false,
+      false,
       false
     ]
   },
-  "hash": "1b666fe9bf06904f5f9dfb02d8cddcb8989aaa65bc9ef65d9ec42bb8d7a561d2"
+  "hash": "07e64d0ded744b94ff1e87ffe5a90ff3e430343dd30df69675bd3e1d3fa7d4f4"
 }

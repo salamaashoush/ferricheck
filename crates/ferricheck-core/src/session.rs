@@ -36,6 +36,10 @@ pub struct SessionTask {
   /// The test's title in a recorded spec.
   #[serde(default)]
   pub title: String,
+  /// How a recorded spec is written: the steps alone, or a test file. A
+  /// control plane from before plain scripts asks for a test file.
+  #[serde(default)]
+  pub style: crate::ScriptStyle,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub viewport: Option<Viewport>,
   /// The emulated device's user agent, when a device was chosen.

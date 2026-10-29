@@ -52,6 +52,8 @@ pub struct Recording {
   pub error: Option<String>,
   /// The recorded test, once it finished.
   pub spec: Option<String>,
+  /// How `spec` is written, the style a check made from it takes.
+  pub style: ferricheck_core::ScriptStyle,
   /// ferridriver's recorded actions, once it finished.
   #[schema(value_type = Vec<Object>)]
   pub actions: serde_json::Value,
@@ -75,6 +77,7 @@ struct Row {
   ended_reason: Option<String>,
   error: Option<String>,
   spec: Option<String>,
+  script_style: String,
   actions: serde_json::Value,
   max_seconds: i32,
   idle_seconds: i32,
@@ -102,6 +105,11 @@ impl From<Row> for Recording {
       ended_reason: row.ended_reason,
       error: row.error,
       spec: row.spec,
+      style: if row.script_style == "script" {
+        ferricheck_core::ScriptStyle::Script
+      } else {
+        ferricheck_core::ScriptStyle::Test
+      },
       actions: row.actions,
       max_seconds: row.max_seconds,
       idle_seconds: row.idle_seconds,
@@ -116,7 +124,7 @@ impl From<Row> for Recording {
 async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Recording> {
   let row = sqlx::query_as!(
     Row,
-    "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, actions,
+    "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, script_style, actions,
             max_seconds, idle_seconds, stop_requested_at, created_at, started_at, ended_at
      FROM browser_sessions
      WHERE id = $1 AND org_id = $2 AND recorder AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
@@ -141,7 +149,7 @@ async fn list(
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Row,
-    "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, actions,
+    "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, script_style, actions,
             max_seconds, idle_seconds, stop_requested_at, created_at, started_at, ended_at
      FROM browser_sessions
      WHERE org_id = $1 AND recorder AND id < $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))
