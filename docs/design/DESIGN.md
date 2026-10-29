@@ -1,85 +1,99 @@
 # ferricheck design system
 
-The rules every page of the web app follows. `audit.md` lists what was wrong
-before this existed; `research.md` holds the measurements from other products
-and systems that the numbers here come from. When a page needs something this
-document does not cover, extend this document first and the page second.
+The single source of truth for how the web app looks and behaves. Build a
+new page from this document alone; when it needs something this document
+does not cover, extend the document first and the page second.
+
+- `research.md` holds the evidence: measurements from other products,
+  Vercel's dashboard and its Geist design system (section 10), and the
+  structure taken from a second design system (section 11).
+- `audit.md` records what was wrong before the first version of this system.
+- `web/src/styles.css` holds every token value; `bun run contrast` measures
+  them; `/_design` renders the primitives.
 
 ## Principles
 
 1. **Status first.** The first thing on every monitoring page answers "is
-   anything broken, and where". Status sits before the title on detail pages,
-   in the first column of lists, and as a one-line summary at the top of the
-   overview. Nothing decorative competes with it.
-2. **Calm until something breaks.** A healthy page is neutral: grey type, thin
-   lines, quiet green. Red and amber are reserved for things that need a human,
-   so when they appear they are the loudest thing on screen. A passing check
-   never uses a filled colour block, an animation, or bold red-green charts.
-3. **Scannable at a glance, exact on inspection.** Lists are dense and aligned
-   so the eye runs down a column: numbers right-aligned in tabular figures,
-   one row height, one status vocabulary. Exact values (absolute time, raw
-   status code, run ID) are one hover or one click away, never hidden.
-4. **One way to do each thing.** One header, one table, one filter bar, one
-   empty state, one way to confirm a destructive action. A page that needs a
-   variation gets it from a prop on the shared component, not from local
-   classes.
+   anything broken, and where". Status sits before the title on detail
+   pages, in the first column of lists, and as a one-line summary at the
+   top of the overview. Nothing decorative competes with it.
+2. **Calm until something breaks.** A healthy page is neutral: grey type,
+   thin lines, no colour. Red and amber are reserved for things that need a
+   human, so when they appear they are the loudest thing on screen. A
+   passing check never uses a filled colour block or an animation.
+3. **One place for each thing.** One navigation (the sidebar, which turns
+   into the settings menu inside settings), one modal, one confirmation,
+   one settings card, one table, one empty state. A variation comes from a
+   prop on the shared component, never from local classes.
+4. **Short forms in a modal, long forms on a page, settings in cards.**
+   Nothing is created by a form sitting under a table. The rule is under
+   "Modal, page or inline".
 5. **Words over chrome.** A sentence that says what happened ("Response time
-   above 2 s in Frankfurt and Singapore") beats an icon, a colour and a badge.
-   Copy is specific, sentence case, and names the object.
+   above 2 s in Frankfurt and Singapore") beats an icon, a colour and a
+   badge. Copy is specific, sentence case, and names the object.
+6. **Scannable at a glance, exact on inspection.** Numbers right-aligned in
+   tabular figures, one row height per table, one status vocabulary. Exact
+   values (absolute time, raw status code, run ID) are one hover or click
+   away.
 
 ## Visual language
 
-Flat surfaces separated by 1px lines, in the lineage of Linear and Vercel.
-Sections are a heading over a bordered table or strip, not a card. Text is
-13px, controls 32px, table rows 40px. The sidebar sits on the page
-background and a 48px top bar carries the breadcrumb. Stats share one
-bordered strip divided into cells. Status is a dot and a coloured label.
-Healthy uptime bars are a quiet green so failures stand out. Indigo appears
-only on the primary button, focus, selection and links.
-
-A panel-based alternative (tinted canvas, raised cards, an inverted sidebar,
-14px text, tinted pills) was mocked and rejected: it spends colour on
-healthy state and fits fewer rows on a screen.
+Geist's: pure greys, near-black and white, 1px lines, a 14px body, and the
+primary action in the highest-contrast neutral (white on near-black in
+dark mode, near-black on white in light). Blue appears only for links,
+focus and selection, and as the first chart series. Surfaces in the page
+are flat and separated by lines; only overlays (menus, popovers, dialogs)
+cast a shadow. The page and every card share one background; the quieter
+second background (`sunken`) is for the sidebar, card footers, table
+headers and code.
 
 ## Tokens
 
-All tokens are CSS custom properties in `web/src/styles.css`, defined for
-`:root` and `.dark`, and mapped into Tailwind v4 with `@theme inline`. Names
-follow shadcn's roles, so primitives from the registry render in the system
-without edits; the system adds what shadcn lacks (`sunken`, `faint`, `link`,
-`border-strong`, the status and uptime colours, `chart-grid`).
+All tokens are CSS custom properties in `web/src/styles.css`, defined on
+`:root` (light) and `.dark`, and mapped into Tailwind v4 with `@theme
+inline`. Names follow shadcn's roles so registry primitives render in the
+system without edits; the system adds `sunken`, `faint`, `link`,
+`border-strong`, `selection`, the status colours, the uptime colours and
+`chart-grid`.
 
 ### Colour roles
 
-Neutrals are an OKLCH ramp at hue 270 with chroma 0.001 to 0.016, so greys sit
-beside indigo without reading blue. Roles follow Radix step semantics.
+Neutrals are pure greys (chroma 0) placed on Geist's steps: 100 to 300 for
+backgrounds, 400 to 600 for borders, 900 and 1000 for text.
 
-- `background`: the page (Radix 1).
-- `card`: tables, strips, panels, inputs (white in light).
-- `sunken`: table header band, code blocks, form section footers.
-- `muted` and `accent`: hover and selected backgrounds (Radix 3 to 4).
-- `border`: dividers and container borders (Radix 6).
-- `border-strong`: chart cursor, emphasised separators (Radix 7).
-- `input`: input and outline-button borders (Radix 7 to 8).
-- `foreground`: primary text (Radix 12).
-- `muted-foreground`: secondary text, descriptions, table cells that are not
-  the record's name (Radix 11).
-- `faint` (`--faint-foreground`): tertiary text such as table headers,
-  timestamps, axis labels and hints. Never below 4.5:1 on any surface it sits
-  on.
-- `primary`: indigo, the brand. Primary button fill, selected nav, the first
-  chart series. `link` is its text colour, `ring` its focus colour. Never a
-  status colour.
-- Status, each with a solid (`bg-ok`: dots, bars, chart marks), a text colour
-  (`text-ok-foreground`) and a tinted background (`bg-ok-subtle`):
-  - `ok` green: passing, passed, resolved, operational.
-  - `warn` amber: degraded, acknowledged.
-  - `bad` red: failing, failed, open incident, outage. `destructive` is the
-    same red for destructive actions.
-  - `info` blue: running, queued, exploring (AI drafts), scheduled
-    maintenance.
-  - `neutral` grey: paused, pending, unknown.
-- `uptime-ok` and `uptime-none`: the quiet healthy bar and the no-data bar.
+| Role | Light | Dark | Use |
+|---|---|---|---|
+| `background` | `oklch(1 0 0)` white | `oklch(0.145 0 0)` #0a0a0a | The page, cards, dialogs, inputs. |
+| `card` | same as background | same as background | Bordered surfaces in the page. |
+| `sunken` | `oklch(0.985 0 0)` #fafafa | `oklch(0.1 0 0)` | Sidebar, card and dialog footers, table header band, code blocks. |
+| `popover` | white | `oklch(0.18 0 0)` | Menus, selects, tooltips, command menu. |
+| `muted`, `secondary` | `oklch(0.96 0 0)` | `oklch(0.215 0 0)` | Hover fills, skeletons, avatar fallbacks. |
+| `accent` | `oklch(0.94 0 0)` | `oklch(0.24 0 0)` | Selected fills (active nav item, open menu trigger). |
+| `border` | `oklch(0.925 0 0)` | `oklch(0.265 0 0)` | Every divider and container edge. |
+| `border-strong` | `oklch(0.85 0 0)` | `oklch(0.36 0 0)` | Chart cursor, emphasised separators. |
+| `input` | `oklch(0.88 0 0)` | `oklch(0.32 0 0)` | Input and outline-button borders. |
+| `foreground` | `oklch(0.205 0 0)` #171717 | `oklch(0.948 0 0)` #ededed | Primary text and icons. |
+| `muted-foreground` | `oklch(0.47 0 0)` | `oklch(0.72 0 0)` | Secondary text: descriptions, table cells that are not the record's name, nav items at rest. |
+| `faint` | `oklch(0.53 0 0)` | `oklch(0.64 0 0)` | Tertiary text: timestamps, hints, placeholders, chevrons. Never below 4.5:1. |
+| `primary` | foreground | foreground | The primary button fill, checked checkbox and switch, the org initial. |
+| `primary-foreground` | white | #0a0a0a | Text on `primary`. |
+| `link` | `oklch(0.5 0.2 258)` | `oklch(0.72 0.14 250)` | Link text (Geist blue-900). |
+| `ring` | `oklch(0.33 0.18 258)` | `oklch(0.8 0.12 250)` | Focus. Dark in light mode so the registry's 50% ring still clears 3:1. |
+| `selection` | blue at 18% | blue at 30% | Text selection. |
+| `destructive` | `oklch(0.55 0.21 25)` | `oklch(0.6 0.21 25)` | Destructive button fill (60% in dark). |
+
+Status colours, each a solid (`bg-ok`: dots, bars, chart marks), a text
+colour (`text-ok-foreground`) and a tint (`bg-ok-subtle`):
+
+- `ok` green: passing, passed, resolved, operational, approved.
+- `warn` amber: degraded, acknowledged, changed or unreviewed screenshots.
+- `bad` red: failing, failed, open incident, outage, missing or rejected
+  screenshots. `destructive` is the same red for destructive actions.
+- `info` blue: running, queued, exploring, scheduled maintenance, a new
+  screenshot.
+- `neutral` grey: paused, pending, unknown.
+- `uptime-ok` (a quieter green so a healthy bar stays calm) and
+  `uptime-none` (no data).
 
 Incident lifecycle maps to the same five: open is `bad`, acknowledged is
 `warn`, resolved is `ok`. That is deliberate: an acknowledged incident is
@@ -93,50 +107,40 @@ look at rather than something wrong. Missing (no screenshot could be taken
 to compare) and rejected (someone decided the change is a regression) are
 `bad`. Passed and approved are `ok`.
 
-### Values
-
-The values live in `styles.css` and nowhere else; `/_design` renders every
-swatch. Light neutrals run from `oklch(0.995 0.001 270)` (background) to
-`oklch(0.21 0.006 270)` (foreground); dark from `oklch(0.155 0.004 270)` to
-`oklch(0.95 0.003 270)`, with cards two lightness points above the page and
-popovers two above that. Brand indigo is `oklch(0.51 0.22 274)` in light and
-`oklch(0.55 0.2 274)` in dark.
+Status colours come only from `components/app/status.tsx`; no raw Tailwind
+colour classes (`bg-red-500`) in routes or app components.
 
 ### Measured contrast
 
-WCAG 2 ratios, computed from the OKLCH values (sRGB, clipped, alpha blended
+WCAG 2 ratios computed from the OKLCH values (sRGB, clipped, alpha blended
 in gamma space) by `bun run contrast`, which fails when any pair drops below
-its minimum and prints every ratio with `--table`. Text needs 4.5:1, marks
-and focus indicators 3:1.
+its minimum and prints every ratio with `--table`. Text needs 4.5:1; marks
+and focus indicators 3:1. Measured 2026-10-29:
 
-At the time of writing:
+| Pair | Light | Dark |
+|---|---|---|
+| foreground on background | 17.91 | 17.00 |
+| foreground on sunken | 17.16 | 17.69 |
+| muted-foreground on background / muted / accent / sunken | 6.83 / 6.08 / 5.72 / 6.54 | 7.98 / 7.06 / 6.63 / 8.30 |
+| faint on background / muted / sunken / popover | 5.28 / 4.70 / 5.06 / 5.28 | 5.88 / 5.21 / 6.12 / 5.59 |
+| link on card / sunken | 6.16 / 5.90 | 8.02 / 8.34 |
+| primary-foreground on primary | 17.91 | 17.00 |
+| white on destructive button | 5.41 | 8.82 |
+| status text on card (ok, warn, bad, info, neutral) | 5.90, 5.73, 6.12, 6.16, 6.83 | 9.77, 11.55, 7.40, 8.63, 7.98 |
+| status text on its tint (ok, warn, bad, info) | 5.38, 5.30, 5.53, 5.64 | 8.66, 10.38, 6.70, 7.73 |
+| status solids on card (ok, warn, bad, info, neutral) | 3.70, 3.12, 5.18, 4.40, 3.23 | 7.31, 10.38, 5.35, 6.36, 4.08 |
+| focus ring at 50% on background / sunken | 3.04 / 3.01 | 3.31 / 3.28 |
+| chart series 1 to 5 on card | 4.99, 4.00, 5.05, 4.37, 3.73 | 6.87, 8.42, 6.47, 7.39, 8.86 |
 
-- Light text: foreground 17.47, muted-foreground 7.03, faint 5.10 on the
-  page and 4.78 on muted, link 7.66, white on primary 6.05, white on
-  destructive 5.41.
-- Light status: text on card 5.50 to 6.01, text on its tinted background
-  5.09 to 5.50, solids on card 3.02 (warn) to 5.41 (bad).
-- Light focus and charts: the 50% ring 3.04, chart series 3.87 to 6.22.
-- Dark: foreground 16.89, muted-foreground 9.10, faint 5.81 (5.26 on muted),
-  link 8.61, white on primary 5.01, status text 8.83 to 10.67, solids 3.91
-  to 9.23, ring 3.41, chart series 6.20 to 8.07.
+Accepted exceptions, as in Geist, Primer and Linear:
 
-Known exceptions, accepted on purpose:
-
-- Dividers (`border`, about 1.25:1) and input borders (`input`, about 1.6:1)
-  are below 3:1, as in Geist, Primer and Linear. Inputs are never identified
-  by their border alone: every input has a visible label, and focus draws a
-  ring at 5:1 or more.
-- The quiet healthy uptime bar is 2.35:1 in light (3.33:1 in dark). The bar's state
-  is also given as text (the uptime percentage beside it, and the tooltip and
-  accessible label per day), and the colours that need attention, degraded
-  and failing, are 3.02:1 and 4.38:1.
-
-Registry primitives draw focus as a 3px ring at 50% opacity, so `ring` is
-dark enough (`oklch(0.33 0.17 274)` in light) that the blended ring still
-clears 3:1. The old dark primary (white on `oklch(0.63 0.19 274)`, 3.56:1) is
-replaced at 5.01:1, and the old light warning (2.24:1) by a 3.02:1 mark and a
-5.50:1 text colour.
+- Dividers (`border`, 1.25:1 light, 1.29:1 dark) and input borders
+  (`input`, 1.44:1, 1.56:1) are below 3:1. Inputs are never identified by
+  their border alone: every input has a visible label, and focus draws the
+  ring.
+- The quiet healthy uptime bar is 2.35:1 in light (3.47:1 dark). Its state
+  is also text: the percentage beside it and the tooltip and accessible
+  label per day. The colours that need attention clear 3:1.
 
 ### Chart palette
 
@@ -145,126 +149,227 @@ failed) and the categorical palette otherwise. The categorical palette leaves
 out amber and orange so no series reads as degraded. In order, with measured
 contrast on panel (light, dark):
 
-1. indigo, the accent: `oklch(0.51 0.22 274)` 6.22, `oklch(0.68 0.17 274)` 6.35
-2. teal: `oklch(0.58 0.11 186)` 4.00, `oklch(0.72 0.12 186)` 8.07
-3. violet: `oklch(0.56 0.18 300)` 5.05, `oklch(0.68 0.16 300)` 6.20
-4. sky: `oklch(0.6 0.13 237)` 3.87, `oklch(0.72 0.12 237)` 7.79
-5. pink: `oklch(0.6 0.19 345)` 4.37, `oklch(0.72 0.16 345)` 7.08
+1. blue, the accent: `oklch(0.55 0.2 258)` 4.99, `oklch(0.68 0.16 252)` 6.87
+2. teal: `oklch(0.58 0.11 186)` 4.00, `oklch(0.72 0.12 186)` 8.42
+3. violet: `oklch(0.56 0.18 300)` 5.05, `oklch(0.68 0.16 300)` 6.47
+4. pink: `oklch(0.6 0.19 345)` 4.37, `oklch(0.72 0.16 345)` 7.39
+5. sky: `oklch(0.6 0.13 225)` 3.73, `oklch(0.74 0.11 220)` 8.86
+
 Percentiles of one metric share a hue: p50 solid, p95 dashed (`4 3`). A
 threshold or budget is a dashed `bad` reference line. Passed bars use the
 quiet uptime green so a healthy chart stays calm.
 
+### Theme
+
+Light and dark both ship. The `html` element carries `.dark` (next-themes,
+`attribute="class"`), and each theme sets `color-scheme` so native controls
+and scrollbars follow.
+
+- The choice is System (follows `prefers-color-scheme`), Light or Dark.
+- It is kept on the account (`preferences.theme`, changed with `PATCH
+  /api/v1/me`), so it follows a person to every browser. next-themes keeps
+  a copy in local storage so a reload in the same browser does not flash;
+  `ThemeSync` applies the account's value once it loads.
+- It is changed in two places that write the same preference: the user
+  menu's Theme submenu and the Theme card on Account.
+- A surface that must stay dark whatever the theme (a video, a live
+  browser) carries the `dark` class itself.
+
 ### Type
 
-Geist Variable for UI, Geist Mono Variable for code, IDs, URLs, status codes
-and request targets. Weights 400, 500 and 600 only. `tabular-nums` on every
-number in a table, stat, chart tooltip or timer.
+Geist Variable for UI and Geist Mono Variable for code, IDs, URLs, status
+codes and request targets. Both are under the SIL Open Font License 1.1
+(research.md, section 10) and are self-hosted through
+`@fontsource-variable/geist` and `@fontsource-variable/geist-mono`.
+Weights 400, 500 and 600 only. `tabular-nums` on every number in a table,
+stat, chart tooltip or timer.
 
-The scale is a set of `type-*` utilities rather than `text-*` theme sizes.
-Class merging (`cn`) reads any unknown `text-*` class as a colour, so
-`text-label text-faint` would silently drop the size; `type-*` never
-collides. Tailwind's `text-sm` is redefined to the 13px body size so the
-registry primitives, which all use it, match. Do not pass a `type-*` class to
-a primitive that sets its own `text-*` size; wrap the content instead.
+The scale is `type-*` utilities, not `text-*` theme sizes: class merging
+(`cn`) reads an unknown `text-*` class as a colour, so `text-label
+text-faint` would silently drop the size. `text-sm` is pinned to the 14/20
+body so registry primitives, which use it, match. Do not pass a `type-*`
+class to a primitive that sets its own size; wrap the content.
 
-| Utility | Size, weight | Use |
-|---|---|---|
-| `type-title` | 20/28, 600, -0.01em | Page `h1`. One per page. |
-| `type-heading` | 14/20, 600 | Section headings (`h2`). |
-| `type-body` | 13/20, 400 | Default UI text, table cells, controls, form labels (500). |
-| `type-prose` | 14/22, 400 | Descriptions and help paragraphs over one line. |
-| `type-label` | 12/16, 500 | Table headers, stat labels, nav group labels. |
-| `type-meta` | 12/16, 400 | Timestamps, hints under fields; axis ticks at 11. |
-| `type-stat` | 24/32, 600, -0.02em | Stat values. |
+| Utility | Size/line, weight, tracking | Geist step | Use |
+|---|---|---|---|
+| `type-title` | 24/32, 600, -0.04em | heading-24 | The page `h1`, once per page, rendered by PageHeader. |
+| `type-card-title` | 20/28, 600, -0.02em | heading-20 | Settings card titles, modal titles. |
+| `type-heading` | 16/24, 600, -0.02em | heading-16 | Section headings (`h2`) on list and detail pages, FormSection titles, the sidebar's Settings heading. |
+| `type-subheading` | 14/20, 600 | heading-14 | Small headings inside a card or panel. |
+| `type-body` | 14/20, 400 | copy-14, label-14 | Default text, table cells, controls, labels (500). |
+| `type-prose` | 14/22, 400 | copy-14 | Descriptions and help over one line. |
+| `type-meta` | 13/18, 400 | copy-13 | Hints under fields, timestamps, secondary lines in rows and menus. |
+| `type-label` | 12/16, 500 | label-12 | Table headers, nav group labels, stat labels. |
+| `type-stat` | 24/32, 600, -0.04em | heading-24 | Stat values, the public status page title. |
 
-Mono uses `font-mono` with `type-meta` (12/16) inline and 12/20 in code
-blocks. Nothing in the app is larger than `type-stat`, which the public
-status page title also uses. Arbitrary sizes (`text-[11px]`) are not allowed
-outside chart internals.
+Mono uses `font-mono` with `type-meta` inline and 12/20 in code blocks.
+Arbitrary sizes (`text-[11px]`) are not allowed outside chart internals.
+Inputs use 14px from `md`; below it registry inputs are 16px so iOS does
+not zoom.
 
 ### Spacing
 
-4px base. The working set is 4, 8, 12, 16, 24, 32, 48 (Tailwind 1, 2, 3, 4, 6,
-8, 12). 2 and 6 only inside components (badge padding, icon gaps).
+4px base. The working set is 4, 8, 12, 16, 24, 32, 40 (Tailwind 1, 2, 3, 4,
+6, 8, 10). 2 and 6 only inside components.
 
-- Page padding: 16 on mobile, 32 at `md` and up.
-- Header to first content: 24.
-- Between sections: 32. Between a section heading and its content: 12.
-- Between items in a grid: 16.
-- Inside a bordered container: 16 horizontal, 12 to 16 vertical.
+- Page padding: 16 on mobile, 32 from `md`. 32 above the page header.
+- Page header to first content: 32.
+- Between settings cards, and between FormSections: 24.
+- Between page sections (list and detail pages): 40; heading to content 12.
+- Inside a card: 24 padding; title to description 6; header to controls 20;
+  between fields 20.
+- Inside a modal: 24 horizontal; 24 above the title; 16 between header and
+  body; 20 between fields; 24 under the body.
 - Toolbar gaps: 8.
 
-### Control sizes, radii, shadows
+### Sizes, radii, shadows
 
-- Controls: `sm` 32, `md` 36 (default), `lg` 40, the registry's own heights,
-  so primitives stay untouched. Toolbars and page actions use the default;
-  `sm` is for actions inside tables, form section footers and empty states. Inputs,
-  selects, buttons and segmented controls on one row are the same height,
-  always. Icon buttons are square at the same height.
-- Radii: `--radius-sm` 4 (badges, bars), `--radius-md` 6 (controls),
-  `--radius-lg` 8 (tables, strips, popovers), `--radius-xl` 12 (dialogs).
-  Pills are full.
-- Shadows: none on in-page surfaces.
-  Popovers, menus and dialogs use `--shadow-overlay`
-  (`0 8px 24px -6px oklch(0.2 0.02 270 / 0.16), 0 0 0 1px border`, as Tailwind's `shadow-md`
-  and `shadow-lg` so registry popovers get it). Dark mode
-  separates layers by lightness and a 1px line, not shadow.
+- Controls: `sm` 32, default 36, `lg` 40 (Geist small, medium, large),
+  the registry's own heights. Page actions, toolbars, dialog footers and
+  form fields use the default; `sm` is for card footers, card header
+  actions, table rows and empty states. Controls side by side share a
+  height. Icon buttons are square at the same height.
+- Table rows 44 (`compact` 36), header 40. Sidebar items 36. Top bar 56.
+- Radii (`--radius` 8px): `rounded-sm` 4 (badges, bars), `rounded-md` 6
+  (controls, nav items, tiles), `rounded-lg` 8 (cards, tables, popovers),
+  `rounded-xl` 12 (modals). Pills are full.
+- Shadows: none on in-page surfaces. Menus and popovers use `shadow-md`,
+  dialogs `shadow-lg`, both Geist's materials: a 1px border ring plus soft
+  drops, tuned per theme through `--shadow-color` and
+  `--shadow-color-strong`. The overlay behind a dialog is black at 50%.
 
 ### Motion
 
-- `--duration-fast` 120ms (hover, press, toggle), `--duration-base` 200ms
+- `--duration-fast` 150ms (hover, press, toggle), `--duration-base` 200ms
   (popover, accordion, tab indicator), `--duration-slow` 300ms (sheet,
-  dialog). Easing `cubic-bezier(0.2, 0, 0, 1)` in, linear for opacity out.
-- Nothing loops except a spinner inside a busy button and skeleton shimmer.
-  Status dots do not ping; the top bar's "Live" dot is static.
-- `prefers-reduced-motion` removes transforms and keeps opacity.
+  dialog). Easing `cubic-bezier(0.2, 0, 0, 1)`; opacity fades linear.
+- Nothing loops except a spinner inside a busy button and skeleton pulse.
+  Status dots do not animate.
+- `prefers-reduced-motion` removes transitions and animations (styles.css).
 
 ### Z layers
 
-`--z-base` 0, `--z-sticky` 10 (table headers, sticky action bars), `--z-header`
-20 (app top bar), `--z-popover` 40 (menus, selects, tooltips), `--z-overlay`
-50 (dialog, sheet, command menu), `--z-toast` 60.
+`--z-sticky` 10 (table headers, ActionBar), `--z-header` 20 (top bar),
+`--z-popover` 40, `--z-overlay` 50 (dialog, sheet, command menu),
+`--z-toast` 60 (toasts, the skip link).
 
 ## Layout
 
 ### App shell
 
-- Sidebar: 232px on `background` with a right `border`. Collapses
-  to a sheet below `md`. Order: organization switcher; Monitor (Overview,
-  Checks, Incidents, Runs, Reports, AI drafts); Communicate (Status pages,
-  Maintenance); at the bottom Settings (one entry for all settings pages) and
-  the account menu. The incidents count shows only when non-zero, in `bad`.
-- Top bar: 48px, sticky, breadcrumb on the left (organization is implied,
-  the first crumb is the section), search and the live indicator on the right.
-- Content container: `Page`, one width for every app page,
-  `max-w-[1200px]`, centred in the space right of the sidebar, padding as
-  above. `Page` takes no class name, so a route cannot change it. The left edge of the title never moves between pages.
-- Narrow content (forms, settings sections, incident timelines) is
-  constrained inside the container to `max-w-[720px]`, left-aligned with the
-  title, never centred on its own.
+```
++-----------+-----------------------------------------------------------+
+| [A] Acme v|  [=]            Settings > API keys          * Live [Create v]|  top bar 56
+| [Find… ⌘K]|-----------------------------------------------------------|
+|           |                                                           |
+| Monitor   |        page content (Page: 1184 wide, or 880 narrow)      |
+|  Overview |                                                           |
+|  Checks   |                                                           |
+|  …        |                                                           |
+| Test      |                                                           |
+| Communicate                                                           |
+|           |                                                           |
+| Settings >|                                                           |
+|-----------|                                                           |
+| (SA) Name |                                                           |
++-----------+-----------------------------------------------------------+
+```
 
-### Templates
+**Sidebar** (`AppSidebar`, shadcn `sidebar`, 240px, `collapsible="icon"`):
+
+- On `sunken` with a right border.
+- Header: the organization switcher (a 28px square with the
+  organization's initial on `primary`, the name, the plan, a chevrons icon;
+  its menu lists organizations with a check on the current one, then
+  Organization settings and New organization), then Find.
+- Find opens the command menu (⌘K): checks, pages and every settings page.
+- Content: grouped navigation with a 16px icon per item and a `type-label`
+  group label: Monitor (Overview, Checks, Incidents, Runs, Reports), Test
+  (Suites, Sessions, AI drafts), Communicate (Status pages, Maintenance).
+  Settings sits at the bottom of the content with a chevron, because it
+  opens a menu of its own. The incidents count shows only when non-zero, in
+  `bad-foreground`, with "Open incidents" for screen readers.
+- Footer, above a line: the user menu (avatar initials, name, email): Account
+  settings, Theme (System, Light, Dark), Admin for staff, API reference,
+  Sign out.
+- Items are 36px, `rounded-md`, `muted-foreground` at rest, `accent` fill
+  with `foreground` and 500 weight when active.
+- Collapsed (⌘B, the top bar's toggle, or the rail) it is 48px of icons,
+  each with a tooltip; the state lives in the `sidebar_state` cookie, read
+  while rendering on the server so it never jumps on load. Below `md` it is
+  a sheet opened by the top bar's toggle.
+
+**Settings swap.** Inside settings (`/$org/settings/*` and
+`/$org/account`) the sidebar's content is replaced by the settings menu:
+Back (to the last page visited outside settings, or Overview), the
+heading Settings, then groups Organization (General, Members, Usage, Audit
+log), Monitoring (Alerts, Locations, Tunnels, Observability, Data),
+Configuration (Variables, Secrets, Browser files), Access (API keys,
+Connected agents, Single sign-on) and You (Account). The switcher, Find
+and the user menu stay. There is never a second menu beside the sidebar.
+The same groups feed the command menu, from `SETTINGS_GROUPS` in
+`settings-nav.tsx`.
+
+**Top bar** (`TopBar`, 56px, sticky, `background` at 90% with a blur and a
+bottom border): the sidebar toggle at the start; the breadcrumb centred
+(from the matched routes: a section route names itself with `staticData: {
+crumb }`, a detail route returns `{ crumb }` from its loader; below `sm`
+only the last crumb shows); at the end the live indicator (a static 6px dot
+and "Live" or "Connecting") and the Create menu.
+
+**Create menu.** A primary `sm` button "Create" with a chevron, hidden for
+viewers. Items that open a page go there (Check, Maintenance window); items
+that open a modal go to their list page with `?create=true`, which the
+page's `useCreateDialog` turns into an open dialog and drops on close
+(Incident…, AI draft…, Recording…, Status page…, and for admins Invite
+member…, API key…). An item that opens a dialog ends with an ellipsis.
+
+**Skip link.** The first focusable element, "Skip to content", jumps to
+`#main`.
+
+### Content widths
+
+`Page` is the only content container and takes no class name.
+
+- `size="default"`: 1248px including padding (1184px of content), centred.
+  Overview, lists, detail pages, reports, reviews.
+- `size="narrow"`: 944px including padding (880px of content), centred.
+  Settings (through `SettingsShell`) and full-page forms (through
+  `FormPage`).
+
+Inside the default width, a block that reads better narrow (a timeline) uses
+`Narrow` (720px, left-aligned with the title, never centred on its own).
+
+## Page templates
 
 Every route renders one of these. A route that fits none is a gap in this
 document.
 
-**Dashboard** (overview): PageHeader; a status summary InlineAlert (`bad` or
+### List page
+
+`Page` → `PageHeader` (title, one-line description, at most one primary
+action that creates the thing listed: "Schedule window", "Open incident",
+"New recording") → `Toolbar` (search first, then a StatusFilter, then
+selects, then a right-aligned slot; filters live in the URL) → `DataTable`
+→ cursor pagination ("Load more", "Showing 25").
+
+- Creating opens the page's FormDialog or links to the page's `/new`
+  route; never a form above or below the table.
+- Empty: the DataTable's `empty` slot holds an EmptyState whose action is
+  the same create action. Filtered empty: quote the filter, offer "Clear
+  filters". Loading and error states are the DataTable's own.
+
+### Dashboard
+
+The overview: PageHeader; a status summary InlineAlert (`bad` or
 `warn` naming what is wrong, or a quiet `ok` "All 7 checks passing");
 StatStrip of four; sections: Recent incidents, Checks worst first (the ten
 that most need a look), Runs chart. With no checks, the page is one
 EmptyState holding the quick start.
 
-**List** (checks, incidents, runs, admin): PageHeader with at most one
-primary action; Toolbar (search left, status segmented filter, selects at the
-end); DataTable; cursor pagination. Empty, filtered-empty, loading and error
-states are the DataTable's own.
+### Detail page
 
-**Create and list** (AI drafts, status pages, maintenance, and most settings
-pages): the create form is a FormSection in the 720px column with its submit
-in the section footer, and the existing items are a DataTable in a Section
-below it. Creating never happens inline at the end of a row of inputs.
-
-**Detail** (check, incident, run, draft): breadcrumb; PageHeader with status
+Check, incident, run and draft: breadcrumb; PageHeader with status
 lead and meta row; InlineAlert for the one thing that needs attention (open
 incident, muted alerts, failed draft); then sections. Check detail opens with
 a Performance section (StatStrip, time range control in its actions), the
@@ -274,7 +379,9 @@ metadata in a 280 to 300px rail at `lg`. The incident rail opens with
 Ownership, the severity and assignee selects, which save as they change and
 land on the timeline.
 
-**Report** (SLA reports): PageHeader with the CSV export as its one outline
+### Report
+
+SLA reports: PageHeader with the CSV export as its one outline
 action; Toolbar with the period (a month, or a custom range as two date
 inputs), the target and the time zone, all in the URL; a StatStrip of four
 (availability, error budget left, checks meeting the target, downtime);
@@ -282,7 +389,9 @@ then "By tag" and "By check" DataTables sharing the figure columns. A
 missed target is the only colour: the availability value in `bad` text and
 a Missed badge, and a budget past zero reads "120% over" in `bad`.
 
-**Review** (a suite run's or a browser check's screenshots): breadcrumb
+### Review
+
+A suite run's or a browser check's screenshots: breadcrumb
 (Suites › run › Visual review, or Checks › check › Visual review);
 PageHeader with the review state as its lead (a `warn` dot while anything
 is unreviewed), the run or check name in the meta row, and at most two
@@ -299,6 +408,8 @@ stacked below. Selection lives in the URL (`?snapshot=`, `?mode=`,
 compared yet the page is one EmptyState; with a filter hiding everything,
 the filtered empty state.
 
+### Run detail
+
 Run detail answers four questions above the fold, in order: what failed
 (the Verdict's sentence), where and since when (its second line and the
 locations at the same tick), what changed since the last pass ("Compared
@@ -311,44 +422,120 @@ elsewhere, recent runs at the location, the certificate, artifacts with
 their expiry, and the run's details. Step, attempt and time live in the URL
 (`?step=`, `?t=`), so a link lands on the failing moment.
 
-**Form / Editor** (check new and edit, status page editor, maintenance window,
-AI draft): PageHeader, then FormSections. Each section is a heading, a
-one-line description and fields in a 720px column. Secondary panels (Try it,
-preview) sit in a right column at `xl`, sticky under the header. A sticky
-ActionBar at the bottom of the viewport holds Cancel and the primary action.
-It is always shown on the check form. A form keeps the values it mounted
-with, so a parent render or a live update never resets what the user typed.
-Editors made of independent parts (the status page editor) give each
-FormSection its own action instead of one ActionBar.
+### Settings page
 
-A section with more options than most checks need (the browser check's
-context) keeps the common ones in the open and puts the rest in
-OptionGroups, collapsed by default, each a heading that names what the
-group changes and a one-line summary of what is set ("Locale de-DE, dark
-mode" or "Browser defaults"). A group never nests another. Every option
-inside has a sentence-case label naming its effect ("Pretend to be
-offline", not "Offline mode") and help text saying what it does to the
-page, so a reader never needs the documentation to choose. Defaults are
-the browser's own, so an untouched group changes nothing. A group holding
-a field the API rejected opens itself, so the error is on screen.
+Rendered inside `SettingsShell` (from `settings/route.tsx`, or directly by
+`account.tsx`), which gives the narrow centred column and one LeaveGuard
+for the whole page.
 
-**Settings** (general, members, alerts, locations, secrets, browser files,
-API keys, usage, audit, account): `SettingsLayout`, a 180px settings
-navigation on the left (Organization: General, Members, Alerts, Locations,
-Secrets, Browser files, API keys, Connected agents, Usage, Audit log; You:
-Account) and the page on the right. Browser files is a Create and list
-page: a FormSection to add a storage state or HAR archive to a project
-(pasted or uploaded JSON), then a DataTable of the files with what each
-holds (cookies and origins, or responses, and their hosts) and the checks
-that use it. Like secrets, a file's content is never shown again; it can
-be replaced, and deleting one a check uses is refused with the API's
-reason in a toast. Each page has its own
-PageHeader, so the title sits right of the navigation at the same x on every
-settings page, then FormSections and DataTables in the 720px column. Alerts
-and the audit log use the full content width for their tables. Below `md`
-the navigation becomes a select at the top.
+```
+Members                                              (type-title)
+Owners manage owners and billing; …                  (type-prose)
 
-**Public status page**: no app chrome; 720px column; brand title and
++-------------------------------------------------------------+
+| People                                   [+ Invite member]  |  card header
+| Everyone in the organization and the role they hold.        |
+|-------------------------------------------------------------|
+| Name                  2FA   Role       Joined          …    |  list, bare table
+| Salama Ashoush (you)  On    Owner      2 days ago           |
+|-------------------------------------------------------------|
+| 3 members                                                   |  footer strip
++-------------------------------------------------------------+
+
++-------------------------------------------------------------+
+| Organization name                                           |
+| How the organization appears in alerts, emails …            |
+| [ Acme                         ]                            |
+|-------------------------------------------------------------|
+| Use 100 characters at most.                        [ Save ] |
++-------------------------------------------------------------+
+```
+
+- `PageHeader` with the title and a sentence saying what the page is for.
+- Then SettingsCards, 24px apart, in the order a person needs them: the
+  thing the page is named for first, destructive cards last.
+- A value typed in (a name, a URL, a retention period) is a card with
+  `save`: Save is disabled until the draft differs from the saved value,
+  shows a spinner while saving, and the card's controls are disabled
+  meanwhile. Enter in any field saves that card alone.
+- A boolean that takes effect at once (require two-factor authentication,
+  the weekly digest) is a Switch that saves on change and confirms with a
+  toast; its card has no Save.
+- A list (members, keys, secrets, domains) is a card whose `list` is a
+  `bare` DataTable, with its create action in `headerActions` ("Invite
+  member", "Create key", "Add secret") opening a FormDialog, and a count or
+  rule in the footer hint.
+- Read-only cards explain why in the hint ("Only owners and admins can
+  change this.") and render their controls disabled (`readOnly`).
+- Instructions and snippets (connecting an agent, running a tunnel) are a
+  card with CodeBlocks and no footer action.
+- A danger card (`tone="danger"`) is last: red border, tinted footer, the
+  destructive button in the footer opening a ConfirmDialog.
+- Pages never wrap themselves in `Page` or `Narrow`; the shell does.
+
+### Full-page form
+
+For a long form (see "Modal, page or inline"): a check, a status page, a
+maintenance window, the identity provider, a CI trust policy.
+
+- A route of its own: `/new` to create, the object's page to edit (for
+  example `/$org/maintenance/new` and `/$org/maintenance/$windowId`,
+  `/$org/settings/projects/$projectId/trust-policies/new`).
+- `FormPage` (narrow column, `PageHeader` with title and description) or,
+  inside settings, the settings column with its own `PageHeader`.
+- The form is a stack of `FormSection` cards (heading, one-line description,
+  fields), 24px apart. Two fields share a row only when short and related
+  (method and URL, starts and ends).
+- `ActionBar` sticks to the bottom of the viewport: "Unsaved changes" with an
+  amber dot at the start while dirty, then Cancel (outline) and the primary
+  ("Schedule window", "Save policy"). An error about no one field sits above
+  it in an InlineAlert.
+- `LeaveGuard` asks "Leave without saving?" (Keep editing, Leave) when
+  navigating away or closing the tab with unsaved changes; a successful save
+  marks the form saved before navigating so it does not ask.
+- Saving returns to where the person came from (the list or the parent
+  settings page) and confirms in a toast.
+- The check form keeps its right-hand Try it panel at `xl`; editors made of
+  independent parts (the status page editor) give each FormSection its own
+  action instead of one ActionBar.
+
+**OptionGroup.** A full-width trigger row (12px padding, `type-label` heading
+    over a `muted-foreground` summary truncated to one line, a chevron that
+    turns when open) inside a bordered, `rounded-md` box; open, its fields
+    sit under a top line with 16px between them. Its content stays mounted
+    while collapsed so an API error can find its field.
+
+**BrowserPicker.**: the browsers a check runs on, as a SegmentedControl
+    that allows several (`multiple`): one segment per browser, at the
+    height of the device picker beside it, pressed in `accent` with
+    `foreground` text, at least one always pressed. Help text under it
+    says that each browser runs every test and a failure on any fails the
+    run. Options a chosen browser cannot honour say so in their own help
+    text rather than disappearing.
+
+**Stored credentials.** A stored credential (webhook URL, signing secret, routing key) is
+    write-only. Its field starts blank with a `••••` placeholder and help text
+    saying it is set; blank keeps it, and removing it is a separate link
+    ("Stop signing"), never an emptied field.
+
+### Empty and first-run states
+
+- **A region with nothing yet** shows an EmptyState: a 20px icon in a 40px
+  bordered tile, a title that says what is missing ("No API keys yet"),
+  one sentence on what it is for, and one action that creates the first
+  one.
+- **A page with nothing at all** (the overview before the first check) is a
+  single EmptyState holding the quick start, nothing else.
+- **A secondary list inside a card** uses the `inline` EmptyState, one
+  quiet line ("No values of its own. Its checks read the project's.").
+- **Filters that hide everything** quote the filter ("No checks match
+  "api"") and offer "Clear filters", never the create action.
+- **A permission gap** says who can do it ("Only owners and admins manage
+  single sign-on"), never an empty page.
+
+### Public status page
+
+: no app chrome; 720px column; brand title and
 description; overall status banner; components grouped, each with UptimeBars
 (90 days) and uptime percentage; active notices with a `warn` rule; past
 notices as a list; footer "Monitored by ferricheck" and last updated time.
@@ -360,60 +547,249 @@ top-aligned at 14vh so short forms do not float. Titles use `type-stat`,
 errors are InlineAlerts. The showcase is the one expressive surface: its
 headline is larger than the app scale allows anywhere else.
 
+## Modal, page or inline
+
+Decide by the size of the input and what it changes:
+
+1. **Inline edit** when the change is one control on something already on
+   screen and takes effect at once: a Switch on a setting, a role Select in
+   a members row, an incident's severity and assignee. No Save; a toast
+   confirms; a failure reverts and toasts.
+2. **A SettingsCard with Save** when the value is typed and belongs to the
+   organization or account: organization name, URL, retention, password.
+3. **A modal (`FormDialog`)** when something is created or replaced with a
+   few fields (up to about six, no repeating rows), the person stays where
+   they were, and the result appears in the list behind it:
+   - create an API key (the key is then revealed in the same modal);
+   - add a variable, a secret, a domain, a group role, a SCIM token;
+   - invite a member, set a member's project access;
+   - add an environment, rename one; add a runner or a private location;
+   - add a browser file, replace a secret's value;
+   - add or edit an alert channel, a route, an escalation policy;
+   - create a project, a tunnel, a status page (which then opens its editor);
+   - open an incident, start an AI draft or a recording (which then open
+     their own pages).
+4. **A page of its own** when the form is long (more than about six
+   fields, sections, or repeating rows such as conditions), needs a preview
+   or a test run, or is worth linking to:
+   - a check (new and edit), a status page's editor, a maintenance window,
+     the identity provider, a CI trust policy.
+5. **A ConfirmDialog** before anything that destroys data or cannot be
+   undone, or changes many things at once.
+6. **A sheet** only for inspecting a record without leaving the list (none
+   yet); never for a form or a confirmation.
+
+When in doubt between a modal and a page: a modal holds one group of
+fields, and at most one long picker (an API key's scopes) may make it
+scroll. A form with sections, repeating rows or a preview is a page.
+
 ## Components
 
-App components live in `web/src/components/app`. Primitives come from the
-shadcn registry into `web/src/components/ui` with `bunx --bun shadcn@latest
-add <name>` (dry-run first); app components compose them. A page never styles
-a primitive with layout or colour classes that a component prop could carry.
+App components live in `web/src/components/app` and are what pages
+import. Registry primitives live in `web/src/components/ui`, are added with
+`bunx shadcn@latest add <name>` in `web/` (dry-run first) and are never
+edited or styled by reaching into their class names; pass the component's
+own `className` or props. Pages never import `ui/dialog` or
+`ui/alert-dialog`; they use `Modal`, `FormDialog` and `ConfirmDialog`.
 
-- **Page**: the one content container; takes no class name.
-- **PageHeader**: `title`, `lead` (status dot or icon), `badge`, `meta`
-  (array, rendered with 12px gaps, no separator dots), `description`,
-  `actions`. Actions: at most one primary, then outline buttons, then
-  an overflow menu. On mobile actions wrap under the title; the title wraps,
-  never truncates.
-- **Breadcrumb**: section, then object, in the top bar. A section route
-  names itself with `staticData: { crumb }`; a detail route returns
-  `{ crumb }` from its loader, so the trail renders on the server with the
-  object's name. Pages never draw their own.
-- **Section**: `title`, `description`, `actions` (right of the heading),
-  children. The only way to put a heading above a block.
-- **StatStrip / Stat**: label, value, optional `sub` line, optional
-  sparkline (`aside`), `tone` only for `bad` or `warn` when the value itself
-  is the problem (uptime below target, p95 over budget); a good value is never
-  green. Two values never share one stat. One bordered strip whose dividers
-  are a 1px gap over the border colour, so 2, 3, 4 or 6 cells all line up;
-  two-up on mobile.
-- **DataTable**: typed columns over shadcn `Table`.
-  - Columns take `align: "end"` for numbers, `hideBelow` for narrow screens,
-    and `grow` for the one column that takes the spare width and truncates.
-  - The whole row is a link: the primary cell's `<Link>` takes the `rowLink`
-    class, which stretches it over the row, so keyboard, middle-click and
-    screen readers all see one real anchor. Controls in other cells take
-    `aboveRowLink`.
-  - `density` is `default` (40px rows) or `compact` (32px, run history and
-    logs). A row with a second line of text (name and email) is 44px.
-  - Sorting sets `aria-sort`.
-  - `loading` renders skeleton rows of the final height. `empty` and `error`
-    are slots.
-  - Pagination is by cursor: "Load more" with a "Showing 25" count.
-  - Headers are `type-label` in `faint`, sentence case. Numbers are
-    right-aligned, tabular, with units. Empty cells are blank. There is at
-    most one row action column, last, with no header.
-- **Toolbar / FilterBar**: search (min 240px, `/` focuses it), then
-  StatusFilter, then selects, then a right-aligned slot. Wraps on mobile;
-  never overflows. Filters live in the URL search params.
-- **StatusFilter**: a SegmentedControl of status subsets with a tone dot and
-  a count ("Failing 2"), ordered All, Failing, Degraded, Passing, Paused; for
-  incidents Open, Resolved, All, with Open first because it is the default;
-  for runs Failures, All.
-- **SegmentedControl**: for mutually exclusive views and time ranges (24h,
-  7d, 30d, 90d). Same height as buttons. Built on shadcn `toggle-group`.
+### Buttons
+
+shadcn `button`. Variants:
+
+- `default` (primary: `primary` fill, the highest-contrast neutral): one per
+  surface, the action the surface exists for.
+- `outline` (secondary): every other action in a header, toolbar or footer.
+- `ghost`: icon buttons in rows, low-emphasis actions inside cards.
+- `destructive`: only the final confirmation of a destructive action, in a
+  ConfirmDialog footer or a danger card's footer.
+- `link`: never; links are `<a>`/`<Link>` in `text-link`.
+
+Order: at most one primary, then outline buttons, then an overflow menu. In
+footers Cancel is at the start and the primary at the end. A busy button
+keeps its label, adds a spinner and `aria-busy`, and is disabled. A button
+that cannot act right now is disabled only when it is obvious why (an empty
+required field in a short dialog); otherwise it stays enabled and the
+submit says what is missing.
+
+### Inputs, select, combobox
+
+- `Input`, `Textarea`, `InputGroup` (for a prefix such as `/` or `https://`,
+  or a trailing button) from the registry, always inside a `Field`.
+- `Select` for up to about ten options; a combobox (`command` in a
+  `popover`) once filtering helps; RadioCards or a SegmentedControl for two
+  to three options whose difference needs saying.
+- Mono (`font-mono`) for names that are code: secret and variable names,
+  slugs, environments, URLs.
+- `autoComplete="off"` and `spellCheck={false}` on names, codes and tokens.
+- Width follows the expected answer: a single-input settings card uses
+  `max-w-sm`; selects for short choices `sm:w-48` to `sm:w-64`.
+
+### Switch, checkbox, radio cards, segmented control
+
+- **Switch**: a boolean that applies at once, or a boolean inside a form.
+  Label to its start, description under the label, switch at the end of
+  the row (`Field orientation="horizontal"`).
+- **Checkbox**: one of several independent options, or a row in a list
+  being picked. Groups are a `FieldSet` with a legend.
+- **RadioCards** (`radio-cards.tsx`, shadcn's choice-card pattern): two to
+  six exclusive options, each a title and an optional sentence and icon, in
+  1 to 3 columns; the selected tile has a `primary` border. `hideLegend`
+  when the card's title already names the choice.
+- **SegmentedControl** (shadcn `toggle-group`): exclusive views and time
+  ranges (24h, 7d, 30d, 90d), status filters with counts. Same height as
+  buttons.
+
+### Field
+
+shadcn `field`: `FieldLabel` above the control (14px, 500), the control,
+then `FieldDescription` (13px `muted-foreground`) or, when invalid,
+`FieldError` in `bad-foreground` in its place, with `aria-invalid` on the
+control. Optional fields say "Optional." in the description; required ones
+carry no asterisk. In TanStack forms, `form.AppField` with `TextField`,
+`PasswordField`, `NumberField`, `TextareaField`, `SwitchField` from
+`form.tsx` does all of this.
+
+### SettingsCard
+
+`settings.tsx`. Geist's Fieldset.
+
+- Props: `title`, `description`, children (controls, padded), `list`
+  (a table or list filling the width under the header), `headerActions`
+  (beside the title), `hint` (footer start), `save` (`{ dirty, pending,
+  onSave, label? }`), `actions` (footer end, besides or instead of Save),
+  `error` and `errorTitle` (a failed save, shown at the top of the body),
+  `readOnly`, `tone="danger"`, `id`.
+- Frame: `rounded-lg` border on `card`; body 24px padding; title
+  `type-card-title`; description `type-prose` `muted-foreground`, at most
+  72 characters wide; 20px to the controls.
+- Footer: a strip at least 56px tall on `sunken` with a top border, helper
+  text at the start, actions at the end (`sm` buttons). Shown when there is
+  a hint, a save or an action.
+- With `save` the card is a `<form>` named by its title: Save is disabled
+  until `dirty`, a spinner shows while `pending`, the controls are disabled
+  meanwhile, Enter saves this card only, and a dirty card registers with
+  the shell's LeaveGuard.
+- `useDraft(saved)` gives `draft`, `setDraft`, `update`, `dirty`, `reset`
+  and `commit`: an untouched draft follows the saved value when it
+  refetches; `commit(serverValue)` after a save, so a value the server
+  normalised does not read as unsaved.
+
+### Modal
+
+`dialog.tsx`, on shadcn `dialog` and `alert-dialog`. One frame for every
+modal.
+
+- **Sizes:** `sm` 420px (a single field, confirmations), `md` 540px
+  (default), `lg` 720px (a picker of scopes, a file to paste). Full width
+  less 32px on small screens; at most the viewport less 64px tall.
+- **Structure:** header (title `type-card-title`, description
+  `type-prose` `muted-foreground`), a body that scrolls on its own, and a
+  footer strip on `sunken` with a top border whose actions stay in view:
+  Cancel (outline) at the start, the primary at the end. The close button
+  sits top right.
+- **Behaviour:** focus moves into the dialog (the first field, or Cancel in a
+  confirmation), is trapped, and returns to the trigger on close; Escape
+  and a click outside close it, except while a submit runs.
+- `Modal` is for content that is not a form, with a single Close by default.
+
+### FormDialog
+
+- Props: `open`, `onOpenChange`, `title`, `description`, `size`,
+  `submitLabel` (verb and object), `destructive`, either `onSubmit` (returns
+  a promise; plain state forms pass `action.mutateAsync`) or `form` (a
+  TanStack form whose own `onSubmit` calls the API and throws on failure),
+  `fieldOf` (maps an API field to a form field), `errorTitle` ("Key not
+  created"), `submitDisabled`, `result`, `footerStart`.
+- Submitting clears earlier server errors, runs the form's validation, then
+  the submit. While it runs every control is disabled, the primary shows a
+  spinner, and the dialog cannot be dismissed.
+- A failure stays in the dialog: an error naming a field (`error.field`)
+  lands on that field, anything else in an InlineAlert at the top of the
+  body titled `errorTitle`, and focus moves to the invalid field or the
+  alert. Editing the field retires its server error.
+- Success closes the dialog, confirms in a toast from the action, and the
+  list behind it refreshes. To show something once (a new key or token),
+  return `KEEP_OPEN` and pass `result`; the dialog then shows it with a
+  single Done.
+- Closing resets the form.
+- A dialog the Create menu opens reads its open state from
+  `useCreateDialog()`.
+
+### ConfirmDialog
+
+- The title asks the question ("Delete Checkout API?"), the description
+  says what is lost and ends with "This cannot be undone." when it cannot,
+  and the confirm button repeats the verb and noun ("Delete check").
+- Cancel at the start has focus by default; the destructive button is at
+  the end.
+- `onConfirm` may return a promise (pass `action.mutateAsync`, with
+  `inline: true` on the action): the dialog stays open with a spinner, and a
+  failure shows inside it ("Could not delete project") rather than in a
+  toast.
+- `confirmText` asks the person to type a name first ("To confirm, type
+  acme"), with the input focused; only deleting an organization uses it.
+- A wide change that loses nothing (approving many screenshots) uses
+  `destructive={false}`.
+- It wraps a trigger, or is controlled (`open`, `onOpenChange`) when
+  opened from a menu. `LeaveGuard` is a ConfirmDialog.
+
+### Page header, section, panels
+
+- **PageHeader**: `title` (`type-title`), `lead` (status dot or icon before
+  the title), `badge`, `meta` (array, 12px gaps, no separator dots),
+  `description` (`type-prose`), `actions`. 32px under it. On mobile actions
+  wrap under the title; the title wraps, never truncates.
+- **Section**: `title` (`type-heading`), `description`, `actions` beside
+  the heading, children; 40px between sections. The only way to put a
+  heading above a block on list and detail pages.
+- **StatStrip / Stat**: label, value (`type-stat`), optional `sub` line and
+  sparkline; `tone` only for `bad` or `warn` when the value itself is the
+  problem. One bordered strip divided by 1px lines; two-up on mobile.
+- **Panel**: a bordered `card` surface for a block that is not a table.
+- **KeyValue**, **CodeBlock**: see below.
+
+### Table
+
+`DataTable` over shadcn `table`:
+
+- Columns take `align: "end"` for numbers, `hideBelow` for narrow screens,
+  and `grow` for the one column that takes the spare width and truncates.
+- The whole row is a link: the primary cell's `<Link>` takes `rowLink`,
+  which stretches it over the row; controls in other cells take
+  `aboveRowLink`.
+- `density`: default 44px rows, `compact` 36px (run history, logs).
+- Header 40px on `sunken`, `type-label` `muted-foreground`, sentence case.
+  Numbers right-aligned, tabular, with units. Empty cells are blank. At
+  most one actions column, last, with no visible header.
+- `loading` draws skeleton rows of the final height; `empty` and `error`
+  are slots; `bare` drops the frame inside a card.
+- Sorting sets `aria-sort`. Pagination is by cursor.
+
+### Filter bar
+
+`Toolbar`: search (at least 240px, `/` focuses it), then a StatusFilter
+(SegmentedControl with a tone dot and count: All, Failing 2, Degraded,
+Passing, Paused; for incidents Open, Resolved, All), then selects, then a
+right-aligned slot. Filters are URL search params; a filter that is set
+shows as a chip-like pressed segment or a select showing its value, and
+"Clear filters" appears once any is set. Wraps on mobile, never overflows.
+
+### Tabs
+
+Underline tabs with a 2px `foreground` indicator. `PageTabs` for
+route-level views under the header; the registry's `line` tabs for views of
+one object's data. Never for filtering a list. Counts go in a `faint` number
+after the label.
+
+### Badges and status
+
 - **StatusDot**: 8px circle (10px as a title lead), colour from the status
   map, no animation, `aria-hidden` when a label is beside it.
-- **StatusBadge**: dot plus label in the status text colour.
-  Always carries text. Labels come from one map in `status.tsx`.
+- **StatusBadge**: dot plus label in the status text colour, always with
+  text. Labels come from one map in `status.tsx`.
+- Plain `Badge` (`outline`, `secondary`) for facts that are not status:
+  a provider, "Off", a plan.
+
 - **UptimeBars**: one bar per day (90 on detail and status pages, 30 where
   a list has the history), flexing to the width with a 2px gap, 32px tall, or
   16px `compact`, 2px radius. A day is ok at 99.9% or more, partial (warn)
@@ -428,47 +804,40 @@ a primitive with layout or colour classes that a component prop could carry.
   to four horizontal gridlines, no vertical ones, y-axis units in one unit per
   axis, x labels sparse, tooltip with absolute time and tabular values,
   legend in the Section's actions slot.
-- **EmptyState**: icon tile (20px lucide icon in a 40px `muted` square),
-  title, one sentence, at most one action. `block` for a page's main region,
-  `inline` (one line) for secondary lists inside a section. When nothing
-  exists yet it names the action that creates the first one; when filters
-  hide everything it quotes the query and offers "Clear filters".
+
+### Feedback
+
+- **InlineAlert**: one line (title, optional sentence, one action) with a 3px
+  start rule in the tone colour on `card`. Tones `bad`, `warn`, `ok`,
+  `info`, `neutral`. For page conditions and form errors about no one field.
+  `bad` has `role="alert"`, the others `role="status"`.
+- **Toast** (sonner, top centre, over the top bar, where nothing a person
+  acts on lives): confirms one completed thing, named ("Key revoked",
+  "Invitation sent to jordan@example.com"), or reports the failure of an
+  action with no surface of its own (a menu's Run now). Never the only copy
+  of a form's error. One toast per action.
+- **Skeleton**: shaped like the content it replaces, shown after 200ms and
+  for at least 300ms. `PageSkeleton` has one per template (dashboard, list,
+  detail, form, settings, review), used as each route's
+  `pendingComponent`.
+- **EmptyState**: described under "Empty and first-run states". Props
+  `icon`, `title`, `description`, `action`, `variant` (`block` or
+  `inline`).
+
 - **Timestamp / Elapsed**: every relative time and live duration. Relative
   text with the absolute time in a tooltip (or `absolute` for metadata), and
   only that text node may differ between the server render and hydration.
   They re-render every 30s (every second for a running duration).
-- **Skeleton**: shaped like the content it replaces (table rows at row height,
-  stat values at stat height, a chart box at chart height), shown after a
-  200ms delay and for at least 300ms. `PageSkeleton` has one per template
-  (dashboard, list, detail, form, settings), used as each route's
-  `pendingComponent`; DataTable and StatStrip draw their own while a query
-  inside a loaded page is pending.
-- **InlineAlert**: one line (title plus optional description plus one action
-  link) with a 3px left rule in the tone colour on `card`.
-  Tones `bad`, `warn`, `ok`, `info`, `neutral`. For page-level conditions and
-  form errors that are not about one field;
-  field errors belong to the field.
-- **Toast**: sonner, at the top centre of the viewport, over the top bar,
-  where nothing a person acts on lives: FormSection actions, the sticky
-  ActionBar and dialog footers sit at the bottom, PageHeader actions at the
-  top right. A toast confirms something done ("Saved", "Key revoked") or
-  reports the failure of an action with no form of its own (a row's
-  Revoke, a menu's Delete, a toolbar's Run now). A form's save never
-  reports its failure in a toast: an error naming a field lands on the
-  field, anything else in an InlineAlert at the top of the FormSection or
-  dialog whose action failed (`ActionError`, from a `useAction` made with
-  `inline`), or above the ActionBar for a form saved from there. It stays
-  until the next attempt, so it is still there once the toasts have gone.
-- **ConfirmDialog**: shadcn `alert-dialog`. Title is the question ("Delete
-  Checkout API?"), body says what is lost, the confirm button repeats the
-  verb ("Delete check"). `confirmText` makes the user type a name first; only
-  deleting an organization uses it. A wide change that loses nothing
-  (approving many screenshots at once) confirms the same way with the
-  primary button instead of the destructive one.
 - **KeyValue**: a `dl` of label and value pairs in two columns (label
   `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
   horizontal scroll, or `wrap` for long single values (keys, tokens).
+
+### Specialist components
+
+These belong to the pages left for the second redesign pass and keep their
+current specifications.
+
 - **Verdict** (run detail): the InlineAlert's rule and icon over several
   lines: the failure as one sentence in `type-prose` 500, then plain
   `muted-foreground` sentences (what the page showed, the streak, the last
@@ -548,107 +917,128 @@ a primitive with layout or colour classes that a component prop could carry.
   review uses `j`/`k` (next and previous screenshot), `1` to `4` (views),
   `+`, `-` and `0` (zoom in, out, fit), `x` (select), `a` and `r`
   (approve, reject the open screenshot).
-- **Tabs**: underline tabs with a 2px `foreground` indicator. `PageTabs`
-  for route-level views under the header; the registry's `line` tabs for
-  views of one object's data, such as a run's result. Never for filtering a
-  list.
-- **FormSection / Field / ActionBar**: section heading and description on top,
-  fields in a single 720px column, two-up only for short related
-  pairs (method and URL, starts and ends). Help text 4px under the input in
-  `type-meta`. Errors replace help text in `bad-text`. The ActionBar is sticky
-  at the bottom with a top line, Cancel left of the primary.
-  - An API error naming a field (`error.field`) lands on that field through
-    `placeError`; only errors about no one field go to the form's InlineAlert.
-    Neither goes to a toast (see Toast).
-  - A form whose edits a navigation would drop mounts `LeaveGuard`, which asks
-    "Leave without saving?" first.
-  - **OptionGroup**: the progressive disclosure described under the Form
-    template. A full-width trigger row (12px padding, `type-label` heading
-    over a `muted-foreground` summary truncated to one line, a chevron that
-    turns when open) inside a bordered, `rounded-md` box; open, its fields
-    sit under a top line with 16px between them. Its content stays mounted
-    while collapsed so an API error can find its field.
-  - **BrowserPicker**: the browsers a check runs on, as a SegmentedControl
-    that allows several (`multiple`): one segment per browser, at the
-    height of the device picker beside it, pressed in `accent` with
-    `foreground` text, at least one always pressed. Help text under it
-    says that each browser runs every test and a failure on any fails the
-    run. Options a chosen browser cannot honour say so in their own help
-    text rather than disappearing.
-  - A stored credential (webhook URL, signing secret, routing key) is
-    write-only. Its field starts blank with a `••••` placeholder and help text
-    saying it is set; blank keeps it, and removing it is a separate link
-    ("Stop signing"), never an emptied field.
+
+## Forms
+
+- **Layout.** One column. Label above the control, description under it.
+  Two fields share a row only when short and related. Sections in a long
+  form are FormSection cards; a short form in a dialog has no sections.
+- **Defaults.** Pre-fill the safest choice (90-day key expiry, scopes over
+  role, member over admin). Start URL fields with `https://`.
+- **Validation timing.** Nothing is red before the first submit. Submitting
+  validates every field; after that a field re-validates as it changes. The
+  server is the authority: its error for a field lands on the field, and
+  editing the field retires it.
+- **Server errors.** Shown inline, in the surface whose action failed: the
+  field, else an InlineAlert at the top of the dialog body, at the top of
+  the settings card, or above the ActionBar. They stay until the next
+  attempt. Never only in a toast.
+- **Server messages are shown in sentence case.** The API writes messages
+  in lower case for logs ("webhook URLs must use https"); `errorMessage`
+  capitalises the first letter and ends the sentence with a full stop
+  ("Webhook URLs must use https."), wherever it is shown: under a field, in
+  an alert after its own title ("Channel not saved"), or in a toast.
+- **Submit states.** Enabled until submission starts (a short dialog may
+  disable it while a required field is empty); then disabled with a
+  spinner and the same label. A settings card's Save is disabled until
+  something changed.
+- **Unsaved changes.** Full-page forms show "Unsaved changes" in the
+  ActionBar and mount `LeaveGuard`; settings cards register with the
+  shell's guard. Dialogs do not guard: Cancel and Escape discard.
+- **Hydration.** Text typed into a server-rendered field before the page
+  hydrated is kept (`Hydrated` replays it through the field's own change
+  handler), so a settings card's Save enables and saves what was typed.
+- **Write-only values** (secrets, tokens, webhook URLs) start blank with
+  help saying they are set; blank keeps the stored value; removing it is a
+  separate action.
 
 ## Voice and microcopy
 
-- Sentence case for everything: titles, buttons, headers, menu items, tabs.
-  Proper nouns and acronyms keep their case (HTTP, TCP, AI, Slack).
-- Buttons are a verb and an object: "Create check", "Run now", "Send
-  invitation", "Delete organization". Never "OK", "Submit", "Continue" alone.
-  A busy button keeps its label and adds a spinner; progress text ends with the
-  ellipsis character ("Saving…").
-- Status words: checks are Passing, Degraded, Failing, Paused; runs are
-  Passed, Degraded, Failed; incidents are Open, Acknowledged, Resolved;
-  screenshots are Passed, Changed, New, Missing; their review is
-  Unreviewed, Approved, Rejected. A diff share is a percentage with two
-  decimals ("1.24%", "under 0.01%" when above zero but too small to show).
-- Messages say what happened and what to do, in that order, in one or two
-  sentences, without "Oops", exclamation marks, or blame. Error states include
-  the server's message and, when present, the request ID in mono.
+- Sentence case everywhere: titles, buttons, headers, menu items, tabs.
+  Proper nouns and acronyms keep their case (HTTP, TCP, AI, Slack, GitHub).
+- Buttons are a verb and an object: "Create key", "Send invitation", "Add
+  secret", "Schedule window", "Delete organization". Never "OK", "Submit",
+  "Continue" alone. A menu item that opens a dialog ends with "…".
+- Dialog titles name the thing: "Create an API key", "Invite a member",
+  "Replace STRIPE_TEST_KEY". Confirmation titles ask: "Revoke GitHub
+  Actions?".
+- Card titles name the setting ("Organization name"), descriptions say what
+  it changes, hints state the rule ("Use 100 characters at most.") or why
+  it is read-only.
+- Toasts: object and past participle ("Key revoked", "Name saved").
+- Errors say what happened and what to do, in that order, without "Oops",
+  exclamation marks or blame, and never "Something went wrong" when the
+  server said more. Include the request ID in mono when there is one.
+- Status words: checks are Passing, Degraded, Failing, Paused; runs Passed,
+  Degraded, Failed; incidents Open, Acknowledged, Resolved; screenshots
+  Passed, Changed, New, Missing; reviews Unreviewed, Approved, Rejected.
 - Empty states name the next action: "No checks yet. Create one to start
-  monitoring a URL." Filtered: "No checks match "api"." with "Clear filters".
-- Time: relative in lists and stats ("3m ago" in compact cells, "3 minutes
-  ago" in sentences) with the absolute time in a tooltip; absolute in detail
-  metadata, timelines and exports ("Oct 17, 2026, 12:46:03 CEST").
-- Numbers: a space before units ("238 ms", "1.84 s", "12 MB"); durations in
-  ms below 1 s without decimals, then seconds with two decimals, then "2 min
-  5 s"; uptime with two decimals below 100 and never rounded up to 100%
-  when a failure occurred; counts in full below 10,000 then "12.4k".
-- No emoji anywhere.
+  monitoring a URL."
+- Time: relative in lists ("3m ago") with the absolute time in a tooltip;
+  absolute in metadata, timelines and exports ("Oct 17, 2026, 12:46:03
+  CEST").
+- Numbers: a space before units ("238 ms", "12 MB"); uptime with two
+  decimals below 100 and never rounded up to 100% after a failure; counts
+  in full below 10,000, then "12.4k".
+- Ellipsis is the single character "…". No emoji anywhere.
 
 ## Icons
 
 lucide-react only. 16px in buttons, inputs, nav, tables and menus; 14px only
-next to 12 to 13px meta text; 20px in empty-state tiles. Default stroke (2 on
-the 24 grid, which draws at 1.33px at 16px); never `absoluteStrokeWidth` and
-never a per-icon stroke override. Icons take `currentColor`, muted by default,
-`foreground` when active. Check kinds always use the same five icons (Globe for HTTP,
-Network for TCP, MonitorPlay for Browser, Gauge for Performance, Heart for
-Heartbeat). Icon-only buttons carry an `aria-label` and a tooltip.
+beside 12 to 13px text; 20px in empty-state tiles. Default stroke; never
+`absoluteStrokeWidth`. Icons take `currentColor`, `muted-foreground` at rest
+and `foreground` when active. Check kinds always use the same five icons
+(Globe for HTTP, Network for TCP, MonitorPlay for Browser, Gauge for
+Performance, Heart for Heartbeat). Icon-only buttons carry an `aria-label`
+and a tooltip.
 
 ## Accessibility
 
-- Focus: every interactive element shows a ring. Registry primitives draw a
-  3px ring at 50% of `ring` (3.04:1 light, 3.41:1 dark, checked by the
-  contrast script); app components draw a 2px solid `ring`; charts outline
-  the plot. Measured by tabbing through every app page. No `outline: none`
-  without a replacement.
-- Contrast: measured as above, rechecked by the contrast script whenever
+- **Keyboard.** Everything is reachable in a sensible order: skip link,
+  sidebar, top bar, then the page. Dialogs trap focus and return it to the
+  trigger; Escape closes menus and dialogs. ⌘K opens Find, ⌘B toggles the
+  sidebar; single-key shortcuts act only outside text fields and dialogs.
+- **Focus.** Every interactive element shows a ring: registry primitives a
+  3px ring at 50% of `ring` (3.04:1 light, 3.31:1 dark, checked by the
+  contrast script), app components a 2px solid `ring`. No `outline: none`
+  without a replacement. Sticky UI (top bar, ActionBar) never covers the
+  focused element; scroll margins keep anchors clear.
+- **Contrast.** Measured as above; rerun `bun run contrast` whenever
   `styles.css` changes.
-- Every input has a visible label; placeholders are examples, not labels.
-- Colour is never the only carrier of status: every dot and bar has text
+- **Labels.** Every input has a visible label (or a card title that names
+  it, with an `sr-only` label); placeholders are examples, not labels.
+- **Colour** is never the only carrier of status: every dot and bar has text
   beside it or an accessible name.
-- Tables use real `th` with `scope`, sortable headers expose `aria-sort`,
-  row links are real anchors.
-- Hit targets at least 24px; touch targets 32px or more on mobile.
-- Live updates (SSE) do not move focus; new rows appear without shifting the
-  row under the pointer.
+- **Tables** use real `th` with `scope`, sortable headers expose
+  `aria-sort`, row links are real anchors.
+- **Targets** at least 24px; 32px or more on touch screens.
+- **Live updates** (SSE) never move focus; new rows do not shift the row
+  under the pointer. Toasts are announced politely; a form's error alert
+  assertively.
+- **Motion** honours `prefers-reduced-motion`.
 
-## Consistency checks
+## Consistency checklist
 
-Run on every change that touches a route, by screenshot and by script:
+Before merging a change to a route:
 
-1. The title's left edge is at the same x on every app page (268px at 1440,
-   16px at 390) and on every settings page (488px at 1440).
-2. One `h1` per page, rendered by PageHeader; no other element uses
-   `type-title`.
-3. Every table is a DataTable: same header height, row height and header
-   colour.
-4. Status colours come only from `status.tsx`; no raw Tailwind colour classes
-   (`bg-red-500`) in `routes` or `components/app`.
-5. No `max-w-*`, `p-*` on a page root, or arbitrary text sizes in route
-   files; layout comes from the templates.
-6. No horizontal overflow at 390px.
-7. Every route with a loader has a `pendingComponent`; every list has an
-   empty state and an error state.
+1. The page renders one of the templates above, inside `Page` (or
+   `SettingsShell` or `FormPage`), with one `h1` from `PageHeader`.
+2. No form creates anything from under, above or inside a table. Creating is
+   a FormDialog or a `/new` page, chosen by "Modal, page or inline".
+3. Dialogs are `Modal`, `FormDialog` or `ConfirmDialog`; no route imports
+   `ui/dialog` or `ui/alert-dialog`.
+4. Every setting on a settings page is a `SettingsCard`; typed values save
+   from the card's footer, disabled until changed; booleans save at once.
+5. A form save's error appears in its own surface, never only in a toast.
+6. Buttons: at most one primary per surface; Cancel before the primary;
+   labels are a verb and an object.
+7. Status colours come only from `status.tsx`; no raw palette classes, no
+   arbitrary text sizes, no `max-w-*` or page padding in route files.
+8. Every list has empty, filtered-empty, loading and error states; every
+   route with a loader has a `pendingComponent`.
+9. Screenshots in dark and light at 1280 and 1600 look right: aligned edges,
+   the spacing above, no orphan headings, visible focus rings.
+10. Keyboard: tab through the page and any dialog it opens; focus is visible,
+    trapped in dialogs and restored after.
+11. `bun run contrast` passes after any change to `styles.css`.
+12. No horizontal overflow at 390px.

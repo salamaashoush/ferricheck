@@ -1,6 +1,6 @@
 # Design research for the ferricheck design system
 
-Input for `DESIGN.md`. Collected 2026-10-17. Every number marked "measured" comes from `getComputedStyle` or `getBoundingClientRect` on the live public page at 1440x900, run through ferridriver. Numbers marked "docs" come from the system's own documentation. Numbers marked "from screenshot" are estimates read off a docs image, so treat them as approximate. Logged-in product UIs (Better Stack, Checkly, Vercel, Sentry, Datadog, Supabase dashboards) were not reachable headless, so those findings come from public docs screenshots or from the vendors' public status pages, which are built with the same design language.
+Input for `DESIGN.md`. Sections 1 to 9 were collected 2026-10-17; sections 10 and 11, on Vercel's dashboard and Geist's structure and on a second design system, on 2026-10-29. Every number marked "measured" comes from `getComputedStyle` or `getBoundingClientRect` on the live public page at 1440x900, run through ferridriver. Numbers marked "docs" come from the system's own documentation. Numbers marked "from screenshot" are estimates read off a docs image, so treat them as approximate. Logged-in product UIs (Better Stack, Checkly, Vercel, Sentry, Datadog, Supabase dashboards) were not reachable headless, so those findings come from public docs screenshots or from the vendors' public status pages, which are built with the same design language.
 
 Current ferricheck baseline (`web/src/styles.css`): Geist and Geist Mono variable, `--radius: 0.625rem` (10px), primary `oklch(0.51 0.22 274)`, lucide-react icons, recharts, shadcn `table`, `empty`, `skeleton`, `spinner`, `badge` already installed.
 
@@ -157,6 +157,184 @@ Bars stretch to fill the track (634 to 850 wide), so width is derived, not fixed
 **Geist (measured on vercel.com/geist/icons):** 16x16 viewBox, filled `currentColor` paths (not strokes); 34 of 40 visible icons render at 16px, others at 14 and 20. **Linear (measured):** nav icons 14px next to 13px labels, meta icons 16px. **Grafana:** 16px. **Lucide (docs):** 24x24 canvas, 2px centred stroke, round caps and joins, 2px corner radius, 1px minimum padding; at 16px the 2px stroke renders at about 1.33px, close to Geist's visual weight.
 
 **Recommendation.** Stay on lucide-react. 16px in buttons, inputs, nav and table actions; 14px only beside 12 to 13px meta text; 20px for empty-state tiles. Keep the default scaling stroke (do not set `absoluteStrokeWidth`), so 16px icons draw at 1.33px and match Geist text weight. Icons inherit `currentColor`, muted by default and full foreground on hover or active.
+
+## 10. Vercel's dashboard and Geist, second pass (2026-10-29)
+
+The first pass took Geist's numbers but kept a dense, indigo, 13px system,
+and the result read as cramped and generic. This pass reads Geist for its
+structure: how its materials, settings cards, modals and navigation are put
+together. Numbers come from the Geist pages and from the compiled CSS those
+pages ship (marked "CSS"); dashboard behaviour that needs a login is marked
+"from the changelog" or "recollection".
+
+**Colour** (https://vercel.com/geist/colors).
+- Ten scales (backgrounds, gray, gray-alpha, blue, red, amber, green,
+  teal, purple, pink). Every scale except backgrounds runs 100 to 1000 by
+  role, not by lightness: 100 to 300 are component backgrounds (default,
+  hover, active), 400 to 600 borders (default, hover, active), 700 and
+  800 high-contrast fills, 900 secondary text and icons, 1000 primary text.
+- Background 1 is the page and every surface on it; Background 2 is "used
+  sparingly when a subtle background differentiation is needed".
+- Greys are pure (no hue). From the CSS, dark: background-100 #0a0a0a,
+  background-200 #000, gray-100 #1a1a1a, gray-400 #2e2e2e, gray-900
+  #a1a1a1, gray-1000 #ededed. Light: background-100 #fff, background-200
+  #fafafa, gray-100 #f2f2f2, gray-400 #ebebeb, gray-1000 #171717.
+- Blue-700 (`212 100% 48%`, the classic #0070f3) is the brand and the
+  focus colour; blue-900 is link text (`211 100% 42%` light, `210 100% 66%`
+  dark). The primary button is gray-1000 on background-100, not blue.
+- Focus ring (CSS): `0 0 0 2px var(--ds-background-100), 0 0 0 4px
+  var(--ds-focus-color)`.
+
+**Type** (https://vercel.com/geist/typography, CSS). Headings are 600
+with tight tracking: 32/40 -1.28px, 24/32 -0.96px, 20/26 -0.4px, 16/24
+-0.32px, 14/20 -0.28px. Label 14/20 is "the most common text style of all",
+label 13/16 a secondary line, label 12/16 tertiary in busy views. Copy
+14/20 is the default paragraph, copy 13/18 "where space is a premium".
+Buttons are 14/20 at 500. Inputs use 16px below 401px wide, so iOS does
+not zoom.
+
+**Materials** (https://vercel.com/geist/materials, CSS). Surfaces are
+background-100 plus a shadow ring rather than a border. Base and small
+radius 6px; medium, large, menu and modal 12px; fullscreen 16px. Menu and
+modal shadows stack a 1px border ring, `0 1px 1px` and two soft drops
+(`0 4px 8px -4px`, `0 16px 24px -8px` for menus; `0 8px 16px -4px`,
+`0 24px 32px -8px` for modals) at 2 to 6% black in light, much darker in
+dark mode.
+
+**Spacing and size** (https://vercel.com/geist/grid, CSS). 4px base;
+gap 24, half-gap 12, quarter-gap 8. Controls 32 (small), 36 (medium,
+default), 40 (large). Page width 1400px with 24px margins.
+
+**Settings card, the Fieldset** (https://vercel.com/geist/fieldset). "Groups
+related form controls inside a bordered card with optional footer
+actions." Rendered: a base material, content at 20px padding with the title
+in heading-20 and a copy-14 gray-900 subtitle, the controls, then a footer
+at least 56px tall on background-200 with a 1px top border. Helper text or
+a docs link sits at the start of the footer, the actions (a small primary
+"Save") at the end. Error and warning footers tint red or amber; a locked
+card says why in the footer. Cards stack 24px apart. "Disabled until
+changed" is not in the docs; it is how the dashboard behaves
+(recollection), and it conflicts with the guidelines' "keep submit enabled
+until submission starts", which is written for full forms.
+
+**Booleans** (https://vercel.com/geist/toggle). A toggle is "a single
+boolean setting that takes effect immediately" and confirms with a toast;
+"add a form footer with a Save step only when the setting needs an
+explicit save."
+
+**Modal** (https://vercel.com/geist/modal,
+https://vercel.com/geist/destructive-action-modal). Header (title,
+subtitle), body, and a sticky actions footer: Cancel (secondary) at the
+start, the primary at the end. Escape and outside click dismiss a
+non-destructive modal; focus is trapped and returned to the trigger.
+Destructive confirmations always use a modal, focus Cancel by default,
+title and primary share the verb and noun, the body ends with "This cannot
+be undone.", the error stays inside the open modal, and a high-stakes one
+asks to type the resource's name ("To confirm, type …") with the input
+autofocused and `translate="no"`.
+
+**Sheet** (https://vercel.com/geist/sheet). For inspecting a row while the
+page stays usable: non-modal by default, from the right, explicit close.
+Never for a destructive confirmation.
+
+**Choicebox** (https://vercel.com/geist/choicebox). Two to six options as
+tiles, each a title and a sentence, the selected one marked in its corner.
+
+**Lists** (https://vercel.com/geist/table, https://vercel.com/geist/entity).
+Missing values are an em dash or blank, never "N/A"; numbers tabular;
+an empty list shows an empty state outside the table; a row with one
+action is an Entity with the action at its end and more in a dots menu.
+
+**Feedback** (https://vercel.com/geist/toast, https://vercel.com/geist/note,
+https://vercel.com/geist/empty-state, https://vercel.com/geist/error).
+Toasts confirm one completed thing ("Domain added") and are never the only
+copy of an error. Notes are inline and persistent with at most one action.
+Empty states are an icon, a title, one sentence and one primary action; a
+filtered empty state quotes the query. Errors never say "Something went
+wrong".
+
+**Guidelines** (https://vercel.com/design/guidelines). Every control has a
+label; Enter submits a form whose only control is the field; on submit,
+focus the first error; warn before navigation loses data; loading buttons
+keep their label; spinners wait 150 to 300ms and stay at least 300ms;
+focus rings are never obscured by sticky UI; filters and tabs live in the
+URL; `color-scheme` matches the theme.
+
+**Navigation** (https://vercel.com/changelog/dashboard-navigation-redesign-rollout).
+Since February 2026 the dashboard's tabs are a resizable, hideable
+sidebar; the same items at team and project level; universal search in
+every page; settings open from the sidebar and their sections replace it
+(recollection, matched by the owner's screenshots: team switcher at the
+top, Find, items with chevrons for sub-menus, the user at the bottom, a
+top bar with a centred title and "Create New").
+
+**Font licence** (https://github.com/vercel/geist-font). Geist and Geist
+Mono are under the SIL Open Font License 1.1 (`LICENSE.txt`, "Copyright (c)
+2023 Vercel, in collaboration with basement.studio"), with no Reserved Font
+Name. They may be bundled and self-hosted, which `@fontsource-variable/geist`
+and `@fontsource-variable/geist-mono` do; the fonts may not be sold on their
+own.
+
+**What ferricheck takes.**
+- Pure greys on Geist's roles; the primary button as the highest-contrast
+  neutral; blue only for links, focus and selection.
+- 14/20 body and controls; 24px page titles, 20px card titles, 16px section
+  headings, all 600 with Geist's tracking.
+- The Fieldset as the settings card, including the footer strip, helper
+  text at its start and a small Save at its end.
+- Immediate booleans; explicit Save only for values typed in.
+- Modal anatomy, Cancel at the start and the primary at the end, focus on
+  Cancel for destructive confirmations, type-to-confirm for the worst ones.
+- Menu and modal materials for overlays; lines, not shadows, in the page.
+- The sidebar that swaps to the settings menu, with Find and the user menu
+  in it, and a top bar with the title centred and Create at the end.
+
+**What it does not.** Geist's blue primary buttons in marketing, its
+animated status dots (ferricheck's never move), title case labels
+(ferricheck is sentence case throughout), and its 1400px page width (lists
+stay at 1184px of content so rows remain scannable).
+
+## 11. A second design system, read for structure (2026-10-29)
+
+The owner's other product has a design system built on the same stack
+(shadcn primitives wrapped by a product-owned component layer, Tailwind v4,
+TanStack). Nothing from it is copied: names, branding and copy are its own.
+These are the ideas taken.
+
+- **Two layers of components.** Vendor primitives are never edited; a
+  product layer wraps them and is the only thing pages import for anything
+  with behaviour (dialogs, settings sections, fields). ferricheck already
+  had `components/app`; the rule that pages never import the dialog
+  primitives directly comes from here.
+- **A settings section is its own form.** Each card submits only its own
+  fields, disables its controls while saving, and registers whether it is
+  dirty with the page, so one unsaved-changes guard asks once however many
+  cards hold edits. ferricheck's `SettingsShell` and `SettingsCard` do the
+  same.
+- **Dirty tracking by snapshot.** Comparing the draft with the saved value
+  (serialised) rather than tracking touched fields, so reverting an edit
+  makes the card clean again.
+- **One dialog contract for forms.** Close is blocked while a submit runs,
+  the server's error appears at the top of the body, and focus moves to the
+  first invalid field afterwards. The other system repeated this in three
+  components; ferricheck puts it in `FormDialog` once.
+- **Confirmations that stay open on failure,** with the spinner on the
+  confirm button and the destructive colour used only there.
+- **Mutations marked as having an inline error** skip the global toast,
+  which ferricheck's `useAction({ inline: true })` already did.
+- **Server-read sidebar state.** The collapsed state is read from its cookie
+  while rendering on the server, so a collapsed sidebar does not open and
+  close on load.
+- **Field widths by expected answer** (a name wider than a code), used here
+  for single-input settings cards (`max-w-sm`).
+- **Documentation as one rulebook** that cites the public system each rule
+  comes from and says which wins when they disagree.
+
+What was not taken: literal sizes repeated as utility classes rather than
+tokens, colour roles without measured contrast, a theme choice kept only in
+local storage (ferricheck keeps it on the account), and a sheet for every
+short form (ferricheck uses a centred modal, as Geist does, and keeps
+sheets for inspecting).
 
 ## Screenshots
 
