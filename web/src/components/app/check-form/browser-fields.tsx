@@ -115,7 +115,7 @@ export const BrowserFields = withForm({
   render: function BrowserFields({ form, org, variables, secretNames, scriptExtensions, onRun, record }) {
     return (
       <FieldGroup>
-        <div className="grid gap-4 md:grid-cols-[auto_1fr]">
+        <div className="grid gap-4 @xl:grid-cols-[auto_1fr]">
           <form.Field name="browser.browsers">
             {(field) => (
               <Field>
@@ -248,7 +248,7 @@ export const CaptureFields = withForm({
           const invalid = field.state.meta.errors.length > 0;
           return (
             <FieldGroup>
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-4 @xl:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="capture-trace">Keep the trace</FieldLabel>
                   <ModeSelect

@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Check, FlaskConical, Play, Square, X } from "lucide-react";
+import { Check, RotateCw, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { cn } from "cn";
@@ -12,7 +12,6 @@ import type { Assertion, CheckValues } from "#/components/app/check-form/values"
 import { InlineAlert } from "#/components/app/inline-alert";
 import { StatusBadge } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
-import { Kbd } from "#/components/ui/kbd";
 import { Spinner } from "#/components/ui/spinner";
 import { ms } from "#/lib/format";
 
@@ -32,20 +31,27 @@ function fingerprint(values: CheckValues): string {
   ]);
 }
 
+export type TestStatus = { running: boolean };
+
 /**
  * Runs the definition as it stands, once from each chosen location, and
- * shows what each run recorded. Nothing is saved.
+ * shows what each run recorded. Nothing is saved. It stays mounted while
+ * hidden so a closed panel keeps its last results, and the form's Run test
+ * and the editor's Cmd+Enter start it through `runRef`.
  */
 export function TestPanel({
   org,
   values,
   runRef,
+  onStatus,
+  onClose,
   onAddAssertion,
 }: {
   org: string;
   values: CheckValues;
-  /** Set to this panel's run, so the script editor's Cmd+Enter can start a test. */
   runRef: RefObject<(() => void) | null>;
+  onStatus: (status: TestStatus) => void;
+  onClose: () => void;
   onAddAssertion: (assertion: Assertion) => void;
 }) {
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
@@ -117,6 +123,7 @@ export function TestPanel({
   useEffect(() => {
     runRef.current = () => void start();
   });
+  useEffect(() => onStatus({ running }), [running, onStatus]);
 
   const name = (id: string) => locations.find((l) => l.id === id)?.name ?? "Unknown location";
   const trial = trials.find((t) => t.location === active);
@@ -126,24 +133,39 @@ export function TestPanel({
     trials.length > 0 && trials.every((t) => t.error && t.error === trials[0].error) ? trials[0].error : undefined;
 
   return (
-    <section aria-labelledby="test-heading" className="flex flex-col gap-3">
-      <div>
-        <h2 id="test-heading" className="flex items-center gap-2 type-heading">
-          <FlaskConical className="size-4 text-muted-foreground" /> Test
-        </h2>
-        <p className="mt-0.5 text-muted-foreground">
-          Runs this definition once from each location, without saving it,{" "}
-          {environment ? (
-            <>
-              with the values of <span className="font-medium text-foreground">{environment.name}</span>.
-            </>
-          ) : (
-            "with the project's values."
-          )}
-        </p>
+    <section aria-labelledby="test-heading" className="flex flex-col gap-4">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 id="test-heading" className="type-heading">
+            Test results
+          </h2>
+          <p className="mt-0.5 type-meta text-muted-foreground">
+            Run once from each location without saving,{" "}
+            {environment ? (
+              <>
+                with the values of <span className="font-medium text-foreground">{environment.name}</span>.
+              </>
+            ) : (
+              "with the project's values."
+            )}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void start()}
+          disabled={running || chosen.length === 0}
+        >
+          {running ? <Spinner /> : <RotateCw />}
+          Run again
+        </Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close test results" onClick={onClose}>
+          <X />
+        </Button>
       </div>
-      <div className="flex flex-col gap-3 rounded-lg border bg-card p-3">
-        <div role="group" aria-label="Locations to test from" className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label="Locations to test from" className="flex min-w-0 flex-1 flex-wrap gap-1.5">
           {locations.map((location) => {
             const on = chosen.includes(location.id);
             const offline = location.runnersOnline === 0;
@@ -155,7 +177,7 @@ export function TestPanel({
                 onClick={() => setChosen(on ? chosen.filter((id) => id !== location.id) : [...chosen, location.id])}
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 type-label transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-                  on ? "border-primary/40 bg-primary/8 text-foreground" : "text-muted-foreground hover:bg-accent",
+                  on ? "border-border-strong bg-accent text-foreground" : "text-muted-foreground hover:bg-accent",
                 )}
               >
                 <span aria-hidden className={cn("size-1.5 rounded-full", offline ? "bg-neutral" : "bg-ok")} />
@@ -165,26 +187,16 @@ export function TestPanel({
             );
           })}
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" onClick={() => void start()} disabled={running || chosen.length === 0}>
-            {running ? <Spinner /> : <Play />}
-            {running ? "Testing" : "Run test"}
+        {queued.length > 0 && (
+          <Button type="button" variant="outline" size="sm" onClick={() => void cancel()}>
+            <Square /> Cancel
           </Button>
-          {queued.length > 0 && (
-            <Button type="button" variant="outline" onClick={() => void cancel()}>
-              <Square /> Cancel
-            </Button>
-          )}
-          <span className="ml-auto hidden items-center gap-1 type-meta text-faint sm:flex">
-            <Kbd>⌘</Kbd>
-            <Kbd>↵</Kbd> in the editor
-          </span>
-        </div>
+        )}
       </div>
 
       {stale && (
         <InlineAlert tone="info" title="Edited since this test ran">
-          The results below are for the definition as it was. Run the test again to check the change.
+          These results are for the definition as it was. Run it again to check the change.
         </InlineAlert>
       )}
 
@@ -192,50 +204,50 @@ export function TestPanel({
         <InlineAlert tone="bad" title="The test did not start">
           {shared}
         </InlineAlert>
+      ) : trials.length === 0 ? (
+        <p className="text-muted-foreground">Pick where to run it, then Run test.</p>
       ) : (
-        trials.length > 0 && (
-          <div className="flex flex-col gap-3">
-            {trials.length > 1 && (
-              <div role="tablist" aria-label="Results by location" className="flex flex-wrap gap-1 border-b">
-                {trials.map((t, i) => {
-                  const status = statuses[i]?.data;
-                  return (
-                    <button
-                      key={t.location}
-                      type="button"
-                      role="tab"
-                      aria-selected={t.location === active}
-                      onClick={() => setActive(t.location)}
-                      className={cn(
-                        "-mb-px inline-flex items-center gap-1.5 border-b-2 px-2 py-1.5 type-label",
-                        t.location === active ? "border-foreground" : "border-transparent text-muted-foreground",
-                      )}
-                    >
-                      {name(t.location)}
-                      {status?.result ? (
-                        <StatusBadge status={status.result} />
-                      ) : t.error ? (
-                        <StatusBadge status="error" />
-                      ) : (
-                        <Spinner className="size-3" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {trial && (
-              <TrialView
-                org={org}
-                trial={trial}
-                location={name(trial.location)}
-                values={values}
-                tabbed={trials.length > 1}
-                onAddAssertion={onAddAssertion}
-              />
-            )}
-          </div>
-        )
+        <div className="flex flex-col gap-3">
+          {trials.length > 1 && (
+            <div role="tablist" aria-label="Results by location" className="flex flex-wrap gap-1 border-b">
+              {trials.map((t, i) => {
+                const status = statuses[i]?.data;
+                return (
+                  <button
+                    key={t.location}
+                    type="button"
+                    role="tab"
+                    aria-selected={t.location === active}
+                    onClick={() => setActive(t.location)}
+                    className={cn(
+                      "-mb-px inline-flex items-center gap-1.5 border-b-2 px-2 py-1.5 type-label",
+                      t.location === active ? "border-foreground" : "border-transparent text-muted-foreground",
+                    )}
+                  >
+                    {name(t.location)}
+                    {status?.result ? (
+                      <StatusBadge status={status.result} />
+                    ) : t.error ? (
+                      <StatusBadge status="error" />
+                    ) : (
+                      <Spinner className="size-3" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {trial && (
+            <TrialView
+              org={org}
+              trial={trial}
+              location={name(trial.location)}
+              values={values}
+              tabbed={trials.length > 1}
+              onAddAssertion={onAddAssertion}
+            />
+          )}
+        </div>
       )}
     </section>
   );

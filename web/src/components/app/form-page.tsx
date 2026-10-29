@@ -1,6 +1,7 @@
 import { useBlocker } from "@tanstack/react-router";
 import { useRef } from "react";
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { Page, PageHeader } from "#/components/app/page";
 
@@ -33,10 +34,26 @@ export function FormPage({
  * The form's own actions, kept in view at the bottom of the viewport: Cancel
  * before the primary, and a note at the start saying what is unsaved.
  */
-export function ActionBar({ children, note, dirty }: { children: ReactNode; note?: ReactNode; dirty?: boolean }) {
+export function ActionBar({
+  children,
+  note,
+  dirty,
+  wide = false,
+}: {
+  children: ReactNode;
+  note?: ReactNode;
+  dirty?: boolean;
+  /** Spans every column of a form laid out in a grid. */
+  wide?: boolean;
+}) {
   const text = note ?? (dirty ? "Unsaved changes" : undefined);
   return (
-    <div className="sticky bottom-0 z-(--z-sticky) mt-8 -mb-16 flex min-h-16 flex-wrap items-center justify-end gap-2 border-t bg-background/95 py-3 backdrop-blur">
+    <div
+      className={cn(
+        "sticky bottom-0 z-(--z-sticky) mt-8 -mb-16 flex min-h-16 flex-wrap items-center justify-end gap-2 border-t bg-background/95 py-3 backdrop-blur",
+        wide && "xl:col-span-full",
+      )}
+    >
       {text && (
         <span role="status" className="mr-auto flex items-center gap-2 text-muted-foreground">
           {dirty && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}

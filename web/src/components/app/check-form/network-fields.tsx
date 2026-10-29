@@ -24,7 +24,7 @@ export const DnsFields = withForm({
   render: function DnsFields({ form }) {
     return (
       <FieldGroup>
-        <div className="grid gap-4 md:grid-cols-[1fr_200px]">
+        <div className="grid gap-4 @xl:grid-cols-[1fr_200px]">
           <form.AppField name="dns.name">
             {(field) => <field.TextField label="Name" placeholder="example.com" className="font-mono text-xs" />}
           </form.AppField>
@@ -84,7 +84,7 @@ export const TcpFields = withForm({
   render: function TcpFields({ form }) {
     return (
       <FieldGroup>
-        <div className="grid gap-4 md:grid-cols-[1fr_140px]">
+        <div className="grid gap-4 @xl:grid-cols-[1fr_140px]">
           <form.AppField name="tcp.host">
             {(field) => <field.TextField label="Host" placeholder="db.example.com" className="font-mono text-xs" />}
           </form.AppField>
@@ -132,7 +132,7 @@ export const SslFields = withForm({
   render: function SslFields({ form, secretNames }) {
     return (
       <FieldGroup>
-        <div className="grid gap-4 md:grid-cols-[1fr_120px]">
+        <div className="grid gap-4 @xl:grid-cols-[1fr_120px]">
           <form.AppField name="ssl.host">
             {(field) => <field.TextField label="Host" placeholder="example.com" className="font-mono text-xs" />}
           </form.AppField>

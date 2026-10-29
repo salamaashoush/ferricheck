@@ -7,6 +7,7 @@ import { checkQuery, keys, locationsQuery, projectsQuery, runQuery } from "#/api
 import { CheckForm, fromCheck } from "#/components/app/check-form";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { KindIcon, kindLabel } from "#/components/app/status";
 
 export const Route = createFileRoute("/_app/$org/checks/$checkId/edit")({
   // A run whose diagnosis carries a repaired script to start from.
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/_app/$org/checks/$checkId/edit")({
       context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(locationsQuery(params.org)),
     ]);
-    return { crumb: "Edit" };
+    return { crumb: "Edit check" };
   },
   head: () => ({ meta: [{ title: "Edit check · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="form" />,
@@ -36,7 +37,16 @@ function EditCheck() {
     ?.repairedScript;
   return (
     <Page>
-      <PageHeader title={`Edit ${check.name}`} meta={[`Version ${check.version}`]} />
+      <PageHeader
+        title="Edit check"
+        meta={[
+          <>
+            <KindIcon kind={check.kind} className="text-muted-foreground" />
+            {kindLabel(check.kind)}
+          </>,
+          `Version ${check.version}`,
+        ]}
+      />
       <CheckForm
         org={org}
         initial={fromCheck(check)}
@@ -44,7 +54,6 @@ function EditCheck() {
         deployKey={check.deployKey}
         proposal={check.kind === "browser" ? (repaired ?? undefined) : undefined}
         onCancel={() => void navigate({ to: "/$org/checks/$checkId", params: { org, checkId } })}
-        lockKind
         submitLabel="Save changes"
         onSubmit={async (input) => {
           await unwrap(

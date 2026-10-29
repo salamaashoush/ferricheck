@@ -248,7 +248,7 @@ export const ContextFields = withForm({
               Requests are answered from a HAR archive of the project instead of the network, so a third party that is
               slow, down or rate limited stays out of the run.
             </FieldDescription>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 @xl:grid-cols-2">
               <form.Field name="browser.context.harArchive">
                 {(field) => (
                   <Field>
@@ -330,7 +330,7 @@ export const ContextFields = withForm({
         </OptionGroup>
 
         <OptionGroup title="Emulation" summary={emulationSummary(context)} invalid={invalid.emulation}>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 @xl:grid-cols-2">
             <form.Field name="browser.context.locale">
               {(field) => (
                 <Field>
@@ -542,7 +542,7 @@ export const ContextFields = withForm({
                   {on("webkit") &&
                     " WebKit grants only location, notifications, camera, microphone, reading the clipboard and keeping the screen awake."}
                 </FieldDescription>
-                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 md:grid-cols-3">
+                <div className="grid gap-x-4 gap-y-3 @md:grid-cols-2 @xl:grid-cols-3">
                   {PERMISSIONS.map((permission) => (
                     <Field key={permission.value} orientation="horizontal">
                       <Checkbox
@@ -590,7 +590,7 @@ export const ContextFields = withForm({
               Run on a slower network or CPU to catch what visitors on phones see. Chromium only, so every browser above
               must be Chromium.
             </FieldDescription>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 @xl:grid-cols-2">
               <form.Field name="browser.context.network">
                 {(field) => (
                   <Field>
@@ -640,7 +640,7 @@ export const ContextFields = withForm({
               </form.Field>
             </div>
             {context.network === "custom" && (
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 @md:grid-cols-3">
                 {(
                   [
                     ["latencyMs", "Latency", "ms", "300"],
@@ -691,7 +691,7 @@ export const ContextFields = withForm({
 
           <FieldSet>
             <FieldLegend variant="label">HTTP authentication</FieldLegend>
-            <div className="grid gap-2 md:grid-cols-2">
+            <div className="grid gap-2 @xl:grid-cols-2">
               <form.Field name="browser.context.username">
                 {(field) => (
                   <Input
@@ -730,7 +730,7 @@ export const ContextFields = withForm({
               browsers themselves: a sandboxed location or an egress proxy carries the traffic instead, and a check
               going through a tunnel cannot use one.
             </FieldDescription>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 @xl:grid-cols-2">
               <form.Field name="browser.context.proxyServer">
                 {(field) => (
                   <Field>

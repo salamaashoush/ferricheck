@@ -82,7 +82,7 @@ export const VisualFields = withForm({
             </Field>
           )}
         </form.Field>
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 @xl:grid-cols-3">
           <form.Field name="browser.visual.maxDiffPercent">
             {(field) => (
               <Field>

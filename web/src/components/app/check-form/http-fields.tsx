@@ -217,7 +217,7 @@ export const HttpFields = withForm({
   render: function HttpFields({ form, variables, secretNames }) {
     return (
       <FieldGroup>
-        <div className="grid gap-2 md:grid-cols-[112px_1fr]">
+        <div className="grid gap-2 @xl:grid-cols-[112px_1fr]">
           <form.Field name="http.method">
             {(field) => (
               <Field>
@@ -323,7 +323,7 @@ export const HttpFields = withForm({
                   </form.Field>
                 )}
               </TabsContent>
-              <TabsContent value="options" className="mt-3 grid gap-4 md:grid-cols-2">
+              <TabsContent value="options" className="mt-3 grid gap-4 @xl:grid-cols-2">
                 <form.Field name="http.followRedirects">
                   {(field) => (
                     <Field orientation="horizontal">
@@ -342,7 +342,7 @@ export const HttpFields = withForm({
                 </form.Field>
                 <form.Field name="http.tls">
                   {(field) => (
-                    <div className="flex flex-col gap-2 md:col-span-2">
+                    <div className="flex flex-col gap-2 @xl:col-span-2">
                       <TlsFields
                         id="http-tls"
                         value={field.state.value}

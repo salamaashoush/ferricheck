@@ -24,7 +24,7 @@ export const PerformanceFields = withForm({
   render: function PerformanceFields({ form }) {
     return (
       <FieldGroup>
-        <div className="grid gap-2 md:grid-cols-[1fr_160px]">
+        <div className="grid gap-2 @xl:grid-cols-[1fr_160px]">
           <form.AppField name="performance.url">
             {(field) => (
               <field.TextField

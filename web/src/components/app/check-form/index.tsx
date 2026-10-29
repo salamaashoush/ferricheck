@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-form";
-import { GitCompare } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { GitCompare, Play } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import { ApiError, sentence } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
@@ -26,6 +27,8 @@ import { PerformanceFields } from "#/components/app/check-form/performance-field
 import { AccessibilityFields } from "#/components/app/check-form/accessibility-fields";
 import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/shared";
 import { TestPanel } from "#/components/app/check-form/test-panel";
+import type { TestStatus } from "#/components/app/check-form/test-panel";
+import { SectionIndex } from "#/components/app/check-form/section-index";
 import { canTunnel, formField, inputFrom } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
 import {
@@ -39,13 +42,12 @@ import {
 import { Modal } from "#/components/app/dialog";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { KindIcon, SEVERITIES, kindLabel } from "#/components/app/status";
+import { SEVERITIES, kindLabel } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
 import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
-import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 
@@ -68,18 +70,6 @@ const TARGET: Record<CheckKind, { title: string; description: string }> = {
     description: "The page to audit with axe-core, the standards it must meet, and how many violations it may have.",
   },
 };
-
-const KINDS = [
-  "http",
-  "multistep",
-  "browser",
-  "performance",
-  "accessibility",
-  "tcp",
-  "dns",
-  "ssl",
-  "heartbeat",
-] as const;
 
 const NO_ENVIRONMENT = "none";
 const NO_TUNNEL = "none";
@@ -113,7 +103,6 @@ export function CheckForm({
   initial,
   submitLabel,
   onSubmit,
-  lockKind = false,
   onCancel,
   version,
   deployKey,
@@ -124,7 +113,6 @@ export function CheckForm({
   initial: CheckValues;
   submitLabel: string;
   onSubmit: (input: Schemas["CheckInput"]) => Promise<void>;
-  lockKind?: boolean;
   onCancel?: () => void;
   /** Updates: the version being edited, so a newer save elsewhere is not overwritten. */
   version?: number;
@@ -151,6 +139,18 @@ export function CheckForm({
   const [applied, setApplied] = useState(false);
   const saved = useRef(false);
   const runTest = useRef<(() => void) | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testOpen, setTestOpen] = useState(false);
+  const onTestStatus = useCallback((status: TestStatus) => setTesting(status.running), []);
+  const dock = useRef<HTMLElement>(null);
+  const test = () => {
+    runTest.current?.();
+    setTestOpen(true);
+    // Below `xl` the results stack under the form, so bring them into view.
+    requestAnimationFrame(() => {
+      if (!window.matchMedia("(min-width: 80rem)").matches) dock.current?.scrollIntoView({ behavior: "smooth" });
+    });
+  };
   // Callers rebuild `initial` on every render, and the form resets whenever
   // its defaults change, so a live update or any parent render would wipe
   // what the user has typed. The form starts from the values it mounted with.
@@ -223,17 +223,40 @@ export function CheckForm({
     [secretNames, variables, projectId, environmentId, ownNames],
   );
 
+  const sections = [
+    { id: "details", label: "Details" },
+    { id: "target", label: TARGET[kind].title },
+    ...(kind !== "heartbeat" ? [{ id: "variables", label: "Variables" }] : []),
+    ...(kind === "browser" || kind === "performance" || kind === "accessibility"
+      ? [{ id: "evidence", label: "Evidence" }]
+      : []),
+    ...(kind === "browser" ? [{ id: "visual", label: "Visual comparisons" }] : []),
+    ...(kind !== "heartbeat" ? [{ id: "schedule", label: "Schedule" }] : []),
+    { id: "alerting", label: "Alerting" },
+  ];
+  // Code needs the width; fields read best at a measure. The results dock
+  // beside either once a test runs, and the index gives way to them.
+  const wide = kind === "browser";
+
   return (
     <form
       method="post"
       noValidate
-      className="grid grid-cols-1 gap-x-8 gap-y-8 xl:grid-cols-[minmax(0,1fr)_minmax(380px,460px)]"
+      className={cn(
+        "grid grid-cols-1 gap-x-10 gap-y-8",
+        testOpen
+          ? "xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_460px]"
+          : wide
+            ? "xl:grid-cols-[180px_minmax(0,1fr)]"
+            : "xl:grid-cols-[180px_minmax(0,720px)]",
+      )}
       onSubmit={(event) => {
         event.preventDefault();
         clearServerErrors(form);
         void form.handleSubmit();
       }}
     >
+      {!testOpen && <SectionIndex sections={sections} />}
       <div className="min-w-0">
         {deployKey && (
           <InlineAlert tone="warn" title="Managed by deploy" className="mb-6">
@@ -260,60 +283,12 @@ export function CheckForm({
           </InlineAlert>
         )}
 
-        <FormSection title="Check" description="What kind of check, what to call it, and how to find it later.">
+        <FormSection id="details" title="Details" description="What to call it, and where its values come from.">
           <FieldGroup>
-            <form.Field
-              name="kind"
-              listeners={{
-                // A kind with a longer minimum interval moves the schedule up to it.
-                onChange: ({ value }) => {
-                  clearServerErrors(form);
-                  const floor = minInterval(value);
-                  if (form.getFieldValue("intervalSeconds") < floor) form.setFieldValue("intervalSeconds", floor);
-                  if (
-                    (value === "browser" || value === "performance" || value === "accessibility") &&
-                    form.getFieldValue("timeoutMs") < 30_000
-                  )
-                    form.setFieldValue("timeoutMs", 60_000);
-                },
-              }}
-            >
-              {(field) =>
-                lockKind ? (
-                  <Field>
-                    <FieldLabel>Kind</FieldLabel>
-                    <p className="flex items-center gap-2">
-                      <KindIcon kind={field.state.value} />
-                      {kindLabel(field.state.value)}
-                      <span className="text-faint">· a check cannot change kind</span>
-                    </p>
-                  </Field>
-                ) : (
-                  <FieldSet>
-                    <FieldLegend variant="label">Kind</FieldLegend>
-                    <RadioGroup
-                      className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2"
-                      value={field.state.value}
-                      onValueChange={(value) => field.handleChange(value as CheckKind)}
-                    >
-                      {KINDS.map((kind) => (
-                        <FieldLabel key={kind} htmlFor={`kind-${kind}`} className="cursor-pointer">
-                          <Field orientation="horizontal" className="gap-2 px-3 py-2.5">
-                            <RadioGroupItem value={kind} id={`kind-${kind}`} className="sr-only" />
-                            <KindIcon kind={kind} />
-                            <span>{kindLabel(kind)}</span>
-                          </Field>
-                        </FieldLabel>
-                      ))}
-                    </RadioGroup>
-                  </FieldSet>
-                )
-              }
-            </form.Field>
-            <div className="grid gap-4 md:grid-cols-2">
-              <form.AppField name="name">
-                {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
-              </form.AppField>
+            <form.AppField name="name">
+              {(field) => <field.TextField label="Name" placeholder="Checkout API" />}
+            </form.AppField>
+            <div className="grid gap-4 @xl:grid-cols-2">
               <form.Field
                 name="projectId"
                 listeners={{
@@ -338,11 +313,10 @@ export function CheckForm({
                         ))}
                       </SelectContent>
                     </Select>
+                    <FieldDescription>Its variables, secrets and tunnels apply.</FieldDescription>
                   </Field>
                 )}
               </form.Field>
-            </div>
-            <div className="grid gap-4 md:grid-cols-2">
               <form.Field name="environmentId">
                 {(field) => (
                   <Field>
@@ -368,279 +342,302 @@ export function CheckForm({
                     ) : (
                       <FieldDescription>
                         {projectEnvironments.length > 0
-                          ? "Its variables and secrets override the project's."
-                          : "The project has no environments yet; add them on its settings page."}
+                          ? "Its values override the project's."
+                          : "The project has none yet."}
                       </FieldDescription>
                     )}
                   </Field>
                 )}
               </form.Field>
-              <form.AppField name="tags">
+            </div>
+            <form.AppField name="tags">
+              {(field) => (
+                <field.TextField
+                  label="Tags"
+                  placeholder="prod, checkout"
+                  description="Comma separated. Maintenance windows, alert routes and CI runs can select checks by tag."
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="enabled">
+              {(field) => (
+                <field.SwitchField label="Enabled" description="A paused check keeps its history but does not run." />
+              )}
+            </form.AppField>
+          </FieldGroup>
+        </FormSection>
+
+        <FormSection id="target" title={TARGET[kind].title} description={TARGET[kind].description}>
+          {kind === "http" && <HttpFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "tcp" && <TcpFields form={form} />}
+          {kind === "browser" && (
+            <BrowserFields
+              form={form}
+              org={org}
+              variables={names}
+              secretNames={secretNames}
+              scriptExtensions={SCRIPT_INTELLIGENCE}
+              onRun={test}
+              record={recordAction}
+            />
+          )}
+          {kind === "performance" && <PerformanceFields form={form} />}
+          {kind === "accessibility" && <AccessibilityFields form={form} />}
+          {kind === "dns" && <DnsFields form={form} />}
+          {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
+          {kind === "multistep" && <MultistepFields form={form} variables={names} secretNames={secretNames} />}
+          {kind === "heartbeat" && (
+            <div className="grid gap-4 @xl:grid-cols-2">
+              <form.AppField name="heartbeat.periodSeconds">
                 {(field) => (
-                  <field.TextField
-                    label="Tags"
-                    placeholder="prod, checkout"
-                    description="Comma separated. Maintenance windows, alert routes and CI runs can select checks by tag."
+                  <field.NumberField
+                    label="Expected every (seconds)"
+                    min={30}
+                    description="How often your job pings."
+                  />
+                )}
+              </form.AppField>
+              <form.AppField name="heartbeat.graceSeconds">
+                {(field) => (
+                  <field.NumberField
+                    label="Grace (seconds)"
+                    min={0}
+                    description="Lateness to tolerate before failing."
                   />
                 )}
               </form.AppField>
             </div>
-          </FieldGroup>
+          )}
         </FormSection>
 
-        <form.Subscribe selector={(state) => state.values.kind}>
-          {(kind) => (
-            <>
-              <FormSection title={TARGET[kind].title} description={TARGET[kind].description}>
-                {kind === "http" && <HttpFields form={form} variables={names} secretNames={secretNames} />}
-                {kind === "tcp" && <TcpFields form={form} />}
-                {kind === "browser" && (
-                  <BrowserFields
-                    form={form}
-                    org={org}
-                    variables={names}
-                    secretNames={secretNames}
-                    scriptExtensions={SCRIPT_INTELLIGENCE}
-                    onRun={() => runTest.current?.()}
-                    record={recordAction}
+        {kind !== "heartbeat" && (
+          <FormSection
+            id="variables"
+            title="Variables"
+            description="Values for this check alone, over its environment's, project's and organization's. Shown in clear, so keep credentials in secrets."
+          >
+            <form.Field name="variables">
+              {(field) => (
+                <div className="flex flex-col gap-2">
+                  <HeaderRows
+                    label="Variable"
+                    headers={field.state.value}
+                    onChange={field.handleChange}
+                    namePlaceholder="BASE_URL"
+                    valuePlaceholder="https://staging.example.com"
+                    nameOf={variableName}
                   />
-                )}
-                {kind === "performance" && <PerformanceFields form={form} />}
-                {kind === "accessibility" && <AccessibilityFields form={form} />}
-                {kind === "dns" && <DnsFields form={form} />}
-                {kind === "ssl" && <SslFields form={form} secretNames={secretNames} />}
-                {kind === "multistep" && <MultistepFields form={form} variables={names} secretNames={secretNames} />}
-                {kind === "heartbeat" && (
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <form.AppField name="heartbeat.periodSeconds">
-                      {(field) => (
-                        <field.NumberField
-                          label="Expected every (seconds)"
-                          min={30}
-                          description="How often your job pings."
-                        />
-                      )}
-                    </form.AppField>
-                    <form.AppField name="heartbeat.graceSeconds">
-                      {(field) => (
-                        <field.NumberField
-                          label="Grace (seconds)"
-                          min={0}
-                          description="Lateness to tolerate before failing."
-                        />
-                      )}
-                    </form.AppField>
-                  </div>
-                )}
-              </FormSection>
-              {kind !== "heartbeat" && (
-                <FormSection
-                  title="Variables"
-                  description="Values for this check alone, over its environment's, project's and organization's. Shown in clear, so keep credentials in secrets."
-                >
-                  <form.Field name="variables">
-                    {(field) => (
-                      <div className="flex flex-col gap-2">
-                        <HeaderRows
-                          label="Variable"
-                          headers={field.state.value}
-                          onChange={field.handleChange}
-                          namePlaceholder="BASE_URL"
-                          valuePlaceholder="https://staging.example.com"
-                          nameOf={variableName}
-                        />
-                        <Errors meta={field.state.meta} />
-                      </div>
-                    )}
-                  </form.Field>
-                </FormSection>
+                  <Errors meta={field.state.meta} />
+                </div>
               )}
-              {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
-                <FormSection
-                  title="Evidence"
-                  description={
-                    kind === "browser"
-                      ? "What a run keeps beyond its result, to see what the page did."
-                      : "What a run keeps beyond its result. Failures always keep a screenshot."
-                  }
-                >
-                  <CaptureFields form={form} kind={kind} />
-                </FormSection>
-              )}
-              {kind === "browser" && (
-                <FormSection
-                  title="Visual comparisons"
-                  description="How the script's toHaveScreenshot calls are judged. Baselines are kept here: the first screenshot becomes the baseline, and later changes wait in the check's visual review."
-                >
-                  <VisualFields form={form} />
-                </FormSection>
-              )}
-            </>
-          )}
-        </form.Subscribe>
+            </form.Field>
+          </FormSection>
+        )}
+        {(kind === "browser" || kind === "performance" || kind === "accessibility") && (
+          <FormSection
+            id="evidence"
+            title="Evidence"
+            description={
+              kind === "browser"
+                ? "What a run keeps beyond its result, to see what the page did."
+                : "What a run keeps beyond its result. Failures always keep a screenshot."
+            }
+          >
+            <CaptureFields form={form} kind={kind} />
+          </FormSection>
+        )}
+        {kind === "browser" && (
+          <FormSection
+            id="visual"
+            title="Visual comparisons"
+            description="How the script's toHaveScreenshot calls are judged. The first screenshot becomes the baseline, and later changes wait in the check's visual review."
+          >
+            <VisualFields form={form} />
+          </FormSection>
+        )}
 
-        <form.Subscribe selector={(state) => state.values.kind}>
-          {(kind) =>
-            kind !== "heartbeat" && (
-              <FormSection title="Schedule" description="Where it runs, how often, and how long a run may take.">
-                <FieldGroup>
-                  <form.Field name="locations">
-                    {(field) => (
-                      <FieldSet>
-                        <FieldLegend variant="label">Locations</FieldLegend>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          {locations.map((location) => (
-                            <FieldLabel key={location.id} htmlFor={`loc-${location.id}`} className="cursor-pointer">
-                              <Field orientation="horizontal">
-                                <Checkbox
-                                  id={`loc-${location.id}`}
-                                  checked={field.state.value.includes(location.id)}
-                                  onCheckedChange={(checked) =>
-                                    field.handleChange(
-                                      checked
-                                        ? [...field.state.value, location.id]
-                                        : field.state.value.filter((id) => id !== location.id),
-                                    )
-                                  }
-                                />
-                                <span className="flex-1">{location.name}</span>
-                                <span className="type-meta text-muted-foreground">
-                                  {location.private ? "private" : location.region}
-                                  {location.runnersOnline === 0 && " · offline"}
-                                </span>
-                              </Field>
-                            </FieldLabel>
-                          ))}
-                        </div>
-                        <Errors meta={field.state.meta} />
-                      </FieldSet>
-                    )}
-                  </form.Field>
-                  <form.Subscribe selector={(state) => state.values.locations.length}>
-                    {(count) =>
-                      count > 1 && (
-                        <form.Field name="runStrategy">
-                          {(field) => (
-                            <Field>
-                              <FieldLabel>Each interval</FieldLabel>
-                              <SegmentedControl
-                                label="Each interval"
-                                value={field.state.value}
-                                onChange={field.handleChange}
-                                items={[
-                                  { value: "parallel", label: "Run from every location" },
-                                  { value: "round_robin", label: "Run from one location, in turn" },
-                                ]}
-                              />
-                              <FieldDescription>
-                                {field.state.value === "round_robin"
-                                  ? `Each location runs every ${count} intervals, so the check costs one run per interval.`
-                                  : `${count} runs per interval, one from each location.`}
-                              </FieldDescription>
-                            </Field>
-                          )}
-                        </form.Field>
-                      )
-                    }
-                  </form.Subscribe>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <form.Field name="tunnelId">
-                      {(field) => (
-                        <Field>
-                          <FieldLabel>Tunnel</FieldLabel>
-                          <Select
-                            value={(canTunnel(kind) && field.state.value) || NO_TUNNEL}
-                            onValueChange={(value) => field.handleChange(value === NO_TUNNEL ? "" : value)}
-                            disabled={!canTunnel(kind)}
-                          >
-                            <SelectTrigger aria-label="Tunnel" aria-invalid={field.state.meta.errors.length > 0}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value={NO_TUNNEL}>None, straight from the locations</SelectItem>
-                              {(projectTunnels ?? []).map((tunnel) => (
-                                <SelectItem key={tunnel.id} value={tunnel.id}>
-                                  {tunnel.name}
-                                  {!tunnel.connected && " (no agent connected)"}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          {field.state.meta.errors.length > 0 ? (
-                            <Errors meta={field.state.meta} />
-                          ) : (
-                            <FieldDescription>
-                              {!canTunnel(kind) ? (
-                                `A ${kindLabel(kind)} check makes no connection a tunnel could carry.`
-                              ) : projectTunnels && projectTunnels.length === 0 ? (
-                                <>
-                                  The project has no tunnels yet; add one under{" "}
-                                  <Link
-                                    to="/$org/settings/tunnels"
-                                    params={{ org }}
-                                    search={{ project: projectId }}
-                                    className="text-link hover:underline"
-                                  >
-                                    Tunnels
-                                  </Link>{" "}
-                                  to reach hosts only your network can.
-                                </>
-                              ) : (
-                                "Its connections leave through an agent inside your network, to reach hosts only that network can."
+        {kind !== "heartbeat" && (
+          <FormSection
+            id="schedule"
+            title="Schedule"
+            description="Where it runs, how often, and how long a run may take."
+          >
+            <FieldGroup>
+              <form.Field name="locations">
+                {(field) => (
+                  <FieldSet>
+                    <FieldLegend variant="label">Locations</FieldLegend>
+                    <div className="flex flex-col divide-y rounded-md border">
+                      {locations.map((location) => (
+                        <label
+                          key={location.id}
+                          htmlFor={`loc-${location.id}`}
+                          className="flex h-11 cursor-pointer items-center gap-3 px-3 first:rounded-t-md last:rounded-b-md hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            id={`loc-${location.id}`}
+                            checked={field.state.value.includes(location.id)}
+                            onCheckedChange={(checked) =>
+                              field.handleChange(
+                                checked
+                                  ? [...field.state.value, location.id]
+                                  : field.state.value.filter((id) => id !== location.id),
+                              )
+                            }
+                          />
+                          <span className="min-w-0 flex-1 truncate font-medium">{location.name}</span>
+                          <span className="flex shrink-0 items-center gap-1.5 type-meta text-muted-foreground">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                location.runnersOnline > 0 ? "bg-ok" : "bg-neutral",
                               )}
-                            </FieldDescription>
-                          )}
-                        </Field>
-                      )}
-                    </form.Field>
-                  </div>
-                  <div className="grid gap-4 md:grid-cols-3">
-                    <form.Field name="intervalSeconds">
+                            />
+                            {location.private ? "Private" : location.region}
+                            {location.runnersOnline === 0 && ", offline"}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <Errors meta={field.state.meta} />
+                  </FieldSet>
+                )}
+              </form.Field>
+              <form.Subscribe selector={(state) => state.values.locations.length}>
+                {(count) =>
+                  count > 1 && (
+                    <form.Field name="runStrategy">
                       {(field) => (
                         <Field>
-                          <FieldLabel>Run every</FieldLabel>
-                          <Select
-                            value={String(field.state.value)}
-                            onValueChange={(v) => field.handleChange(Number(v))}
-                          >
-                            <SelectTrigger aria-label="Run every" aria-invalid={field.state.meta.errors.length > 0}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {INTERVALS.filter(([seconds]) => seconds >= minInterval(kind)).map(([seconds, label]) => (
-                                <SelectItem key={seconds} value={String(seconds)}>
-                                  {label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <Errors meta={field.state.meta} />
+                          <FieldLabel>Each interval</FieldLabel>
+                          <SegmentedControl
+                            label="Each interval"
+                            value={field.state.value}
+                            onChange={field.handleChange}
+                            items={[
+                              { value: "parallel", label: "Run from every location" },
+                              { value: "round_robin", label: "Run from one location, in turn" },
+                            ]}
+                          />
+                          <FieldDescription>
+                            {field.state.value === "round_robin"
+                              ? `Each location runs every ${count} intervals, so the check costs one run per interval.`
+                              : `${count} runs per interval, one from each location.`}
+                          </FieldDescription>
                         </Field>
                       )}
                     </form.Field>
-                    <form.AppField name="timeoutMs">
-                      {(field) => <field.NumberField label="Timeout (ms)" min={1000} max={300000} step={1000} />}
-                    </form.AppField>
-                    <form.AppField name="degradedMs">
-                      {(field) => (
-                        <field.NumberField
-                          label="Degraded above (ms)"
-                          min={1}
-                          placeholder="Off"
-                          description="Slower runs pass but show as degraded."
-                        />
+                  )
+                }
+              </form.Subscribe>
+              <div className="grid gap-4 @xl:grid-cols-3">
+                <form.Field name="intervalSeconds">
+                  {(field) => (
+                    <Field>
+                      <FieldLabel>Run every</FieldLabel>
+                      <Select value={String(field.state.value)} onValueChange={(v) => field.handleChange(Number(v))}>
+                        <SelectTrigger aria-label="Run every" aria-invalid={field.state.meta.errors.length > 0}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {INTERVALS.filter(([seconds]) => seconds >= minInterval(kind)).map(([seconds, label]) => (
+                            <SelectItem key={seconds} value={String(seconds)}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {field.state.meta.errors.length > 0 ? (
+                        <Errors meta={field.state.meta} />
+                      ) : (
+                        <FieldDescription>From each location.</FieldDescription>
                       )}
-                    </form.AppField>
-                  </div>
-                </FieldGroup>
-              </FormSection>
-            )
-          }
-        </form.Subscribe>
+                    </Field>
+                  )}
+                </form.Field>
+                <form.AppField name="timeoutMs">
+                  {(field) => (
+                    <field.NumberField
+                      label="Timeout (ms)"
+                      min={1000}
+                      max={300000}
+                      step={1000}
+                      description="Longer runs fail."
+                    />
+                  )}
+                </form.AppField>
+                <form.AppField name="degradedMs">
+                  {(field) => (
+                    <field.NumberField
+                      label="Degraded above (ms)"
+                      min={1}
+                      placeholder="Off"
+                      description="Slower runs pass, degraded."
+                    />
+                  )}
+                </form.AppField>
+              </div>
+              <form.Field name="tunnelId">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Tunnel</FieldLabel>
+                    <Select
+                      value={(canTunnel(kind) && field.state.value) || NO_TUNNEL}
+                      onValueChange={(value) => field.handleChange(value === NO_TUNNEL ? "" : value)}
+                      disabled={!canTunnel(kind)}
+                    >
+                      <SelectTrigger
+                        aria-label="Tunnel"
+                        aria-invalid={field.state.meta.errors.length > 0}
+                        className="@xl:max-w-sm"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NO_TUNNEL}>None, straight from the locations</SelectItem>
+                        {(projectTunnels ?? []).map((tunnel) => (
+                          <SelectItem key={tunnel.id} value={tunnel.id}>
+                            {tunnel.name}
+                            {!tunnel.connected && " (no agent connected)"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {field.state.meta.errors.length > 0 ? (
+                      <Errors meta={field.state.meta} />
+                    ) : (
+                      <FieldDescription>
+                        {!canTunnel(kind) ? (
+                          `A ${kindLabel(kind)} check makes no connection a tunnel could carry.`
+                        ) : projectTunnels && projectTunnels.length === 0 ? (
+                          <>
+                            The project has no tunnels yet; add one under{" "}
+                            <Link
+                              to="/$org/settings/tunnels"
+                              params={{ org }}
+                              search={{ project: projectId }}
+                              className="text-link hover:underline"
+                            >
+                              Tunnels
+                            </Link>{" "}
+                            to reach hosts only your network can.
+                          </>
+                        ) : (
+                          "Its connections leave through an agent inside your network, to reach hosts only that network can."
+                        )}
+                      </FieldDescription>
+                    )}
+                  </Field>
+                )}
+              </form.Field>
+            </FieldGroup>
+          </FormSection>
+        )}
 
-        <FormSection title="Alerting" description="When failures open an incident, and when it resolves.">
+        <FormSection id="alerting" title="Alerting" description="When failures open an incident, and when it resolves.">
           <FieldGroup>
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 @xl:grid-cols-3">
               <form.AppField name="retries">
                 {(field) => (
                   <field.NumberField label="Retries" min={0} max={3} description="Before a failure counts." />
@@ -678,6 +675,7 @@ export function CheckForm({
                               <SelectItem value="exponential">Twice as long</SelectItem>
                             </SelectContent>
                           </Select>
+                          <FieldDescription>With two retries or more.</FieldDescription>
                         </Field>
                       )}
                     </form.Field>
@@ -703,63 +701,56 @@ export function CheckForm({
                 )
               }
             </form.Subscribe>
-            <div className="grid gap-4 md:grid-cols-3">
-              <form.AppField name="failureThreshold">
-                {(field) => (
-                  <field.NumberField label="Open incident after" min={1} max={10} description="Failures in a row." />
-                )}
-              </form.AppField>
-              <form.Subscribe selector={(state) => [state.values.kind, state.values.locations.length] as const}>
-                {([kind, count]) =>
-                  kind !== "heartbeat" &&
-                  count > 1 && (
-                    <form.AppField name="locationQuorum">
+            <form.Subscribe selector={(state) => [state.values.kind, state.values.locations.length] as const}>
+              {([kind, count]) => {
+                const quorum = kind !== "heartbeat" && count > 1;
+                return (
+                  <div className={cn("grid gap-4", quorum ? "@xl:grid-cols-3" : "@xl:grid-cols-2")}>
+                    <form.AppField name="failureThreshold">
                       {(field) => (
                         <field.NumberField
-                          label="Failing at"
+                          label="Open incident after"
                           min={1}
-                          max={count}
-                          description={`Of ${count} locations, before an incident opens.`}
+                          max={10}
+                          description="Failures in a row."
                         />
                       )}
                     </form.AppField>
-                  )
-                }
-              </form.Subscribe>
-              <form.AppField name="recoveryThreshold">
-                {(field) => <field.NumberField label="Resolve after" min={1} max={10} description="Passes in a row." />}
-              </form.AppField>
-            </div>
-            <div className="grid gap-4 md:grid-cols-3">
-              <form.Field name="severity">
-                {(field) => (
-                  <Field>
-                    <FieldLabel>Incident severity</FieldLabel>
-                    <Select
-                      value={field.state.value}
-                      onValueChange={(v) => field.handleChange(v as CheckValues["severity"])}
-                    >
-                      <SelectTrigger aria-label="Incident severity">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SEVERITIES.map((s) => (
-                          <SelectItem key={s.value} value={s.value}>
-                            {s.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FieldDescription>Where its incidents start.</FieldDescription>
-                  </Field>
-                )}
-              </form.Field>
-            </div>
-            <form.AppField name="enabled">
+                    {quorum && (
+                      <form.AppField name="locationQuorum">
+                        {(field) => (
+                          <field.NumberField
+                            label="Failing at"
+                            min={1}
+                            max={count}
+                            description={`Of ${count} locations.`}
+                          />
+                        )}
+                      </form.AppField>
+                    )}
+                    <form.AppField name="recoveryThreshold">
+                      {(field) => (
+                        <field.NumberField label="Resolve after" min={1} max={10} description="Passes in a row." />
+                      )}
+                    </form.AppField>
+                  </div>
+                );
+              }}
+            </form.Subscribe>
+            <form.Field name="severity">
               {(field) => (
-                <field.SwitchField label="Enabled" description="A paused check keeps its history but does not run." />
+                <Field>
+                  <FieldLabel>Incident severity</FieldLabel>
+                  <SegmentedControl
+                    label="Incident severity"
+                    value={field.state.value}
+                    onChange={(v) => field.handleChange(v as CheckValues["severity"])}
+                    items={SEVERITIES.map((s) => ({ value: s.value, label: s.label }))}
+                  />
+                  <FieldDescription>Where its incidents start; each can be changed on the incident.</FieldDescription>
+                </Field>
               )}
-            </form.AppField>
+            </form.Field>
           </FieldGroup>
         </FormSection>
 
@@ -770,44 +761,51 @@ export function CheckForm({
         )}
       </div>
 
-      <div className="min-w-0 xl:sticky xl:top-18 xl:max-h-[calc(100dvh-6rem)] xl:self-start xl:overflow-y-auto xl:pb-4">
-        <form.Subscribe selector={(state) => state.values}>
-          {(values) =>
-            values.kind === "heartbeat" ? (
-              <InlineAlert tone="info" title="Heartbeats are tested by pinging them">
-                Save the check to get its ping URL, then call it from your job. A missed ping fails the check.
-              </InlineAlert>
-            ) : (
+      <aside
+        ref={dock}
+        aria-label="Test"
+        hidden={!testOpen}
+        className="min-w-0 scroll-mt-20 xl:sticky xl:top-22 xl:max-h-[calc(100dvh-10rem)] xl:self-start xl:overflow-y-auto"
+      >
+        <div className="rounded-lg border bg-card p-5">
+          <form.Subscribe selector={(state) => state.values}>
+            {(values) => (
               <TestPanel
                 org={org}
                 values={values}
                 runRef={runTest}
+                onStatus={onTestStatus}
+                onClose={() => setTestOpen(false)}
                 onAddAssertion={(assertion) =>
                   form.setFieldValue("http.assertions", (assertions) => [...assertions, assertion])
                 }
               />
-            )
-          }
-        </form.Subscribe>
-      </div>
-
-      <div className="xl:col-span-2">
-        <ActionBar note={dirty ? "Unsaved changes" : undefined}>
-          {onCancel && (
-            <Button type="button" variant="outline" onClick={onCancel}>
-              Cancel
-            </Button>
-          )}
-          <form.Subscribe selector={(state) => state.isSubmitting}>
-            {(submitting) => (
-              <Button type="submit" disabled={submitting}>
-                {submitting && <Spinner />}
-                {submitLabel}
-              </Button>
             )}
           </form.Subscribe>
-        </ActionBar>
-      </div>
+        </div>
+      </aside>
+
+      <ActionBar wide note={dirty ? "Unsaved changes" : undefined}>
+        {onCancel && (
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        {kind !== "heartbeat" && (
+          <Button type="button" variant="outline" onClick={test} disabled={testing}>
+            {testing ? <Spinner /> : <Play />}
+            Run test
+          </Button>
+        )}
+        <form.Subscribe selector={(state) => state.isSubmitting}>
+          {(submitting) => (
+            <Button type="submit" disabled={submitting}>
+              {submitting && <Spinner />}
+              {submitLabel}
+            </Button>
+          )}
+        </form.Subscribe>
+      </ActionBar>
 
       {proposal && (
         <Modal

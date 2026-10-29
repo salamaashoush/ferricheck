@@ -173,10 +173,13 @@ export function FormSection({
   actions,
   hint,
   tone,
+  id,
 }: {
   title: ReactNode;
   description?: ReactNode;
   children: ReactNode;
+  /** The anchor a form's section index links to. */
+  id?: string;
   /** Buttons that act on this section alone, at the end of its footer. */
   actions?: ReactNode;
   /** Helper text at the start of the footer. */
@@ -186,12 +189,19 @@ export function FormSection({
 }) {
   return (
     <section
-      className={cn("mt-6 overflow-hidden rounded-lg border bg-card first:mt-0", tone === "bad" && "border-bad/40")}
+      id={id}
+      aria-labelledby={id ? `${id}-title` : undefined}
+      className={cn(
+        "@container mt-6 scroll-mt-20 overflow-clip rounded-lg border bg-card first:mt-0",
+        tone === "bad" && "border-bad/40",
+      )}
     >
       <div className="flex flex-col gap-5 p-6">
         <div className="flex flex-col gap-1">
-          <h2 className="type-heading">{title}</h2>
-          {description && <p className="text-muted-foreground">{description}</p>}
+          <h2 id={id ? `${id}-title` : undefined} className="type-heading">
+            {title}
+          </h2>
+          {description && <p className="max-w-[72ch] text-muted-foreground">{description}</p>}
         </div>
         {children}
       </div>

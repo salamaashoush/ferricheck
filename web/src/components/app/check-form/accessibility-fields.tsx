@@ -59,7 +59,7 @@ export const AccessibilityFields = withForm({
   render: function AccessibilityFields({ form }) {
     return (
       <FieldGroup>
-        <div className="grid gap-2 md:grid-cols-[1fr_240px]">
+        <div className="grid gap-2 @xl:grid-cols-[1fr_240px]">
           <form.AppField name="accessibility.url">
             {(field) => <field.TextField label="Page" placeholder="https://www.example.com/" />}
           </form.AppField>
@@ -123,7 +123,7 @@ export const AccessibilityFields = withForm({
                 <FieldDescription>
                   The axe-core rules to run, by the standard they belong to. With none ticked, every rule runs.
                 </FieldDescription>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-2 @md:grid-cols-2 @3xl:grid-cols-4">
                   {options.map((tag) => (
                     <FieldLabel key={tag.value} htmlFor={`tag-${tag.value}`} className="cursor-pointer">
                       <Field orientation="horizontal">
@@ -152,7 +152,7 @@ export const AccessibilityFields = withForm({
           <FieldDescription>
             How many rules may fail at each impact before the check fails. Blank allows any number.
           </FieldDescription>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 @xl:grid-cols-4">
             {IMPACTS.map((impact) => (
               <form.Field key={impact.value} name={`accessibility.maxViolations.${impact.value}`}>
                 {(field) => (
@@ -206,7 +206,7 @@ export const AccessibilityFields = withForm({
           {(enabled) =>
             enabled && (
               <div className="flex flex-col gap-2">
-                <div className="grid gap-2 md:grid-cols-2">
+                <div className="grid gap-2 @xl:grid-cols-2">
                   <form.Field name="accessibility.minSeo">
                     {(field) => (
                       <Field>

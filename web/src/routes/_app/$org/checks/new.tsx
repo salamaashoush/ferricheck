@@ -6,12 +6,31 @@ import { api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
 import { draftQuery, keys, locationsQuery, projectsQuery, recordingQuery } from "#/api/queries";
 import { CheckForm, defaults } from "#/components/app/check-form";
+import { KindPicker } from "#/components/app/check-form/kind-picker";
 import { Page, PageHeader } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
+import { KindIcon, kindLabel } from "#/components/app/status";
+import type { CheckKind } from "#/components/app/status";
 import { Button } from "#/components/ui/button";
 
+const KINDS = [
+  "http",
+  "multistep",
+  "heartbeat",
+  "browser",
+  "performance",
+  "accessibility",
+  "tcp",
+  "dns",
+  "ssl",
+] as const satisfies readonly CheckKind[];
+
 export const Route = createFileRoute("/_app/$org/checks/new")({
-  validateSearch: z.object({ draft: z.string().optional(), recording: z.string().optional() }),
+  validateSearch: z.object({
+    kind: z.enum(KINDS).optional(),
+    draft: z.string().optional(),
+    recording: z.string().optional(),
+  }),
   loaderDeps: ({ search }) => ({ draft: search.draft, recording: search.recording }),
   loader: ({ context, params, deps }) =>
     Promise.all([
@@ -26,49 +45,75 @@ export const Route = createFileRoute("/_app/$org/checks/new")({
   component: NewCheck,
 });
 
+const SLOW = new Set<CheckKind>(["browser", "performance", "accessibility"]);
+
 function NewCheck() {
   const { org } = Route.useParams();
-  const { draft: draftId, recording: recordingId } = Route.useSearch();
+  const { draft: draftId, recording: recordingId, kind: chosen } = Route.useSearch();
   const draft = useQuery({ ...draftQuery(org, draftId ?? ""), enabled: Boolean(draftId) }).data;
   const recording = useQuery({ ...recordingQuery(org, recordingId ?? ""), enabled: Boolean(recordingId) }).data;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const kind: CheckKind | undefined = draftId || recordingId ? "browser" : chosen;
+
+  if (!kind) {
+    return (
+      <Page>
+        <PageHeader title="New check" description="Choose what to check. Every field after this depends on it." />
+        <KindPicker org={org} />
+      </Page>
+    );
+  }
+
   // Default to locations that have a runner, so a first check runs at once.
   const online = locations.filter((l) => l.runnersOnline > 0).map((l) => l.id);
   const initial = defaults(
     draft?.projectId ?? recording?.projectId ?? projects[0]?.id ?? "",
     recording ? [recording.locationId] : online.slice(0, 1),
   );
-  if (draft?.script) {
-    initial.kind = "browser";
-    initial.browser.script = draft.script;
-    initial.name = draft.goal.slice(0, 80);
+  initial.kind = kind;
+  if (SLOW.has(kind)) {
     initial.intervalSeconds = 600;
     initial.timeoutMs = 60_000;
   }
+  if (draft?.script) {
+    initial.browser.script = draft.script;
+    initial.name = draft.goal.slice(0, 80);
+  }
   if (recording?.spec) {
-    initial.kind = "browser";
     initial.browser.script = recording.spec;
     initial.name = `Journey on ${new URL(recording.url).host}`;
     initial.browser.context.device = recording.device ?? "";
     initial.browser.context.viewportWidth = recording.viewport?.width;
     initial.browser.context.viewportHeight = recording.viewport?.height;
-    initial.intervalSeconds = 600;
-    initial.timeoutMs = 60_000;
   }
   return (
     <Page>
-      <PageHeader title="New check" description="Define what to run, where, and when to raise an incident." />
+      <PageHeader
+        title="New check"
+        meta={[
+          <>
+            <KindIcon kind={kind} className="text-muted-foreground" />
+            {kindLabel(kind)}
+          </>,
+          !draftId && !recordingId && (
+            <Link to="/$org/checks/new" params={{ org }} className="text-link hover:underline">
+              Change kind
+            </Link>
+          ),
+        ]}
+      />
       <CheckForm
+        key={kind}
         org={org}
         onCancel={() => void navigate({ to: "/$org/checks", params: { org } })}
         initial={initial}
         submitLabel="Create check"
         recordAction={
           <Button type="button" variant="outline" size="sm" asChild>
-            <Link to="/$org/recordings" params={{ org }}>
+            <Link to="/$org/recordings" params={{ org }} search={{ create: true }}>
               <CircleDot /> Record
             </Link>
           </Button>
