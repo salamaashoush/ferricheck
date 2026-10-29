@@ -1,8 +1,8 @@
 import type { AnyFormApi } from "@tanstack/react-form";
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { cn } from "cn";
-import { errorMessage } from "#/api/client";
+import { ApiError, errorMessage } from "#/api/client";
 import { clearServerErrors, placeError } from "#/components/app/form";
 import { InlineAlert } from "#/components/app/inline-alert";
 import {
@@ -14,6 +14,7 @@ import {
   AlertDialogTrigger,
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
+import { FieldError } from "#/components/ui/field";
 import {
   Dialog,
   DialogClose,
@@ -118,6 +119,35 @@ export function Modal({
   );
 }
 
+type FieldErrors = { names: Set<string>; errors: Record<string, string> };
+
+const DialogFields = createContext<FieldErrors | null>(null);
+
+/**
+ * A field of a dialog whose state is plain React state rather than a
+ * TanStack form: a server error naming `name` lands under it, its control
+ * gets `aria-invalid` through `children`, and typing anywhere in the dialog
+ * retires the error.
+ */
+export function DialogField({
+  name,
+  children,
+}: {
+  /** The API's name for the field, as `error.field` reports it. */
+  name: string;
+  children: (error: string | undefined) => ReactNode;
+}) {
+  const fields = useContext(DialogFields);
+  fields?.names.add(name);
+  const error = fields?.errors[name];
+  return (
+    <>
+      {children(error)}
+      {error && <FieldError>{error}</FieldError>}
+    </>
+  );
+}
+
 /** What a submit handler returns to keep the dialog open, to show a result. */
 export const KEEP_OPEN = Symbol("keep open");
 
@@ -171,6 +201,8 @@ export function FormDialog({
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const names = useRef(new Set<string>());
   const bodyRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
   const formId = useId();
@@ -179,6 +211,7 @@ export function FormDialog({
   useEffect(() => {
     if (open) return;
     setError(undefined);
+    setFieldErrors({});
     form?.reset();
   }, [open, form]);
 
@@ -192,6 +225,7 @@ export function FormDialog({
     event.stopPropagation();
     if (pending) return;
     setError(undefined);
+    setFieldErrors({});
     setPending(true);
     try {
       let outcome: unknown;
@@ -208,6 +242,13 @@ export function FormDialog({
       }
       if (outcome !== KEEP_OPEN) onOpenChange(false);
     } catch (cause) {
+      const field = cause instanceof ApiError && cause.field ? (fieldOf ?? ((f: string) => f))(cause.field) : undefined;
+      if (!form && field && names.current.has(field)) {
+        setFieldErrors({ [field]: errorMessage(cause) });
+        // After the field has rendered as invalid.
+        requestAnimationFrame(() => focusFirstInvalid(bodyRef.current, alertRef.current));
+        return;
+      }
       const message = form ? placeError(form, cause, fieldOf) : errorMessage(cause);
       setError(message);
       focusFirstInvalid(bodyRef.current, alertRef.current);
@@ -244,6 +285,7 @@ export function FormDialog({
             method="post"
             noValidate
             onSubmit={(event) => void submit(event)}
+            onChange={() => Object.keys(fieldErrors).length > 0 && setFieldErrors({})}
             className="flex min-h-0 flex-1 flex-col"
           >
             <div ref={bodyRef} className={BODY}>
@@ -255,7 +297,9 @@ export function FormDialog({
                 </div>
               )}
               <fieldset disabled={pending} className="contents">
-                {children}
+                <DialogFields.Provider value={{ names: names.current, errors: fieldErrors }}>
+                  {children}
+                </DialogFields.Provider>
               </fieldset>
             </div>
             <div className={cn(FOOTER, "justify-between")}>

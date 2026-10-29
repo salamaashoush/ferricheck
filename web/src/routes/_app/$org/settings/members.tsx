@@ -7,7 +7,7 @@ import type { Schemas } from "#/api/client";
 import { invitationsQuery, keys, meQuery, membersQuery, projectsQuery } from "#/api/queries";
 import { StatusBadge } from "#/components/app/status";
 import { Checkbox } from "#/components/ui/checkbox";
-import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
+import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
@@ -319,15 +319,20 @@ function InviteDialog({
     >
       <Field>
         <FieldLabel htmlFor="invite-email">Email</FieldLabel>
-        <Input
-          id="invite-email"
-          type="email"
-          placeholder="teammate@example.com"
-          autoComplete="off"
-          spellCheck={false}
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
+        <DialogField name="email">
+          {(error) => (
+            <Input
+              id="invite-email"
+              type="email"
+              placeholder="teammate@example.com"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error) || undefined}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          )}
+        </DialogField>
       </Field>
       <Field>
         <FieldLabel>Role</FieldLabel>

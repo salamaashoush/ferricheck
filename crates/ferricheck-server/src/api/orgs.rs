@@ -653,7 +653,7 @@ async fn invite(
   let email = body.email.trim().to_lowercase();
   email
     .parse::<lettre::Address>()
-    .map_err(|_| ApiError::Unprocessable("that is not an email address".to_owned()))?;
+    .map_err(|_| ApiError::invalid("email", "that is not an email address"))?;
   let token = new_token("fci");
   let mut tx = state.db.begin().await?;
   let invitation = sqlx::query_as!(
