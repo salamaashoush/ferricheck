@@ -27,6 +27,22 @@ function Invite() {
       await navigate({ to: "/$org", params: { org: org.slug } });
     },
   });
+  if (!token) {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthHeader
+          title="This invitation link is incomplete"
+          description="The link has lost the part that says which invitation it is."
+        />
+        <InlineAlert tone="warn" title="Open the link from the email again">
+          Copy the whole address from the invitation email, or ask whoever invited you to send a new one.
+        </InlineAlert>
+        <Button variant="outline" asChild>
+          <Link to="/login">Go to sign in</Link>
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader title="You are invited" description="Join your team on ferricheck." />
