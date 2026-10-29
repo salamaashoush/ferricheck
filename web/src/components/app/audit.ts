@@ -1,4 +1,21 @@
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { isNotFound } from "@tanstack/react-router";
 import type { Schemas } from "#/api/client";
+import {
+  browserSessionQuery,
+  checksQuery,
+  draftQuery,
+  incidentQuery,
+  locationNamesQuery,
+  maintenanceQuery,
+  recordingQuery,
+  runQuery,
+  statusPagesQuery,
+  suiteRunQuery,
+  tunnelQuery,
+} from "#/api/queries";
+import { sessionTitle } from "#/lib/browser-sessions";
+import { suiteRunName } from "#/components/app/suites";
 
 export type AuditEntry = Schemas["AuditEntry"];
 
@@ -188,7 +205,7 @@ export function actorName(entry: AuditEntry): string {
  * What it was done to, by name: the name or title the entry recorded,
  * else the target itself when it is a name rather than an id.
  */
-export function targetName(entry: AuditEntry): string | undefined {
+function targetName(entry: AuditEntry): string | undefined {
   const data = (entry.data ?? {}) as Record<string, unknown>;
   for (const key of ["name", "title", "email", "slug", "goal"]) {
     const value = data[key];
@@ -199,15 +216,18 @@ export function targetName(entry: AuditEntry): string | undefined {
 }
 
 /** The resource's kind, capitalised, for a target recorded only by id: "Incident". */
-export function targetKind(entry: AuditEntry): string {
+function targetKind(entry: AuditEntry): string {
   const [prefix = ""] = entry.action.split(".", 1);
   const noun = NOUN[prefix] ?? prefix.replaceAll("_", " ");
   return `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`;
 }
 
+/** Actions whose target id is not the record their prefix names: a check's test is a job. */
+const NOT_THE_RECORD = new Set(["check.tested"]);
+
 /** Where the target has a page of its own, while it still exists. */
-export function targetRoute(entry: AuditEntry): { to: string; params: Record<string, string> } | undefined {
-  if (!isId(entry.target) || entry.action.endsWith(".deleted")) return undefined;
+function targetRoute(entry: AuditEntry): { to: string; params: Record<string, string> } | undefined {
+  if (!isId(entry.target) || entry.action.endsWith(".deleted") || NOT_THE_RECORD.has(entry.action)) return undefined;
   const [prefix] = entry.action.split(".", 1);
   const id = entry.target;
   switch (prefix) {
@@ -225,6 +245,14 @@ export function targetRoute(entry: AuditEntry): { to: string; params: Record<str
       return { to: "/$org/runs/$runId", params: { runId: id } };
     case "suites":
       return { to: "/$org/suites/$runId", params: { runId: id } };
+    case "session":
+      return { to: "/$org/sessions/$sessionId", params: { sessionId: id } };
+    case "recording":
+      return { to: "/$org/recordings/$recordingId", params: { recordingId: id } };
+    case "location":
+      return { to: "/$org/settings/locations/$locationId", params: { locationId: id } };
+    case "tunnel":
+      return { to: "/$org/settings/tunnels/$tunnelId", params: { tunnelId: id } };
     default:
       return undefined;
   }
@@ -245,4 +273,134 @@ export function changes(entry: AuditEntry): { path: string; before: string; afte
     before: describe(change.before),
     after: describe(change.after),
   }));
+}
+
+function host(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** The kinds read one record at a time; the rest come from a list the app already loads. */
+function singleQuery(org: string, prefix: string, id: string) {
+  const options = (() => {
+    switch (prefix) {
+      case "incident":
+        return incidentQuery(org, id);
+      case "draft":
+        return draftQuery(org, id);
+      case "session":
+        return browserSessionQuery(org, id);
+      case "recording":
+        return recordingQuery(org, id);
+      case "tunnel":
+        return tunnelQuery(org, id);
+      case "run":
+        return runQuery(org, id);
+      case "suites":
+        return suiteRunQuery(org, id);
+      default:
+        return undefined;
+    }
+  })();
+  return options && { queryKey: options.queryKey, queryFn: options.queryFn as () => Promise<unknown> };
+}
+
+const LISTED = new Set(["check", "maintenance", "status_page", "location"]);
+
+function nameOf(prefix: string, record: unknown): string | undefined {
+  const r = record as Record<string, unknown>;
+  switch (prefix) {
+    case "incident":
+      return r.title as string;
+    case "draft":
+      return r.goal as string;
+    case "session":
+      return sessionTitle(record as Schemas["BrowserSession"]);
+    case "recording":
+      return `Recording on ${host(r.url as string)}`;
+    case "run":
+      return `Run of ${r.checkName as string}`;
+    case "suites":
+      return suiteRunName(record as Schemas["SuiteRunSummary"]);
+    default:
+      return r.name as string | undefined;
+  }
+}
+
+export type ResolvedTarget = {
+  /** The name to show: the resource's current name, else the one the entry recorded. */
+  label?: string;
+  /** The resource no longer exists. */
+  gone: boolean;
+  route?: { to: string; params: Record<string, string> };
+};
+
+/**
+ * Names the resources entries point at by id, with their current names, by
+ * reading the lists the app keeps (checks, maintenance, status pages,
+ * locations) and each remaining record once. A record that answers 404 is
+ * gone, and reads "Deleted check" when the entry recorded no name of its own.
+ */
+export function useTargetNames(org: string, entries: AuditEntry[]): (entry: AuditEntry) => ResolvedTarget {
+  const ids = entries.filter((entry) => isId(entry.target) && !NOT_THE_RECORD.has(entry.action));
+  const prefixes = new Set(ids.map((entry) => entry.action.split(".", 1)[0]));
+  const checks = useQuery({ ...checksQuery(org), enabled: prefixes.has("check") });
+  const windows = useQuery({ ...maintenanceQuery(org), enabled: prefixes.has("maintenance") });
+  const pages = useQuery({ ...statusPagesQuery(org), enabled: prefixes.has("status_page") });
+  const locations = useQuery({ ...locationNamesQuery(org), enabled: prefixes.has("location") });
+  const singles = [
+    ...new Map(
+      ids.flatMap((entry) => {
+        const prefix = entry.action.split(".", 1)[0];
+        const query = singleQuery(org, prefix, entry.target);
+        return query ? [[`${prefix}:${entry.target}`, query] as const] : [];
+      }),
+    ),
+  ];
+  const records = useQueries({
+    queries: singles.map(([, query]) => ({ ...query, retry: false, staleTime: 60_000 })),
+  });
+  const single = new Map(singles.map(([key], i) => [key, records[i]]));
+  const listed = (prefix: string): { id: string; name: string; gone?: boolean }[] | undefined => {
+    switch (prefix) {
+      case "check":
+        return checks.data?.map((c) => ({ id: c.id, name: c.name }));
+      case "maintenance":
+        return windows.data?.map((w) => ({ id: w.id, name: w.name }));
+      case "status_page":
+        return pages.data?.map((p) => ({ id: p.id, name: p.title }));
+      case "location":
+        return locations.data?.map((l) => ({ id: l.id, name: l.name, gone: Boolean(l.deletedAt) }));
+      default:
+        return undefined;
+    }
+  };
+
+  return (entry) => {
+    const recorded = targetName(entry);
+    const route = targetRoute(entry);
+    if (!isId(entry.target) || NOT_THE_RECORD.has(entry.action)) return { label: recorded, gone: false, route };
+    const prefix = entry.action.split(".", 1)[0];
+    const deleted = `Deleted ${NOUN[prefix] ?? prefix.replaceAll("_", " ")}`;
+    let current: string | undefined;
+    let gone = entry.action.endsWith(".deleted");
+    let pending = false;
+    const list = listed(prefix);
+    const query = single.get(`${prefix}:${entry.target}`);
+    if (LISTED.has(prefix)) {
+      const found = list?.find((item) => item.id === entry.target);
+      current = found?.name;
+      pending = !list;
+      gone ||= Boolean(list) && (!found || Boolean(found.gone));
+    } else if (query) {
+      if (query.data) current = nameOf(prefix, query.data);
+      pending = query.isPending;
+      gone ||= query.isError && isNotFound(query.error);
+    }
+    if (gone) return { label: recorded ?? deleted, gone: true };
+    return { label: current ?? recorded ?? (pending ? undefined : targetKind(entry)), gone: false, route };
+  };
 }

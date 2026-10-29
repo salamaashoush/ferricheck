@@ -1,5 +1,5 @@
 import { test, expect } from "@ferridriver/test";
-import { open, signUp } from "./support";
+import { apiUrl, open, signUp } from "./support";
 
 test("a Jira channel is added and the audit log finds it by what changed", async ({ page }) => {
   const org = await signUp(page, "Audit");
@@ -87,4 +87,46 @@ test("data controls keep less than the plan allows", async ({ page }) => {
     "href",
     `/api/v1/orgs/${org}/data-export`,
   );
+});
+
+test("the audit log names a check by its current name, and a deleted one as deleted", async ({ page }) => {
+  const org = await signUp(page, "Audit names");
+  const headers = { origin: new URL(page.url()).origin };
+  const [project] = (await (await page.request.get(`/api/v1/orgs/${org}/projects`)).json()) as { id: string }[];
+  const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
+  const create = async (name: string) => {
+    const created = await page.request.post(`/api/v1/orgs/${org}/checks`, {
+      headers,
+      data: {
+        projectId: project!.id,
+        name,
+        kind: "http",
+        config: { url: `${apiUrl}/healthz` },
+        intervalSeconds: 3600,
+        enabled: false,
+        locations: [location!.id],
+      },
+    });
+    expect(created.status()).toBe(201);
+    return ((await created.json()) as { id: string }).id;
+  };
+  const kept = await create("Checkout API");
+  const removed = await create("Legacy pricing");
+  // A manual run is recorded by the check's id alone, with no name beside it.
+  for (const id of [kept, removed]) {
+    expect((await page.request.post(`/api/v1/orgs/${org}/checks/${id}/run`, { headers })).status()).toBe(202);
+  }
+  const renamed = await page.request.patch(`/api/v1/orgs/${org}/checks/${kept}`, {
+    headers,
+    data: { name: "Checkout API v2" },
+  });
+  expect(renamed.status()).toBe(200);
+  expect((await page.request.delete(`/api/v1/orgs/${org}/checks/${removed}`, { headers })).status()).toBe(204);
+
+  await open(page, `/${org}/settings/audit?action=check.*`);
+  const runs = page.getByRole("table", { name: "Audit log" }).getByRole("row").filter({ hasText: "Ran check" });
+  await expect(runs).toHaveCount(2);
+  await expect(runs.getByRole("link", { name: "Checkout API v2" })).toHaveAttribute("href", `/${org}/checks/${kept}`);
+  await expect(runs.getByText("Deleted check", { exact: true })).toBeVisible();
+  await expect(runs.getByRole("link", { name: "Check", exact: true })).toHaveCount(0);
 });

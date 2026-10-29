@@ -6,17 +6,8 @@ import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { apiKeysQuery, auditQuery, channelsQuery, keys, membersQuery } from "#/api/queries";
 import type { AuditFilter } from "#/api/queries";
-import {
-  ACTION_GROUPS,
-  METHODS,
-  actionLabel,
-  actorName,
-  changes,
-  targetKind,
-  targetName,
-  targetRoute,
-} from "#/components/app/audit";
-import type { AuditEntry } from "#/components/app/audit";
+import { ACTION_GROUPS, METHODS, actionLabel, actorName, changes, useTargetNames } from "#/components/app/audit";
+import type { AuditEntry, ResolvedTarget } from "#/components/app/audit";
 import { CodeBlock } from "#/components/app/code-block";
 import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -77,21 +68,18 @@ function Actor({ entry }: { entry: AuditEntry }) {
   );
 }
 
-function Target({ org, entry }: { org: string; entry: AuditEntry }) {
-  const name = targetName(entry);
-  const route = targetRoute(entry);
-  if (!name && !route) return null;
-  const label = name ?? targetKind(entry);
-  return route ? (
+function Target({ org, target }: { org: string; target: ResolvedTarget }) {
+  if (!target.label) return null;
+  return target.route ? (
     <Link
-      to={route.to}
-      params={{ org, ...route.params }}
+      to={target.route.to}
+      params={{ org, ...target.route.params }}
       className={`block truncate text-link hover:underline ${aboveRowLink}`}
     >
-      {label}
+      {target.label}
     </Link>
   ) : (
-    <Truncate className="text-muted-foreground">{label}</Truncate>
+    <Truncate className="text-muted-foreground">{target.label}</Truncate>
   );
 }
 
@@ -110,6 +98,7 @@ function Audit() {
   const members = useQuery(membersQuery(org));
   const apiKeys = useQuery(apiKeysQuery(org));
   const entries = audit.data?.pages.flatMap((page) => page.items);
+  const resolve = useTargetNames(org, entries ?? []);
   const active = [search.actor, search.action, search.target, search.from || search.to].filter(Boolean).length;
   const set = (change: Partial<typeof search>) =>
     void navigate({ search: (previous) => ({ ...previous, ...change }), replace: true });
@@ -150,7 +139,13 @@ function Audit() {
         </button>
       ),
     },
-    { id: "target", header: "Resource", grow: true, hideBelow: "md", cell: (e) => <Target org={org} entry={e} /> },
+    {
+      id: "target",
+      header: "Resource",
+      grow: true,
+      hideBelow: "md",
+      cell: (e) => <Target org={org} target={resolve(e)} />,
+    },
   ];
 
   return (
@@ -197,7 +192,7 @@ function Audit() {
           <Button variant="outline" className="shrink-0 gap-1.5 px-3" onClick={() => set({ target: undefined })}>
             Resource
             <span className="max-w-40 truncate font-normal">
-              {(entries?.[0] && targetName(entries[0])) ?? search.target}
+              {(entries?.[0] && resolve(entries[0]).label) ?? search.target}
             </span>
             <X aria-label="Remove filter" />
           </Button>
@@ -249,6 +244,7 @@ function Audit() {
         <EntrySheet
           org={org}
           entry={open}
+          target={resolve(open)}
           onClose={() => set({ entry: undefined })}
           onPrevious={index > 0 ? () => show(entries![index - 1]) : undefined}
           onNext={index < entries!.length - 1 ? () => show(entries![index + 1]) : undefined}
@@ -265,6 +261,7 @@ function Audit() {
 function EntrySheet({
   org,
   entry,
+  target,
   onClose,
   onPrevious,
   onNext,
@@ -272,14 +269,13 @@ function EntrySheet({
 }: {
   org: string;
   entry: AuditEntry;
+  target: ResolvedTarget;
   onClose: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
   onOnlyThis: () => void;
 }) {
   const changed = changes(entry);
-  const name = targetName(entry);
-  const route = targetRoute(entry);
   return (
     <DetailSheet
       open
@@ -316,14 +312,18 @@ function EntrySheet({
           {entry.target && (
             <SheetField label="Resource">
               <div className="flex flex-col">
-                {route ? (
-                  <Link to={route.to} params={{ org, ...route.params }} className="text-link hover:underline">
-                    {name ?? targetKind(entry)}
+                {target.route && target.label ? (
+                  <Link
+                    to={target.route.to}
+                    params={{ org, ...target.route.params }}
+                    className="text-link hover:underline"
+                  >
+                    {target.label}
                   </Link>
                 ) : (
-                  name && <span>{name}</span>
+                  target.label && <span>{target.label}</span>
                 )}
-                {entry.target !== name && (
+                {entry.target !== target.label && (
                   <code className="font-mono type-meta break-all text-muted-foreground">{entry.target}</code>
                 )}
               </div>
