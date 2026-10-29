@@ -15,7 +15,7 @@ import {
 import type { Day } from "#/components/app/charts";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog, FormDialog, Modal } from "#/components/app/dialog";
-import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, SelectionBar, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FormSection } from "#/components/app/form";
@@ -34,12 +34,16 @@ import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
 import type { CheckKind } from "#/components/app/status";
 import { Elapsed, Timestamp } from "#/components/app/time";
 import { Timeline } from "#/components/app/timeline";
-import { SearchField, SegmentedControl, Toolbar } from "#/components/app/toolbar";
+import { SearchField, SegmentedControl } from "#/components/app/toolbar";
+import { DateRangeFilter, FacetFilter, FilterBar } from "#/components/app/filter-bar";
+import type { DayRange } from "#/components/app/filter-bar";
+import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
+import { KindPicker } from "#/components/app/check-form/kind-picker";
+import { Breadcrumbs } from "#/components/app/top-bar";
 import { Button } from "#/components/ui/button";
 import { HOPS, NETWORK, SCRIPT, STEPS } from "./run-fixtures";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 
 function rng(seed: number) {
@@ -330,14 +334,30 @@ function Block({ title, children, note }: { title: string; children: ReactNode; 
 }
 
 export function DesignReference() {
+  const [kinds, setKinds] = useState<string[]>(["http"]);
+  const [days7, setDays7] = useState<DayRange>({});
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [sheet, setSheet] = useState<string>();
   const [status, setStatus] = useState("all");
   const [range, setRange] = useState("24h");
   const [query, setQuery] = useState("");
   return (
     <div className="min-h-svh">
-      <header className="sticky top-0 z-(--z-header) flex h-12 items-center gap-3 border-b bg-background/90 px-6 backdrop-blur">
-        <span className="font-medium">Design reference</span>
-        <span className="text-faint">docs/design/DESIGN.md, rendered</span>
+      <header className="sticky top-0 z-(--z-header) flex h-14 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur">
+        <Breadcrumbs
+          items={[
+            { label: "Design reference", to: "/_design" },
+            { label: "Checks", to: "/_design" },
+            { label: "Checkout API", to: "/_design" },
+          ]}
+        />
+        <span className="hidden items-center gap-1.5 type-meta text-muted-foreground lg:flex">
+          <span aria-hidden className="size-1.5 rounded-full bg-ok" />
+          Live
+        </span>
+        <Button size="sm">
+          <Plus /> Create
+        </Button>
       </header>
       <Page>
         <PageHeader
@@ -471,21 +491,15 @@ export function DesignReference() {
           </Panel>
         </Block>
 
-        <Block title="Toolbar and data table">
-          <Toolbar
-            end={
-              <Select defaultValue="all">
-                <SelectTrigger aria-label="Kind" className="w-36">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All kinds</SelectItem>
-                  <SelectItem value="http">HTTP</SelectItem>
-                </SelectContent>
-              </Select>
-            }
+        <Block
+          title="Filter bar and data table"
+          note="Status segment, search, a chip per facet and one date range; the table straight under it, one line per cell."
+        >
+          <FilterBar
+            active={kinds.length > 0 ? 1 : 0}
+            onClear={() => setKinds([])}
+            end={<Button variant="outline">Export</Button>}
           >
-            <SearchField value={query} onChange={setQuery} placeholder="Filter by name or tag" />
             <SegmentedControl
               label="Status"
               value={status}
@@ -498,7 +512,18 @@ export function DesignReference() {
                 { value: "paused", label: "Paused", count: 1, tone: "neutral" },
               ]}
             />
-          </Toolbar>
+            <SearchField value={query} onChange={setQuery} placeholder="Search checks" />
+            <FacetFilter
+              title="Kind"
+              options={[
+                { value: "http", label: "HTTP", count: 4 },
+                { value: "browser", label: "Browser", count: 2 },
+              ]}
+              value={kinds}
+              onChange={setKinds}
+            />
+            <DateRangeFilter value={days7} onChange={setDays7} />
+          </FilterBar>
           <DataTable
             label="Checks"
             columns={COLUMNS}
@@ -506,8 +531,43 @@ export function DesignReference() {
             rowKey={(row) => row.id}
             sort={{ id: "uptime", desc: false }}
             onSort={() => undefined}
+            selection={{ selected, onChange: setSelected }}
+            activeKey={sheet}
             footer={<LoadMore shown={25} hasMore onLoad={() => undefined} />}
           />
+          <SelectionBar
+            label="Selected checks"
+            count={selected.size}
+            noun={["check", "checks"]}
+            onClear={() => setSelected(new Set())}
+          >
+            <Button size="sm" variant="outline">
+              <Zap /> Run now
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setSheet(ROWS[0]?.id)}>
+              Open in a sheet
+            </Button>
+          </SelectionBar>
+          <DetailSheet
+            open={sheet !== undefined}
+            onOpenChange={(open) => !open && setSheet(undefined)}
+            title="Changed check"
+            description="Oct 29, 2026, 1:35:02 PM GMT+3"
+            onNext={() => undefined}
+            footer={
+              <Button variant="outline" size="sm">
+                Show only this resource
+              </Button>
+            }
+          >
+            <SheetFields>
+              <SheetField label="Actor">Jordan Lee</SheetField>
+              <SheetField label="Action">
+                <code className="font-mono type-meta">check.updated</code>
+              </SheetField>
+              <SheetField label="Resource">Checkout API</SheetField>
+            </SheetFields>
+          </DetailSheet>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <DataTable
               label="Checks loading"
@@ -747,6 +807,13 @@ export function DesignReference() {
 
         <Block title="Dialogs" note="One modal frame: header, scrolling body, footer strip with Cancel first.">
           <DialogsDemo />
+        </Block>
+
+        <Block
+          title="New check: kind first"
+          note="Three families of three, each a link; the form after it is one 720px column with a section index."
+        >
+          <KindPicker org="acme" />
         </Block>
 
         <Block title="Form section and action bar">

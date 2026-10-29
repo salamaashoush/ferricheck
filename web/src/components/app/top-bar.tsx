@@ -129,8 +129,9 @@ function Slash() {
  * page itself the last item and not a link. Names truncate at a fixed width
  * with the full name in a tooltip; below `md` only the page shows.
  */
-export function Breadcrumbs() {
-  const crumbs = useCrumbs();
+export function Breadcrumbs({ items }: { items?: { label: string; to: string }[] }) {
+  const matched = useCrumbs();
+  const crumbs = items ? items.map((item) => ({ ...item, id: item.label })) : matched;
   return (
     <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
       <ol className="flex min-w-0 items-center gap-2">
