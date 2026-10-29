@@ -287,7 +287,10 @@ it.
 
 All kinds use the Detail template (DESIGN.md): PageHeader with status lead,
 meta row, actions; the story in the main column; metadata in the 300px rail
-at `lg`. Browser runs need more width than the main column gives a step list
+at `lg`. Below the verdict the evidence is split into routed tabs (DESIGN.md,
+"Detail page"): the steps or result first, then recording, tests,
+network, console, the comparison with the last pass, trace and runner
+output, each only when the run has it. Browser runs need more width than the main column gives a step list
 with screenshots; option B below widens the template for them, which means
 extending DESIGN.md first.
 

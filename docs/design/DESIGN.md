@@ -398,15 +398,132 @@ EmptyState holding the quick start.
 
 ### Detail page
 
-Check, incident, run and draft: breadcrumb; PageHeader with status
-lead and meta row; InlineAlert for the one thing that needs attention (open
-incident, muted alerts, failed draft); then sections. Check detail opens with
-a Performance section (StatStrip, time range control in its actions), the
-charts two-up, 90-day uptime, locations and definition, and recent runs.
-Incident, run and draft detail put the story in the main column and the
-metadata in a 280 to 300px rail at `lg`. The incident rail opens with
-Ownership, the severity and assignee selects, which save as they change and
-land on the timeline.
+The page for one object: a check, a run, a location, a suite run. A
+summary at the top answers "is it healthy, and what needs me"; routed tabs
+below hold everything else, one kind of thing per tab. The evidence and
+options considered are in research.md section 13.
+
+```
+Checks / Checkout API                                     (top bar, sticky)
+* Checkout API                         [Run now] [Edit] [...]   header
+* Failing in 2 of 3 locations  HTTP  POST api.acme.com  every minute
+| Incident open                         See what failed ->      condition
+Performance                                  [24h|7d|30d|90d]
+| Uptime | p50 | p95 | Runs | Flaky |                            summary
+| Response time chart   | Runs chart   |
+| 90-day uptime                        |
+ Runs   Locations (3)   Definition   History                    tab bar (sticky)
+ ------
+Every result, newest first.                [All|Failures|Flaky] panel toolbar
+| the active tab's panel                                      |
+```
+
+**When to use tabs.** A detail page uses `DetailTabs` once what sits below
+its summary would stack past one screen, or once it holds two or more
+kinds of thing (a list of runs and a definition, runners and settings). A
+page that is one story read top to bottom (an incident's timeline, a
+draft's script and progress, a live session) keeps a single column and no
+tabs. Never divide a page vertically into a long run of headed sections:
+each such section is a tab. A tab's panel is short and holds one kind of
+thing; a panel that grows its own stack of headed sections is two tabs.
+
+**Above the tabs**, in the layout route, and the same on every tab:
+
+- PageHeader: status lead, title (the object's name), the meta row of key
+  facts, and the page actions.
+- The one condition that needs attention, as an InlineAlert (an open
+  incident, muted alerts, unreviewed screenshots, a paused location) or a
+  Verdict on a run.
+- The summary a person needs first: the StatStrip and the charts that say
+  whether the object is healthy, with the control that scopes them (a time
+  range) in the summary's own Section actions.
+
+Nothing that grows with use goes above the tabs: lists, histories,
+definitions and settings are tabs.
+
+**Naming and order.** Tabs are nouns for what the panel holds, sentence
+case, one or two words: Runs, Locations, Definition, Tests, History,
+Settings. The first tab is the default and is what most visits are for
+(Runs on a check, Steps or Result on a run, Checks on a location, Agents on
+a tunnel); the rest follow in how often they are needed, Settings last. A
+tab with a count shows it as a pill after the label (Locations 3); counts
+are facts already loaded with the header, never a fetch of their own per
+tab. A tab that does not apply to this object (Tests on a non-browser
+check, Network on a run without a log, Scaling on a shared location) is
+left out, never disabled. With one tab left there is no bar: the panel
+sits under the summary.
+
+**Routing.** Each tab is a TanStack Router child route of the page's
+layout route; the layout holds the header and summary and renders the
+panel in its `Outlet`.
+
+- The index route is the default tab, at the object's own URL
+  (`/$org/checks/$checkId` is Runs). It is never a redirect.
+- Other tabs are path segments (`.../locations`, `.../definition`).
+  Where the object also has pages that are not tabs (Edit, Visual review,
+  a runner under its location) the tabs sit under a pathless `_detail`
+  layout beside them.
+- The layout route's loader reads through `ensureQueryData`, which answers
+  from the cache, so switching tabs refetches nothing above the bar and
+  remounts nothing: only the panel changes.
+- Each tab route has its own loader or query and a `pendingComponent`
+  (`PanelSkeleton`), so a slow tab shows a skeleton inside the panel while
+  the header stays.
+- A tab that does not apply throws `notFound()` from its loader, and a `$`
+  splat route under the layout throws it for any unknown tab; both render
+  the app's not-found state inside the panel, under the object's header.
+- Back and forward step through tab changes; reload and deep links open
+  the tab in the URL.
+- A tab's own filters (Runs: All, Failures, Flaky) are that tab's search
+  params, stripped when at their default. `DetailTabs` remembers each
+  tab's last search while another tab is open, so leaving Runs filtered to
+  Failures and coming back finds it filtered; the memory is in-page only,
+  and the URL stays the record of what is shown.
+- Search params that scope the summary (a check's `window`, a run's
+  `step` and `t`) are passed as `shared`, carried onto every tab's link.
+- The breadcrumb and the H1 name the object, never the tab: a tab is a
+  view of the object rather than a level below it, and the bar already
+  says which view is open. The window title names the tab ("Locations ·
+  Checkout API · ferricheck") so history and bookmarks tell tabs apart.
+
+**Semantics.** The bar is `<nav aria-label="Check">` (the kind of object)
+holding real links with hrefs, so cmd-click and middle-click open a tab in
+a new browser tab. The active link carries `aria-current="page"`, which the
+router sets from the URL; nothing tracks the active tab in state. It is
+not `role="tablist"`: that pattern is for panels switched in place with
+arrow keys, and these links change the URL. Tab order runs through the
+links.
+
+**Look.** 44px tall, sticky under the top bar (`top-14`), on `background`
+with a 1px `border` line along its bottom that spans the content width
+exactly. Labels are `type-body` 500 in `muted-foreground`, `foreground` on
+hover and when active, with a `muted` hover fill; the active tab has a 2px
+`foreground` underline under its label, sitting on the line. Counts are
+`type-label` pills on `muted`. The first label's text lines up with the H1.
+On narrow widths the bar scrolls sideways, never wraps, and keeps the
+active tab scrolled into view. Table headers in a panel stick under the
+bar.
+
+**Scroll.** A tab link does not reset scroll. If the bar has not reached
+the top, the page stays where it is; if it is stuck, the page moves so the
+bar is just stuck with the new panel starting at its top, never back past
+the summary to the top of the page and never mid-panel. The panel is at
+least a viewport tall so that position exists for a short panel too. Back
+and forward restore each entry's own position.
+
+**Inside a panel.** A panel opens with `PanelToolbar`: one sentence on
+what the panel holds at the start, and the panel's own filters or actions
+at the end (`sm` controls). It never opens with a heading that repeats the
+tab's label. A list is a DataTable straight in the panel, its rule or
+count in a `TableNote` under the rows; settings are SettingsCards. Empty
+is the DataTable's or an EmptyState inside the panel, pending is the
+route's `PanelSkeleton`, and a form that would lose unsaved edits on a
+tab switch mounts a `LeaveGuard`.
+
+Incident, run and suite run keep their 300px rail at `lg` beside the main
+column; their tab bar and panel sit in the main column. The incident rail
+opens with Ownership, the severity and assignee selects, which save as they
+change and land on the timeline.
 
 ### Report
 
@@ -440,17 +557,18 @@ the filtered empty state.
 
 ### Run detail
 
-Run detail answers four questions above the fold, in order: what failed
-(the Verdict's sentence), where and since when (its second line and the
-locations at the same tick), what changed since the last pass ("Compared
-with the last pass"), and the evidence for it, already open. For a browser
-run that evidence is the FramePlayer over the StepList with the failing
-step expanded; for an HTTP run, the assertion table, then the HopChain and
-the request beside the response. Network, console, the embedded trace
-viewer and the runner's output follow; the rail holds the same check
-elsewhere, recent runs at the location, the certificate, artifacts with
-their expiry, and the run's details. Step, attempt and time live in the URL
-(`?step=`, `?t=`), so a link lands on the failing moment.
+Run detail is a detail page. Above its tabs it answers what failed (the
+Verdict's sentence), where and since when (its second line and the
+locations at the same tick), with the attempts and any diagnosis. The
+default tab is the evidence, already open: Steps for a browser run (the
+FramePlayer over the StepList with the failing step expanded), Result for
+the rest (for HTTP the assertion table, then the HopChain and the request
+beside the response). Recording, Tests, Network, Console, Changes (what
+differs from the last pass), Trace and Output follow, each only when the
+run has it. The rail holds recent runs at the location, the certificate,
+artifacts with their expiry, and the run's details. Step and time live in
+the URL (`?step=`, `?t=`) and carry across tabs, so a link lands on the
+failing moment.
 
 ### Settings page
 
@@ -525,8 +643,10 @@ maintenance window, the identity provider, a CI trust policy.
   marks the form saved before navigating so it does not ask.
 - Saving returns to where the person came from (the list or the parent
   settings page) and confirms in a toast.
-- Editors made of independent parts (the status page editor) are a stack
-  of SettingsCards, each saving on its own, instead of one ActionBar.
+- Editors made of independent parts (the status page editor) are
+  SettingsCards, each saving on its own, instead of one ActionBar, grouped
+  into the tabs of a detail page (Components, Notices, Settings) rather
+  than stacked.
 
 ### The check form
 
@@ -924,11 +1044,16 @@ is in the URL (`?entry=`), so a link lands on it.
 
 ### Tabs
 
-Underline tabs with a 2px `foreground` indicator. `PageTabs` for
-route-level views under the header (a location's Overview, Runners and
-Settings, each a route, sharing one header); the registry's `line` tabs for views of
-one object's data. Never for filtering a list. Counts go in a `faint` number
-after the label.
+- **DetailTabs** (`detail-tabs.tsx`) is the only bar of tabs that change
+  the URL: the routed tabs of a detail page, specified under "Detail
+  page". It takes `label`, `tabs` (`label`, `to`, `params`, `count`,
+  `hidden`), `shared` (search params that belong to the summary) and the
+  layout's `Outlet` as children. `PanelToolbar` opens each panel and
+  `PanelSkeleton` is each tab route's pending state.
+- The registry's `line` tabs are for views switched in place inside one
+  panel, with no URL of their own: the install commands per platform, a
+  run's attempts, a check form's results per location.
+- Never for filtering a list; that is a SegmentedControl.
 
 ### Badges and status
 
@@ -988,7 +1113,8 @@ after the label.
 - **Skeleton**: shaped like the content it replaces, shown after 200ms and
   for at least 300ms. `PageSkeleton` has one per template (dashboard, list,
   detail, form, settings, review), used as each route's
-  `pendingComponent`.
+  `pendingComponent`; a detail page's tab routes use `PanelSkeleton`,
+  which fills only the panel.
 - **EmptyState**: described under "Empty and first-run states". Props
   `icon`, `title`, `description`, `action`, `variant` (`block` or
   `inline`).
@@ -1234,3 +1360,17 @@ Before merging a change to a route:
 21. A row of fields either all have descriptions or none do.
 22. One way to do each thing: one table, one filter bar, one date range
     control, one detail sheet, one place for each action.
+23. A detail page shows a summary, then DetailTabs; nothing below the
+    summary is a vertical run of headed sections, and no panel holds more
+    than one kind of thing.
+24. Each tab is a child route of the layout route; the index route is the
+    default tab with no redirect; an unknown tab and one that does not
+    apply show the not-found state in the panel.
+25. Switching tabs refetches and remounts nothing above the bar; a tab's
+    own filters are its search params and survive a switch away and back.
+26. Tabs are links in a `nav` with `aria-current` from the router; a tab
+    that does not apply is hidden, and one tab means no bar.
+27. The breadcrumb and the H1 name the object, never the tab; the window
+    title names the tab.
+28. A panel opens with PanelToolbar, never a heading repeating its tab,
+    and shows its own empty and pending states.

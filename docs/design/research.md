@@ -487,6 +487,167 @@ Options considered:
    page width, because its script editor needs it, as Checkly gives code
    its own surface.
 
+## 13. Detail pages and routed tabs (2026-10-29)
+
+The owner named the defect: detail pages divided vertically into a long
+run of sections, so a check's locations, definition, tests, history and
+runs sat a scroll below its numbers. This pass read primary sources for
+the routing and accessibility decisions and the installed router's source;
+the product observations come from the public products as remembered and
+from their docs, not from a logged-in session this pass, and are marked
+"unverified" where a detail matters.
+
+### What strong products do
+
+- **GitHub repository.** The repository name and actions sit above an
+  UnderlineNav of Code, Issues, Pull requests, Actions, Projects, Security,
+  Insights and Settings, each its own URL (`/issues`, `/pulls`); counts are
+  pills after the label; Code is the bare repository URL, not a redirect;
+  narrow widths move the overflow into a menu. **Pull request**: title,
+  state badge and meta above Conversation, Commits, Checks and Files
+  changed, each a URL (`/pull/1/files`), Conversation at the bare URL, a
+  sidebar beside the conversation. **Actions run**: a summary (status,
+  duration, artifacts) over the jobs. The tab bar sticks under the header
+  as the page scrolls (unverified for the run page).
+- **Primer UnderlineNav** (primer.style, read this pass): for "2 or more
+  related views" reached by links; a `counter` per item, loaded together to
+  avoid layout shift; either every item has an icon or none does. Primer
+  keeps a separate component, UnderlinePanels, for panels without links,
+  which is the distinction between navigation and tabs this system draws.
+- **Vercel.** A project's sections (Deployments, Analytics, Logs,
+  Settings) moved from a tab row into the sidebar in February 2026
+  (section 10), which suits sections of a whole project; one deployment's
+  page still opens with a summary (preview, status, domains, source) and
+  puts its build logs, runtime logs and resources in views below it
+  (unverified: their exact names and whether each is a route).
+- **Linear.** An issue has no tabs: description and activity in the main
+  column, properties in a right sidebar. A project has routed views
+  (Overview, Issues, Updates). One story keeps one column; several kinds
+  of thing get tabs.
+- **Datadog and Checkly** (docs screenshots, as section 3 notes): a
+  synthetic test opens with its status, uptime and response-time charts
+  and a time picker, then the run history with filters; a run result puts
+  its details in tabs. Numbers and charts first is the shared shape.
+- **Grafana.** An alert rule's detail page puts Query and conditions,
+  Instances, History and Details in tabs under a header with the rule's
+  state (unverified for the current version).
+- **Stripe** object pages are the counterexample: a payment or customer
+  stacks its sections (timeline, details, events) in a long column beside
+  a details rail, readable because each section is short. Ferricheck's
+  sections are not short: run histories, test lists and settings grow.
+
+Consensus: identity, status and actions first; then the numbers and
+charts that answer "is it healthy"; then routed tabs, the first at the
+object's own URL; counts as pills; a sidebar only for metadata.
+
+### Above the tabs versus inside them
+
+Above: what a person checks on every visit and what explains the current
+state. That is the header, the one condition that needs attention, and the
+summary numbers and charts with the time range that scopes them. Inside:
+anything that grows with use or is consulted on purpose (lists of runs,
+tests, runners, connections, traffic; definitions and history; settings).
+A test for a borderline block: if it is the reason someone opened the page
+right now, it is above; if they go looking for it, it is a tab.
+
+### Why tabs are routes
+
+A query parameter (`?tab=locations`) would also give a URL, but a child
+route gives each tab what a page has: its own loader and pending state, its
+own search params with their own validation, code splitting, a
+`notFound()` of its own, and the server rendering the right tab on reload.
+The layout route keeps the header and summary mounted across tab changes,
+which a component switching on a param can do too, but only routes get the
+router's history, preloading on hover, active-link state and scroll
+restoration for free. GitHub's tabs are paths, and Primer builds its
+UnderlineNav from links.
+
+### How each requirement is met
+
+- **Child routes, index as default, no redirect.** File routes under the
+  detail route (`checks/$checkId/_detail/index.tsx`, `locations.tsx`, ...).
+  The bare URL is the default tab, as on a GitHub repository or pull
+  request; a redirect would add a history entry and a round trip and make
+  the shortest URL not the canonical one. Where the object has other pages
+  (Edit, Visual review, a runner), the tabs sit under a pathless `_detail`
+  layout so those pages do not inherit the header.
+- **Header and summary not refetched or remounted.** TanStack Router keeps
+  a parent match mounted when only a child changes. Its loader can still
+  run again on every navigation (the default loader stale time is 0), so
+  layout loaders read through `ensureQueryData`, which answers from the
+  query cache, never `prefetchQuery`, which refetches past the query's
+  stale time. The e2e spec counts requests to the check and its stats
+  during tab switches (zero) and marks the H1 to prove it survives.
+- **Own loader and pending state.** Each tab route has a loader or a query
+  and `pendingComponent: PanelSkeleton`; the router's 200ms delay and
+  300ms minimum (router.tsx) apply inside the panel.
+- **Unknown tab.** With the default `notFoundMode: 'fuzzy'`, an unmatched
+  path renders the not-found component of the nearest matched route,
+  which for `/checks/x/bogus` is the check route itself, without the
+  header. A `$` splat under the layout throws `notFound()` instead, so an
+  unknown tab and a tab that does not apply (Tests on an HTTP check, whose
+  loader throws) both render the app's NotFound inside the panel under
+  the object's header, and answer 404.
+- **Back, forward, reload, deep links.** Plain router navigation; each
+  tab change pushes an entry; a filter inside a tab keeps the history
+  behaviour it had before (the Runs filter replaces its entry).
+- **Real links.** `<Link>` renders an anchor with an href, so cmd-click
+  and middle-click open a browser tab; the router ignores modified clicks.
+- **Active state from the router.** `Link` sets `aria-current="page"` and
+  `data-status="active"` itself when the location matches
+  (`resolveIsActive` in `@tanstack/react-router` 1.170.44, `link.tsx`);
+  the bar passes `activeOptions={{ exact: true, includeSearch: false }}`
+  so a filtered tab is still active, and styles off `data-status`. The
+  server render computes the same state, so it hydrates without a flash.
+- **A tab's filters survive switching away and back.** Options read:
+  `retainSearchParams` (router-core `searchMiddleware.ts`) copies keys
+  from the current URL into the next one, so it either drops the Runs
+  filter the moment the person opens Locations, or, declared on the
+  parent, writes `?runs=failures` onto every other tab's URL. Session
+  storage survives a reload but the server cannot read it, so the hrefs
+  would differ between the server render and hydration. Chosen:
+  `DetailTabs` keeps an in-memory map from each tab's path to the search
+  it last had and builds every tab link from it, so the Runs link reads
+  `?runs=failures` after a visit to Locations. Both renders start with an
+  empty map, the URL stays the record of what is shown, and back and
+  forward replay real history entries. Params that belong to the summary
+  (`window`, a run's `step` and `t`) are passed as `shared` and copied
+  onto every link; `stripSearchParams` drops them at their defaults.
+- **Scroll.** Tab links pass `resetScroll={false}`. The bar's click
+  handler compares the scroll position with the point where the bar
+  sticks: above it nothing moves; past it the page moves back to exactly
+  that point, so the bar stays stuck and the new panel starts at its top.
+  The panel's minimum height of one viewport keeps that point reachable
+  when the new panel is short. Back and forward use the router's scroll
+  restoration, keyed per history entry.
+- **Breadcrumb names the page, not the tab.** A tab is a view of the
+  object, not a level below it, and the bar already shows which view is
+  open; a crumb per tab would also break the rule that the last crumb
+  equals the H1. The window title carries the tab instead.
+- **Old deep links.** Run alerts link to `/runs/$runId?step=`, still the
+  default tab. Test history linked to `/runs/$runId?test=`, the old shape
+  of a test's sheet; the run's index route now redirects that one shape
+  to `/runs/$runId/tests?test=`, and the link points there directly.
+  Check `?window=` and `?runs=`, suite `?filter=` and `?test=`, and
+  location and visual review URLs keep their shapes.
+- **Navigation, not a tablist.** The WAI-ARIA APG tabs pattern (read this
+  pass) describes panels switched in place: focus moves between tabs with
+  the arrow keys, the active tab carries `aria-selected` and the panel is
+  associated with it. Links that load a new URL are navigation; the ARIA
+  `aria-current="page"` value is defined for the current item in a set of
+  navigation links. So the bar is a `nav` with a label naming the object's
+  kind, links in normal tab order, and the current one marked, as
+  Primer's UnderlineNav does.
+- **Sticky, overflow, counts, hidden tabs.** The bar sticks at `top-14`
+  under the 56px top bar; DataTable headers in the panel stick under it
+  through a `--sticky-top` variable the panel sets. Narrow widths scroll
+  the bar sideways with the active tab kept in view; counts are pills as
+  GitHub and Primer show them; a tab that does not apply is left out, so
+  nothing on the bar is disabled.
+- **Unsaved edits.** Leaving a tab unmounts its panel. Settings cards
+  already register with the shell's LeaveGuard; the status page's
+  components list mounts its own.
+
 ## Screenshots
 
 Third-party screenshots are not committed. The captures listed below were taken

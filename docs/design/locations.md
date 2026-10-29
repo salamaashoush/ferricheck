@@ -101,10 +101,14 @@ so a stray hard delete fails at commit instead of erasing reports.
 ```
 Settings
   Locations                       /settings/locations
-    <location>                    /settings/locations/$locationId            Overview
+    <location>                    /settings/locations/$locationId            Checks tab
       Runners                     /settings/locations/$locationId/runners
+      Queue                       /settings/locations/$locationId/queue
+      Scaling                     /settings/locations/$locationId/scaling
       Settings                    /settings/locations/$locationId/settings
-      <runner>                    /settings/locations/$locationId/runners/$runnerId
+      <runner>                    /settings/locations/$locationId/runners/$runnerId            Runs tab
+        Capabilities              /settings/locations/$locationId/runners/$runnerId/capabilities
+        Connections               /settings/locations/$locationId/runners/$runnerId/connections
       Add a runner                /settings/locations/$locationId/runners/new
 ```
 
@@ -115,22 +119,24 @@ Settings
   status filter appear, kept in the URL. New location is a dialog (name,
   ID prefilled from the name, region, the sandbox switch) that lands on
   Add a runner.
-- **A location** has a header (status, ID with copy, region, checks,
-  isolation, and Add a runner) and three tabs. Overview: the one condition
-  worth a line (paused, offline, never connected, outdated runners, or
-  work no runner here can run), four numbers, the waiting work by what it
-  needs, the scaling signal with its URL for KEDA, and the checks that run
-  here, marking those that run nowhere else. A location with no runner is
-  one empty state. Runners: the runners, revoked ones last, each with a
-  menu to rename, pause or resume, and revoke. Settings: name and region
-  (the ID read-only), isolation (saves as it changes), the warm floor
-  (time zone and windows), the offline alert, TLS defaults, pause, and
+- **A location** is a detail page (DESIGN.md). Above its tabs: the header
+  (status, ID with copy, region, checks, isolation, and Add a runner), the
+  one condition worth a line (paused, offline, never connected, outdated
+  runners, or work no runner here can run) and four numbers; a location
+  with no runner shows one empty state in place of the numbers. Tabs:
+  Checks, the default (the checks that run here, marking those that run
+  nowhere else); Runners (revoked ones last, each with a menu to rename,
+  pause or resume, and revoke); Queue (the waiting work by what it needs);
+  Scaling (the autoscaler signal with its URL for KEDA, and the warm floor
+  with its time zone and windows); Settings (name and region with the ID
+  read-only, isolation, the offline alert, TLS defaults, pause, and
   delete, which shows the checks that block it instead of a confirm
-  button. Shared locations open read-only, with no tabs.
-- **A runner**: status, version, platform and connection time; pause and a
-  menu to rename and revoke; the one condition (revoked, paused, waiting to
-  connect, outdated with how to upgrade); four numbers; capabilities; its
-  recent runs; its connections.
+  button). Shared locations have no Runners, Scaling or Settings.
+- **A runner** is a detail page too: status, version, platform and
+  connection time; pause and a menu to rename and revoke; the one
+  condition (revoked, paused, waiting to connect, outdated with how to
+  upgrade); four numbers. Tabs: Runs (its recent runs), Capabilities and
+  Connections.
 - **Add a runner** is a page, not a dialog (DESIGN.md says why): name and
   token, options that rewrite the commands (jobs and browsers at once,
   labels, private addresses, the sandbox runtime and job image), install
@@ -143,8 +149,8 @@ Settings
   ones, each with its status, and says under it when a picked location is
   paused or has no runner online.
 
-Members see locations and their overview; runners and settings are for
-owners and admins, and say so.
+Members see locations, their checks and runner counts; the queue is for
+owners and admins, and runners and settings say who can change them.
 
 ## API
 
