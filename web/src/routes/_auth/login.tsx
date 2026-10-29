@@ -58,7 +58,7 @@ function Login() {
           setFailure({
             title: "Couldn't sign in",
             message:
-              errorMessage(cause) === "authentication required" ? "Wrong email or password" : errorMessage(cause),
+              cause instanceof ApiError && cause.status === 401 ? "Wrong email or password." : errorMessage(cause),
           });
         }
       }

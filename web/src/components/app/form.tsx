@@ -1,20 +1,9 @@
 import { createFormHook, createFormHookContexts } from "@tanstack/react-form";
 import type { AnyFieldApi, AnyFormApi } from "@tanstack/react-form";
-import { useBlocker } from "@tanstack/react-router";
 import { ChevronDown, Eye, EyeOff } from "lucide-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
@@ -172,32 +161,51 @@ function SubmitButton({ children, ...props }: ComponentProps<typeof Button>) {
   );
 }
 
-/** A titled group of fields; forms are a stack of these in the narrow column. */
+/**
+ * A titled group of fields on a full-page form: a bordered card with its
+ * heading and description inside, the fields, and an optional footer strip
+ * for actions that belong to this group alone.
+ */
 export function FormSection({
   title,
   description,
   children,
   actions,
+  hint,
   tone,
 }: {
   title: ReactNode;
   description?: ReactNode;
   children: ReactNode;
-  /** Buttons that act on this section alone, aligned under its fields. */
+  /** Buttons that act on this section alone, at the end of its footer. */
   actions?: ReactNode;
+  /** Helper text at the start of the footer. */
+  hint?: ReactNode;
   /** `bad` marks a section whose actions destroy data. */
   tone?: "bad";
 }) {
   return (
-    <section className="mt-8 first:mt-0">
-      <h2 className="type-heading">{title}</h2>
-      {description && <p className="mt-0.5 text-muted-foreground">{description}</p>}
-      <div className={cn("mt-3 rounded-lg border bg-card", tone === "bad" && "border-bad/40")}>
-        <div className="flex flex-col gap-5 p-4">{children}</div>
-        {actions && (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-sunken px-4 py-2.5">{actions}</div>
-        )}
+    <section
+      className={cn("mt-6 overflow-hidden rounded-lg border bg-card first:mt-0", tone === "bad" && "border-bad/40")}
+    >
+      <div className="flex flex-col gap-5 p-6">
+        <div className="flex flex-col gap-1">
+          <h2 className="type-heading">{title}</h2>
+          {description && <p className="text-muted-foreground">{description}</p>}
+        </div>
+        {children}
       </div>
+      {(actions || hint) && (
+        <div
+          className={cn(
+            "flex min-h-14 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-sunken px-6 py-3",
+            tone === "bad" && "border-bad/40 bg-bad-subtle",
+          )}
+        >
+          {hint && <div className="mr-auto text-muted-foreground">{hint}</div>}
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      )}
     </section>
   );
 }
@@ -244,16 +252,6 @@ export function OptionGroup({
   );
 }
 
-/** The form's own actions, kept in view at the bottom of the viewport. */
-export function ActionBar({ children, note }: { children: ReactNode; note?: ReactNode }) {
-  return (
-    <div className="sticky bottom-0 z-(--z-sticky) -mx-4 mt-8 flex flex-wrap items-center justify-end gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
-      {note && <span className="mr-auto type-meta text-faint">{note}</span>}
-      {children}
-    </div>
-  );
-}
-
 /** A form's `listeners.onChange`: a server error describes the value it saw, so editing the field retires it. */
 export function retireServerError({ fieldApi }: { fieldApi: AnyFieldApi }) {
   if (fieldApi.state.meta.errorMap.onServer)
@@ -288,27 +286,6 @@ export function placeError(
   const field = cause instanceof ApiError && cause.field ? fieldOf(cause.field) : undefined;
   if (field && showServerError(form, field, errorMessage(cause))) return undefined;
   return errorMessage(cause);
-}
-
-/** Asks before navigating away from, or closing, a page with unsaved changes. */
-export function LeaveGuard({ shouldBlock, description }: { shouldBlock: () => boolean; description: string }) {
-  const blocker = useBlocker({ shouldBlockFn: shouldBlock, enableBeforeUnload: shouldBlock, withResolver: true });
-  return (
-    <AlertDialog open={blocker.status === "blocked"}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={() => blocker.reset?.()}>Keep editing</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => blocker.proceed?.()}>
-            Leave
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
 }
 
 export const { useAppForm, withForm } = createFormHook({

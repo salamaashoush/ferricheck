@@ -16,9 +16,9 @@ function Header({ actions = true }: { actions?: boolean }) {
 export function TableSkeleton({ rows = 6 }: { rows?: number }) {
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
-      <div className="h-8 border-b bg-sunken" />
+      <div className="h-10 border-b bg-sunken" />
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex h-10 items-center gap-6 border-b px-4 last:border-0">
+        <div key={i} className="flex h-11 items-center gap-6 border-b px-4 last:border-0">
           <Skeleton className="h-3.5 w-40" />
           <Skeleton className="hidden h-3.5 w-24 sm:block" />
           <Skeleton className="ml-auto h-3.5 w-14" />
@@ -98,7 +98,7 @@ export function PageSkeleton({
       </>
     ),
     form: (
-      <div className="flex max-w-[720px] flex-col gap-8">
+      <div className="flex flex-col gap-8">
         {Array.from({ length: 3 }, (_, i) => (
           <div key={i} className="flex flex-col gap-3">
             <Skeleton className="h-5 w-32" />
@@ -109,15 +109,29 @@ export function PageSkeleton({
       </div>
     ),
     settings: (
-      <div className="flex max-w-[720px] flex-col gap-3">
-        <Skeleton className="h-5 w-32" />
-        <TableSkeleton rows={4} />
+      <div className="flex flex-col gap-6">
+        {Array.from({ length: 2 }, (_, i) => (
+          <div key={i} className="overflow-hidden rounded-lg border bg-card">
+            <div className="flex flex-col gap-3 p-6">
+              <Skeleton className="h-6 w-40" />
+              <Skeleton className="h-4 w-80 max-w-full" />
+              <Skeleton className="mt-2 h-9 w-full max-w-sm" />
+            </div>
+            <div className="h-14 border-t bg-sunken" />
+          </div>
+        ))}
       </div>
     ),
   }[template];
-  if (template === "settings") return body;
+  if (template === "settings")
+    return (
+      <div aria-busy="true" aria-label="Loading">
+        <Header actions={false} />
+        {body}
+      </div>
+    );
   return (
-    <Page>
+    <Page size={template === "form" ? "narrow" : "default"}>
       <div aria-busy="true" aria-label="Loading">
         <Header actions={template !== "detail"} />
         {body}

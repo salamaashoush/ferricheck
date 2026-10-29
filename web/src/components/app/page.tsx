@@ -5,11 +5,19 @@ import { cn } from "cn";
 import { Hydrated } from "#/components/app/hydrated";
 
 /**
- * The content container every app page renders into. One width for every
- * route, so the title's left edge never moves between pages.
+ * The content container every app page renders into. `default` is the one
+ * width for lists, dashboards and detail pages, so their titles share a left
+ * edge; `narrow` is the centred column of settings and full-page forms.
+ * There is no class name, so a route cannot invent a third.
  */
-export function Page({ children }: { children: ReactNode }) {
-  return <div className="mx-auto w-full max-w-[1200px] px-4 pt-6 pb-16 md:px-8">{children}</div>;
+export function Page({ children, size = "default" }: { children: ReactNode; size?: "default" | "narrow" }) {
+  return (
+    <div
+      className={cn("mx-auto w-full px-4 pt-8 pb-16 md:px-8", size === "default" ? "max-w-[1248px]" : "max-w-[944px]")}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** Narrow column for forms, settings sections and timelines, left-aligned with the title. */
@@ -37,20 +45,20 @@ export function PageHeader({
 }) {
   const facts = meta?.filter(Boolean);
   return (
-    <header className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+    <header className="mb-8 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       {/* Here rather than in Page, which layouts such as settings render
           around a child route that hydrates in a boundary of its own. */}
       <Hydrated />
       <div className="min-w-0 flex-1 basis-80">
         <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1">
           <div className="flex min-w-0 items-start gap-2.5">
-            {lead && <span className="flex h-7 shrink-0 items-center">{lead}</span>}
+            {lead && <span className="flex h-8 shrink-0 items-center">{lead}</span>}
             <h1 className="min-w-0 type-title break-words">{title}</h1>
           </div>
-          {badge && <span className="flex h-7 items-center">{badge}</span>}
+          {badge && <span className="flex h-8 items-center">{badge}</span>}
         </div>
         {facts && facts.length > 0 && (
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
             {facts.map((fact, i) => (
               <span key={i} className="inline-flex min-w-0 items-center gap-1.5 [&_svg]:size-3.5">
                 {fact}
@@ -58,7 +66,7 @@ export function PageHeader({
             ))}
           </div>
         )}
-        {description && <p className="mt-1 max-w-[72ch] text-muted-foreground">{description}</p>}
+        {description && <p className="mt-1.5 max-w-[72ch] type-prose text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -80,7 +88,7 @@ export function Section({
   id?: string;
 }) {
   return (
-    <section id={id} className="mt-8 first:mt-0" aria-labelledby={id && title ? `${id}-title` : undefined}>
+    <section id={id} className="mt-10 first:mt-0" aria-labelledby={id && title ? `${id}-title` : undefined}>
       {(title || actions) && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">

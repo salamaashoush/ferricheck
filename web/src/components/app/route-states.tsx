@@ -1,7 +1,7 @@
 import { Link, useParams, useRouter } from "@tanstack/react-router";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import { CircleAlert, SearchX, ShieldAlert } from "lucide-react";
-import { ApiError } from "#/api/client";
+import { ApiError, sentence } from "#/api/client";
 import { EmptyState } from "#/components/app/empty-state";
 import { Button } from "#/components/ui/button";
 
@@ -65,7 +65,7 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
   const message = unreachable
     ? "ferricheck's server is not answering. It may be restarting; try again in a moment."
     : error instanceof ApiError
-      ? error.message
+      ? sentence(error.message)
       : "Something went wrong while showing this page.";
   return (
     <div className="flex min-h-[60svh] items-center justify-center p-6">

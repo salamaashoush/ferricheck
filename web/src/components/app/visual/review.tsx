@@ -3,10 +3,10 @@ import { Images, Keyboard } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { z } from "zod";
-import { api, unwrap } from "#/api/client";
+import { api, errorMessage, unwrap } from "#/api/client";
 import { keys, visualComparisonsQuery } from "#/api/queries";
 import type { VisualComparison, VisualComparisons, VisualScope } from "#/api/queries";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
@@ -326,7 +326,7 @@ export function VisualReview({
       <Page>
         <PageHeader title={title} meta={meta} />
         <InlineAlert tone="bad" title="Couldn't load the screenshots">
-          {query.error?.message}
+          {query.error && errorMessage(query.error)}
         </InlineAlert>
       </Page>
     );
@@ -341,7 +341,7 @@ export function VisualReview({
         actions={
           <>
             {canReview && managed && pending.length > 1 && (
-              <Confirm
+              <ConfirmDialog
                 title={`Approve ${count(pending.length)} screenshots?`}
                 description="Each becomes the baseline for its branch, so the next run compares against it. Rejected ones stay as they are."
                 action="Approve screenshots"
@@ -349,7 +349,7 @@ export function VisualReview({
                 onConfirm={() => decide.mutate({ ids: pending.map((item) => item.id), decision: "approve" })}
               >
                 <Button disabled={decide.isPending}>Approve all {count(pending.length)}</Button>
-              </Confirm>
+              </ConfirmDialog>
             )}
             {actions}
           </>
@@ -391,7 +391,7 @@ export function VisualReview({
                     <>
                       <span className="text-muted-foreground tabular-nums">{count(chosen.length)} selected</span>
                       {approvable.length > 0 && (
-                        <Confirm
+                        <ConfirmDialog
                           title={`Approve ${count(approvable.length)} ${approvable.length === 1 ? "screenshot" : "screenshots"}?`}
                           description="Each becomes the baseline for its branch, so the next run compares against it."
                           action="Approve screenshots"
@@ -403,9 +403,9 @@ export function VisualReview({
                           <Button size="sm" disabled={decide.isPending}>
                             Approve {count(approvable.length)}
                           </Button>
-                        </Confirm>
+                        </ConfirmDialog>
                       )}
-                      <Confirm
+                      <ConfirmDialog
                         title={`Reject ${count(chosen.length)} ${chosen.length === 1 ? "change" : "changes"}?`}
                         description="The baselines stay as they are, and these changes are marked as regressions until the page looks like its baseline again."
                         action="Reject changes"
@@ -414,7 +414,7 @@ export function VisualReview({
                         <Button size="sm" variant="outline" disabled={decide.isPending}>
                           Reject {count(chosen.length)}
                         </Button>
-                      </Confirm>
+                      </ConfirmDialog>
                       <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
                         Clear selection
                       </Button>

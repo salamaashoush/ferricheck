@@ -14,17 +14,20 @@ import {
 } from "#/components/app/charts";
 import type { Day } from "#/components/app/charts";
 import { CodeBlock } from "#/components/app/code-block";
-import { Confirm } from "#/components/app/confirm";
+import { ConfirmDialog, FormDialog, Modal } from "#/components/app/dialog";
 import { DataTable, LoadMore, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { ActionBar, FormSection } from "#/components/app/form";
+import { FormSection } from "#/components/app/form";
+import { ActionBar } from "#/components/app/form-page";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { NetworkWaterfall, StepList } from "#/components/app/run/browser";
 import { Differences, LocationResult, PhaseLegend, Verdict } from "#/components/app/run/common";
 import { HopChain } from "#/components/app/run/http";
 import { KeyValue } from "#/components/app/key-value";
 import { Narrow, Page, PageHeader, PageTabs, Panel, Section } from "#/components/app/page";
+import { RadioCards } from "#/components/app/radio-cards";
+import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton, TableSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { KindIcon, StatusBadge, StatusDot } from "#/components/app/status";
@@ -199,13 +202,124 @@ const COLOURS = [
 
 const TYPE = [
   ["type-title", "Checkout API"],
+  ["type-card-title", "Organization name"],
   ["type-heading", "Recent runs"],
+  ["type-subheading", "Conditions"],
   ["type-prose", "Opened when a check crosses its failure threshold, resolved when it recovers."],
   ["type-body", "Response time above 2 s in Frankfurt and Singapore."],
   ["type-label", "Uptime 24h"],
   ["type-meta", "12 seconds ago"],
   ["type-stat", "99.98%"],
 ];
+
+function SettingsDemo() {
+  const { draft, setDraft, dirty, commit } = useDraft("Acme");
+  const [pending, setPending] = useState(false);
+  const [plan, setPlan] = useState<"scopes" | "role">("scopes");
+  return (
+    <div className="max-w-[880px]">
+      <SettingsCard
+        title="Organization name"
+        description="How the organization appears in alerts, emails and on status pages."
+        hint="Use 100 characters at most."
+        save={{
+          dirty,
+          pending,
+          onSave: () => {
+            setPending(true);
+            setTimeout(() => {
+              setPending(false);
+              commit(draft);
+            }, 600);
+          },
+        }}
+      >
+        <Field>
+          <FieldLabel htmlFor="d-org-name" className="sr-only">
+            Organization name
+          </FieldLabel>
+          <Input id="d-org-name" className="max-w-sm" value={draft} onChange={(e) => setDraft(e.target.value)} />
+        </Field>
+      </SettingsCard>
+      <SettingsCard title="Access" description="Two to six exclusive options as tiles." hint="Changes apply at once.">
+        <RadioCards
+          legend="Access"
+          hideLegend
+          name="d-access"
+          value={plan}
+          onValueChange={setPlan}
+          columns={2}
+          options={[
+            { value: "scopes", title: "Scopes", description: "Only the routes the scopes cover." },
+            { value: "role", title: "Role", description: "Everything the role can do." },
+          ]}
+        />
+      </SettingsCard>
+      <SettingsCard
+        tone="danger"
+        title="Delete organization"
+        description="Every check, run, artifact and incident goes with it."
+        actions={
+          <Button variant="destructive" size="sm">
+            Delete organization
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
+function DialogsDemo() {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  return (
+    <Panel className="flex flex-wrap items-center gap-2 p-4">
+      <Button onClick={() => setOpen(true)}>
+        <Plus /> Invite member
+      </Button>
+      <FormDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Invite a member"
+        description="They get an email with a link that works for 7 days."
+        submitLabel="Send invitation"
+        errorTitle="Invitation not sent"
+        submitDisabled={!name.trim()}
+        onSubmit={() =>
+          new Promise((resolve, reject) =>
+            setTimeout(() => (name.includes("@") ? resolve(undefined) : reject(new Error("email is not valid"))), 600),
+          )
+        }
+      >
+        <Field>
+          <FieldLabel htmlFor="d-invite">Email</FieldLabel>
+          <Input
+            id="d-invite"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="jordan@example.com"
+          />
+          <FieldDescription>Without an @ the demo fails, to show the inline error.</FieldDescription>
+        </Field>
+      </FormDialog>
+      <Modal
+        trigger={<Button variant="outline">Show details</Button>}
+        title="Runner token"
+        description="Content that is not a form uses the same frame with a Close."
+      >
+        <CodeBlock code="fcr_0123456789abcdef" wrap label="Copy" />
+      </Modal>
+      <ConfirmDialog
+        title="Revoke GitHub Actions?"
+        description="Anything using it stops working at once. This cannot be undone."
+        action="Revoke key"
+        onConfirm={() => new Promise((resolve) => setTimeout(resolve, 600))}
+      >
+        <Button variant="outline">Revoke key</Button>
+      </ConfirmDialog>
+    </Panel>
+  );
+}
 
 function Block({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
   return (
@@ -602,7 +716,7 @@ export function DesignReference() {
               <Button variant="secondary">Secondary</Button>
               <Button variant="ghost">Ghost</Button>
               <Button variant="link">Link</Button>
-              <Confirm
+              <ConfirmDialog
                 title="Delete Checkout API?"
                 description="Its runs, incidents and artifacts are deleted with it."
                 action="Delete check"
@@ -611,7 +725,7 @@ export function DesignReference() {
                 <Button variant="destructive">
                   <Trash2 /> Delete check
                 </Button>
-              </Confirm>
+              </ConfirmDialog>
               <Button disabled>Disabled</Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -625,6 +739,14 @@ export function DesignReference() {
               </Button>
             </div>
           </Panel>
+        </Block>
+
+        <Block title="Settings card" note="One setting or a small group, with its own save in the footer.">
+          <SettingsDemo />
+        </Block>
+
+        <Block title="Dialogs" note="One modal frame: header, scrolling body, footer strip with Cancel first.">
+          <DialogsDemo />
         </Block>
 
         <Block title="Form section and action bar">
@@ -653,7 +775,7 @@ export function DesignReference() {
               title="Delete organization"
               description="Every check, run, artifact and incident goes with it."
               actions={
-                <Confirm
+                <ConfirmDialog
                   title="Delete Acme?"
                   description="This cannot be undone."
                   action="Delete organization"
@@ -663,7 +785,7 @@ export function DesignReference() {
                   <Button variant="destructive" size="sm">
                     Delete organization
                   </Button>
-                </Confirm>
+                </ConfirmDialog>
               }
             >
               <p className="text-muted-foreground">Export anything you need first; there is no undo.</p>

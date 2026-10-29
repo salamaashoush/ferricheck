@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { sentence } from "#/api/client";
 import { EmptyState } from "#/components/app/empty-state";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -58,6 +59,7 @@ export function DataTable<T>({
   footerWhenEmpty = false,
   skeletonRows = 5,
   selection,
+  bare = false,
 }: {
   /** Accessible name of the table. */
   label: string;
@@ -78,15 +80,18 @@ export function DataTable<T>({
   skeletonRows?: number;
   /** Adds a checkbox to every row, for actions on several at once. */
   selection?: Selection;
+  /** Drops the table's own border, for a table that fills a card which has one. */
+  bare?: boolean;
 }) {
-  const height = density === "compact" ? "h-8" : "h-10";
+  const height = density === "compact" ? "h-9" : "h-11";
+  const frame = bare ? "overflow-hidden bg-card" : "overflow-hidden rounded-lg border bg-card";
   if (error) {
     return (
-      <div className="rounded-lg border bg-card">
+      <div className={frame}>
         <EmptyState
           icon={CircleAlert}
           title={`Couldn't load ${label.toLowerCase()}`}
-          description={error.message}
+          description={sentence(error.message)}
           action={
             onRetry && (
               <Button variant="outline" size="sm" onClick={onRetry}>
@@ -100,19 +105,19 @@ export function DataTable<T>({
   }
   if (!loading && rows && rows.length === 0 && empty) {
     return (
-      <div className="overflow-hidden rounded-lg border bg-card">
+      <div className={frame}>
         {empty}
         {footerWhenEmpty && footer}
       </div>
     );
   }
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
+    <div className={frame}>
       <Table aria-label={label} aria-busy={loading || undefined}>
         <TableHeader className="bg-sunken">
           <TableRow className="hover:bg-transparent">
             {selection && (
-              <TableHead scope="col" className="h-8 w-10 pr-0 pl-4">
+              <TableHead scope="col" className="h-10 w-10 pr-0 pl-4">
                 <SelectAll rows={rows ?? []} rowKey={rowKey} selection={selection} label={label} />
               </TableHead>
             )}
@@ -124,7 +129,7 @@ export function DataTable<T>({
                   scope="col"
                   aria-sort={column.sortable ? (sorted ?? "none") : undefined}
                   className={cn(
-                    "h-8 px-3 type-label text-faint first:pl-4 last:pr-4",
+                    "h-10 px-3 type-label text-muted-foreground first:pl-4 last:pr-4",
                     column.align === "end" && "text-right",
                     column.hideBelow && HIDE[column.hideBelow],
                     column.width,

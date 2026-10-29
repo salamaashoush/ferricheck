@@ -72,8 +72,19 @@ export async function load<T>(call: Promise<Result<T>>): Promise<T> {
   }
 }
 
+/**
+ * A server message as a sentence for display. The API writes its messages
+ * lower case and unpunctuated, as logs want them ("webhook URLs must use
+ * https"); people read them under a field or after an alert's title.
+ */
+export function sentence(message: string): string {
+  const text = message.trim();
+  if (!text) return text;
+  const capital = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+  return /[.!?…:)]$/.test(capital) ? capital : `${capital}.`;
+}
+
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return "Something went wrong";
+  if (error instanceof Error) return sentence(error.message);
+  return "Something went wrong.";
 }

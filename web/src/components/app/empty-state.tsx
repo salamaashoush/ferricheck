@@ -38,11 +38,16 @@ export function EmptyState({
     <Empty className={cn("gap-4 p-8 md:p-10", className)}>
       <EmptyHeader className="gap-1.5">
         {Icon && (
-          <EmptyMedia variant="icon" className="mb-1 text-muted-foreground [&_svg:not([class*='size-'])]:size-5">
+          <EmptyMedia
+            variant="icon"
+            className="mb-2 size-10 border bg-card text-muted-foreground [&_svg:not([class*='size-'])]:size-5"
+          >
             <Icon />
           </EmptyMedia>
         )}
-        <EmptyTitle className="text-sm font-semibold tracking-normal">{title}</EmptyTitle>
+        <EmptyTitle>
+          <span className="type-heading">{title}</span>
+        </EmptyTitle>
         {description && <EmptyDescription>{description}</EmptyDescription>}
       </EmptyHeader>
       {action && <EmptyContent>{action}</EmptyContent>}
