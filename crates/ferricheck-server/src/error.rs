@@ -27,6 +27,9 @@ pub enum ApiError {
   NotFound(&'static str),
   #[error("{0}")]
   Conflict(String),
+  /// Work asked for at a paused location.
+  #[error("{0}")]
+  LocationPaused(String),
   #[error("{0}")]
   Unprocessable(String),
   /// Unprocessable, and caused by one input field.
@@ -113,6 +116,7 @@ impl ApiError {
       Self::SsoRequired => (StatusCode::FORBIDDEN, "sso_required"),
       Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
       Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+      Self::LocationPaused(_) => (StatusCode::CONFLICT, "location_paused"),
       Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
       Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),

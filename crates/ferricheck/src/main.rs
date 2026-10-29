@@ -149,11 +149,12 @@ async fn main() -> ExitCode {
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
     Command::Serve {
-      server,
+      mut server,
       embedded_runner,
       ferridriver,
       sandbox,
     } => {
+      server.sandbox_image.clone_from(&sandbox.image);
       let metrics = metrics_exporter_prometheus::PrometheusBuilder::new()
         .install_recorder()
         .context("installing the metrics recorder")?;
@@ -260,7 +261,8 @@ mod embedded {
     ferricheck_server::MIGRATOR.run(&pool).await?;
     let location = sqlx::query_scalar::<_, uuid::Uuid>(
       "INSERT INTO locations (slug, name, region) VALUES ('local', 'Local', 'self-hosted')
-       ON CONFLICT ((coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid)), slug) DO UPDATE SET name = EXCLUDED.name
+       ON CONFLICT ((coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid)), slug) WHERE deleted_at IS NULL
+       DO UPDATE SET name = EXCLUDED.name
        RETURNING id",
     )
     .fetch_one(&pool)

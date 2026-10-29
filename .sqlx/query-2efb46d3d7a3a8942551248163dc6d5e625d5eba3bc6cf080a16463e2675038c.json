@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET name = coalesce($2, name),\n                        paused_at = CASE WHEN $3 THEN now() WHEN $4 THEN NULL ELSE paused_at END\n     WHERE id = $1 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2efb46d3d7a3a8942551248163dc6d5e625d5eba3bc6cf080a16463e2675038c"
+}

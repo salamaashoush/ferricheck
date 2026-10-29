@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.plan,\n              EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS \"project!\",\n              EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)\n                      AND deleted_at IS NULL) AS \"location!\"\n       FROM organizations o WHERE o.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "location!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "8c3b5f1f0b4091ea89442803fc08b018f21a7ad84a280fe07ee3f577c5ad34b4"
+}

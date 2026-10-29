@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::check_edits::record_version;
+use crate::api::locations::refuse_paused;
 use crate::api::types::non_empty;
 use crate::auth::OrgAccess;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
@@ -582,7 +583,7 @@ async fn valid_locations(
     }
     let usable = sqlx::query_scalar!(
       r#"SELECT count(*) AS "n!" FROM locations
-         WHERE id = ANY($1) AND id <> $3 AND (org_id IS NULL OR org_id = $2)"#,
+         WHERE id = ANY($1) AND id <> $3 AND (org_id IS NULL OR org_id = $2) AND deleted_at IS NULL"#,
       &locations,
       org,
       CONTROL_PLANE_LOCATION,
@@ -1235,10 +1236,16 @@ async fn run_now(
       "heartbeat checks run when their job pings them".to_owned(),
     ));
   }
+  if let Some(wanted) = &wanted {
+    refuse_paused(&mut *tx, wanted).await?;
+  }
+  // Run from all its locations, a check skips the paused ones; it is
+  // refused only when every one of them is paused.
   let jobs = sqlx::query!(
     r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by)
-       SELECT $1, $2, cl.location_id, 'run', 'manual', $4 FROM check_locations cl
-       WHERE cl.check_id = $2 AND ($3::uuid[] IS NULL OR cl.location_id = ANY($3))
+       SELECT $1, $2, cl.location_id, 'run', 'manual', $4
+       FROM check_locations cl JOIN locations l ON l.id = cl.location_id
+       WHERE cl.check_id = $2 AND ($3::uuid[] IS NULL OR cl.location_id = ANY($3)) AND l.paused_at IS NULL
        RETURNING id, location_id"#,
     access.org_id,
     id,
@@ -1247,6 +1254,12 @@ async fn run_now(
   )
   .fetch_all(&mut *tx)
   .await?;
+  if jobs.is_empty() {
+    let locations: Vec<Uuid> = sqlx::query_scalar!("SELECT location_id FROM check_locations WHERE check_id = $1", id)
+      .fetch_all(&mut *tx)
+      .await?;
+    refuse_paused(&mut *tx, &locations).await?;
+  }
   for job in &jobs {
     wake_location(&mut *tx, job.location_id).await?;
   }
@@ -1511,7 +1524,8 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     tunnel,
   } = trial;
   let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)
+                      AND deleted_at IS NULL) AS "e!""#,
     location,
     org,
     CONTROL_PLANE_LOCATION,
@@ -1521,6 +1535,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   if !usable {
     return Err(ApiError::Unprocessable("unknown location".to_owned()));
   }
+  refuse_paused(&state.db, &[location]).await?;
   let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
   let mut payload = json!({
     "config": config,

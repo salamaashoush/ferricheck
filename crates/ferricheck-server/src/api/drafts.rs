@@ -130,7 +130,8 @@ async fn create(
   let mut tx = state.db.begin().await?;
   let usable = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2)
-          AND EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)) AS "ok!""#,
+          AND EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)
+                      AND deleted_at IS NULL) AS "ok!""#,
     input.project_id,
     access.org_id,
     input.location_id,
@@ -141,6 +142,7 @@ async fn create(
   if !usable {
     return Err(ApiError::Unprocessable("unknown project or location".to_owned()));
   }
+  crate::api::locations::refuse_paused(&mut *tx, &[input.location_id]).await?;
   let draft = sqlx::query_as!(
     Draft,
     "INSERT INTO check_drafts (org_id, project_id, goal, url, status, created_by, transcript)
@@ -214,7 +216,8 @@ async fn retry(
   let browser: BrowserName = serde_json::from_value(first["browser"].clone()).unwrap_or_default();
   let location = serde_json::from_value::<Uuid>(first["locationId"].clone()).ok();
   let usable = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "ok!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)
+                      AND deleted_at IS NULL) AS "ok!""#,
     location,
     access.org_id,
     CONTROL_PLANE_LOCATION,
@@ -226,6 +229,7 @@ async fn retry(
       "the location this draft ran at is gone; start a new draft".to_owned(),
     ));
   };
+  crate::api::locations::refuse_paused(&mut *tx, &[location]).await?;
   transcript.push(json!({ "step": "explore", "at": Utc::now(), "locationId": location, "browser": browser }));
   let draft = sqlx::query_as!(
     Draft,

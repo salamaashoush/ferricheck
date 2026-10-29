@@ -1725,14 +1725,55 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["locations_get"];
         put?: never;
         post?: never;
-        /** Removes the location from every check that used it. */
+        /**
+         * Deletes the location softly: it leaves every check, picker and list,
+         *     its runners' tokens stop working and the work queued there is called
+         *     off, while reports, suite runs and sessions keep naming it. Refused
+         *     with `409` while a check runs only here, naming those checks.
+         */
         delete: operations["locations_delete"];
         options?: never;
         head?: never;
         patch: operations["locations_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/locations/{id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This organization's checks that run at the location, the ones with no
+         *     other location first.
+         */
+        get: operations["locations_location_checks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/locations/{id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["locations_install"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/locations/{id}/queue": {
@@ -2223,10 +2264,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["locations_get_runner"];
         put?: never;
         post?: never;
+        /**
+         * Revokes the runner's token: its next call is refused, and the jobs it
+         *     held go to another runner once their leases lapse. It stays listed as
+         *     revoked for 30 days.
+         */
         delete: operations["locations_revoke_runner"];
+        options?: never;
+        head?: never;
+        patch: operations["locations_update_runner"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runners/{id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["locations_runner_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5485,10 +5547,20 @@ export interface components {
         Location: {
             /** Format: uuid */
             id: string;
+            /**
+             * @description The location's identifier in the CLI, `deploy` files and the API. It
+             *     never changes.
+             */
             slug: string;
             name: string;
             region: string;
             private: boolean;
+            status: components["schemas"]["LocationStatus"];
+            /**
+             * @description The status needs someone: offline while checks run here or its
+             *     offline alert is on, or never connected once that alert went out.
+             */
+            attention: boolean;
             /**
              * Format: int64
              * @description Runners seen in the last two minutes.
@@ -5524,6 +5596,17 @@ export interface components {
              */
             outdatedRunners: number;
             /**
+             * Format: int64
+             * @description This organization's checks that run here.
+             */
+            checks: number;
+            /**
+             * Format: int64
+             * @description Of those, the ones with no other location; deleting the location is
+             *     refused while there are any.
+             */
+            exclusiveChecks: number;
+            /**
              * @description Private locations: the CA bundle and client certificate checks here
              *     use when they set none of their own.
              */
@@ -5536,7 +5619,8 @@ export interface components {
             offlineAlertMinutes?: number | null;
             /**
              * Format: date-time
-             * @description Since when the location has been reported offline.
+             * @description Since when the location has been reported offline, or as never having
+             *     had a runner.
              */
             offlineSince?: string | null;
             /** @description The warm floor of workers an autoscaler should keep, by time window. */
@@ -5553,9 +5637,31 @@ export interface components {
              *     public pool, which every organization shares.
              */
             isolation: components["schemas"]["Isolation"];
+            /** Format: date-time */
+            pausedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Set on a deleted location, listed only when asked for with
+             *     `deleted=true`, so history can still name it.
+             */
+            deletedAt?: string | null;
+        };
+        /** @description A check that runs at a location. */
+        LocationCheck: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            projectId: string;
+            enabled: boolean;
+            /** @description It runs nowhere else. */
+            exclusive: boolean;
         };
         LocationInput: {
             name: string;
+            /** @description Derived from the name when absent. It never changes afterwards. */
             slug?: string | null;
             region?: string;
             /** @description Staff only: a location every organization can use. */
@@ -5574,11 +5680,23 @@ export interface components {
             offlineAlertMinutes?: number | null;
             minimumSchedule?: components["schemas"]["MinimumSchedule"] | null;
             isolation?: components["schemas"]["Isolation"] | null;
+            /**
+             * @description Pausing skips the location's scheduled checks without alerting,
+             *     calls off the work queued there, and refuses on-demand work with
+             *     `409 location_paused`. Its runners stay connected and finish what
+             *     they hold.
+             */
+            paused?: boolean | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
             locationId: string;
         };
+        /**
+         * @description A location's state, one word for every screen.
+         * @enum {string}
+         */
+        LocationStatus: "never_connected" | "online" | "offline" | "paused";
         LoginRequest: {
             email: string;
             password: string;
@@ -7149,7 +7267,10 @@ export interface components {
         Runner: {
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            locationId: string;
             name: string;
+            status: components["schemas"]["RunnerStatus"];
             version?: string | null;
             /** @description Older than the control plane. */
             outdated: boolean;
@@ -7172,14 +7293,45 @@ export interface components {
             online: boolean;
             /** Format: date-time */
             lastSeenAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When its current connection began, while it is online.
+             */
+            connectedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
+            /** Format: date-time */
+            pausedAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
             capabilities?: components["schemas"]["Capabilities"] | null;
             /**
              * Format: int32
              * @description The runner protocol it speaks.
              */
             protocol: number;
+        };
+        RunnerConnection: {
+            /** Format: date-time */
+            connectedAt: string;
+            /**
+             * Format: date-time
+             * @description When it was last heard from, once it went silent; absent while
+             *     connected.
+             */
+            disconnectedAt?: string | null;
+            /** @description The ferricheck version it ran. */
+            version?: string | null;
+        };
+        RunnerConnections: {
+            /** @description The last 30 days, newest first, at most 100. */
+            items: components["schemas"]["RunnerConnection"][];
+            /**
+             * Format: double
+             * @description The share of the last 7 days it was connected, 0 to 1; absent for a
+             *     runner that has never connected.
+             */
+            onlineShare7d?: number | null;
         };
         RunnerCreated: {
             runner: components["schemas"]["Runner"];
@@ -7189,6 +7341,34 @@ export interface components {
         RunnerInput: {
             name: string;
         };
+        /** @description What the commands that start a runner need from this server. */
+        RunnerInstall: {
+            /**
+             * @description The ferricheck image runners start from (`FERRICHECK_RUNNER_IMAGE`
+             *     on the control plane); absent when the operator named none.
+             */
+            image?: string | null;
+            /**
+             * @description The job image sandboxed runners start a container of per job
+             *     (`FERRICHECK_SANDBOX_IMAGE`), when this server knows it.
+             */
+            sandboxImage?: string | null;
+            /** @description The control plane's version; runners older than it are outdated. */
+            version: string;
+        };
+        RunnerPatch: {
+            name?: string | null;
+            /**
+             * @description A paused runner stays connected and finishes what it holds, and is
+             *     offered no new work until resumed.
+             */
+            paused?: boolean | null;
+        };
+        /**
+         * @description A runner's state, in the same words as a location's.
+         * @enum {string}
+         */
+        RunnerStatus: "never_connected" | "online" | "offline" | "paused" | "revoked";
         ScimToken: {
             /** Format: uuid */
             id: string;
@@ -10534,6 +10714,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs this runner ran. */
+                runner?: string;
                 /** @description Only runs that passed on a retry after a failed attempt. */
                 flaky?: boolean;
             };
@@ -11635,7 +11817,10 @@ export interface operations {
     };
     locations_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Include deleted locations, for naming where past work ran. */
+                deleted?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -11679,6 +11864,28 @@ export interface operations {
             };
         };
     };
+    locations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+        };
+    };
     locations_delete: {
         parameters: {
             query?: never;
@@ -11692,6 +11899,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11725,6 +11938,50 @@ export interface operations {
             };
         };
     };
+    locations_location_checks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationCheck"][];
+                };
+            };
+        };
+    };
+    locations_install: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerInstall"];
+                };
+            };
+        };
+    };
     locations_queue: {
         parameters: {
             query?: never;
@@ -11749,7 +12006,10 @@ export interface operations {
     };
     locations_list_runners: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also list runners revoked in the last 30 days, after the others. */
+                revoked?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -12680,6 +12940,28 @@ export interface operations {
             };
         };
     };
+    locations_get_runner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runner"];
+                };
+            };
+        };
+    };
     locations_revoke_runner: {
         parameters: {
             query?: never;
@@ -12700,6 +12982,54 @@ export interface operations {
             };
         };
     };
+    locations_update_runner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunnerPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runner"];
+                };
+            };
+        };
+    };
+    locations_runner_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerConnections"];
+                };
+            };
+        };
+    };
     runs_list_runs: {
         parameters: {
             query?: {
@@ -12708,6 +13038,8 @@ export interface operations {
                 /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
                 status?: string;
                 location?: string;
+                /** @description Only runs this runner ran. */
+                runner?: string;
                 /** @description Only runs that passed on a retry after a failed attempt. */
                 flaky?: boolean;
             };

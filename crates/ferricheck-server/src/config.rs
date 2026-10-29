@@ -126,6 +126,17 @@ pub struct ServerConfig {
   /// loops; `api` only serves, for replicas that scale with traffic alone.
   #[arg(long, env = "FERRICHECK_ROLE", value_enum, default_value_t = Role::All)]
   pub role: Role,
+
+  /// The ferricheck image runners start from, such as
+  /// `registry.example.com/ferricheck:0.9.0`, filled into the install
+  /// commands the web app shows when a runner is added.
+  #[arg(long, env = "FERRICHECK_RUNNER_IMAGE")]
+  pub runner_image: Option<String>,
+
+  /// The job image sandboxed runners use, filled into the same commands.
+  /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
+  #[arg(skip)]
+  pub sandbox_image: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

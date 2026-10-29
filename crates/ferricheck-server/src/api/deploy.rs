@@ -147,7 +147,7 @@ pub(crate) async fn location_ids(
   let rows = sqlx::query!(
     // A private location shadows a public one of the same slug.
     r#"SELECT DISTINCT ON (slug) slug, id FROM locations
-       WHERE slug = ANY($1) AND (org_id IS NULL OR org_id = $2) AND id <> $3
+       WHERE slug = ANY($1) AND (org_id IS NULL OR org_id = $2) AND id <> $3 AND deleted_at IS NULL
        ORDER BY slug, org_id NULLS LAST"#,
     &names,
     org,

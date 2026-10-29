@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (coalesce(sum(extract(epoch FROM coalesce(c.disconnected_at, now()) - greatest(c.connected_at, w.since))), 0)\n               / nullif(extract(epoch FROM now() - w.since), 0))::float8 AS share\n       FROM (SELECT greatest(now() - interval '7 days', $2::timestamptz) AS since) w\n       LEFT JOIN runner_connections c ON c.runner_id = $1 AND coalesce(c.disconnected_at, now()) > w.since\n       GROUP BY w.since",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "share",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "629971d16c51b86a0156304a864ef05f2171a6a480998a8ad92627c39e33650a"
+}

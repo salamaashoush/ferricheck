@@ -468,14 +468,16 @@ async fn location_for(state: &AppState, org: Uuid, slug: Option<&str>) -> ApiRes
     let found = crate::api::deploy::location_ids(state, org, &slugs)
       .await
       .map_err(|error| ApiError::invalid("location", error.to_string()))?;
-    return found
+    let id = found
       .into_values()
       .next()
-      .ok_or_else(|| ApiError::invalid("location", format!("unknown location `{slug}`")));
+      .ok_or_else(|| ApiError::invalid("location", format!("unknown location `{slug}`")))?;
+    crate::api::locations::refuse_paused(&state.db, &[id]).await?;
+    return Ok(id);
   }
   sqlx::query_scalar!(
     r#"SELECT l.id FROM locations l
-       WHERE (l.org_id = $1 OR l.org_id IS NULL) AND l.id <> $2
+       WHERE (l.org_id = $1 OR l.org_id IS NULL) AND l.id <> $2 AND l.deleted_at IS NULL AND l.paused_at IS NULL
          AND EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
                        AND r.last_seen_at > now() - interval '2 minutes'
                        AND r.capabilities->'kinds' ? 'suite')

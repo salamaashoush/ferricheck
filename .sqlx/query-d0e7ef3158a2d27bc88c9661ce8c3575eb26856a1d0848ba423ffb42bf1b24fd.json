@@ -1,0 +1,247 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS \"private!\",\n              coalesce(h.online, 0) AS \"runners_online!\", coalesce(h.total, 0) AS \"runners_total!\",\n              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'\n                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS \"queued!\",\n              coalesce(h.slots, 0) AS \"slots!\", coalesce(h.in_flight, 0) AS \"in_flight!\", h.last_seen_at,\n              coalesce(h.versions, '{}') AS \"online_versions!\", l.tls, l.offline_alert_minutes, l.offline_alerted_at,\n              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS \"desired_minimum!\",\n              l.isolation, l.paused_at, l.deleted_at, l.created_at,\n              EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)\n                AS \"ever_connected!\",\n              coalesce(c.checks, 0) AS \"checks!\", coalesce(c.exclusive, 0) AS \"exclusive_checks!\"\n       FROM locations l\n       LEFT JOIN LATERAL (\n         SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,\n                count(*) AS total,\n                sum(r.slots) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS slots,\n                sum(r.in_flight) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS in_flight,\n                max(r.last_seen_at) AS last_seen_at,\n                array_agg(r.version) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes'\n                                              AND r.version IS NOT NULL) AS versions\n         FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL\n       ) h ON true\n       LEFT JOIN LATERAL (\n         SELECT count(*) AS checks,\n                count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM check_locations o\n                                                   WHERE o.check_id = cl.check_id AND o.location_id <> l.id)) AS exclusive\n         FROM check_locations cl JOIN checks ch ON ch.id = cl.check_id\n         WHERE cl.location_id = l.id AND ch.org_id = $1\n       ) c ON true\n       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)\n         AND (l.deleted_at IS NULL OR $4)\n       ORDER BY l.org_id NULLS FIRST, l.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "region",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "region"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "private!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "runners_online!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "runners_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "slots!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "in_flight!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "online_versions!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "tls",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "tls"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "offline_alert_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "offline_alert_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "offline_alerted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "offline_alerted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "minimum_schedule",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "minimum_schedule"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "desired_minimum!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "isolation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "isolation"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "paused_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "paused_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "deleted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "deleted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "locations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "ever_connected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 22,
+        "name": "checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
+        "name": "exclusive_checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      false,
+      true,
+      true,
+      false,
+      null,
+      false,
+      true,
+      true,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d0e7ef3158a2d27bc88c9661ce8c3575eb26856a1d0848ba423ffb42bf1b24fd"
+}

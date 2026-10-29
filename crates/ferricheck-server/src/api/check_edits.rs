@@ -568,8 +568,8 @@ async fn queue_runs(tx: &mut Tx<'_>, access: &OrgAccess, ids: &[Uuid]) -> sqlx::
   let queued = sqlx::query!(
     r#"INSERT INTO jobs (org_id, check_id, location_id, kind, trigger, created_by)
        SELECT $1, cl.check_id, cl.location_id, 'run', 'manual', $3
-       FROM check_locations cl JOIN checks c ON c.id = cl.check_id
-       WHERE cl.check_id = ANY($2) AND c.org_id = $1 AND c.kind <> $4
+       FROM check_locations cl JOIN checks c ON c.id = cl.check_id JOIN locations l ON l.id = cl.location_id
+       WHERE cl.check_id = ANY($2) AND c.org_id = $1 AND c.kind <> $4 AND l.paused_at IS NULL
        RETURNING id, check_id AS "check_id!", location_id"#,
     access.org_id,
     ids,

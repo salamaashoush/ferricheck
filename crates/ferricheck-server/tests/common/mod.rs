@@ -53,6 +53,8 @@ pub fn config(database_url: String) -> ServerConfig {
     recording_max_minutes: 15,
     recording_idle_seconds: 300,
     role: Role::All,
+    runner_image: None,
+    sandbox_image: None,
   }
 }
 

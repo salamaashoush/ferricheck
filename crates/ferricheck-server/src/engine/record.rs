@@ -322,14 +322,14 @@ async fn insert_retry(
   wake_location(&mut **tx, at).await
 }
 
-/// Another of the check's locations to retry a failed attempt from: one
-/// with a runner online, preferring locations not already failing and
+/// Another of the check's locations to retry a failed attempt from: one not paused
+/// and with a runner online, preferring locations not already failing and
 /// coming back to the judged location only when nothing else is left.
 /// `None` when no other location could take it.
 async fn retry_location(tx: &mut Transaction<'_, Postgres>, input: &RunInput) -> sqlx::Result<Option<Uuid>> {
   sqlx::query_scalar!(
-    r#"SELECT cl.location_id FROM check_locations cl
-       WHERE cl.check_id = $1 AND cl.location_id <> $2
+    r#"SELECT cl.location_id FROM check_locations cl JOIN locations l ON l.id = cl.location_id
+       WHERE cl.check_id = $1 AND cl.location_id <> $2 AND l.paused_at IS NULL
          AND EXISTS (SELECT 1 FROM runners r
                      WHERE r.location_id = cl.location_id AND r.revoked_at IS NULL
                        AND r.last_seen_at > now() - interval '2 minutes')

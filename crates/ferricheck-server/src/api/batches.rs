@@ -157,6 +157,7 @@ async fn create_batch(
     .map_err(|error| ApiError::invalid("locations", error.to_string()))?
     .into_values()
     .collect();
+  crate::api::locations::refuse_paused(&state.db, &locations).await?;
 
   let id = Uuid::now_v7();
   let mut tx = state.db.begin().await?;
@@ -171,6 +172,7 @@ async fn create_batch(
          AND (c.id = ANY($7)
               OR (c.enabled AND (cardinality($8::text[]) > 0 OR cardinality($7) = 0) AND c.tags @> $8))
          AND (cardinality($9::uuid[]) = 0 OR cl.location_id = ANY($9))
+         AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = cl.location_id AND l.paused_at IS NOT NULL)
          AND ($10::uuid[] IS NULL OR c.project_id = ANY($10))
        RETURNING location_id"#,
     access.org_id,

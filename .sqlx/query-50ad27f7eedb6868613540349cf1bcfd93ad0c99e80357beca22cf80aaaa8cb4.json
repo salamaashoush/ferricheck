@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runner_connections SET disconnected_at = coalesce($2, now()) WHERE runner_id = $1 AND disconnected_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50ad27f7eedb6868613540349cf1bcfd93ad0c99e80357beca22cf80aaaa8cb4"
+}

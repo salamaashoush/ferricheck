@@ -488,7 +488,8 @@ async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid)
   let usable = sqlx::query!(
     r#"SELECT o.plan,
               EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "project!",
-              EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)) AS "location!"
+              EXISTS (SELECT 1 FROM locations WHERE id = $3 AND id <> $4 AND (org_id IS NULL OR org_id = $2)
+                      AND deleted_at IS NULL) AS "location!"
        FROM organizations o WHERE o.id = $2"#,
     project,
     org,
@@ -500,6 +501,7 @@ async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid)
   if !(usable.project && usable.location) {
     return Err(ApiError::Unprocessable("unknown project or location".to_owned()));
   }
+  crate::api::locations::refuse_paused(&state.db, &[location]).await?;
   Ok(crate::plans::limits(&usable.plan))
 }
 

@@ -67,6 +67,8 @@ pub struct RunFilter {
   /// `passed`, `degraded`, `failed`, `error`, or `failures` for the last two.
   pub status: Option<String>,
   pub location: Option<Uuid>,
+  /// Only runs this runner ran.
+  pub runner: Option<Uuid>,
   /// Only runs that passed on a retry after a failed attempt.
   pub flaky: Option<bool>,
 }
@@ -99,6 +101,7 @@ async fn list_runs(
          AND ($4::uuid IS NULL OR r.location_id = $4)
          AND ($6::bool IS NULL OR r.flaky = $6)
          AND ($7::uuid[] IS NULL OR c.project_id = ANY($7))
+         AND ($8::uuid IS NULL OR r.runner_id = $8)
        ORDER BY r.id DESC LIMIT $5"#,
     access.org_id,
     cursor.before(),
@@ -107,6 +110,7 @@ async fn list_runs(
     limit + 1,
     filter.flaky,
     access.visible(),
+    filter.runner,
   )
   .fetch_all(&state.db)
   .await?;
@@ -135,6 +139,7 @@ async fn check_runs(
          AND ($5::uuid IS NULL OR r.location_id = $5)
          AND ($7::bool IS NULL OR r.flaky = $7)
          AND ($8::uuid[] IS NULL OR c.project_id = ANY($8))
+         AND ($9::uuid IS NULL OR r.runner_id = $9)
        ORDER BY r.id DESC LIMIT $6"#,
     check,
     access.org_id,
@@ -144,6 +149,7 @@ async fn check_runs(
     limit + 1,
     filter.flaky,
     access.visible(),
+    filter.runner,
   )
   .fetch_all(&state.db)
   .await?;

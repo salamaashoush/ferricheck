@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT connected_at, disconnected_at, version FROM runner_connections\n     WHERE runner_id = $1 AND coalesce(disconnected_at, now()) > now() - interval '30 days'\n     ORDER BY connected_at DESC LIMIT 100",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "connected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runner_connections",
+            "name": "connected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "disconnected_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runner_connections",
+            "name": "disconnected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runner_connections",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c0a7a0b67bd52468c36d0c1ab8d22084de2b12ee6cdd3047009b4041a4b8b36f"
+}

@@ -161,7 +161,7 @@ pub async fn signals(db: &sqlx::PgPool, location: Option<Uuid>) -> anyhow::Resul
                 coalesce((r.capabilities->'slots'->'browser'->>'total')::int, 0) AS browser_total
          FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
        ) r ON true
-       WHERE l.id <> $1 AND ($2::uuid IS NULL OR l.id = $2)
+       WHERE l.id <> $1 AND ($2::uuid IS NULL OR l.id = $2) AND l.deleted_at IS NULL
        GROUP BY l.id
        ORDER BY l.id"#,
     CONTROL_PLANE_LOCATION,
@@ -299,7 +299,7 @@ async fn signal(
 ) -> ApiResult<Json<PoolSignal>> {
   let (_, id) = path;
   let owner = sqlx::query_scalar!(
-    "SELECT org_id FROM locations WHERE id = $1 AND id <> $2",
+    "SELECT org_id FROM locations WHERE id = $1 AND id <> $2 AND deleted_at IS NULL",
     id,
     CONTROL_PLANE_LOCATION
   )

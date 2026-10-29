@@ -1,9 +1,15 @@
 //! Where checks run. Public locations are run by the platform; a private
 //! location is a set of runners an organization runs itself, typically
 //! inside its own network.
+//!
+//! Status is computed here, once, so every screen, the CLI and the alerts
+//! use the same words. A runner is online while it has called in within
+//! the last two minutes; a location is online while any of its runners is.
+
+use std::fmt::Write as _;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{BrowserBuild, Capabilities, is_outdated};
@@ -15,34 +21,79 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::api::audit;
-use crate::api::types::{non_empty, slugify};
+use crate::api::checks::{FirstRun, sync_schedules};
+use crate::api::types::{required, slugify};
 use crate::auth::{Actor, OrgAccess};
 use crate::crypto::{hash_token, new_token};
-use crate::engine::locations::CONTROL_PLANE_VERSION;
+use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, call_off};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
-use crate::events::publish;
+use crate::events::{publish, wake_location};
 use crate::state::AppState;
 
 pub const RUNNER_TOKEN_PREFIX: &str = "fcr";
 
+/// How long a revoked runner stays listed, so a revocation is seen rather
+/// than the row vanishing.
+const REVOKED_LISTED_DAYS: i32 = 30;
+
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(list, create))
-    .routes(routes!(update, delete))
+    .routes(routes!(get, update, delete))
+    .routes(routes!(location_checks))
+    .routes(routes!(install))
     .routes(routes!(list_runners, create_runner))
-    .routes(routes!(revoke_runner))
+    .routes(routes!(get_runner, update_runner, revoke_runner))
+    .routes(routes!(runner_connections))
     .routes(routes!(queue))
+}
+
+/// A location's state, one word for every screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LocationStatus {
+  /// No runner here has ever called in.
+  NeverConnected,
+  /// At least one runner called in within the last two minutes.
+  Online,
+  /// Runners called in before, none within the last two minutes.
+  Offline,
+  /// Takes no work: scheduled checks here are skipped, on-demand work is
+  /// refused.
+  Paused,
+}
+
+/// A runner's state, in the same words as a location's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunnerStatus {
+  /// Its token was never used.
+  NeverConnected,
+  /// Called in within the last two minutes.
+  Online,
+  /// Called in before, not within the last two minutes.
+  Offline,
+  /// Connected or not, it is offered no work; what it holds it finishes.
+  Paused,
+  /// Its token stopped working.
+  Revoked,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Location {
   pub id: Uuid,
+  /// The location's identifier in the CLI, `deploy` files and the API. It
+  /// never changes.
   pub slug: String,
   pub name: String,
   pub region: String,
   pub private: bool,
+  pub status: LocationStatus,
+  /// The status needs someone: offline while checks run here or its
+  /// offline alert is on, or never connected once that alert went out.
+  pub attention: bool,
   /// Runners seen in the last two minutes.
   pub runners_online: i64,
   /// Runners not revoked, online or not.
@@ -58,13 +109,19 @@ pub struct Location {
   pub versions: Vec<String>,
   /// Online runners older than the control plane.
   pub outdated_runners: i64,
+  /// This organization's checks that run here.
+  pub checks: i64,
+  /// Of those, the ones with no other location; deleting the location is
+  /// refused while there are any.
+  pub exclusive_checks: i64,
   /// Private locations: the CA bundle and client certificate checks here
   /// use when they set none of their own.
   pub tls: TlsOptions,
   /// Private locations: minutes without a runner online before admins are
   /// told; absent when they are not.
   pub offline_alert_minutes: Option<i32>,
-  /// Since when the location has been reported offline.
+  /// Since when the location has been reported offline, or as never having
+  /// had a runner.
   pub offline_since: Option<DateTime<Utc>>,
   /// The warm floor of workers an autoscaler should keep, by time window.
   pub minimum_schedule: MinimumSchedule,
@@ -75,6 +132,11 @@ pub struct Location {
   /// worker isolating less is never offered one. Always `sandbox` on a
   /// public pool, which every organization shares.
   pub isolation: Isolation,
+  pub paused_at: Option<DateTime<Utc>>,
+  pub created_at: DateTime<Utc>,
+  /// Set on a deleted location, listed only when asked for with
+  /// `deleted=true`, so history can still name it.
+  pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// Workers to keep running whatever the queue, by time window, so a burst
@@ -172,6 +234,12 @@ struct LocationRow {
   minimum_schedule: serde_json::Value,
   desired_minimum: i32,
   isolation: String,
+  paused_at: Option<DateTime<Utc>>,
+  deleted_at: Option<DateTime<Utc>>,
+  created_at: DateTime<Utc>,
+  ever_connected: bool,
+  checks: i64,
+  exclusive_checks: i64,
 }
 
 impl From<LocationRow> for Location {
@@ -192,12 +260,29 @@ impl From<LocationRow> for Location {
       }
     });
     versions.dedup();
+    let status = if row.paused_at.is_some() {
+      LocationStatus::Paused
+    } else if row.runners_online > 0 {
+      LocationStatus::Online
+    } else if row.ever_connected {
+      LocationStatus::Offline
+    } else {
+      LocationStatus::NeverConnected
+    };
+    let offline_alert_minutes = row.offline_alert_minutes.filter(|_| row.private);
+    let attention = match status {
+      LocationStatus::Offline => row.checks > 0 || offline_alert_minutes.is_some(),
+      LocationStatus::NeverConnected => row.offline_alerted_at.is_some(),
+      LocationStatus::Online | LocationStatus::Paused => false,
+    };
     Self {
       id: row.id,
       slug: row.slug,
       name: row.name,
       region: row.region,
       private: row.private,
+      status,
+      attention,
       runners_online: row.runners_online,
       runners_total: row.runners_total,
       queued: row.queued,
@@ -206,8 +291,10 @@ impl From<LocationRow> for Location {
       last_seen_at: row.last_seen_at,
       versions,
       outdated_runners: i64::try_from(outdated).unwrap_or(i64::MAX),
+      checks: row.checks,
+      exclusive_checks: row.exclusive_checks,
       tls: serde_json::from_value(row.tls).unwrap_or_default(),
-      offline_alert_minutes: row.offline_alert_minutes.filter(|_| row.private),
+      offline_alert_minutes,
       offline_since: row.offline_alerted_at,
       minimum_schedule: serde_json::from_value(row.minimum_schedule).unwrap_or(MinimumSchedule {
         timezone: "UTC".to_owned(),
@@ -215,11 +302,14 @@ impl From<LocationRow> for Location {
       }),
       desired_minimum: row.desired_minimum,
       isolation: row.isolation.parse().unwrap_or(Isolation::Sandbox),
+      paused_at: row.paused_at,
+      created_at: row.created_at,
+      deleted_at: row.deleted_at,
     }
   }
 }
 
-async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<Location>> {
+async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: bool) -> ApiResult<Vec<Location>> {
   let rows = sqlx::query_as!(
     LocationRow,
     r#"SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS "private!",
@@ -229,7 +319,10 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult
               coalesce(h.slots, 0) AS "slots!", coalesce(h.in_flight, 0) AS "in_flight!", h.last_seen_at,
               coalesce(h.versions, '{}') AS "online_versions!", l.tls, l.offline_alert_minutes, l.offline_alerted_at,
               l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS "desired_minimum!",
-              l.isolation
+              l.isolation, l.paused_at, l.deleted_at, l.created_at,
+              EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)
+                AS "ever_connected!",
+              coalesce(c.checks, 0) AS "checks!", coalesce(c.exclusive, 0) AS "exclusive_checks!"
        FROM locations l
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,
@@ -241,26 +334,67 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>) -> ApiResult
                                               AND r.version IS NOT NULL) AS versions
          FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
        ) h ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*) AS checks,
+                count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM check_locations o
+                                                   WHERE o.check_id = cl.check_id AND o.location_id <> l.id)) AS exclusive
+         FROM check_locations cl JOIN checks ch ON ch.id = cl.check_id
+         WHERE cl.location_id = l.id AND ch.org_id = $1
+       ) c ON true
        WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)
+         AND (l.deleted_at IS NULL OR $4)
        ORDER BY l.org_id NULLS FIRST, l.name"#,
     org,
     CONTROL_PLANE_LOCATION,
     only,
+    deleted,
   )
   .fetch_all(&state.db)
   .await?;
   Ok(rows.into_iter().map(Location::from).collect())
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path)),
+async fn one(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Location> {
+  locations(state, org, Some(id), false)
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("location"))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct LocationQuery {
+  /// Include deleted locations, for naming where past work ran.
+  #[serde(default)]
+  pub deleted: bool,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations", tag = "locations", params(("org" = String, Path), LocationQuery),
   responses((status = 200, body = Vec<Location>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Location>>> {
-  Ok(Json(locations(&state, access.org_id, None).await?))
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(query): Query<LocationQuery>,
+) -> ApiResult<Json<Vec<Location>>> {
+  Ok(Json(locations(&state, access.org_id, None, query.deleted).await?))
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Location)))]
+async fn get(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Location>> {
+  let (_, id) = path;
+  Ok(Json(one(&state, access.org_id, id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct LocationInput {
   pub name: String,
+  /// Derived from the name when absent. It never changes afterwards.
   pub slug: Option<String>,
   #[serde(default)]
   pub region: String,
@@ -285,10 +419,16 @@ async fn create(
   if input.public && !matches!(access.actor, Actor::User { is_staff: true, .. }) {
     return Err(ApiError::Forbidden("only staff can add public locations"));
   }
-  let name = non_empty("name", &input.name, 60)?;
-  let slug = slugify(input.slug.as_deref().unwrap_or(&name));
+  let name = required("name", &input.name, 60)?;
+  let slug = slugify(
+    input
+      .slug
+      .as_deref()
+      .filter(|slug| !slug.trim().is_empty())
+      .unwrap_or(&name),
+  );
   if slug.is_empty() {
-    return Err(ApiError::Unprocessable("the slug needs a letter or digit".to_owned()));
+    return Err(ApiError::invalid("slug", "the ID needs a letter or digit"));
   }
   let isolation = pool_isolation(input.public, input.isolation)?;
   let owner = (!input.public).then_some(access.org_id);
@@ -302,22 +442,30 @@ async fn create(
     isolation.as_str(),
   )
   .fetch_one(&mut *tx)
-  .await?;
+  .await
+  .map_err(|error| match &error {
+    sqlx::Error::Database(db) if db.is_unique_violation() => {
+      ApiError::invalid("slug", format!("another location already has the ID `{slug}`"))
+    },
+    _ => error.into(),
+  })?;
   audit::record(
     &mut *tx,
     &access,
     "location.created",
     id,
-    json!({ "name": name, "public": input.public, "isolation": isolation }),
+    json!({ "name": name, "slug": slug, "public": input.public, "isolation": isolation }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "location.updated",
+    json!({ "locationId": id, "change": "created" }),
+  )
+  .await?;
   tx.commit().await?;
-  let location = locations(&state, access.org_id, Some(id))
-    .await?
-    .pop()
-    .ok_or(ApiError::NotFound("location"))?;
-  Ok((StatusCode::CREATED, Json(location)))
+  Ok((StatusCode::CREATED, Json(one(&state, access.org_id, id).await?)))
 }
 
 /// The isolation a pool asks for: what its owner chose, never less than a
@@ -376,6 +524,11 @@ pub struct LocationPatch {
   /// The least isolation the pool's workers must give a job that runs
   /// customer code. A public pool cannot require less than `sandbox`.
   pub isolation: Option<Isolation>,
+  /// Pausing skips the location's scheduled checks without alerting,
+  /// calls off the work queued there, and refuses on-demand work with
+  /// `409 location_paused`. Its runners stay connected and finish what
+  /// they hold.
+  pub paused: Option<bool>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
@@ -392,7 +545,7 @@ async fn update(
   let name = changes
     .name
     .as_deref()
-    .map(|name| non_empty("name", name, 60))
+    .map(|name| required("name", name, 60))
     .transpose()?;
   let region = changes.region.as_deref().map(str::trim);
   if !private && (changes.tls.is_some() || changes.offline_alert_minutes != Patch::Keep) {
@@ -423,10 +576,20 @@ async fn update(
     None => None,
   };
   let mut tx = state.db.begin().await?;
+  let was_paused = sqlx::query_scalar!(
+    r#"SELECT paused_at IS NOT NULL AS "paused!" FROM locations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"#,
+    id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("location"))?;
+  let pausing = changes.paused == Some(true) && !was_paused;
+  let resuming = changes.paused == Some(false) && was_paused;
   sqlx::query!(
     "UPDATE locations SET name = coalesce($2, name), region = coalesce($3, region), tls = coalesce($4, tls),
                           offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,
-                          minimum_schedule = coalesce($7, minimum_schedule), isolation = coalesce($8, isolation)
+                          minimum_schedule = coalesce($7, minimum_schedule), isolation = coalesce($8, isolation),
+                          paused_at = CASE WHEN $9 THEN now() WHEN $10 THEN NULL ELSE paused_at END
      WHERE id = $1",
     id,
     name,
@@ -436,25 +599,19 @@ async fn update(
     changes.offline_alert_minutes.value(),
     schedule,
     isolation.map(Isolation::as_str),
+    pausing,
+    resuming,
   )
   .execute(&mut *tx)
   .await?;
-  // Work already waiting takes the pool's new rule, so the sweep of work no
-  // worker can run and the autoscaling signal read it as the claim does.
   if let Some(isolation) = isolation {
-    sqlx::query!(
-      "UPDATE jobs SET isolation = $2
-       WHERE location_id = $1 AND status = 'queued' AND job_runs_customer_code(kind, browser)",
-      id,
-      isolation.as_str(),
-    )
-    .execute(&mut *tx)
-    .await?;
+    retarget_queued(&mut tx, id, isolation).await?;
   }
+  let (called_off, change) = pause_or_resume(&mut tx, id, pausing, resuming).await?;
   audit::record(
     &mut *tx,
     &access,
-    "location.updated",
+    &format!("location.{change}"),
     id,
     json!({
       "name": name,
@@ -466,13 +623,54 @@ async fn update(
     }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "location.updated",
+    json!({ "locationId": id, "change": change }),
+  )
+  .await?;
   tx.commit().await?;
-  let location = locations(&state, access.org_id, Some(id))
-    .await?
-    .pop()
-    .ok_or(ApiError::NotFound("location"))?;
-  Ok(Json(location))
+  called_off.settle(&state).await?;
+  Ok(Json(one(&state, access.org_id, id).await?))
+}
+
+/// Work already waiting takes the pool's new isolation rule, so the sweep
+/// of work no worker can run and the autoscaling signal read it as the
+/// claim does.
+async fn retarget_queued(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  id: Uuid,
+  isolation: Isolation,
+) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE jobs SET isolation = $2
+     WHERE location_id = $1 AND status = 'queued' AND job_runs_customer_code(kind, browser)",
+    id,
+    isolation.as_str(),
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// Pausing calls off the work waiting at the location; resuming wakes its
+/// parked runners. Returns what to settle after commit, and the change.
+async fn pause_or_resume(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  id: Uuid,
+  pausing: bool,
+  resuming: bool,
+) -> ApiResult<(CalledOff, &'static str)> {
+  if pausing {
+    let called_off = call_off(tx, id, false, "The location was paused before a runner took this.").await?;
+    return Ok((called_off, "paused"));
+  }
+  if resuming {
+    wake_location(&mut **tx, id).await?;
+    return Ok((CalledOff::default(), "resumed"));
+  }
+  Ok((CalledOff::default(), "updated"))
 }
 
 /// A private location's TLS defaults, checked, each secret they name one
@@ -503,7 +701,7 @@ async fn valid_tls(state: &AppState, org: Uuid, mut tls: TlsOptions) -> ApiResul
 /// Whether the caller may manage the location; true when it is private.
 async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<bool> {
   let row = sqlx::query!(
-    "SELECT org_id FROM locations WHERE id = $1 AND id <> $2",
+    "SELECT org_id FROM locations WHERE id = $1 AND id <> $2 AND deleted_at IS NULL",
     id,
     CONTROL_PLANE_LOCATION
   )
@@ -518,9 +716,66 @@ async fn owned_location(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiRe
   }
 }
 
-/// Removes the location from every check that used it.
+/// Refuses work asked for at a paused location.
+pub async fn refuse_paused<'e, E>(executor: E, ids: &[Uuid]) -> ApiResult<()>
+where
+  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+  let paused = sqlx::query_scalar!(
+    "SELECT name FROM locations WHERE id = ANY($1) AND paused_at IS NOT NULL ORDER BY name LIMIT 1",
+    ids
+  )
+  .fetch_optional(executor)
+  .await?;
+  match paused {
+    Some(name) => Err(ApiError::LocationPaused(format!(
+      "{name} is paused, so it takes no work until an admin resumes it"
+    ))),
+    None => Ok(()),
+  }
+}
+
+/// Refuses to delete a location a check runs nowhere else but at, naming
+/// those checks. Every organization's checks count: a public location's too.
+async fn refuse_exclusive(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid) -> ApiResult<()> {
+  let exclusive = sqlx::query_scalar!(
+    r#"SELECT c.name FROM check_locations cl JOIN checks c ON c.id = cl.check_id
+       WHERE cl.location_id = $1
+         AND NOT EXISTS (SELECT 1 FROM check_locations o WHERE o.check_id = cl.check_id AND o.location_id <> $1)
+       ORDER BY c.name"#,
+    id
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if exclusive.is_empty() {
+    return Ok(());
+  }
+  let count = exclusive.len();
+  let mut named = exclusive
+    .iter()
+    .take(NAMED_IN_REFUSAL)
+    .cloned()
+    .collect::<Vec<_>>()
+    .join(", ");
+  if count > NAMED_IN_REFUSAL {
+    let _ = write!(named, " and {} more", count - NAMED_IN_REFUSAL);
+  }
+  Err(ApiError::Conflict(format!(
+    "{count} {} only here: {named}; move {} to another location first",
+    if count == 1 { "check runs" } else { "checks run" },
+    if count == 1 { "it" } else { "them" },
+  )))
+}
+
+/// How many names a refusal spells out before "and N more".
+const NAMED_IN_REFUSAL: usize = 5;
+
+/// Deletes the location softly: it leaves every check, picker and list,
+/// its runners' tokens stop working and the work queued there is called
+/// off, while reports, suite runs and sessions keep naming it. Refused
+/// with `409` while a check runs only here, naming those checks.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
@@ -530,20 +785,153 @@ async fn delete(
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
-  sqlx::query!("DELETE FROM locations WHERE id = $1", id)
+  let name = sqlx::query_scalar!(
+    "SELECT name FROM locations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    id
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("location"))?;
+  refuse_exclusive(&mut tx, id).await?;
+  let checks = sqlx::query!(
+    r#"DELETE FROM check_locations cl USING checks c
+       WHERE cl.location_id = $1 AND c.id = cl.check_id RETURNING c.id, c.org_id"#,
+    id
+  )
+  .fetch_all(&mut *tx)
+  .await?;
+  for check in &checks {
+    sync_schedules(&mut tx, check.id, FirstRun::Spread).await?;
+  }
+  // Current state, not history: a check no longer runs here, so its state
+  // here must not keep it failing.
+  sqlx::query!("DELETE FROM check_state WHERE location_id = $1", id)
     .execute(&mut *tx)
     .await?;
-  audit::record(&mut *tx, &access, "location.deleted", id, json!({})).await?;
-  publish(&mut *tx, access.org_id, "location.updated", json!({ "locationId": id })).await?;
+  sqlx::query!("DELETE FROM capture_state WHERE location_id = $1", id)
+    .execute(&mut *tx)
+    .await?;
+  sqlx::query!(
+    "UPDATE runner_connections c SET disconnected_at = coalesce(r.last_seen_at, now())
+     FROM runners r WHERE r.id = c.runner_id AND r.location_id = $1 AND c.disconnected_at IS NULL",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE runners SET revoked_at = now() WHERE location_id = $1 AND revoked_at IS NULL",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  let called_off = call_off(&mut tx, id, true, "The location was deleted.").await?;
+  sqlx::query!(
+    "UPDATE locations SET deleted_at = now(), offline_alerted_at = NULL WHERE id = $1",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "location.deleted",
+    id,
+    json!({ "name": name, "checks": checks.len() }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "location.updated",
+    json!({ "locationId": id, "change": "deleted" }),
+  )
+  .await?;
+  for check in &checks {
+    publish(&mut *tx, check.org_id, "check.updated", json!({ "checkId": check.id })).await?;
+  }
   tx.commit().await?;
+  called_off.settle(&state).await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// A check that runs at a location.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationCheck {
+  pub id: Uuid,
+  pub name: String,
+  pub project_id: Uuid,
+  pub enabled: bool,
+  /// It runs nowhere else.
+  pub exclusive: bool,
+}
+
+/// This organization's checks that run at the location, the ones with no
+/// other location first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/checks", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<LocationCheck>)))]
+async fn location_checks(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<LocationCheck>>> {
+  let (_, id) = path;
+  one(&state, access.org_id, id).await?;
+  let checks = sqlx::query_as!(
+    LocationCheck,
+    r#"SELECT c.id, c.name, c.project_id, c.enabled,
+              NOT EXISTS (SELECT 1 FROM check_locations o WHERE o.check_id = c.id AND o.location_id <> $1)
+                AS "exclusive!"
+       FROM check_locations cl JOIN checks c ON c.id = cl.check_id
+       WHERE cl.location_id = $1 AND c.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))
+       ORDER BY 5 DESC, c.name"#,
+    id,
+    access.org_id,
+    access.visible(),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok(Json(checks))
+}
+
+/// What the commands that start a runner need from this server.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerInstall {
+  /// The ferricheck image runners start from (`FERRICHECK_RUNNER_IMAGE`
+  /// on the control plane); absent when the operator named none.
+  pub image: Option<String>,
+  /// The job image sandboxed runners start a container of per job
+  /// (`FERRICHECK_SANDBOX_IMAGE`), when this server knows it.
+  pub sandbox_image: Option<String>,
+  /// The control plane's version; runners older than it are outdated.
+  pub version: String,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/install", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunnerInstall)))]
+async fn install(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<RunnerInstall>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  owned_location(&state, &access, id).await?;
+  Ok(Json(RunnerInstall {
+    image: state.config.runner_image.clone(),
+    sandbox_image: state.config.sandbox_image.clone(),
+    version: CONTROL_PLANE_VERSION.to_owned(),
+  }))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Runner {
   pub id: Uuid,
+  pub location_id: Uuid,
   pub name: String,
+  pub status: RunnerStatus,
   pub version: Option<String>,
   /// Older than the control plane.
   pub outdated: bool,
@@ -558,7 +946,11 @@ pub struct Runner {
   pub in_flight: i32,
   pub online: bool,
   pub last_seen_at: Option<DateTime<Utc>>,
+  /// When its current connection began, while it is online.
+  pub connected_at: Option<DateTime<Utc>>,
   pub created_at: DateTime<Utc>,
+  pub paused_at: Option<DateTime<Utc>>,
+  pub revoked_at: Option<DateTime<Utc>>,
   /// What it last said it can do: job kinds, browsers, slots per resource,
   /// labels, isolation, platform. Absent for a runner of the first
   /// protocol, which takes any job.
@@ -569,6 +961,7 @@ pub struct Runner {
 
 struct RunnerRow {
   id: Uuid,
+  location_id: Uuid,
   name: String,
   version: Option<String>,
   ferridriver_version: Option<String>,
@@ -578,56 +971,124 @@ struct RunnerRow {
   in_flight: i32,
   online: bool,
   last_seen_at: Option<DateTime<Utc>>,
+  connected_at: Option<DateTime<Utc>>,
   created_at: DateTime<Utc>,
+  paused_at: Option<DateTime<Utc>>,
+  revoked_at: Option<DateTime<Utc>>,
   capabilities: Option<serde_json::Value>,
   protocol: i16,
 }
 
 impl From<RunnerRow> for Runner {
   fn from(row: RunnerRow) -> Self {
+    let status = if row.revoked_at.is_some() {
+      RunnerStatus::Revoked
+    } else if row.paused_at.is_some() {
+      RunnerStatus::Paused
+    } else if row.online {
+      RunnerStatus::Online
+    } else if row.last_seen_at.is_some() {
+      RunnerStatus::Offline
+    } else {
+      RunnerStatus::NeverConnected
+    };
     Self {
       outdated: row
         .version
         .as_deref()
         .is_some_and(|version| is_outdated(version, CONTROL_PLANE_VERSION)),
       id: row.id,
+      location_id: row.location_id,
       name: row.name,
+      status,
       version: row.version,
       ferridriver_version: row.ferridriver_version,
       browsers: serde_json::from_value(row.browsers).unwrap_or_default(),
       capacity: row.capacity,
       slots: row.slots,
       in_flight: row.in_flight,
-      online: row.online,
+      online: row.online && row.revoked_at.is_none(),
       last_seen_at: row.last_seen_at,
+      connected_at: row.connected_at.filter(|_| row.online),
       created_at: row.created_at,
+      paused_at: row.paused_at,
+      revoked_at: row.revoked_at,
       capabilities: row.capabilities.and_then(|value| serde_json::from_value(value).ok()),
       protocol: row.protocol,
     }
   }
 }
 
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct RunnerQuery {
+  /// Also list runners revoked in the last 30 days, after the others.
+  #[serde(default)]
+  pub revoked: bool,
+}
+
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<Runner>)))]
+  params(("org" = String, Path), ("id" = Uuid, Path), RunnerQuery), responses((status = 200, body = Vec<Runner>)))]
 async fn list_runners(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
+  Query(query): Query<RunnerQuery>,
 ) -> ApiResult<Json<Vec<Runner>>> {
   let (_, id) = path;
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   let runners = sqlx::query_as!(
     RunnerRow,
-    r#"SELECT id, name, version, ferridriver_version, browsers, capacity, slots, in_flight,
-              coalesce(last_seen_at > now() - interval '2 minutes', false) AS "online!", last_seen_at, created_at,
-              capabilities, protocol
-       FROM runners WHERE location_id = $1 AND revoked_at IS NULL ORDER BY name"#,
-    id
+    r#"SELECT r.id, r.location_id, r.name, r.version, r.ferridriver_version, r.browsers, r.capacity, r.slots,
+              r.in_flight, coalesce(r.last_seen_at > now() - interval '2 minutes', false) AS "online!",
+              r.last_seen_at, c.connected_at AS "connected_at?", r.created_at, r.paused_at, r.revoked_at,
+              r.capabilities, r.protocol
+       FROM runners r
+       LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL
+       WHERE r.location_id = $1
+         AND (r.revoked_at IS NULL OR ($2 AND r.revoked_at > now() - make_interval(days => $3)))
+       ORDER BY r.revoked_at IS NOT NULL, r.revoked_at DESC, r.name"#,
+    id,
+    query.revoked,
+    REVOKED_LISTED_DAYS,
   )
   .fetch_all(&state.db)
   .await?;
   Ok(Json(runners.into_iter().map(Runner::from).collect()))
+}
+
+/// One runner, of a location the caller manages.
+async fn runner(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Runner> {
+  let row = sqlx::query_as!(
+    RunnerRow,
+    r#"SELECT r.id, r.location_id, r.name, r.version, r.ferridriver_version, r.browsers, r.capacity, r.slots,
+              r.in_flight, coalesce(r.last_seen_at > now() - interval '2 minutes', false) AS "online!",
+              r.last_seen_at, c.connected_at AS "connected_at?", r.created_at, r.paused_at, r.revoked_at,
+              r.capabilities, r.protocol
+       FROM runners r
+       LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL
+       WHERE r.id = $1"#,
+    id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("runner"))?;
+  owned_location(state, access, row.location_id).await?;
+  Ok(Runner::from(row))
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Runner)))]
+async fn get_runner(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Runner>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  Ok(Json(runner(&state, &access, id).await?))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -654,33 +1115,113 @@ async fn create_runner(
   let (_, location) = path;
   access.require(Role::Admin)?;
   owned_location(&state, &access, location).await?;
-  let name = non_empty("name", &input.name, 60)?;
+  let name = required("name", &input.name, 60)?;
   let token = new_token(RUNNER_TOKEN_PREFIX);
   let mut tx = state.db.begin().await?;
-  let runner = sqlx::query_as!(
-    RunnerRow,
-    r#"INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3)
-       RETURNING id, name, version, ferridriver_version, browsers, capacity, slots, in_flight, false AS "online!",
-                 last_seen_at, created_at, capabilities, protocol"#,
+  let id = sqlx::query_scalar!(
+    "INSERT INTO runners (location_id, name, token_hash) VALUES ($1, $2, $3) RETURNING id",
     location,
     name,
     hash_token(&token),
   )
   .fetch_one(&mut *tx)
-  .await
-  .map(Runner::from)?;
+  .await?;
   audit::record(
     &mut *tx,
     &access,
     "runner.created",
-    runner.id,
-    json!({ "name": runner.name, "location": location }),
+    id,
+    json!({ "name": name, "location": location }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "runner.updated",
+    json!({ "locationId": location, "runnerId": id, "change": "created" }),
   )
   .await?;
   tx.commit().await?;
+  let runner = runner(&state, &access, id).await?;
   Ok((StatusCode::CREATED, Json(RunnerCreated { runner, token })))
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerPatch {
+  pub name: Option<String>,
+  /// A paused runner stays connected and finishes what it holds, and is
+  /// offered no new work until resumed.
+  pub paused: Option<bool>,
+}
+
+#[utoipa::path(patch, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RunnerPatch, responses((status = 200, body = Runner)))]
+async fn update_runner(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(changes): Json<RunnerPatch>,
+) -> ApiResult<Json<Runner>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let current = runner(&state, &access, id).await?;
+  if current.revoked_at.is_some() {
+    return Err(ApiError::Conflict(
+      "the runner was revoked; add a new one instead".to_owned(),
+    ));
+  }
+  let name = changes
+    .name
+    .as_deref()
+    .map(|name| required("name", name, 60))
+    .transpose()?;
+  let pausing = changes.paused == Some(true) && current.paused_at.is_none();
+  let resuming = changes.paused == Some(false) && current.paused_at.is_some();
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE runners SET name = coalesce($2, name),
+                        paused_at = CASE WHEN $3 THEN now() WHEN $4 THEN NULL ELSE paused_at END
+     WHERE id = $1 AND revoked_at IS NULL",
+    id,
+    name,
+    pausing,
+    resuming,
+  )
+  .execute(&mut *tx)
+  .await?;
+  if resuming {
+    wake_location(&mut *tx, current.location_id).await?;
+  }
+  let change = if pausing {
+    "paused"
+  } else if resuming {
+    "resumed"
+  } else {
+    "renamed"
+  };
+  audit::record(
+    &mut *tx,
+    &access,
+    &format!("runner.{change}"),
+    id,
+    json!({ "name": name, "location": current.location_id }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "runner.updated",
+    json!({ "locationId": current.location_id, "runnerId": id, "change": change }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(Json(runner(&state, &access, id).await?))
+}
+
+/// Revokes the runner's token: its next call is refused, and the jobs it
+/// held go to another runner once their leases lapse. It stays listed as
+/// revoked for 30 days.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
 async fn revoke_runner(
@@ -690,18 +1231,102 @@ async fn revoke_runner(
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
   access.require(Role::Admin)?;
-  let location = sqlx::query_scalar!("SELECT location_id FROM runners WHERE id = $1", id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound("runner"))?;
-  owned_location(&state, &access, location).await?;
+  let current = runner(&state, &access, id).await?;
+  if current.revoked_at.is_some() {
+    return Ok(StatusCode::NO_CONTENT);
+  }
   let mut tx = state.db.begin().await?;
-  sqlx::query!("UPDATE runners SET revoked_at = now() WHERE id = $1", id)
-    .execute(&mut *tx)
-    .await?;
-  audit::record(&mut *tx, &access, "runner.revoked", id, json!({})).await?;
+  sqlx::query!(
+    "UPDATE runners SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
+    id
+  )
+  .execute(&mut *tx)
+  .await?;
+  sqlx::query!(
+    "UPDATE runner_connections SET disconnected_at = coalesce($2, now()) WHERE runner_id = $1 AND disconnected_at IS NULL",
+    id,
+    current.last_seen_at,
+  )
+  .execute(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "runner.revoked",
+    id,
+    json!({ "name": current.name, "location": current.location_id }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "runner.updated",
+    json!({ "locationId": current.location_id, "runnerId": id, "change": "revoked" }),
+  )
+  .await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerConnection {
+  pub connected_at: DateTime<Utc>,
+  /// When it was last heard from, once it went silent; absent while
+  /// connected.
+  pub disconnected_at: Option<DateTime<Utc>>,
+  /// The ferricheck version it ran.
+  pub version: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerConnections {
+  /// The last 30 days, newest first, at most 100.
+  pub items: Vec<RunnerConnection>,
+  /// The share of the last 7 days it was connected, 0 to 1; absent for a
+  /// runner that has never connected.
+  pub online_share7d: Option<f64>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runners/{id}/connections", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunnerConnections)))]
+async fn runner_connections(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<RunnerConnections>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let current = runner(&state, &access, id).await?;
+  let items = sqlx::query_as!(
+    RunnerConnection,
+    "SELECT connected_at, disconnected_at, version FROM runner_connections
+     WHERE runner_id = $1 AND coalesce(disconnected_at, now()) > now() - interval '30 days'
+     ORDER BY connected_at DESC LIMIT 100",
+    id
+  )
+  .fetch_all(&state.db)
+  .await?;
+  // Measured from when it was added, when that is less than a week ago, so
+  // a new runner connected throughout reads 100%.
+  let share = sqlx::query_scalar!(
+    r#"SELECT (coalesce(sum(extract(epoch FROM coalesce(c.disconnected_at, now()) - greatest(c.connected_at, w.since))), 0)
+               / nullif(extract(epoch FROM now() - w.since), 0))::float8 AS share
+       FROM (SELECT greatest(now() - interval '7 days', $2::timestamptz) AS since) w
+       LEFT JOIN runner_connections c ON c.runner_id = $1 AND coalesce(c.disconnected_at, now()) > w.since
+       GROUP BY w.since"#,
+    id,
+    current.created_at,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  Ok(Json(RunnerConnections {
+    items,
+    online_share7d: share
+      .map(|share| share.clamp(0.0, 1.0))
+      .filter(|_| current.last_seen_at.is_some()),
+  }))
 }
 
 /// Due work waiting at a location, grouped by what it needs: the signal an
@@ -813,7 +1438,8 @@ async fn queue(
   let (_, id) = path;
   access.require(Role::Admin)?;
   let visible = sqlx::query_scalar!(
-    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
+    r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND deleted_at IS NULL
+                      AND (org_id IS NULL OR org_id = $2)) AS "e!""#,
     id,
     access.org_id,
     CONTROL_PLANE_LOCATION,

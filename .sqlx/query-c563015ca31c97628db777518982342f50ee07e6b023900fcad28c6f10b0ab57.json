@@ -1,0 +1,217 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.location_id, r.name, r.version, r.ferridriver_version, r.browsers, r.capacity, r.slots,\n              r.in_flight, coalesce(r.last_seen_at > now() - interval '2 minutes', false) AS \"online!\",\n              r.last_seen_at, c.connected_at AS \"connected_at?\", r.created_at, r.paused_at, r.revoked_at,\n              r.capabilities, r.protocol\n       FROM runners r\n       LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL\n       WHERE r.location_id = $1\n         AND (r.revoked_at IS NULL OR ($2 AND r.revoked_at > now() - make_interval(days => $3)))\n       ORDER BY r.revoked_at IS NOT NULL, r.revoked_at DESC, r.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ferridriver_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "ferridriver_version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "browsers",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "capacity",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "capacity"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "slots",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "slots"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "in_flight",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "in_flight"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "online!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "connected_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runner_connections",
+            "name": "connected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "paused_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "paused_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "revoked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "revoked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "capabilities",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "capabilities"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "protocol",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "protocol"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "c563015ca31c97628db777518982342f50ee07e6b023900fcad28c6f10b0ab57"
+}

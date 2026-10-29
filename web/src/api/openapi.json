@@ -2836,6 +2836,16 @@
             }
           },
           {
+            "name": "runner",
+            "in": "query",
+            "description": "Only runs this runner ran.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "flaky",
             "in": "query",
             "description": "Only runs that passed on a retry after a failed attempt.",
@@ -4672,6 +4682,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "description": "Include deleted locations, for naming where past work ran.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4728,11 +4747,47 @@
       }
     },
     "/api/v1/orgs/{org}/locations/{id}": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_get",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Location"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "locations"
         ],
-        "summary": "Removes the location from every check that used it.",
+        "summary": "Deletes the location softly: it leaves every check, picker and list,\nits runners' tokens stop working and the work queued there is called\noff, while reports, suite runs and sessions keep naming it. Refused\nwith `409` while a check runs only here, naming those checks.",
         "operationId": "locations_delete",
         "parameters": [
           {
@@ -4754,7 +4809,8 @@
           }
         ],
         "responses": {
-          "204": {}
+          "204": {},
+          "409": {}
         }
       },
       "patch": {
@@ -4797,6 +4853,86 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Location"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/locations/{id}/checks": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "This organization's checks that run at the location, the ones with no\nother location first.",
+        "operationId": "locations_location_checks",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LocationCheck"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/locations/{id}/install": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_install",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerInstall"
                 }
               }
             }
@@ -4868,6 +5004,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "revoked",
+            "in": "query",
+            "description": "Also list runners revoked in the last 30 days, after the others.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -6465,10 +6610,47 @@
       }
     },
     "/api/v1/orgs/{org}/runners/{id}": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_get_runner",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runner"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "locations"
         ],
+        "summary": "Revokes the runner's token: its next call is refused, and the jobs it\nheld go to another runner once their leases lapse. It stays listed as\nrevoked for 30 days.",
         "operationId": "locations_revoke_runner",
         "parameters": [
           {
@@ -6491,6 +6673,90 @@
         ],
         "responses": {
           "204": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_update_runner",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunnerPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runner"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runners/{id}/connections": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_runner_connections",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerConnections"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -6541,6 +6807,16 @@
           {
             "name": "location",
             "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "runner",
+            "in": "query",
+            "description": "Only runs this runner ran.",
             "required": false,
             "schema": {
               "type": "string",
@@ -16046,6 +16322,8 @@
           "name",
           "region",
           "private",
+          "status",
+          "attention",
           "runnersOnline",
           "runnersTotal",
           "queued",
@@ -16053,10 +16331,13 @@
           "inFlight",
           "versions",
           "outdatedRunners",
+          "checks",
+          "exclusiveChecks",
           "tls",
           "minimumSchedule",
           "desiredMinimum",
-          "isolation"
+          "isolation",
+          "createdAt"
         ],
         "properties": {
           "id": {
@@ -16064,7 +16345,8 @@
             "format": "uuid"
           },
           "slug": {
-            "type": "string"
+            "type": "string",
+            "description": "The location's identifier in the CLI, `deploy` files and the API. It\nnever changes."
           },
           "name": {
             "type": "string"
@@ -16074,6 +16356,13 @@
           },
           "private": {
             "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LocationStatus"
+          },
+          "attention": {
+            "type": "boolean",
+            "description": "The status needs someone: offline while checks run here or its\noffline alert is on, or never connected once that alert went out."
           },
           "runnersOnline": {
             "type": "integer",
@@ -16119,6 +16408,16 @@
             "format": "int64",
             "description": "Online runners older than the control plane."
           },
+          "checks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "This organization's checks that run here."
+          },
+          "exclusiveChecks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the ones with no other location; deleting the location is\nrefused while there are any."
+          },
           "tls": {
             "$ref": "#/components/schemas/TlsOptions",
             "description": "Private locations: the CA bundle and client certificate checks here\nuse when they set none of their own."
@@ -16137,7 +16436,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Since when the location has been reported offline."
+            "description": "Since when the location has been reported offline, or as never having\nhad a runner."
           },
           "minimumSchedule": {
             "$ref": "#/components/schemas/MinimumSchedule",
@@ -16151,6 +16450,56 @@
           "isolation": {
             "$ref": "#/components/schemas/Isolation",
             "description": "The least isolation this pool's workers must give a job that runs\ncustomer code (suites, sessions, and every job with a browser): a\nworker isolating less is never offered one. Always `sandbox` on a\npublic pool, which every organization shares."
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Set on a deleted location, listed only when asked for with\n`deleted=true`, so history can still name it."
+          }
+        }
+      },
+      "LocationCheck": {
+        "type": "object",
+        "description": "A check that runs at a location.",
+        "required": [
+          "id",
+          "name",
+          "projectId",
+          "enabled",
+          "exclusive"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "exclusive": {
+            "type": "boolean",
+            "description": "It runs nowhere else."
           }
         }
       },
@@ -16167,7 +16516,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Derived from the name when absent. It never changes afterwards."
           },
           "region": {
             "type": "string"
@@ -16244,6 +16594,13 @@
                 "type": "null"
               }
             ]
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Pausing skips the location's scheduled checks without alerting,\ncalls off the work queued there, and refuses on-demand work with\n`409 location_paused`. Its runners stay connected and finish what\nthey hold."
           }
         }
       },
@@ -16264,6 +16621,16 @@
               }
             }
           }
+        ]
+      },
+      "LocationStatus": {
+        "type": "string",
+        "description": "A location's state, one word for every screen.",
+        "enum": [
+          "never_connected",
+          "online",
+          "offline",
+          "paused"
         ]
       },
       "LoginRequest": {
@@ -20916,7 +21283,9 @@
         "type": "object",
         "required": [
           "id",
+          "locationId",
           "name",
+          "status",
           "outdated",
           "browsers",
           "capacity",
@@ -20931,8 +21300,15 @@
             "type": "string",
             "format": "uuid"
           },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "name": {
             "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunnerStatus"
           },
           "version": {
             "type": [
@@ -20982,8 +21358,30 @@
             ],
             "format": "date-time"
           },
+          "connectedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its current connection began, while it is online."
+          },
           "createdAt": {
             "type": "string",
+            "format": "date-time"
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "capabilities": {
@@ -21001,6 +21399,56 @@
             "type": "integer",
             "format": "int32",
             "description": "The runner protocol it speaks."
+          }
+        }
+      },
+      "RunnerConnection": {
+        "type": "object",
+        "required": [
+          "connectedAt"
+        ],
+        "properties": {
+          "connectedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disconnectedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last heard from, once it went silent; absent while\nconnected."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ferricheck version it ran."
+          }
+        }
+      },
+      "RunnerConnections": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunnerConnection"
+            },
+            "description": "The last 30 days, newest first, at most 100."
+          },
+          "onlineShare7d": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The share of the last 7 days it was connected, 0 to 1; absent for a\nrunner that has never connected."
           }
         }
       },
@@ -21030,6 +21478,62 @@
             "type": "string"
           }
         }
+      },
+      "RunnerInstall": {
+        "type": "object",
+        "description": "What the commands that start a runner need from this server.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ferricheck image runners start from (`FERRICHECK_RUNNER_IMAGE`\non the control plane); absent when the operator named none."
+          },
+          "sandboxImage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The job image sandboxed runners start a container of per job\n(`FERRICHECK_SANDBOX_IMAGE`), when this server knows it."
+          },
+          "version": {
+            "type": "string",
+            "description": "The control plane's version; runners older than it are outdated."
+          }
+        }
+      },
+      "RunnerPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A paused runner stays connected and finishes what it holds, and is\noffered no new work until resumed."
+          }
+        }
+      },
+      "RunnerStatus": {
+        "type": "string",
+        "description": "A runner's state, in the same words as a location's.",
+        "enum": [
+          "never_connected",
+          "online",
+          "offline",
+          "paused",
+          "revoked"
+        ]
       },
       "ScimToken": {
         "type": "object",

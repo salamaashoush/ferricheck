@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE locations SET deleted_at = now(), offline_alerted_at = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ff1dcd9bea4c0fa22fdb9f92c196e1b8afffbed3a26bb06a91f35e64e70cb91a"
+}

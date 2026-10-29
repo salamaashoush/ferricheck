@@ -45,8 +45,9 @@ pub async fn run_scheduler(state: AppState) {
 }
 
 /// Moves each due schedule forward by its interval and queues a job for it,
-/// unless the previous one for that check and location is still queued or
-/// running: a location with no runner must not pile up work. A retry
+/// unless its location is paused or the previous one for that check and
+/// location is still queued or running: a location with no runner must not
+/// pile up work. A retry
 /// running at another location counts for the location it is judged for.
 /// Each job must start within one interval of being queued; one that did
 /// not is about to be recorded as not run and holds up nothing.
@@ -76,7 +77,10 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
        SELECT m.org_id, m.check_id, m.location_id, 'run', 'schedule',
               greatest(m.due_at, now()) + make_interval(secs => m.interval_seconds)
        FROM moved m
-       WHERE m.enabled AND NOT EXISTS (
+       -- A paused location skips its turn: nothing queued, nothing judged.
+       WHERE m.enabled
+         AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = m.location_id AND l.paused_at IS NOT NULL)
+         AND NOT EXISTS (
          SELECT 1 FROM jobs j
          WHERE j.check_id = m.check_id AND coalesce(j.judged_location_id, j.location_id) = m.location_id
            AND j.status IN ('queued', 'offered', 'leased')

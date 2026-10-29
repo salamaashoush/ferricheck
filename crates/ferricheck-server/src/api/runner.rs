@@ -30,6 +30,7 @@ use uuid::Uuid;
 use crate::api::checks::{EnvOverride, TRIAL_ENV};
 use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, RUNNER_LEASE};
 use crate::crypto::{hash_token, new_token};
+use crate::engine::locations::connected;
 use crate::engine::record::{RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -154,7 +155,7 @@ impl FromRequestParts<AppState> for RunnerAuth {
     }
     let row = sqlx::query!(
       "SELECT r.id, r.location_id, l.org_id FROM runners r JOIN locations l ON l.id = r.location_id
-       WHERE r.token_hash = $1 AND r.revoked_at IS NULL",
+       WHERE r.token_hash = $1 AND r.revoked_at IS NULL AND l.deleted_at IS NULL",
       hash_token(token),
     )
     .fetch_optional(&state.db)
@@ -251,10 +252,12 @@ fn validate(capabilities: &Capabilities) -> ApiResult<()> {
 /// telling whether any runner at its location can run a job.
 async fn advertise(state: &AppState, runner: RunnerAuth, version: &str, capabilities: &Capabilities) -> ApiResult<()> {
   let slots = capabilities.slots.cpu;
-  sqlx::query!(
-    "UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
-                        ferridriver_version = $6, browsers = $7, capabilities = $8, protocol = $9
-     WHERE id = $1",
+  let before = sqlx::query!(
+    r#"UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
+                          ferridriver_version = $6, browsers = $7, capabilities = $8, protocol = $9
+       WHERE id = $1
+       RETURNING old.last_seen_at AS "previous?",
+                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes' AS "reconnected!""#,
     runner.runner,
     version,
     i32::try_from(slots.free).unwrap_or(i32::MAX),
@@ -265,8 +268,21 @@ async fn advertise(state: &AppState, runner: RunnerAuth, version: &str, capabili
     serde_json::to_value(capabilities).map_err(anyhow::Error::from)?,
     i16::try_from(PROTOCOL_VERSION).unwrap_or(i16::MAX),
   )
-  .execute(&state.db)
+  .fetch_one(&state.db)
   .await?;
+  // Calling in after two minutes of silence, or for the first time, starts
+  // a connection the runner's page lists.
+  if before.reconnected {
+    connected(
+      state,
+      runner.runner,
+      runner.org,
+      runner.location,
+      version,
+      before.previous,
+    )
+    .await?;
+  }
   Ok(())
 }
 
@@ -309,10 +325,12 @@ async fn claim_first_protocol(
   runner: RunnerAuth,
   request: &ClaimRequest,
 ) -> ApiResult<Json<ClaimResponse>> {
-  sqlx::query!(
-    "UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
-                        ferridriver_version = $6, browsers = $7, capabilities = NULL, protocol = 1
-     WHERE id = $1",
+  let before = sqlx::query!(
+    r#"UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
+                          ferridriver_version = $6, browsers = $7, capabilities = NULL, protocol = 1
+       WHERE id = $1
+       RETURNING old.last_seen_at AS "previous?",
+                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes' AS "reconnected!""#,
     runner.runner,
     request.version,
     i32::try_from(request.capacity).unwrap_or(i32::MAX),
@@ -321,8 +339,19 @@ async fn claim_first_protocol(
     request.ferridriver.as_deref(),
     serde_json::to_value(&request.browsers).map_err(anyhow::Error::from)?,
   )
-  .execute(&state.db)
+  .fetch_one(&state.db)
   .await?;
+  if before.reconnected {
+    connected(
+      state,
+      runner.runner,
+      runner.org,
+      runner.location,
+      &request.version,
+      before.previous,
+    )
+    .await?;
+  }
   let cancelled = renew(state, runner, &request.in_flight).await?;
   let capacity = request.capacity.min(MAX_JOBS_PER_CLAIM);
   let anything = first_protocol_capabilities(capacity);
@@ -517,6 +546,11 @@ async fn take(
            AND ($2::uuid IS NULL OR j.org_id = $2)
            AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $10, $11, $12, $13)
            AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $12)
+           -- A paused location or runner is offered nothing; the runner
+           -- stays parked on the location's wakeups until it is resumed.
+           AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
+                           AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))
+           AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND r.paused_at IS NOT NULL)
        ),
        ranked AS (
          SELECT id, resource,
