@@ -136,7 +136,11 @@ export function DataTable<T>({
   // which would stop the header sticking to the viewport, and inline-size
   // containment keeps a wide table from widening the page. Below `md` the
   // table scrolls sideways instead, and nothing sticks.
-  const frame = cn("overflow-x-auto bg-card md:overflow-x-clip md:contain-inline-size", !bare && "rounded-lg border");
+  // Positioned, so absolutely placed content (an sr-only header) scrolls with the frame instead of widening the page.
+  const frame = cn(
+    "relative overflow-x-auto bg-card md:overflow-x-clip md:contain-inline-size",
+    !bare && "rounded-lg border",
+  );
   if (error) {
     return (
       <div className={frame}>
