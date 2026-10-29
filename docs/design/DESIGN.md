@@ -960,13 +960,17 @@ modal.
 - **PageHeader**: `title` (`type-title`), `lead` (status dot or icon before
   the title), `badge`, `meta` (array, 12px gaps, no separator dots),
   `description` (`type-prose`), `actions`. 32px under it. On mobile actions
-  wrap under the title; the title wraps, never truncates.
+  wrap under the title, and wrap among themselves within the page width, so
+  a header never widens the page; the title wraps, never truncates.
 - **Section**: `title` (`type-heading`), `description`, `actions` beside
   the heading, children; 40px between sections. The only way to put a
   heading above a block on list and detail pages.
 - **StatStrip / Stat**: label, value (`type-stat`), optional `sub` line and
   sparkline; `tone` only for `bad` or `warn` when the value itself is the
-  problem. One bordered strip divided by 1px lines; two-up on mobile.
+  problem. One bordered strip divided by 1px lines; two-up on mobile, the
+  whole strip in one row at `lg` up to five. Cells wrap and grow, so a
+  last row the count does not fill (five two-up) is shared by its cells,
+  never left with an empty one.
 - **Panel**: a bordered `card` surface for a block that is not a table.
 - **KeyValue**, **CodeBlock**: see below.
 
@@ -1020,7 +1024,8 @@ reasoning for them are in research.md section 12.
   count, the actions as `sm` outline buttons, a clear button), so
   selecting never moves the rows.
 - **Narrow screens.** Below `md` the frame scrolls sideways and nothing
-  sticks.
+  sticks; the `grow` column keeps 160px so names stay readable instead of
+  shrinking to a few letters.
 
 ### Detail sheet
 
@@ -1119,7 +1124,10 @@ is in the URL (`?entry=`), so a link lands on it.
   degraded, failed bars with a max bar width of 12px), `VitalsChart`. Three
   to four horizontal gridlines, no vertical ones, y-axis units in one unit per
   axis, x labels sparse, tooltip with absolute time and tabular values,
-  legend in the Section's actions slot.
+  legend in the Section's actions slot. Y ticks are explicit: three or four
+  intervals from zero on a 1, 2, 2.5 or 5 step, so every label is distinct
+  and round ("0 ms, 1 ms, 2 ms, 3 ms"; "0, 2,000, 4,000"), never left to
+  the chart library's fractional steps.
 
 ### Feedback
 

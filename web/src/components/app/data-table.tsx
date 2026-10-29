@@ -257,7 +257,8 @@ export function DataTable<T>({
                           column.align === "end" && "text-right tabular-nums",
                           column.hideBelow && HIDE[column.hideBelow],
                           column.width,
-                          column.grow && "w-full max-w-0 truncate",
+                          // Below md the frame scrolls sideways, so the name keeps a readable width rather than shrinking to nothing.
+                          column.grow && "w-full max-w-0 min-w-40 truncate md:min-w-0",
                           column.className,
                         )}
                       >
