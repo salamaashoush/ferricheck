@@ -168,6 +168,7 @@ export type CheckValues = {
   tcp: { host: string; port: number; send: string; assertions: Assertion[] };
   browser: {
     script: string;
+    style: ScriptStyle;
     /** At least one; a check with several runs every test on each. */
     browsers: BrowserName[];
     capture: CapturePolicy;
@@ -210,13 +211,21 @@ export function newStep(index: number): StepValues {
   };
 }
 
-const SCRIPT = `import { test, expect } from '@ferridriver/test';
+export type ScriptStyle = Schemas["ScriptStyle"];
+
+/** What a new check's editor starts with, in each style. */
+export const STARTER_SCRIPTS: Record<ScriptStyle, string> = {
+  script: `await page.goto('https://example.com/');
+await expect(page).toHaveTitle(/Example/);
+`,
+  test: `import { test, expect } from '@ferridriver/test';
 
 test('home page loads', async ({ page }) => {
   await page.goto('https://example.com/');
   await expect(page).toHaveTitle(/Example/);
 });
-`;
+`,
+};
 
 export const BODILESS = ["GET", "HEAD"];
 
@@ -296,7 +305,8 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     },
     tcp: { host: "", port: 443, send: "", assertions: [] },
     browser: {
-      script: SCRIPT,
+      script: STARTER_SCRIPTS.script,
+      style: "script",
       browsers: ["chromium"],
       capture: CAPTURE,
       context: emptyContext(),
@@ -427,6 +437,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
   if (check.kind === "browser")
     values.browser = {
       script: check.config.script,
+      style: check.config.style ?? "test",
       browsers:
         check.config.browsers && check.config.browsers.length > 0
           ? check.config.browsers
@@ -588,6 +599,7 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
         kind: "browser",
         config: {
           script: values.browser.script,
+          style: values.browser.style === "test" ? undefined : values.browser.style,
           browser: values.browser.browsers[0] ?? "chromium",
           browsers: values.browser.browsers.length > 1 ? values.browser.browsers : undefined,
           capture: values.browser.capture,

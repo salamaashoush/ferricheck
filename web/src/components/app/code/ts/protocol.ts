@@ -1,4 +1,7 @@
-export type Request = { id: number; text: string } & (
+/** Which globals the script sees: a test file's, or a plain script's. */
+export type ScriptStyle = "test" | "script";
+
+export type Request = { id: number; text: string; style: ScriptStyle } & (
   | { kind: "completions"; pos: number }
   | { kind: "details"; pos: number; name: string }
   | { kind: "quickInfo"; pos: number }

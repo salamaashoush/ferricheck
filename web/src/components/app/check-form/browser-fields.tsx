@@ -10,9 +10,9 @@ import { CodeEditor } from "#/components/app/code/code-editor";
 import { withForm } from "#/components/app/form";
 import { ContextFields } from "#/components/app/check-form/context-fields";
 import { Errors } from "#/components/app/check-form/shared";
-import { defaults } from "#/components/app/check-form/values";
-import type { BrowserName, CaptureMode } from "#/components/app/check-form/values";
-import { MultiSegmentedControl } from "#/components/app/toolbar";
+import { STARTER_SCRIPTS, defaults } from "#/components/app/check-form/values";
+import type { BrowserName, CaptureMode, ScriptStyle } from "#/components/app/check-form/values";
+import { MultiSegmentedControl, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "#/components/ui/command";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
@@ -96,6 +96,11 @@ export function DevicePicker({ value, onChange }: { value: string; onChange: (de
   );
 }
 
+const STYLES: { value: ScriptStyle; label: string }[] = [
+  { value: "script", label: "Plain script" },
+  { value: "test", label: "Test file" },
+];
+
 const BROWSERS: { value: BrowserName; label: string }[] = [
   { value: "chromium", label: "Chromium" },
   { value: "firefox", label: "Firefox" },
@@ -108,7 +113,7 @@ export const BrowserFields = withForm({
     org: "",
     variables: [] as readonly string[],
     secretNames: [] as readonly string[],
-    scriptExtensions: [] as Extension,
+    scriptExtensions: { test: [], script: [] } as Record<ScriptStyle, Extension>,
     onRun: undefined as (() => void) | undefined,
     record: undefined as ReactNode,
   },
@@ -154,37 +159,66 @@ export const BrowserFields = withForm({
           </form.Field>
         </div>
 
-        <form.Field name="browser.script">
-          {(field) => (
-            <Field>
-              <div className="flex items-baseline justify-between gap-2">
-                <FieldLabel htmlFor="script">Script</FieldLabel>
-                <span className="flex items-center gap-3">
-                  <span className="type-meta text-faint">
-                    {onRun ? "⌘↵ runs a test" : "Playwright's API, run by ferridriver"}
-                  </span>
-                  {record}
-                </span>
-              </div>
-              <CodeEditor
-                id="script"
-                language="typescript"
-                value={field.state.value}
-                onChange={field.handleChange}
-                variables={variables}
-                secrets={secretNames}
-                extensions={scriptExtensions}
-                onRun={onRun}
-                aria-invalid={field.state.meta.errors.length > 0}
-                className="h-[30rem]"
-              />
-              <FieldDescription>
-                Playwright specs run unchanged. Read secrets and variables with <code>process.env.NAME</code>; type{" "}
-                <code>process.env.</code> to list them. For a sign-in behind an authenticator app, store its key as a
-                secret and fill <code>totp(process.env.MFA_SECRET)</code>, imported from <code>@ferridriver/test</code>.
-              </FieldDescription>
-              <Errors meta={field.state.meta} />
-            </Field>
+        <form.Field name="browser.style">
+          {(style) => (
+            <form.Field name="browser.script">
+              {(field) => (
+                <Field>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-3">
+                      <FieldLabel htmlFor="script">Script</FieldLabel>
+                      <SegmentedControl
+                        label="Script style"
+                        size="sm"
+                        items={STYLES}
+                        value={style.state.value}
+                        onChange={(next) => {
+                          // A starter nobody has edited follows the style.
+                          if (field.state.value === STARTER_SCRIPTS[style.state.value]) {
+                            field.handleChange(STARTER_SCRIPTS[next]);
+                          }
+                          style.handleChange(next);
+                        }}
+                      />
+                    </span>
+                    <span className="flex items-center gap-3">
+                      <span className="type-meta text-faint">
+                        {onRun ? "⌘↵ runs a test" : "Playwright's API, run by ferridriver"}
+                      </span>
+                      {record}
+                    </span>
+                  </div>
+                  <CodeEditor
+                    id="script"
+                    aria-label="Script"
+                    language="typescript"
+                    value={field.state.value}
+                    onChange={field.handleChange}
+                    variables={variables}
+                    secrets={secretNames}
+                    extensions={scriptExtensions[style.state.value]}
+                    onRun={onRun}
+                    aria-invalid={field.state.meta.errors.length > 0}
+                    className="h-[30rem]"
+                  />
+                  <FieldDescription>
+                    {style.state.value === "script" ? (
+                      <>
+                        The steps alone, as you would paste them: <code>page</code>, <code>expect</code> and{" "}
+                        <code>test.step()</code> are in scope and every call is a step of the run.
+                      </>
+                    ) : (
+                      <>Playwright specs run unchanged, each test a result of the run.</>
+                    )}{" "}
+                    Read secrets and variables with <code>process.env.NAME</code>; type <code>process.env.</code> to
+                    list them. Record numbers and notes on the run with <code>check.metric()</code> and{" "}
+                    <code>check.note()</code>. For a sign-in behind an authenticator app, store its key as a secret and
+                    fill <code>totp(process.env.MFA_SECRET)</code>, imported from <code>@ferridriver/test</code>.
+                  </FieldDescription>
+                  <Errors meta={field.state.meta} />
+                </Field>
+              )}
+            </form.Field>
           )}
         </form.Field>
 

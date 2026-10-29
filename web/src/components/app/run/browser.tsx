@@ -7,7 +7,16 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { Panel } from "#/components/app/page";
 import { PHASES, Redacted, SourceFrame, size } from "#/components/app/run/common";
-import type { ConsoleEntry, Frame, FrameUrl, NetworkEntry, PageError, Step } from "#/components/app/run/types";
+import type {
+  ConsoleEntry,
+  Frame,
+  FrameUrl,
+  NetworkEntry,
+  PageError,
+  ScriptMetric,
+  ScriptNote,
+  Step,
+} from "#/components/app/run/types";
 import { Button } from "#/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { ms } from "#/lib/format";
@@ -288,7 +297,9 @@ export function StepList({
                     <Redacted text={step.title} />
                   </span>
                   <span className="type-meta text-faint">
-                    {step.children?.length ?? 0} actions
+                    {step.children?.length || step.line == null
+                      ? `${step.children?.length ?? 0} actions`
+                      : `line ${step.line}`}
                     {requests && <>, {requests.length} requests</>}
                     {failedRequests > 0 && <span className="text-bad-foreground">, {failedRequests} failed</span>}
                   </span>
@@ -556,6 +567,36 @@ export function NetworkWaterfall({
         />
       }
     />
+  );
+}
+
+/** What the script recorded with `check.metric` and `check.note`. */
+export function Recorded({ metrics, notes }: { metrics: ScriptMetric[]; notes: ScriptNote[] }) {
+  const rows = [
+    ...metrics.map((m) => ({
+      test: m.test,
+      name: m.name,
+      value: `${m.value.toLocaleString()}${m.unit ? ` ${m.unit}` : ""}`,
+      numeric: true,
+    })),
+    ...notes.map((n) => ({ test: n.test, name: n.name, value: n.value, numeric: false })),
+  ];
+  return (
+    <Panel>
+      <dl className="divide-y">
+        {rows.map((row, i) => (
+          <div key={i} className="flex items-baseline gap-3 px-4 py-2">
+            <dt className="min-w-0 flex-1 truncate text-muted-foreground">
+              {row.test && <span className="mr-1.5 text-faint">{row.test} ›</span>}
+              <Redacted text={row.name} />
+            </dt>
+            <dd className={cn("min-w-0 text-right break-words", row.numeric && "tabular-nums")}>
+              <Redacted text={row.value} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
   );
 }
 

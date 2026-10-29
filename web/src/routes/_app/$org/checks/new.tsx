@@ -80,10 +80,12 @@ function NewCheck() {
   }
   if (draft?.script) {
     initial.browser.script = draft.script;
+    initial.browser.style = "script";
     initial.name = draft.goal.slice(0, 80);
   }
   if (recording?.spec) {
     initial.browser.script = recording.spec;
+    initial.browser.style = recording.style;
     initial.name = `Journey on ${new URL(recording.url).host}`;
     initial.browser.context.device = recording.device ?? "";
     initial.browser.context.viewportWidth = recording.viewport?.width;

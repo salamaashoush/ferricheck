@@ -2,7 +2,13 @@
 import { createSystem, createVirtualTypeScriptEnvironment } from "@typescript/vfs";
 import type { VirtualTypeScriptEnvironment } from "@typescript/vfs";
 import ts from "typescript";
-import type { Request, Response, WorkerCompletion, WorkerDiagnostic } from "#/components/app/code/ts/protocol";
+import type {
+  Request,
+  Response,
+  ScriptStyle,
+  WorkerCompletion,
+  WorkerDiagnostic,
+} from "#/components/app/code/ts/protocol";
 
 const FILE = "/check.spec.ts";
 
@@ -34,29 +40,52 @@ const OPTIONS: ts.CompilerOptions = {
   skipLibCheck: true,
   noEmit: true,
   allowImportingTsExtensions: true,
+  // A plain script has no import or export, and is still a module: its
+  // top-level `await` is how every step is written.
+  moduleDetection: ts.ModuleDetectionKind.Force,
 };
 
-let env: Promise<VirtualTypeScriptEnvironment> | undefined;
+type Types = {
+  files: { path: string; content: string }[];
+  globals: Record<ScriptStyle, string[]>;
+};
 
-async function loadEnvironment(): Promise<VirtualTypeScriptEnvironment> {
-  env ??= (async () => {
-    const files = new Map<string, string>();
-    for (const [path, content] of Object.entries(LIBS)) files.set(`/${path.split("/").pop()}`, content);
-    const response = await fetch("/api/v1/editor/types");
-    if (response.ok) {
-      const types = (await response.json()) as { files: { path: string; content: string }[] };
-      for (const file of types.files) files.set(`/${file.path}`, file.content);
-    }
-    // ferridriver runs Playwright specs unchanged, so either import resolves.
-    files.set("/node_modules/@playwright/test/index.d.ts", "export * from '@ferridriver/test';\n");
-    // The file system treats empty contents as a missing file.
-    files.set(FILE, " ");
-    return createVirtualTypeScriptEnvironment(createSystem(files), [FILE], ts, OPTIONS);
-  })();
-  // A failed start (the types request, say) is retried on the next request.
-  env.catch(() => {
-    env = undefined;
-  });
+let types: Promise<Types> | undefined;
+const environments = new Map<ScriptStyle, Promise<VirtualTypeScriptEnvironment>>();
+
+function loadTypes(): Promise<Types> {
+  types ??= fetch("/api/v1/editor/types").then(async (response) =>
+    response.ok ? ((await response.json()) as Types) : { files: [], globals: { test: [], script: [] } },
+  );
+  return types;
+}
+
+/**
+ * One environment per style: the globals a style sees are part of the
+ * program, as root files beside the script.
+ */
+async function loadEnvironment(style: ScriptStyle): Promise<VirtualTypeScriptEnvironment> {
+  let env = environments.get(style);
+  if (!env) {
+    env = (async () => {
+      const files = new Map<string, string>();
+      for (const [path, content] of Object.entries(LIBS)) files.set(`/${path.split("/").pop()}`, content);
+      const loaded = await loadTypes();
+      for (const file of loaded.files) files.set(`/${file.path}`, file.content);
+      // ferridriver runs Playwright specs unchanged, so either import resolves.
+      files.set("/node_modules/@playwright/test/index.d.ts", "export * from '@ferridriver/test';\n");
+      // The file system treats empty contents as a missing file.
+      files.set(FILE, " ");
+      const globals = (loaded.globals[style] ?? []).map((path) => `/${path}`).filter((path) => files.has(path));
+      return createVirtualTypeScriptEnvironment(createSystem(files), [FILE, ...globals], ts, OPTIONS);
+    })();
+    environments.set(style, env);
+    // A failed start (the types request, say) is retried on the next request.
+    env.catch(() => {
+      environments.delete(style);
+      types = undefined;
+    });
+  }
   return env;
 }
 
@@ -146,7 +175,7 @@ function diagnostics(environment: VirtualTypeScriptEnvironment): WorkerDiagnosti
 }
 
 async function handle(request: Request): Promise<Response["result"]> {
-  const environment = await loadEnvironment();
+  const environment = await loadEnvironment(request.style);
   sync(environment, request.text);
   switch (request.kind) {
     case "completions":

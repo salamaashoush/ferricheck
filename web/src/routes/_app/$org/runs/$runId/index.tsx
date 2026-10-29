@@ -7,6 +7,7 @@ import { Panel, Section } from "#/components/app/page";
 import { Timings } from "#/components/app/run-result";
 import { AccessibilityEvidence } from "#/components/app/run/accessibility";
 import { AssertionTable, TlsDetails } from "#/components/app/run/http";
+import { Recorded } from "#/components/app/run/browser";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import { Tests } from "#/components/app/run-result";
 import { BrowserEvidence, HeartbeatEvidence, HttpEvidence, PerformanceEvidence } from "./-evidence";
@@ -39,19 +40,30 @@ function ResultTab() {
     switch (run.checkKind) {
       case "browser":
         return (
-          <BrowserEvidence
-            run={run}
-            network={page.network}
-            script={page.script}
-            frameUrl={page.frameUrl}
-            screenshot={page.screenshot && page.artifactUrl(page.screenshot.name)}
-            selected={search.step}
-            atMs={search.t}
-            onNavigate={(step, t) =>
-              void navigate({ search: (prev) => ({ ...prev, step, t }), replace: true, resetScroll: false })
-            }
-            recordedTests={(page.tests?.length ?? 0) > 0}
-          />
+          <>
+            <BrowserEvidence
+              run={run}
+              network={page.network}
+              script={page.script}
+              frameUrl={page.frameUrl}
+              screenshot={page.screenshot && page.artifactUrl(page.screenshot.name)}
+              selected={search.step}
+              atMs={search.t}
+              onNavigate={(step, t) =>
+                void navigate({ search: (prev) => ({ ...prev, step, t }), replace: true, resetScroll: false })
+              }
+              recordedTests={(page.tests?.length ?? 0) > 0}
+            />
+            {((detail.metrics?.length ?? 0) > 0 || (detail.notes?.length ?? 0) > 0) && (
+              <Section
+                id="recorded"
+                title="Recorded by the script"
+                description="What check.metric() and check.note() recorded."
+              >
+                <Recorded metrics={detail.metrics ?? []} notes={detail.notes ?? []} />
+              </Section>
+            )}
+          </>
         );
       case "http":
         return (

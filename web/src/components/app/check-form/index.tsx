@@ -55,7 +55,7 @@ import { Spinner } from "#/components/ui/spinner";
 export { defaults, fromCheck } from "#/components/app/check-form/values";
 export type { CheckValues } from "#/components/app/check-form/values";
 
-const SCRIPT_INTELLIGENCE = typescriptIntelligence();
+const SCRIPT_INTELLIGENCE = { test: typescriptIntelligence("test"), script: typescriptIntelligence("script") };
 
 const TARGET: Record<CheckKind, { title: string; description: string }> = {
   http: { title: "Request", description: "The request to send, and what the response must satisfy." },
