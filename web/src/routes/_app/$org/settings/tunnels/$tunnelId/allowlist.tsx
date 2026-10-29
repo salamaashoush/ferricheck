@@ -19,7 +19,7 @@ function AllowlistTab() {
   const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
   if (admin && !tunnel.closedAt) return <Allowlist org={org} tunnel={tunnel} />;
   return (
-    <SettingsCard id="allowlist" title="Allowlist" description="What jobs may reach through the tunnel.">
+    <SettingsCard id="allowlist" title="Allowed hosts and ports" description="What jobs may reach through the tunnel.">
       {tunnel.allowlist.length > 0 ? (
         <ul className="flex flex-col gap-1">
           {tunnel.allowlist.map((entry) => (

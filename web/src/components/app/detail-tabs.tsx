@@ -74,8 +74,12 @@ export function DetailTabs({
     const mark = sentinel.current;
     const bar = mark?.nextElementSibling;
     if (!mark || !bar) return;
-    const stuckAt = parseFloat(getComputedStyle(bar).top) || 0;
-    const threshold = mark.getBoundingClientRect().top + window.scrollY - stuckAt;
+    const style = getComputedStyle(bar);
+    const threshold =
+      mark.getBoundingClientRect().top +
+      window.scrollY +
+      (parseFloat(style.marginTop) || 0) -
+      (parseFloat(style.top) || 0);
     if (window.scrollY > threshold) window.scrollTo({ top: threshold, behavior: "instant" });
   };
 

@@ -211,7 +211,7 @@ export function Allowlist({ org, tunnel }: { org: string; tunnel: Tunnel }) {
   return (
     <SettingsCard
       id="allowlist"
-      title="Allowlist"
+      title="Allowed hosts and ports"
       description="What jobs may reach through the tunnel; anything else is refused before it leaves ferricheck. Connected agents learn a change at once."
       hint="Saved entries show as ferricheck reads them. An empty allowlist reaches nothing."
       save={{ dirty, pending: save.isPending, onSave: () => save.mutate(undefined), label: "Save allowlist" }}

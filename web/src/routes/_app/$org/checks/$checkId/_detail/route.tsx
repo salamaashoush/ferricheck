@@ -247,14 +247,14 @@ function CheckDetail() {
         />
       </Section>
 
-      <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-8 lg:grid-cols-2">
+      <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-6 lg:grid-cols-2">
         <div>
           <Section id="latency" title="Response time" actions={<ChartLegend items={latencyLegend(check.degradedMs)} />}>
             <Panel className="px-2 pt-3 pb-1">
               {stats.data ? (
-                <LatencyChart series={stats.data.series} daily={daily} budget={check.degradedMs} />
+                <LatencyChart series={stats.data.series} daily={daily} budget={check.degradedMs} className="h-44" />
               ) : (
-                <Skeleton className="h-52" />
+                <Skeleton className="h-44" />
               )}
             </Panel>
           </Section>
@@ -263,9 +263,9 @@ function CheckDetail() {
           <Section id="outcomes" title="Runs" actions={<ChartLegend items={runsLegend} />}>
             <Panel className="px-2 pt-3 pb-1">
               {stats.data ? (
-                <RunsChart series={stats.data.series} daily={daily} className="h-52" />
+                <RunsChart series={stats.data.series} daily={daily} className="h-44" />
               ) : (
-                <Skeleton className="h-52" />
+                <Skeleton className="h-44" />
               )}
             </Panel>
           </Section>
@@ -280,29 +280,25 @@ function CheckDetail() {
         </Section>
       )}
 
-      <Section
-        id="uptime"
-        title="Uptime, 90 days"
-        actions={
-          history.data && (
+      <Panel className="mt-6 p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="type-subheading">Uptime, 90 days</h2>
+          {history.data && (
             <span className="text-muted-foreground tabular-nums">{percent(history.data.total.uptime)}</span>
-          )
-        }
-      >
-        <Panel className="p-4">
-          {history.data ? (
-            <>
-              <UptimeBars days={days} />
-              <div className="mt-2 flex justify-between type-meta text-faint">
-                <span>90 days ago</span>
-                <span>Today</span>
-              </div>
-            </>
-          ) : (
-            <Skeleton className="h-8" />
           )}
-        </Panel>
-      </Section>
+        </div>
+        {history.data ? (
+          <>
+            <UptimeBars days={days} />
+            <div className="mt-2 flex justify-between type-meta text-faint">
+              <span>90 days ago</span>
+              <span>Today</span>
+            </div>
+          </>
+        ) : (
+          <Skeleton className="h-8" />
+        )}
+      </Panel>
 
       <DetailTabs
         label="Check"

@@ -1,4 +1,4 @@
-import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
+import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Server } from "lucide-react";
@@ -149,15 +149,6 @@ function LocationDetail() {
             icon={Server}
             title="No runners yet"
             description="A runner is a process you start inside your network. It connects out to ferricheck and takes this location's work."
-            action={
-              manage && (
-                <Button asChild size="sm">
-                  <Link to="/$org/settings/locations/$locationId/runners/new" params={params}>
-                    Add a runner
-                  </Link>
-                </Button>
-              )
-            }
           />
         </Panel>
       ) : (

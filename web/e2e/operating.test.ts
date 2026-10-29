@@ -69,7 +69,7 @@ test("a private location can require sandboxes for its customer code", async ({ 
   await dialog.getByRole("button", { name: "Create location" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a runner" })).toBeVisible();
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Office network" }).click();
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Location" }).getByRole("link", { name: "Settings" }).click();
 
   // A boolean that takes effect at once saves as it changes.
   const isolation = page.getByRole("region", { name: "Isolation" });

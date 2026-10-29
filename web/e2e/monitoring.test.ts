@@ -45,7 +45,9 @@ test("a published status page shows its components", async ({ page }) => {
   await page.getByRole("button", { name: "New status page" }).first().click();
   await page.getByRole("dialog").getByLabel("Title").fill(title);
   await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
-  await expect(page.getByText("Components", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: /^Components/ }),
+  ).toHaveAttribute("aria-current", "page");
   await page.getByRole("combobox").filter({ hasText: "Add a check" }).click();
   await page.getByRole("option", { name: apiHost }).click();
   await page.getByRole("button", { name: "Add", exact: true }).click();

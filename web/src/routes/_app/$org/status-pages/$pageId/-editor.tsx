@@ -10,6 +10,8 @@ import { checksQuery, keys, noticesQuery, statusPageQuery } from "#/api/queries"
 import { ConfirmDialog, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
+import { PanelToolbar } from "#/components/app/detail-tabs";
+import { Panel } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { LeaveGuard } from "#/components/app/form-page";
 import { InlineAlert, ActionError } from "#/components/app/inline-alert";
@@ -206,15 +208,13 @@ export function Components({ org, page }: { org: string; page: Schemas["StatusPa
   return (
     <>
       <LeaveGuard shouldBlock={() => dirty} description="The components have changes that have not been saved." />
-      <SettingsCard
-        title="Components"
-        description="Each shows a check's status under a name your users understand."
-        actions={
-          <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
-            Save components
-          </Button>
-        }
-      >
+      <PanelToolbar description="Each shows a check's status under a name your users understand.">
+        <Button size="sm" onClick={() => save.mutate(undefined)} disabled={save.isPending}>
+          {save.isPending && <Spinner />}
+          Save components
+        </Button>
+      </PanelToolbar>
+      <Panel className="flex flex-col gap-3 p-4">
         <ActionError action={save} title="Components not saved" />
         <div className="flex flex-col gap-2">
           {components.length === 0 && (
@@ -297,7 +297,7 @@ export function Components({ org, page }: { org: string; page: Schemas["StatusPa
             </Button>
           </div>
         </div>
-      </SettingsCard>
+      </Panel>
     </>
   );
 }
@@ -419,54 +419,43 @@ export function Notices({ org, page }: { org: string; page: string }) {
   const list = notices.data ?? [];
   return (
     <>
-      <SettingsCard
-        title="Notices"
-        description="Tell your users what is happening, in your words."
-        headerActions={
-          <Button size="sm" variant="outline" onClick={() => setPosting(true)}>
-            <Plus /> Post notice
-          </Button>
-        }
-        list={
-          list.length === 0 ? (
-            <EmptyState
-              variant="inline"
-              title="No notices."
-              description="Post one when something affects your users."
-            />
-          ) : (
-            <ul className="flex flex-col divide-y">
-              {list.map((notice) => (
-                <li key={notice.id} className="flex flex-col gap-1 px-6 py-3">
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={notice.status} />
-                    <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
-                    <Select
-                      value={notice.status}
-                      onValueChange={(value) => update.mutate({ ...notice, status: value })}
-                    >
-                      <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {NOTICE_STATUS.map((s) => (
-                          <SelectItem key={s} value={s}>
-                            {statusLabel(s)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <span className="type-meta text-faint">
-                    {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />
-                  </span>
-                  {notice.body && <p className="type-prose">{notice.body}</p>}
-                </li>
-              ))}
-            </ul>
-          )
-        }
-      />
+      <PanelToolbar description="Tell your users what is happening, in your words.">
+        <Button size="sm" variant="outline" onClick={() => setPosting(true)}>
+          <Plus /> Post notice
+        </Button>
+      </PanelToolbar>
+      <Panel>
+        {list.length === 0 ? (
+          <EmptyState variant="inline" title="No notices." description="Post one when something affects your users." />
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {list.map((notice) => (
+              <li key={notice.id} className="flex flex-col gap-1 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={notice.status} />
+                  <span className="min-w-0 flex-1 truncate font-medium">{notice.title}</span>
+                  <Select value={notice.status} onValueChange={(value) => update.mutate({ ...notice, status: value })}>
+                    <SelectTrigger size="sm" aria-label={`Status of ${notice.title}`} className="w-36">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {NOTICE_STATUS.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {statusLabel(s)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <span className="type-meta text-faint">
+                  {statusLabel(notice.impact)} impact, posted <Timestamp iso={notice.createdAt} />
+                </span>
+                {notice.body && <p className="type-prose">{notice.body}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
       <PostNoticeDialog org={org} page={page} open={posting} onOpenChange={setPosting} />
     </>
   );

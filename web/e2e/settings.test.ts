@@ -72,6 +72,7 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
   await page.getByRole("button", { name: "New status page" }).first().click();
   await page.getByRole("dialog").getByLabel("Title").fill(`Domains ${id}`);
   await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
+  await page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Custom domain").fill(`Status-${id}.Example.com`);
   await expect(page.getByText(`Add a CNAME record for status-${id}.example.com`)).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
