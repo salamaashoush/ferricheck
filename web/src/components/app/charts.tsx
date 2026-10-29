@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "#/components/ui/chart";
 import type { ChartConfig } from "#/components/ui/chart";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import { ms, percent, when } from "#/lib/format";
+import { count, ms, percent, when } from "#/lib/format";
 
 type Point = Schemas["Point"];
 
@@ -21,11 +21,44 @@ const grid = <CartesianGrid vertical={false} stroke="var(--chart-grid)" />;
 const focusable =
   "[&_.recharts-surface:focus-visible]:rounded-sm [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:outline-solid [&_.recharts-surface:focus-visible]:outline-offset-2 [&_.recharts-surface:focus-visible]:outline-ring";
 
-/** One unit per axis: seconds once the largest value reaches one. */
-function axisFormatter(max: number) {
-  return max >= 1000
-    ? (value: number) => (value === 0 ? "0" : `${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)} s`)
-    : (value: number) => `${Math.round(value)} ms`;
+/**
+ * Three or four intervals from zero on a 1, 2, 2.5 or 5 step, so every
+ * label is distinct and round at any scale. Recharts' own `tickCount` picks
+ * fractional steps that collapse when rounded ("1 ms" twice under 3 ms).
+ */
+function niceTicks(max: number, minStep = 1): number[] {
+  for (let magnitude = minStep; ; magnitude *= 10) {
+    for (const m of magnitude >= 10 * minStep ? [1, 2, 2.5, 5] : [1, 2, 5]) {
+      const step = m * magnitude;
+      const intervals = Math.max(3, Math.ceil(Math.max(max, 0) / step));
+      if (intervals <= 4) return Array.from({ length: intervals + 1 }, (_, i) => i * step);
+    }
+  }
+}
+
+/** One unit per axis, seconds once the largest value reaches one, with as many decimals as the step needs. */
+function durationAxis(max: number) {
+  const ticks = niceTicks(max);
+  const top = ticks[ticks.length - 1];
+  const step = ticks[1];
+  const decimals = step % 1000 === 0 ? 0 : step % 100 === 0 ? 1 : 2;
+  const format =
+    max >= 1000
+      ? (value: number) => `${value === 0 ? 0 : (value / 1000).toFixed(decimals)} s`
+      : (value: number) => `${value} ms`;
+  return { ticks, domain: [0, top] as [number, number], tickFormatter: format, interval: 0 as const };
+}
+
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+function countAxis(max: number) {
+  const ticks = niceTicks(max);
+  return {
+    ticks,
+    domain: [0, ticks[ticks.length - 1]] as [number, number],
+    tickFormatter: (value: number) => (value >= 10_000 ? compact.format(value) : count(value)),
+    interval: 0 as const,
+  };
 }
 
 const tooltipTime = (value: unknown) => when(String(value));
@@ -76,12 +109,13 @@ export function RunsChart({
     degraded: point.degraded,
     failures: point.failures,
   }));
+  const max = Math.max(0, ...series.map((point) => point.runs));
   return (
     <ChartContainer config={runsConfig} className={cn("aspect-auto h-44 w-full", focusable, className)}>
       <BarChart data={data} margin={{ top: 4, left: 0, right: 0, bottom: 0 }} barCategoryGap="20%">
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(daily)} minTickGap={48} />
-        <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} tickCount={4} />
+        <YAxis tickLine={false} axisLine={false} width={40} {...countAxis(max)} />
         <ChartTooltip
           cursor={{ fill: "var(--muted)" }}
           content={<ChartTooltipContent labelFormatter={tooltipTime} />}
@@ -133,7 +167,7 @@ export function LatencyChart({
       <LineChart data={series} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(daily)} minTickGap={48} />
-        <YAxis tickLine={false} axisLine={false} width={52} tickCount={4} tickFormatter={axisFormatter(max)} />
+        <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
         {budget ? <ReferenceLine y={budget} stroke="var(--warn)" strokeDasharray="4 3" /> : null}
         <ChartTooltip
           cursor={{ stroke: "var(--border-strong)" }}
@@ -195,7 +229,7 @@ export function VitalsChart({ points, className }: { points: Schemas["VitalsPoin
       <LineChart data={data} margin={{ top: 4, left: 0, right: 4, bottom: 0 }}>
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(false)} minTickGap={48} />
-        <YAxis tickLine={false} axisLine={false} width={52} tickCount={4} tickFormatter={axisFormatter(max)} />
+        <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
         <ReferenceLine y={2500} stroke="var(--warn)" strokeDasharray="4 3" />
         <ChartTooltip
           content={
@@ -258,7 +292,12 @@ export function UsageChart({ days, className }: { days: Schemas["UsageDay"][]; c
             new Date(`${d}T00:00:00`).toLocaleDateString("en", { month: "short", day: "numeric" })
           }
         />
-        <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} tickCount={4} />
+        <YAxis
+          tickLine={false}
+          axisLine={false}
+          width={40}
+          {...countAxis(Math.max(0, ...days.map((day) => day.apiRuns + day.browserRuns)))}
+        />
         <ChartTooltip cursor={{ fill: "var(--muted)" }} content={<ChartTooltipContent />} />
         <Bar dataKey="apiRuns" stackId="runs" fill="var(--color-apiRuns)" maxBarSize={16} isAnimationActive={false} />
         <Bar
@@ -297,7 +336,7 @@ export function TestDurationChart({
       <LineChart data={runs} margin={{ top: 8, left: 0, right: 8, bottom: 0 }}>
         {grid}
         <XAxis dataKey="at" tickLine={false} axisLine={false} tickFormatter={tick(true)} minTickGap={48} />
-        <YAxis tickLine={false} axisLine={false} width={52} tickCount={4} tickFormatter={axisFormatter(max)} />
+        <YAxis tickLine={false} axisLine={false} width={52} {...durationAxis(max)} />
         <ChartTooltip
           cursor={{ stroke: "var(--border-strong)" }}
           content={
