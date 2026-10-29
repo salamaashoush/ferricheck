@@ -124,5 +124,9 @@ jobs:
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run format:check
+      # The router CLI and the vite build both write the route tree; the
+      # committed file must be what each of them produces.
+      - run: bun run generate-routes && git diff --exit-code -- src/routeTree.gen.ts
       - run: bun run build
+      - run: git diff --exit-code -- src/routeTree.gen.ts
       - run: bun run test:server
