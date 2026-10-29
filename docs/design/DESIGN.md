@@ -524,8 +524,12 @@ tab switch mounts a `LeaveGuard`.
 
 Incident, run and suite run keep their 300px rail at `lg` beside the main
 column; their tab bar and panel sit in the main column. The incident rail
-opens with Ownership, the severity and assignee selects, which save as they
-change and land on the timeline.
+opens with Ownership, the severity and assignee as InlineSelects, which save
+as they change and land on the timeline. The incident's main column is the
+Timeline straight on the page, ending in the comment composer: a textarea
+in an InputGroup whose footer holds a `faint` hint and an outline `sm`
+Comment button (Cmd or Ctrl with Enter sends). The breadcrumb and H1 are
+the incident's title; the check it belongs to is a link in the meta row.
 
 ### Report
 
@@ -814,6 +818,12 @@ submit says what is missing.
 
 - `Input`, `Textarea`, `InputGroup` (for a prefix such as `/` or `https://`,
   or a trailing button) from the registry, always inside a `Field`.
+- **InlineSelect** (`inline-select.tsx`) for a value edited where it is
+  read (an incident's severity and assignee): a `sm` select trigger with
+  no border or fill at rest, its text level with the KeyValue label above
+  it, a `muted` fill on hover and while open, a spinner while it saves.
+  It saves on change, confirms in a toast ("Severity set to major"), and a
+  failure toasts and leaves the saved value showing.
 - `Select` for up to about ten options; a combobox (`command` in a
   `popover`) once filtering helps; RadioCards or a SegmentedControl for two
   to three options whose difference needs saying.
