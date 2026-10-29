@@ -41,8 +41,9 @@ test("a published status page shows its components", async ({ page }) => {
 
   await open(page, `/${org}/status-pages`);
   const title = `Status ${unique()}`;
-  await page.getByPlaceholder("Acme Status").fill(title);
-  await page.getByRole("button", { name: "Create page" }).click();
+  await page.getByRole("button", { name: "New status page" }).first().click();
+  await page.getByRole("dialog").getByLabel("Title").fill(title);
+  await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
   await expect(page.getByText("Components", { exact: true })).toBeVisible();
   await page.getByRole("combobox").filter({ hasText: "Add a check" }).click();
   await page.getByRole("option", { name: apiHost }).click();

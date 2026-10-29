@@ -33,6 +33,8 @@ test("an alert channel is edited without its secret leaving the server", async (
 test("a maintenance window is changed to cover a tag every day", async ({ page }) => {
   const org = await signUp(page, "Maintenance");
   await open(page, `/${org}/maintenance`);
+  // The header and the empty list both offer it.
+  await page.getByRole("link", { name: "Schedule window" }).first().click();
   await page.getByLabel("Name").fill("Database upgrade");
   await page.getByRole("button", { name: "Schedule window" }).click();
   await page.getByRole("link", { name: "Database upgrade" }).click();
@@ -53,9 +55,12 @@ test("a maintenance window is changed to cover a tag every day", async ({ page }
 test("an API key says when it expires", async ({ page }) => {
   const org = await signUp(page, "Keys");
   await open(page, `/${org}/settings/api-keys`);
-  await page.getByLabel("Name").fill("GitHub Actions");
   await page.getByRole("button", { name: "Create key" }).click();
-  await expect(page.getByText("Your new key")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("GitHub Actions");
+  await dialog.getByRole("button", { name: "Create key" }).click();
+  await expect(dialog.getByText("Your new key", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("cell", { name: "in 3 months" })).toBeVisible();
 });
 
@@ -64,8 +69,9 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
   await open(page, `/${org}/status-pages`);
   // Slugs and domains are unique across every organization on the stack.
   const id = unique();
-  await page.getByPlaceholder("Acme Status").fill(`Domains ${id}`);
-  await page.getByRole("button", { name: "Create page" }).click();
+  await page.getByRole("button", { name: "New status page" }).first().click();
+  await page.getByRole("dialog").getByLabel("Title").fill(`Domains ${id}`);
+  await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
   await page.getByLabel("Custom domain").fill(`Status-${id}.Example.com`);
   await expect(page.getByText(`Add a CNAME record for status-${id}.example.com`)).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();

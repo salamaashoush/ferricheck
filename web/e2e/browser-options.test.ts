@@ -107,19 +107,23 @@ test("browser files are added, listed with the checks using them, and replaced",
   await open(page, `/${org}/settings/browser-files`);
   await expect(page.getByText("No browser files yet")).toBeVisible();
 
-  await page.getByLabel("Name").fill("signed-in");
-  await page.getByLabel("Content").fill(STATE);
   await page.getByRole("button", { name: "Add file" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("signed-in");
+  await dialog.getByLabel("Content").fill(STATE);
+  await dialog.getByRole("button", { name: "Add file" }).click();
   const table = page.getByRole("table", { name: "Browser files" });
   await expect(table.getByText("signed-in", { exact: true })).toBeVisible();
   await expect(table.getByText("1 cookie, 1 origin for shop.example.com")).toBeVisible();
   await expect(table.getByText("No check uses it")).toBeVisible();
 
-  await page.getByRole("radio", { name: "HAR archive" }).click();
-  await page.getByLabel("Name").fill("broken.har");
-  await page.getByLabel("Content").fill('{"log":{}}');
   await page.getByRole("button", { name: "Add file" }).click();
-  await expect(page.getByText(/a HAR archive has `log.entries`/)).toBeVisible();
+  await dialog.getByRole("radio", { name: "HAR archive" }).click();
+  await dialog.getByLabel("Name").fill("broken.har");
+  await dialog.getByLabel("Content").fill('{"log":{}}');
+  await dialog.getByRole("button", { name: "Add file" }).click();
+  await expect(dialog.getByText(/a HAR archive has `log.entries`/i)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await table.getByRole("button", { name: "Replace" }).click();
   await page.getByLabel("New content").fill(JSON.stringify({ cookies: [], origins: [] }));

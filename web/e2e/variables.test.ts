@@ -7,31 +7,37 @@ test("a check reads its environment's variables over its project's", async ({ pa
   const origin = new URL(page.url()).origin;
 
   await open(page, `/${org}/settings/variables`);
-  await page.getByLabel("New name in Organization variables").fill("team");
-  await page.getByLabel("New value in Organization variables").fill("web");
-  await page.getByRole("button", { name: "Add variable" }).click();
+  await page.getByRole("button", { name: "Add variable to Organization variables" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("team");
+  await dialog.getByLabel("Value", { exact: true }).fill("web");
+  await dialog.getByRole("button", { name: "Add variable" }).click();
   await expect(page.getByRole("table", { name: "Organization variables" }).getByText("TEAM")).toBeVisible();
 
   await open(page, `/${org}/settings`);
   await page.getByRole("table", { name: "Projects" }).getByRole("link").first().click();
   await expect(page.getByRole("heading", { name: "Project values" })).toBeVisible();
-  await page.getByLabel("New name in Project values").fill("BASE_URL");
-  await page.getByLabel("New value in Project values").fill("http://127.0.0.1:9");
-  await page.getByRole("button", { name: "Add variable" }).first().click();
+  await page.getByRole("button", { name: "Add value to Project values" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("BASE_URL");
+  await dialog.getByLabel("Value", { exact: true }).fill("http://127.0.0.1:9");
+  await dialog.getByRole("button", { name: "Add variable" }).click();
   await expect(page.getByRole("table", { name: "Project values" }).getByText("http://127.0.0.1:9")).toBeVisible();
 
-  await page.getByLabel("Name", { exact: true }).fill("staging");
   await page.getByRole("button", { name: "Add environment" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("staging");
+  await dialog.getByRole("button", { name: "Add environment" }).click();
   const staging = page.getByRole("table", { name: "Values of staging" });
   await expect(page.getByText("No values of its own. Its checks read the project's.")).toBeVisible();
-  await page.getByLabel("New name in Values of staging").fill("BASE_URL");
-  await page.getByLabel("New value in Values of staging").fill(origin);
-  await page.getByRole("button", { name: "Add variable" }).last().click();
+  await page.getByRole("button", { name: "Add value to Values of staging" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("BASE_URL");
+  await dialog.getByLabel("Value", { exact: true }).fill(origin);
+  await dialog.getByRole("button", { name: "Add variable" }).click();
   await expect(staging.getByText(origin)).toBeVisible();
-  await page.getByLabel("New name in Values of staging").fill("API_TOKEN");
-  await page.getByRole("switch", { name: "Add as a secret to Values of staging" }).click();
-  await page.getByLabel("New value in Values of staging").fill("s3cr3t-staging");
-  await page.getByRole("button", { name: "Add secret" }).click();
+  await page.getByRole("button", { name: "Add value to Values of staging" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("API_TOKEN");
+  await dialog.getByRole("switch", { name: "Secret" }).click();
+  await dialog.getByLabel("Value", { exact: true }).fill("s3cr3t-staging");
+  await dialog.getByRole("button", { name: "Add secret" }).click();
   await expect(staging.getByText("Secret, never shown")).toBeVisible();
   await expect(page.getByText("s3cr3t-staging")).toHaveCount(0);
 

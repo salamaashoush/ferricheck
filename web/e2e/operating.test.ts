@@ -8,11 +8,14 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
   await expect(page.getByRole("heading", { name: "CI trust policies" })).toBeVisible();
   await expect(page.getByText("No trust policies")).toBeVisible();
 
-  await page.getByLabel("Name", { exact: true }).fill("production");
   await page.getByRole("button", { name: "Add environment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("production");
+  await dialog.getByRole("button", { name: "Add environment" }).click();
   await expect(page.getByText("No values of its own. Its checks read the project's.")).toBeVisible();
 
-  await page.getByRole("button", { name: "Add trust policy" }).click();
+  // A policy is a long form, on a page of its own.
+  await page.getByRole("link", { name: "Add trust policy" }).click();
   const form = page.getByRole("form", { name: "New trust policy" });
   await form.getByLabel("Name", { exact: true }).fill("main branch");
   await expect(form.getByLabel("Issuer")).toHaveValue("https://token.actions.githubusercontent.com");
@@ -31,7 +34,7 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
   await expect(card.getByText("suites:run")).toBeVisible();
   await expect(card.getByText("0 live")).toBeVisible();
 
-  await card.getByRole("button", { name: "Edit" }).click();
+  await card.getByRole("link", { name: "Edit" }).click();
   const edit = page.getByRole("form", { name: "Edit main branch" });
   await edit.getByRole("combobox", { name: "Match 2" }).click();
   await page.getByRole("option", { name: "matches" }).click();
@@ -39,11 +42,12 @@ test("a project trusts CI id tokens through a policy it can edit and delete", as
   await edit.getByRole("button", { name: "Save policy" }).click();
   await expect(card.getByText("ref matches refs/heads/release/*")).toBeVisible();
 
-  await card.getByRole("button", { name: "Edit" }).click();
+  await card.getByRole("link", { name: "Edit" }).click();
   await edit.getByRole("button", { name: "Remove condition 1" }).click();
   await edit.getByRole("button", { name: "Save policy" }).click();
-  await expect(edit.getByRole("alert")).toContainText("pin whose pipeline may exchange tokens");
+  await expect(edit.getByRole("alert")).toContainText("Pin whose pipeline may exchange tokens");
   await edit.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("alertdialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
 
   await card.getByRole("button", { name: "Delete main branch" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete policy" }).click();
@@ -59,8 +63,10 @@ test("a private location can require sandboxes for its customer code", async ({ 
   const shared = page.getByRole("table", { name: "Shared locations" });
   await expect(shared.getByRole("columnheader", { name: "Isolation" })).toBeVisible();
 
-  await page.getByLabel("Name", { exact: true }).fill("Office network");
-  await page.getByRole("button", { name: "Create location" }).click();
+  await page.getByRole("button", { name: "New private location" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("Office network");
+  await dialog.getByRole("button", { name: "Create location" }).click();
   const isolation = page.getByRole("form", { name: "Isolation of Office network" });
   const sandboxes = isolation.getByRole("switch", { name: "Run customer code only in sandboxes" });
   await expect(sandboxes).not.toBeChecked();
@@ -74,9 +80,10 @@ test("a private location can require sandboxes for its customer code", async ({ 
       .getByRole("form", { name: "Isolation of Office network" })
       .getByRole("switch", { name: "Run customer code only in sandboxes" }),
   ).toBeChecked();
-  await page.getByLabel("Runner name").fill("office-1");
   await page.getByRole("button", { name: "Add runner" }).click();
-  await expect(page.getByText("FERRICHECK_SANDBOX=docker")).toBeVisible();
+  await dialog.getByLabel("Runner name").fill("office-1");
+  await dialog.getByRole("button", { name: "Add runner" }).click();
+  await expect(dialog.getByText("FERRICHECK_SANDBOX=docker")).toBeVisible();
 });
 
 test("usage shows metered work against the plan's limits", async ({ page }) => {

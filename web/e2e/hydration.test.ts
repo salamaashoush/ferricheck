@@ -1,6 +1,6 @@
 import { test, expect } from "@ferridriver/test";
 import type { Browser, Page } from "@ferridriver/test";
-import { ready, signUp } from "./support";
+import { apiUrl, ready, signUp } from "./support";
 
 /**
  * Opens a page as a visitor on a slow device sees it: the server-rendered
@@ -33,12 +33,14 @@ async function slowLoad(page: Page, browser: Browser, baseURL: string | undefine
 
 test("text typed into a form field before the page has loaded is kept", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Hydration");
-  const { slow, release, close } = await slowLoad(page, browser, baseURL, `/${org}/settings/api-keys`);
-  await slow.getByLabel("Name").fill("GitHub Actions");
+  const { slow, release, close } = await slowLoad(page, browser, baseURL, `/${org}/checks/new`);
+  await slow.getByLabel("Name").fill("Sign-in page");
+  await slow.getByLabel("URL").fill(`${apiUrl}/healthz`);
   await release();
-  await expect(slow.getByLabel("Name")).toHaveValue("GitHub Actions");
-  await slow.getByRole("button", { name: "Create key" }).click();
-  await expect(slow.getByText("Your new key")).toBeVisible();
+  await expect(slow.getByLabel("Name")).toHaveValue("Sign-in page");
+  await expect(slow.getByLabel("URL")).toHaveValue(`${apiUrl}/healthz`);
+  await slow.getByRole("button", { name: "Create check" }).click();
+  await expect(slow.getByRole("heading", { name: "Sign-in page" })).toBeVisible();
   await close();
 });
 
@@ -48,13 +50,14 @@ test("text typed into a plain input before the page has loaded goes through its 
   baseURL,
 }) => {
   const org = await signUp(page, "Hydration");
-  const { slow, release, close } = await slowLoad(page, browser, baseURL, `/${org}/settings/secrets`);
-  await slow.getByLabel("Name").fill("deploy token");
-  await slow.getByLabel("Value").fill("s3cret");
+  const { slow, release, close } = await slowLoad(page, browser, baseURL, `/${org}/settings`);
+  const card = slow.getByRole("form", { name: "Organization name" });
+  await card.getByLabel("Organization name").fill("Hydrated Acme");
   await release();
-  // The name field upper-cases what it is given, so the value proves the handler ran.
-  await expect(slow.getByLabel("Name")).toHaveValue("DEPLOY_TOKEN");
-  await slow.getByRole("button", { name: "Add secret" }).click();
-  await expect(slow.getByRole("table", { name: "Secrets" }).getByText("DEPLOY_TOKEN")).toBeVisible();
+  await expect(card.getByLabel("Organization name")).toHaveValue("Hydrated Acme");
+  // Save is enabled only once the card's own state holds the change, so this proves the handler ran.
+  await expect(card.getByRole("button", { name: "Save" })).toBeEnabled();
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(slow.getByText("Name saved")).toBeVisible();
   await close();
 });

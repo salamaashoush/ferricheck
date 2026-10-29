@@ -68,14 +68,20 @@ test("data controls keep less than the plan allows", async ({ page }) => {
   const org = await signUp(page, "Data");
   await open(page, `/${org}/settings/data`);
   await expect(page.getByText("Now 30 days; your plan allows 30.").first()).toBeVisible();
-  await page.getByLabel("Runs").fill("7");
-  await page.getByRole("combobox", { name: "Traces" }).click();
+  // Retention and capture are separate cards, each saving its own values.
+  const retention = page.getByRole("form", { name: "Retention" });
+  await retention.getByLabel("Runs").fill("7");
+  await retention.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Retention saved", { exact: true })).toBeVisible();
+  const capture = page.getByRole("form", { name: "Capture" });
+  await capture.getByRole("combobox", { name: "Traces" }).click();
   await page.getByRole("option", { name: "Never" }).click();
-  await page.getByRole("button", { name: "Save" }).first().click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await capture.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Capture limits saved", { exact: true })).toBeVisible();
   await open(page, `/${org}/settings/data`);
   await expect(page.getByLabel("Runs")).toHaveValue("7");
   await expect(page.getByText("Now 7 days; your plan allows 30.")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Traces" })).toContainText("Never");
   await expect(page.getByRole("link", { name: "Download export" })).toHaveAttribute(
     "href",
     `/api/v1/orgs/${org}/data-export`,

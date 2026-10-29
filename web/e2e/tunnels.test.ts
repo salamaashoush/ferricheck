@@ -8,14 +8,16 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await open(page, `/${org}/settings/tunnels`);
   await expect(page.getByText("No tunnels yet")).toBeVisible();
 
-  await page.getByLabel("Name").fill("Office");
-  await page.getByLabel("Allowlist").fill("localhost:3000\nintranet");
-  await page.getByRole("button", { name: "Create tunnel" }).click();
-  await expect(page.getByText("`intranet`: write it as host:ports")).toBeVisible();
+  await page.getByRole("button", { name: "New tunnel" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Office");
+  await dialog.getByLabel("Allowlist").fill("localhost:3000\nintranet");
+  await dialog.getByRole("button", { name: "Create tunnel" }).click();
+  await expect(dialog.getByText("`intranet`: write it as host:ports")).toBeVisible();
 
-  await page.getByLabel("Allowlist").fill("localhost:3000\nIntranet.Example.COM:8000-8100,443");
-  await page.getByRole("button", { name: "Create tunnel" }).click();
-  const reveal = page.getByRole("status").filter({ hasText: "Token for office" });
+  await dialog.getByLabel("Allowlist").fill("localhost:3000\nIntranet.Example.COM:8000-8100,443");
+  await dialog.getByRole("button", { name: "Create tunnel" }).click();
+  const reveal = dialog.getByRole("status").filter({ hasText: "Token for office" });
   await expect(reveal).toBeVisible();
   const token = await reveal.locator("pre").innerText();
   expect(token).toMatch(/^fct_/);
