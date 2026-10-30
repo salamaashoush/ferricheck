@@ -349,10 +349,13 @@ export function ConfirmDialog({
   open: controlledOpen,
   onOpenChange,
   children,
+  body,
   cancelLabel = "Cancel",
 }: {
   title: string;
   description: ReactNode;
+  /** An option the confirmation offers, such as also removing what depends on it. */
+  body?: ReactNode;
   action?: string;
   confirmText?: string;
   /** False for a wide change that loses nothing, such as approving many. */
@@ -422,8 +425,9 @@ export function ConfirmDialog({
             if (confirmText === undefined || typed === confirmText) void confirm();
           }}
         >
-          {(confirmText !== undefined || error) && (
+          {(confirmText !== undefined || error || body) && (
             <div className={cn(BODY, "gap-4")}>
+              {body}
               {error && (
                 <InlineAlert tone="bad" title={`Could not ${action.toLowerCase()}`}>
                   {error}
@@ -447,7 +451,7 @@ export function ConfirmDialog({
               )}
             </div>
           )}
-          <div className={cn(FOOTER, "mt-5 justify-between", (confirmText !== undefined || error) && "mt-0")}>
+          <div className={cn(FOOTER, "mt-5 justify-between", (confirmText !== undefined || error || body) && "mt-0")}>
             <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
             <Button
               type="submit"

@@ -86,10 +86,10 @@ test("a private location can require sandboxes for its customer code", async ({ 
       .getByRole("switch", { name: "Run customer code only in sandboxes" }),
   ).toBeChecked();
   await page.getByRole("link", { name: "Add a runner" }).click();
-  const token = page.getByRole("region", { name: "Name and token" });
-  await token.getByLabel("Name").fill("office-1");
-  await token.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByText("Token for office-1", { exact: true })).toBeVisible();
+  const key = page.getByRole("region", { name: "Key" });
+  await key.getByLabel("Name").fill("office");
+  await key.getByRole("button", { name: "Create key" }).click();
+  await expect(page.getByText("Key office", { exact: true })).toBeVisible();
   await expect(page.getByRole("tabpanel").getByText("FERRICHECK_SANDBOX=docker")).toBeVisible();
 });
 

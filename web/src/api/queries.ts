@@ -69,7 +69,7 @@ export const locationQuery = (org: string, id: string) =>
     queryFn: () => load(api.GET("/api/v1/orgs/{org}/locations/{id}", { params: { path: { org, id } } })),
   });
 
-/** Its runners, the ones revoked in the last 30 days after the rest. */
+/** Its runners, the ones removed in the last 30 days after the rest. */
 export const runnersQuery = (org: string, location: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations", location, "runners"],
@@ -79,6 +79,13 @@ export const runnersQuery = (org: string, location: string) =>
           params: { path: { org, id: location }, query: { revoked: true } },
         }),
       ),
+  });
+
+/** The keys runners join with; kept under the location, whose events refresh them. */
+export const locationKeysQuery = (org: string, location: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "locations", location, "keys"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/locations/{id}/keys", { params: { path: { org, id: location } } })),
   });
 
 export const locationChecksQuery = (org: string, location: string) =>
@@ -696,6 +703,7 @@ export type SlaReport = Schemas["SlaReport"];
 export type EscalationPolicy = Schemas["EscalationPolicy"];
 export type Location = Schemas["Location"];
 export type Runner = Schemas["Runner"];
+export type LocationKey = Schemas["LocationKey"];
 export type LocationCheck = Schemas["LocationCheck"];
 export type QueueDepth = Schemas["QueueDepth"];
 export type Tunnel = Schemas["Tunnel"];

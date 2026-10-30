@@ -1,16 +1,18 @@
 import { Outlet, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { MoreHorizontal, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { CircleStop, MoreHorizontal, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import { locationInstallQuery, orgQuery, runnerConnectionsQuery, runnerQuery } from "#/api/queries";
 import type { Runner } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
 import {
+  DrainRunnerDialog,
+  RemoveRunnerDialog,
   RenameRunnerDialog,
-  RevokeRunnerDialog,
   RunnerStatus,
   UpgradeModal,
+  canDrain,
   load,
   useRunnerActions,
 } from "#/components/app/locations";
@@ -54,8 +56,17 @@ function Condition({
 }) {
   if (runner.revokedAt) {
     return (
-      <InlineAlert tone="neutral" title={`Revoked ${when(runner.revokedAt)}`}>
-        Its token no longer works. It stays listed for 30 days.
+      <InlineAlert tone="neutral" title={`Removed ${when(runner.revokedAt)}`}>
+        {runner.registered
+          ? "It can no longer call in. A process with a working key joins again as a new runner. It stays listed for 30 days."
+          : "Its token no longer works. It stays listed for 30 days."}
+      </InlineAlert>
+    );
+  }
+  if (runner.status === "draining") {
+    return (
+      <InlineAlert tone="info" title={`Draining since ${when(runner.drainAt)}`}>
+        It takes no more work and stops once what it is running finishes.
       </InlineAlert>
     );
   }
@@ -77,7 +88,16 @@ function Condition({
   if (runner.status === "never_connected") {
     return (
       <InlineAlert tone="info" title="Waiting for it to connect">
-        Start it with the token shown when it was added. Lost the token? Revoke this runner and add another.
+        Start it with the token shown when it was added. Lost the token? Remove this runner and start one with a
+        location key instead.
+      </InlineAlert>
+    );
+  }
+  if (runner.status === "lost") {
+    return (
+      <InlineAlert tone="warn" title={`Silent since ${when(runner.lastSeenAt)}`}>
+        It stopped calling in without saying goodbye: the machine, its network or the process went away.
+        {runner.registered ? " It is removed after 7 days offline." : ""}
       </InlineAlert>
     );
   }
@@ -108,9 +128,10 @@ function RunnerPage() {
   const share = useQuery(runnerConnectionsQuery(org, locationId, runnerId)).data?.onlineShare7d;
   const install = useQuery({ ...locationInstallQuery(org, locationId), enabled: admin });
   const params = { org, locationId, runnerId };
-  const { pause, revoke } = useRunnerActions(org, runner);
+  const { pause, drain, remove } = useRunnerActions(org, runner);
   const [renaming, setRenaming] = useState(false);
-  const [revoking, setRevoking] = useState(false);
+  const [draining, setDraining] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
   const caps = runner.capabilities;
   const live = !runner.revokedAt;
@@ -122,8 +143,10 @@ function RunnerPage() {
         badge={runner.outdated && live ? <Badge variant="outline">Outdated</Badge> : undefined}
         meta={[
           <RunnerStatus key="status" runner={runner} />,
+          runner.hostname && runner.hostname !== runner.name ? runner.hostname : null,
           runner.version ? <span className="font-mono type-meta">v{runner.version}</span> : null,
           caps ? `${caps.os} ${caps.arch}` : null,
+          runner.registered ? (runner.keyName ? `key ${runner.keyName}` : "key revoked") : "own token",
           runner.connectedAt ? (
             <span key="connected">
               connected <Timestamp iso={runner.connectedAt} />
@@ -151,9 +174,14 @@ function RunnerPage() {
                   <DropdownMenuItem onSelect={() => setRenaming(true)}>
                     <Pencil /> Rename…
                   </DropdownMenuItem>
+                  {canDrain(runner) && (
+                    <DropdownMenuItem onSelect={() => setDraining(true)}>
+                      <CircleStop /> Drain and stop…
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={() => setRevoking(true)}>
-                    <Trash2 /> Revoke…
+                  <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+                    <Trash2 /> Remove…
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -215,11 +243,17 @@ function RunnerPage() {
           if (!open) void router.invalidate();
         }}
       />
-      <RevokeRunnerDialog
+      <DrainRunnerDialog
         runner={runner}
-        open={revoking}
-        onOpenChange={setRevoking}
-        onConfirm={() => revoke.mutateAsync(undefined)}
+        open={draining}
+        onOpenChange={setDraining}
+        onConfirm={() => drain.mutateAsync(undefined)}
+      />
+      <RemoveRunnerDialog
+        runner={runner}
+        open={removing}
+        onOpenChange={setRemoving}
+        onConfirm={() => remove.mutateAsync(undefined)}
       />
       {install.data && (
         <UpgradeModal

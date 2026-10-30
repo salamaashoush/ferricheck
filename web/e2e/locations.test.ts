@@ -14,13 +14,33 @@ const capabilities = {
   isolation: "process",
 };
 
-/** One claim from a runner with this token, as `ferricheck runner` makes it. */
-async function callIn(page: Page, token: string) {
-  const claimed = await page.request.post(`${apiUrl}/runner/v1/claim`, {
-    headers: { authorization: `Bearer ${token}` },
-    data: { capacity: 16, waitMs: 0, version: "0.1.0", protocol: 2, capabilities },
+/** A random version 4 UUID, which a runner keeps in its work directory. */
+function instanceId(): string {
+  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
+  hex[12] = "4";
+  hex[16] = ((Number.parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  const text = hex.join("");
+  return `${text.slice(0, 8)}-${text.slice(8, 12)}-${text.slice(12, 16)}-${text.slice(16, 20)}-${text.slice(20)}`;
+}
+
+/**
+ * A runner process joining with a location key, as `ferricheck runner`
+ * registers: its session token.
+ */
+async function join(page: Page, key: string, hostname: string): Promise<string> {
+  const registered = await page.request.post(`${apiUrl}/runner/v1/register`, {
+    headers: { authorization: `Bearer ${key}` },
+    data: { instance: instanceId(), hostname, version: "0.1.0", protocol: 3, capabilities },
   });
-  expect(claimed.status()).toBe(200);
+  expect(registered.status()).toBe(200);
+  return ((await registered.json()) as { sessionToken: string }).sessionToken;
+}
+
+/** The key the Add a runner page reveals after creating it. */
+async function createKey(page: Page): Promise<string> {
+  await page.getByRole("region", { name: "Key" }).getByRole("button", { name: "Create key" }).click();
+  const reveal = page.getByRole("status").filter({ hasText: "Key default" });
+  return ((await reveal.locator("pre").textContent()) ?? "").trim();
 }
 
 async function newLocation(page: Page, org: string, name: string) {
@@ -33,7 +53,7 @@ async function newLocation(page: Page, org: string, name: string) {
   return new URL(page.url()).pathname.split("/")[4]!;
 }
 
-test("a new location gets a runner that shows as connected the moment it calls in", async ({ page }) => {
+test("a new location gets a runner that shows as connected the moment it joins with a key", async ({ page }) => {
   const org = await signUp(page, "Locations");
   await open(page, `/${org}/settings/locations`);
   await expect(page.getByText("No private locations yet")).toBeVisible();
@@ -46,21 +66,21 @@ test("a new location gets a runner that shows as connected the moment it calls i
 
   // Creating a location lands on adding its first runner.
   await expect(page.getByRole("heading", { level: 1, name: "Add a runner" })).toBeVisible();
-  const card = page.getByRole("region", { name: "Name and token" });
-  await expect(card.getByLabel("Name")).toHaveValue("office-network-1");
-  await card.getByRole("button", { name: "Create token" }).click();
-  const reveal = page.getByRole("status").filter({ hasText: "Token for office-network-1" });
-  const token = ((await reveal.locator("pre").textContent()) ?? "").trim();
-  expect(token).toMatch(/^fcr_/);
-  await expect(page.getByRole("tabpanel").getByText(`FERRICHECK_RUNNER_TOKEN=${token}`)).toBeVisible();
+  const card = page.getByRole("region", { name: "Key" });
+  await expect(card.getByLabel("Name")).toHaveValue("default");
+  const key = await createKey(page);
+  expect(key).toMatch(/^fcl_/);
+  await expect(page.getByRole("tabpanel").getByText(`FERRICHECK_LOCATION_KEY=${key}`)).toBeVisible();
   await page.getByRole("tab", { name: "Kubernetes" }).click();
   await expect(page.getByRole("tabpanel").getByText("kind: Deployment")).toBeVisible();
-  await expect(page.getByText("Waiting for office-network-1 to connect…")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText(`key: ${key}`)).toBeVisible();
+  await expect(page.getByText("Waiting for a runner to connect…")).toBeVisible();
 
-  await callIn(page, token);
-  await expect(page.getByText("office-network-1 connected")).toBeVisible();
+  // A registration, the protocol call a runner makes when it starts.
+  await join(page, key, "office-1");
+  await expect(page.getByText("office-1 connected")).toBeVisible();
   await page.getByRole("link", { name: "View runner" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "office-network-1" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "office-1" })).toBeVisible();
   await page.getByRole("navigation", { name: "Runner" }).getByRole("link", { name: "Connections" }).click();
   await expect(page.getByRole("table", { name: "Connections" }).getByText("Connected now")).toBeVisible();
 
@@ -76,11 +96,7 @@ test("a new location gets a runner that shows as connected the moment it calls i
 test("a runner and its location can be renamed and paused, and both resume", async ({ page }) => {
   const org = await signUp(page, "Renames");
   const location = await newLocation(page, org, "Office network");
-  await page.getByRole("region", { name: "Name and token" }).getByRole("button", { name: "Create token" }).click();
-  const token = (
-    (await page.getByRole("status").filter({ hasText: "Token for" }).locator("pre").textContent()) ?? ""
-  ).trim();
-  await callIn(page, token);
+  await join(page, await createKey(page), "office-network-1");
 
   await open(page, `/${org}/settings/locations/${location}/runners`);
   const runners = page.getByRole("table", { name: "Runners" });
@@ -164,4 +180,59 @@ test("a location is not deleted while a check runs only there, then is", async (
   await expect(page.getByText("Lab deleted")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Locations" })).toBeVisible();
   await expect(page.getByText("No private locations yet")).toBeVisible();
+});
+
+test("keys are created and revoked from the Runners tab, their runners removed with them", async ({ page }) => {
+  const org = await signUp(page, "Keys");
+  const location = await newLocation(page, org, "Staging VPC");
+  await open(page, `/${org}/settings/locations/${location}/runners`);
+  const keysCard = page.getByRole("region", { name: "Keys" });
+  await expect(keysCard.getByText("No keys.")).toBeVisible();
+
+  await keysCard.getByRole("button", { name: "Create key" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a key" });
+  await dialog.getByLabel("Name").fill("k8s-prod");
+  await dialog.getByLabel("Labels").fill("gpu");
+  await dialog.getByRole("button", { name: "Create key" }).click();
+  const reveal = page.getByRole("dialog").getByRole("status").filter({ hasText: "Key k8s-prod" });
+  const key = ((await reveal.locator("pre").textContent()) ?? "").trim();
+  expect(key).toMatch(/^fcl_/);
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  const keyTable = keysCard.getByRole("table", { name: "Keys" });
+  const keyRow = keyTable.getByRole("row", { name: /k8s-prod/ });
+  await expect(keyRow.getByText(`…${key.slice(-4)}`)).toBeVisible();
+  await expect(keyRow.getByText("gpu")).toBeVisible();
+
+  // More runners for the same deployment: the page offers the key it has.
+  await open(page, `/${org}/settings/locations/${location}/runners/new`);
+  await expect(page.getByRole("radio", { name: /Use a key you already have/ })).toBeChecked();
+  await expect(
+    page.getByRole("tabpanel").getByText('FERRICHECK_LOCATION_KEY="$FERRICHECK_LOCATION_KEY"'),
+  ).toBeVisible();
+  await expect(page.getByText("Waiting for a runner to connect…")).toBeVisible();
+  const session = await join(page, key, "pod-1");
+  await expect(page.getByText("pod-1 connected")).toBeVisible();
+
+  await open(page, `/${org}/settings/locations/${location}/runners`);
+  const runners = page.getByRole("table", { name: "Runners" });
+  const runnerRow = runners.getByRole("row", { name: /pod-1/ });
+  await expect(runnerRow.getByText("Online")).toBeVisible();
+  await expect(runnerRow.getByText("k8s-prod")).toBeVisible();
+  await expect(keyRow.getByRole("cell", { name: "1", exact: true })).toBeVisible();
+
+  // A leak: revoking removes the runners that joined with it, by default.
+  await keyTable.getByRole("button", { name: "Actions for key k8s-prod" }).click();
+  await page.getByRole("menuitem", { name: "Revoke…" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Revoke key k8s-prod?" });
+  await expect(confirm.getByRole("checkbox", { name: "Also remove the 1 runner that joined with it" })).toBeChecked();
+  await confirm.getByRole("button", { name: "Revoke key" }).click();
+  await expect(page.getByText("Key k8s-prod revoked and its runners removed")).toBeVisible();
+  await expect(keysCard.getByText("No keys.")).toBeVisible();
+  await expect(runnerRow.getByText("Removed")).toBeVisible();
+
+  const refused = await page.request.post(`${apiUrl}/runner/v1/heartbeat`, {
+    headers: { authorization: `Bearer ${session}` },
+    data: { version: "0.1.0", protocol: 3, running: [], waitMs: 0, capabilities },
+  });
+  expect(refused.status()).toBe(410);
 });

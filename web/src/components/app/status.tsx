@@ -70,7 +70,9 @@ const TONE: Record<string, Tone> = {
   skipped: "neutral",
   interrupted: "neutral",
   never_connected: "info",
-  revoked: "neutral",
+  draining: "info",
+  disconnected: "neutral",
+  removed: "neutral",
 };
 
 export const DOT: Record<Tone, string> = {

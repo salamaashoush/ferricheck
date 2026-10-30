@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { CircleStop, MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, locationChecksQuery } from "#/api/queries";
@@ -260,7 +260,7 @@ export function LocationMenu({ org, location }: { org: string; location: Locatio
           open={deleting}
           onOpenChange={setDeleting}
           title={`Delete ${location.name}?`}
-          description={`It is removed from ${plural(location.checks, "check")}, its ${plural(location.runnersTotal, "runner")} stop working and work waiting here is called off. Run history and reports keep its name. This cannot be undone.`}
+          description={`It is removed from ${plural(location.checks, "check")}, its ${plural(location.runnersTotal, "runner")} stop, its keys stop working and work waiting here is called off. Run history and reports keep its name. This cannot be undone.`}
           action="Delete location"
           onConfirm={() => remove.mutateAsync(undefined)}
         />
@@ -269,7 +269,7 @@ export function LocationMenu({ org, location }: { org: string; location: Locatio
   );
 }
 
-/** Pause, resume, rename and revoke a runner, shared by its row and its page. */
+/** Pause, resume, drain and remove a runner, shared by its row and its page. */
 export function useRunnerActions(org: string, runner: Runner) {
   const params = { path: { org, id: runner.id } };
   const invalidates = [[...keys.org(org), "locations"]];
@@ -283,12 +283,22 @@ export function useRunnerActions(org: string, runner: Runner) {
       invalidates,
     },
   );
-  const revoke = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/runners/{id}", { params })), {
-    success: `${runner.name} revoked`,
+  const drain = useAction(() => unwrap(api.POST("/api/v1/orgs/{org}/runners/{id}/drain", { params })), {
+    success: `${runner.name} is draining; it stops once its jobs finish`,
     invalidates,
     inline: true,
   });
-  return { pause, revoke };
+  const remove = useAction(() => unwrap(api.DELETE("/api/v1/orgs/{org}/runners/{id}", { params })), {
+    success: `${runner.name} removed`,
+    invalidates,
+    inline: true,
+  });
+  return { pause, drain, remove };
+}
+
+/** Draining needs a runner new enough to stop when asked, connected to hear it. */
+export function canDrain(runner: Runner): boolean {
+  return !runner.revokedAt && !runner.drainAt && runner.online && runner.protocol >= 3;
 }
 
 export function RenameRunnerDialog({
@@ -322,7 +332,7 @@ export function RenameRunnerDialog({
       onOpenChange={onOpenChange}
       size="sm"
       title={`Rename ${runner.name}`}
-      description="The name is how this runner reads on every page and in alerts. Its token stays the same."
+      description="The name is how this runner reads on every page and in alerts. Nothing changes on the runner itself."
       submitLabel="Rename runner"
       errorTitle="Runner not renamed"
       submitDisabled={!name.trim() || name.trim() === runner.name}
@@ -347,7 +357,7 @@ export function RenameRunnerDialog({
   );
 }
 
-export function RevokeRunnerDialog({
+export function RemoveRunnerDialog({
   runner,
   open,
   onOpenChange,
@@ -362,19 +372,49 @@ export function RevokeRunnerDialog({
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`Revoke ${runner.name}?`}
-      description="Its token stops working at once and every process started with it is refused. Jobs it holds go to another runner. It stays listed as revoked for 30 days. This cannot be undone."
-      action="Revoke runner"
+      title={`Remove ${runner.name}?`}
+      description={
+        runner.registered
+          ? `It is disconnected and its process stops. Jobs it holds go to another runner. A process started with ${runner.keyName ? `the key ${runner.keyName}` : "its key"} can join again as a new runner; revoke the key to stop that. It stays listed as removed for 30 days.`
+          : "Its token stops working at once and every process started with it stops. Jobs it holds go to another runner. It stays listed as removed for 30 days. This cannot be undone."
+      }
+      action="Remove runner"
       onConfirm={onConfirm}
     />
   );
 }
 
-/** A runner row's menu: rename, pause or resume, revoke. */
+export function DrainRunnerDialog({
+  runner,
+  open,
+  onOpenChange,
+  onConfirm,
+}: {
+  runner: Runner;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => unknown;
+}) {
+  const running = runner.inFlight > 0 ? `its ${plural(runner.inFlight, "running job")}` : "what it is running";
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Drain and stop ${runner.name}?`}
+      description={`It finishes ${running}, takes no more work, and exits. Whatever started it may start a replacement, which joins as a new runner.`}
+      action="Drain and stop"
+      destructive={false}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
+/** A runner row's menu: rename, pause or resume, drain, remove. */
 export function RunnerMenu({ org, runner }: { org: string; runner: Runner }) {
-  const { pause, revoke } = useRunnerActions(org, runner);
+  const { pause, drain, remove } = useRunnerActions(org, runner);
   const [renaming, setRenaming] = useState(false);
-  const [revoking, setRevoking] = useState(false);
+  const [draining, setDraining] = useState(false);
+  const [removing, setRemoving] = useState(false);
   if (runner.revokedAt) return null;
   return (
     <>
@@ -397,18 +437,29 @@ export function RunnerMenu({ org, runner }: { org: string; runner: Runner }) {
               <Pause /> Pause
             </DropdownMenuItem>
           )}
+          {canDrain(runner) && (
+            <DropdownMenuItem onSelect={() => setDraining(true)}>
+              <CircleStop /> Drain and stop…
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => setRevoking(true)}>
-            <Trash2 /> Revoke…
+          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+            <Trash2 /> Remove…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <RenameRunnerDialog org={org} runner={runner} open={renaming} onOpenChange={setRenaming} />
-      <RevokeRunnerDialog
+      <DrainRunnerDialog
         runner={runner}
-        open={revoking}
-        onOpenChange={setRevoking}
-        onConfirm={() => revoke.mutateAsync(undefined)}
+        open={draining}
+        onOpenChange={setDraining}
+        onConfirm={() => drain.mutateAsync(undefined)}
+      />
+      <RemoveRunnerDialog
+        runner={runner}
+        open={removing}
+        onOpenChange={setRemoving}
+        onConfirm={() => remove.mutateAsync(undefined)}
       />
     </>
   );
@@ -426,14 +477,21 @@ export type InstallOptions = {
 
 export type InstallTarget = {
   origin: string;
-  token: string;
-  runner: string;
+  /** The location key, once it is known; the commands read it from the environment otherwise. */
+  key?: string;
+  /** Names the Kubernetes objects: the location's ID. */
+  slug: string;
   image: string;
   sandboxed: boolean;
 };
 
+export type InstallCommands = Record<"docker" | "compose" | "kubernetes" | "systemd" | "binary", string>;
+
+/** Where every runner keeps its work, and the id that makes a restart the same runner. */
+const WORK_DIR = "/var/lib/ferricheck";
+
 /** The runner's environment, one `NAME=value` per entry, defaults left out. */
-function environment(target: InstallTarget, options: InstallOptions): [string, string][] {
+function environment(target: InstallTarget, options: InstallOptions, key: string): [string, string][] {
   const labels = options.labels
     .split(",")
     .map((label) => label.trim())
@@ -441,7 +499,7 @@ function environment(target: InstallTarget, options: InstallOptions): [string, s
     .join(",");
   const env: [string, string][] = [
     ["FERRICHECK_URL", target.origin],
-    ["FERRICHECK_RUNNER_TOKEN", target.token],
+    ["FERRICHECK_LOCATION_KEY", key],
   ];
   if (options.concurrency !== 16) env.push(["FERRICHECK_RUNNER_CONCURRENCY", String(options.concurrency)]);
   if (options.browsers !== 2) env.push(["FERRICHECK_RUNNER_BROWSERS", String(options.browsers)]);
@@ -451,69 +509,74 @@ function environment(target: InstallTarget, options: InstallOptions): [string, s
   if (target.sandboxed) {
     env.push(["FERRICHECK_SANDBOX", options.sandboxRuntime]);
     env.push(["FERRICHECK_SANDBOX_IMAGE", options.sandboxImage || "<job image, pinned by digest>"]);
-    env.push(["FERRICHECK_RUNNER_WORK_DIR", "/var/lib/ferricheck"]);
   }
   return env;
 }
 
-export type InstallCommands = Record<"docker" | "compose" | "kubernetes" | "systemd" | "binary", string>;
-
 export function installCommands(target: InstallTarget, options: InstallOptions): InstallCommands {
-  const env = environment(target, options);
+  const work: [string, string] = ["FERRICHECK_RUNNER_WORK_DIR", WORK_DIR];
+  // Shells and Compose read a key kept out of the command from the environment.
+  const shell = environment(target, options, target.key ?? "$FERRICHECK_LOCATION_KEY");
   const socket = options.sandboxRuntime === "podman" ? "/run/podman/podman.sock" : "/var/run/docker.sock";
-  const volumes = target.sandboxed ? [`${socket}:/var/run/docker.sock`, "/var/lib/ferricheck:/var/lib/ferricheck"] : [];
+  // A sandbox shares each job's directory at the same path on the host.
+  const volumes = target.sandboxed
+    ? [`${socket}:/var/run/docker.sock`, `${WORK_DIR}:${WORK_DIR}`]
+    : [`ferricheck-runner:${WORK_DIR}`];
   const docker = [
-    `docker run -d --name ferricheck-${target.runner} --restart unless-stopped`,
-    ...env.map(([name, value]) => `  -e ${name}=${value}`),
+    `docker run -d --name ferricheck-runner --hostname "$(hostname)" --restart unless-stopped`,
+    ...[...shell, work].map(([name, value]) =>
+      value.startsWith("$") ? `  -e ${name}="${value}"` : `  -e ${name}=${value}`,
+    ),
     ...volumes.map((volume) => `  -v ${volume}`),
     `  ${target.image} runner`,
   ].join(" \\\n");
   const compose = [
     "services:",
-    `  ${target.runner}:`,
+    "  runner:",
     `    image: ${target.image}`,
     "    command: runner",
     "    restart: unless-stopped",
     "    environment:",
-    ...env.map(([name, value]) => `      ${name}: "${value}"`),
-    ...(volumes.length > 0 ? ["    volumes:", ...volumes.map((volume) => `      - ${volume}`)] : []),
+    ...environment(target, options, target.key ?? "${FERRICHECK_LOCATION_KEY}")
+      .concat([work])
+      .map(([name, value]) => `      ${name}: "${value}"`),
+    "    volumes:",
+    ...volumes.map((volume) => `      - ${volume}`),
+    ...(target.sandboxed ? [] : ["volumes:", "  ferricheck-runner: {}"]),
   ].join("\n");
+  const name = `ferricheck-${target.slug}`;
   const kubernetes = [
-    "apiVersion: v1",
-    "kind: Secret",
-    "metadata:",
-    `  name: ferricheck-${target.runner}`,
-    "stringData:",
-    `  token: ${target.token}`,
-    "---",
+    ...(target.key
+      ? ["apiVersion: v1", "kind: Secret", "metadata:", `  name: ${name}`, "stringData:", `  key: ${target.key}`, "---"]
+      : [`# kubectl create secret generic ${name} --from-literal=key="$FERRICHECK_LOCATION_KEY"`]),
     "apiVersion: apps/v1",
     "kind: Deployment",
     "metadata:",
-    `  name: ferricheck-${target.runner}`,
+    `  name: ${name}`,
     "spec:",
-    "  replicas: 1",
+    "  replicas: 2",
     "  selector:",
-    `    matchLabels: { app: ferricheck-${target.runner} }`,
+    `    matchLabels: { app: ${name} }`,
     "  template:",
     "    metadata:",
-    `      labels: { app: ferricheck-${target.runner} }`,
+    `      labels: { app: ${name} }`,
     "    spec:",
+    "      terminationGracePeriodSeconds: 150",
     "      containers:",
     "        - name: runner",
     `          image: ${target.image}`,
     '          args: ["runner"]',
     "          env:",
-    ...env.flatMap(([name, value]) =>
-      name === "FERRICHECK_RUNNER_TOKEN"
-        ? [
-            `            - name: ${name}`,
-            `              valueFrom: { secretKeyRef: { name: ferricheck-${target.runner}, key: token } }`,
-          ]
-        : [`            - name: ${name}`, `              value: "${value}"`],
+    ...[...environment(target, options, ""), work].flatMap(([variable, value]) =>
+      variable === "FERRICHECK_LOCATION_KEY"
+        ? [`            - name: ${variable}`, `              valueFrom: { secretKeyRef: { name: ${name}, key: key } }`]
+        : [`            - name: ${variable}`, `              value: "${value}"`],
     ),
+    `          volumeMounts: [{ name: work, mountPath: ${WORK_DIR} }]`,
     "          ports: [{ name: health, containerPort: 9465 }]",
     "          livenessProbe: { httpGet: { path: /healthz, port: health } }",
     "          readinessProbe: { httpGet: { path: /readyz, port: health } }",
+    "      volumes: [{ name: work, emptyDir: {} }]",
   ].join("\n");
   const systemd = [
     "# /etc/systemd/system/ferricheck-runner.service",
@@ -523,15 +586,18 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
     "Wants=network-online.target",
     "",
     "[Service]",
-    ...env.map(([name, value]) => `Environment=${name}=${value}`),
+    ...[...environment(target, options, target.key ?? "<location key>"), work].map(
+      ([variable, value]) => `Environment=${variable}=${value}`,
+    ),
     "ExecStart=/usr/local/bin/ferricheck runner",
     "Restart=always",
     "User=ferricheck",
+    "StateDirectory=ferricheck",
     "",
     "[Install]",
     "WantedBy=multi-user.target",
   ].join("\n");
-  const binary = [...env.map(([name, value]) => `${name}=${value}`), "ferricheck runner"].join(" \\\n");
+  const binary = [...shell.map(([variable, value]) => `${variable}=${value}`), "ferricheck runner"].join(" \\\n");
   return { docker, compose, kubernetes, systemd, binary };
 }
 
@@ -539,7 +605,7 @@ const PLATFORMS: { value: keyof InstallCommands; label: string; note: string }[]
   {
     value: "docker",
     label: "Docker",
-    note: "The image has ferridriver and Chromium. One container is one runner.",
+    note: "The image has ferridriver and Chromium. Each container joins as a runner of its own, named after the machine.",
   },
   {
     value: "compose",
@@ -549,7 +615,7 @@ const PLATFORMS: { value: keyof InstallCommands; label: string; note: string }[]
   {
     value: "kubernetes",
     label: "Kubernetes",
-    note: "kubectl apply -f this file. Replicas share the token and read as this one runner.",
+    note: "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely.",
   },
   {
     value: "systemd",
@@ -602,7 +668,7 @@ export function UpgradeModal({
       onOpenChange={onOpenChange}
       size="lg"
       title={`Upgrade runners to ${version}`}
-      description="Replace one runner at a time: pause it, wait until it runs nothing, then start the new version with the same token and resume it."
+      description="Replace one runner at a time. Stopping one lets it finish its jobs first; started again with the same key and work directory, it is the same runner."
     >
       <Tabs defaultValue="docker" className="gap-4">
         <TabsList variant="line" className="-mx-1">
@@ -612,11 +678,11 @@ export function UpgradeModal({
         </TabsList>
         <TabsContent value="docker">
           <CodeBlock
-            code={`docker pull ${image}\ndocker stop ferricheck-<runner> && docker rm ferricheck-<runner>\n# then the same docker run as before, with ${image}`}
+            code={`docker pull ${image}\ndocker stop -t 150 ferricheck-runner && docker rm ferricheck-runner\n# then the same docker run as before, with ${image}`}
           />
         </TabsContent>
         <TabsContent value="kubernetes">
-          <CodeBlock code={`kubectl set image deployment/ferricheck-<runner> runner=${image}`} />
+          <CodeBlock code={`kubectl set image deployment/ferricheck-<location ID> runner=${image}`} />
         </TabsContent>
         <TabsContent value="binary">
           <CodeBlock

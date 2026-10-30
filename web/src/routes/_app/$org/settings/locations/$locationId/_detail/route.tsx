@@ -82,8 +82,8 @@ function Condition({
         title={location.attention ? "No runner has ever connected" : "Waiting for a runner to connect"}
       >
         {location.attention
-          ? `${plural(location.checks, "check")} here ${location.checks === 1 ? "has" : "have"} never run. Start a runner with its token.`
-          : "Start a runner with the token shown when it was added. It shows here as soon as it calls in."}
+          ? `${plural(location.checks, "check")} here ${location.checks === 1 ? "has" : "have"} never run. Start a runner with one of its keys.`
+          : "Start a runner with one of its keys. It shows here as soon as it joins."}
       </InlineAlert>
     );
   }
