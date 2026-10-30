@@ -569,13 +569,26 @@ Verdict's sentence), where and since when (its second line and the
 locations at the same tick), with the attempts and any diagnosis. The
 default tab is the evidence, already open: Steps for a browser run (the
 FramePlayer over the StepList with the failing step expanded), Result for
-the rest (for HTTP the assertion table, then the HopChain and the request
-beside the response). Recording, Tests, Network, Console, Changes (what
-differs from the last pass), Trace and Output follow, each only when the
-run has it. The rail holds recent runs at the location, the certificate,
-artifacts with their expiry, and the run's details. Step and time live in
-the URL (`?step=`, `?t=`) and carry across tabs, so a link lands on the
-failing moment.
+the rest. Recording, Tests, Network, Console, Changes (what differs from
+the last pass), Trace and Output follow, each only when the run has it.
+The rail holds recent runs at the location, the certificate, artifacts with
+their expiry, and the run's details. Step and time live in the URL
+(`?step=`, `?t=`) and carry across tabs, so a link lands on the failing
+moment.
+
+An HTTP run's evidence is three kinds of thing: the assertions, the
+requests on a time axis, and the request beside the response. Each is a
+tab (Result, Timing, Request) rather than a headed section of one panel,
+because the template already routes kinds of thing and one table cannot
+hold a waterfall and two bodies. Result is the assertion table, since an
+assertion is what fails; a run whose check asserts nothing shows the
+request and response there and has no Request tab. The other kinds keep
+their single Result panel until they get the same split.
+
+The header's actions are one row at every width: the primary (Explain this
+failure) first, then View check, then the previous and next run at this
+location as two icon buttons. Below `sm` those two fold into one outline
+icon button opening a menu with both, so the row never wraps.
 
 ### Settings page
 
@@ -679,7 +692,9 @@ the options considered are in research.md section 12.
    - the form, one column of FormSections 720px wide (Details, the kind's
      own section, Variables, Evidence and Visual comparisons where they
      apply, Schedule, Alerting). A browser check's form takes the full
-     page width instead, because its script editor needs it;
+     page width instead, because its script editor needs it; its fields
+     keep the 672px measure inside the wider cards, and only the parts
+     marked `data-wide` (the script editor) span the card;
    - the ActionBar across the bottom: Unsaved changes, then Cancel, Run
      test (outline) and the primary.
 3. **Test results.** Nothing is reserved for them until a test runs. Run
@@ -689,7 +704,10 @@ the options considered are in research.md section 12.
    stacks under the form and scrolls into view. It names where the run
    used values from, lets locations be toggled and the test run again,
    shows one tab per location, says when the form changed since the run,
-   and closes with its X; closed, it keeps the last results.
+   and closes with its X; closed, it keeps the last results. A browser
+   test's results are the run page's own parts, sized for the column: the
+   FramePlayer, the StepList (which drops its thumbnails and bars to fit),
+   then the console and the network as Disclosures.
 
 Fields inside a FormSection use container queries (`@xl:grid-cols-2`,
 `@xl:grid-cols-3`), so a row stacks when the results narrow the form,
@@ -1166,6 +1184,12 @@ is in the URL (`?entry=`), so a link lands on it.
   text with the absolute time in a tooltip (or `absolute` for metadata), and
   only that text node may differ between the server render and hydration.
   They re-render every 30s (every second for a running duration).
+- **Disclosure** (`disclosure.tsx`, on shadcn `collapsible`): detail a
+  reader asks for, behind one quiet line: a 14px chevron that turns, then
+  the label in `type-meta` `muted-foreground` (`foreground` on hover), the
+  content 8px under it. A raw error under its sentence, a test's console
+  and network, headers. It replaces native `details`, whose marker and
+  focus ring follow nothing here.
 - **KeyValue**: a `dl` of label and value pairs in two columns (label
   `type-label` `faint`, value `type-body`), for run and incident metadata.
 - **CodeBlock**: `sunken` background, 12/20 mono, copy button top right,
@@ -1200,9 +1224,11 @@ current specifications.
   outline `sm` Download button. Space toggles playback while the player
   has focus. Under `prefers-reduced-motion` it never starts by itself.
   An expired video is listed, not played.
-- **StepList**: one 44px row per step (status mark, frame thumbnail, title
+- **StepList**: one row per step (status mark, frame thumbnail, title
   with action and request counts, a duration bar on the run's scale, the
-  duration in tabular figures). The open step lists its actions with line
+  duration in tabular figures). It is sized by its container: under 448px
+  wide (a check form's results column) the thumbnail goes, under 512px the
+  duration bar, and the counts truncate rather than wrap. The open step lists its actions with line
   numbers; the failed one shows the error's expected and received, the
   script around the failing line (`SourceFrame`), the call log, and the
   frames before and after.
@@ -1221,7 +1247,15 @@ current specifications.
 - **Timeline**: vertical rail, 16px icon per event in the tone colour, actor
   and verb in `foreground`, absolute time in `faint` with relative time in a
   tooltip, comment bodies as prose. Used by incident detail, the status page
-  and draft progress.
+  and draft progress. An event that carries an error (a draft's failed
+  attempt) says it as a sentence in `type-prose`, cleaned as the page's
+  alert cleans it, with the raw text in a CodeBlock behind a Raw error
+  Disclosure.
+- **Recorder rail** (a live recording): the Recorder section is a panel of
+  44px rows, a `type-label` name at the start (Mode, Element, Page) and
+  `sm` controls filling the rest; the Steps section lists the recorded
+  code one 44px row per step, numbered, truncated to one line with the
+  full code in a tooltip, the newest kept in view.
 - **SnapshotList**: the screenshots of a review as a list in a bordered
   panel, one 52px row per screenshot: a checkbox (for bulk decisions) and
   the screenshot as a button holding its status dot, its name in
