@@ -103,7 +103,9 @@ only by what they hold (cookies, origins, hosts, responses), and opened into
 the job of a check that names them and nothing else; every cookie and local
 storage value of a storage state is redacted from the run as
 `<secret>STORAGE_STATE</secret>`. A check naming a file its project lacks is
-refused at save, and a file a check names cannot be deleted. Deploys and
+refused at save, and a file a check names cannot be deleted. Adding,
+replacing and deleting files is the work of the project's admins
+(`values.edit` in the project's `can`), as for its values. Deploys and
 MCP calls name files and the MCP tool `list_browser_files` lists them by
 name and what they hold; neither creates one, so an agent never handles a
 signed-in state. Tested by `api.rs`

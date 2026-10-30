@@ -78,37 +78,56 @@ for the platform it is deployed on; the control plane never calls it.
 ## Tenancy and auth
 
 Users belong to organizations through memberships with a role (`owner`,
-`admin`, `member`, `viewer`). A request is authenticated by a session cookie
-(browser), a bearer API key (CI, CLI, agents) or, at `/mcp` only, an OAuth
-access token a person granted an MCP client; each resolves to a principal
-with a role in one organization. Tokens are stored as SHA-256 hashes,
-passwords as Argon2id. Cookie-authenticated writes must carry a matching
-`Origin`.
+`admin`, `member`, `viewer`, `guest`). A request is authenticated by a
+session cookie (browser), a bearer API key (CI, CLI, agents) or, at `/mcp`
+only, an OAuth access token a person granted an MCP client; each resolves
+to a principal with a role in one organization. Tokens are stored as
+SHA-256 hashes, passwords as Argon2id. Cookie-authenticated writes must
+carry a matching `Origin`.
 
 Access is decided in one place, the `OrgAccess` extractor (`auth.rs`),
-which every organization route takes. It resolves:
+which every organization route takes, by one rule (`access.rs`,
+`standing`). It resolves:
 
 - **The role**, from the membership (a suspended one counts as none) or,
-  for a key, from the key.
-- **The projects** the caller reaches. A membership can be restricted to a
-  list of projects with a role in each (`member_projects`; the
-  `restricted` flag, not the rows, marks it, so deleting the last project
-  leaves the member with nothing). A key can be limited to projects too.
-  Handlers ask `require_in(project, role)` for anything inside a project
-  and filter lists with `visible()`; a project the caller does not reach
-  answers 404, so its contents stay unknown. A restricted caller can read
-  organization-wide settings and change none of them: `require` refuses
-  anything above viewer for them, so an organization-wide handler that
-  forgets about projects fails closed. A check-less incident belongs to no
-  project and only unrestricted callers see it; a status page shows a
-  restricted caller only its components in their projects. The event
-  stream drops events about other projects and ends when the session, key
-  or membership behind it goes.
+  for a key, from the key; capped, for a key or agent, at what its scopes
+  amount to.
+- **The projects** the caller reaches, each with a role in it. A
+  principal (a person's membership, an API key, and through a person an
+  identity-provider group) holds an organization role and any number of
+  project memberships, all rows of `project_members`. Its role in a
+  project is the highest of: admin for an organization owner or admin;
+  the project's `default_access` (none, viewer, member, admin), capped by
+  the organization role (a member is not capped, a viewer gets viewer at
+  most, a guest nothing); and each membership it holds directly or
+  through a group the provider last reported or SCIM provisioned. The
+  extractor computes this once per request (one query; none for owners and
+  admins) into a `Reach`.
+- **What the caller may do**. Handlers never compare roles: they ask
+  `allow(project, ProjectAction, missing)` inside a project, or
+  `require(OrgAction)` across the organization. Each action names the role
+  and the scope it needs, so a key's scopes and a person's role are held
+  to the same table, and `can` on the organization and on each project
+  (`GET /orgs/{org}`, `GET /projects`) lists exactly the actions the
+  handlers would allow; the web reads it and never decides rights from
+  roles. A project the caller does not reach answers 404, so its contents
+  stay unknown; lists and aggregates (overview, incidents, reports,
+  status pages, the event stream) filter by the reach. What belongs to the
+  organization and no project (an incident no check raised, a status
+  page) reaches everyone but guests, who reach only the projects they
+  were given; a status page shows only its components in projects the
+  caller reaches. A guest still reads organization-wide settings that
+  project work refers to (locations, members, alert channels) and changes
+  none: every organization action needs member at least. The event stream drops events about other projects,
+  resolves its reach again on `access.updated` and `project.updated`, and
+  ends when the session, key or membership behind it goes.
 - **Scopes**, for keys and agents. `scopes.rs` maps every route (method
   and path template) to the scope it needs, and the extractor refuses a key
   or agent without it; a route missing from the table needs `admin`, and a test fails the
-  build when an organization route has no entry. Keys made before scopes,
-  or with a role, hold the scopes their role implies. The MCP server uses
+  build when an organization route has no entry. A key made with a role
+  holds the scopes of the most it holds anywhere, its role or a
+  membership's, so a guest key admin of one project does an admin's work
+  there and nowhere else. The MCP server uses
   the same table to leave tools out of `tools/list`.
 - **MFA policy**: an organization with `require_mfa` refuses a person
   without a second factor, unless the session came from the organization's
@@ -138,7 +157,11 @@ cannot sign in as an account it does not own the address of. A first
 sign-in links an existing account with the address or, with just-in-time
 provisioning, creates one and a membership in the default role. Group
 mappings (`group_roles`) turn the provider's groups claim, and SCIM groups,
-into an organization role or roles in projects only. "Require SSO" refuses
+into an organization role at each sign-in or provisioning update: the
+highest any group grants, else guest when one of the person's groups holds
+a project membership, else the default role. A group's role in a project
+is a membership naming the group, which applies on every request to
+whoever the provider last said is in it. "Require SSO" refuses
 password and social sign-in for addresses in the domains, except for the
 organization's owners, who keep a way back in.
 
@@ -148,7 +171,9 @@ page reads `GET /api/v1/invitations/lookup?token=` without signing in: the
 organization's name, the inviter's name, the role, the expiry and whether
 it is pending, expired or accepted, which is all the token itself proves.
 A token for no invitation, a revoked one, or one of a deleted organization
-is the same 404. The token rides in the query, which the request log
+is the same 404. An invitation can carry project memberships
+(`invitation_projects`), which the invitee holds from the moment they
+accept. The token rides in the query, which the request log
 leaves out, and lookups count against the caller's address with the
 sign-in attempts.
 

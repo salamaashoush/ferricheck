@@ -61,6 +61,11 @@ with its conformance tests, and the robustness pass (CI, e2e stack, toasts,
 hydration, load and soak tests in `OPERATING.md` Capacity) have landed.
 What follows is taken one piece at a time.
 
+Projects are being rebuilt in five phases (`projects.md`, Phases). The
+first, one access model, has landed; the project as an API resource, the
+web on the project path, lifecycle, and inheritance and aggregates come
+next, in that order.
+
 1. **ferridriver fixes the capability matrix found.** The API refuses the
    combinations that cannot work today; lift each refusal as its fix lands.
    The known defects below that live in ferridriver belong here too.
@@ -106,6 +111,11 @@ What follows is taken one piece at a time.
    matrix; no "run from country X" exits.
 
 ## Known defects
+
+- **Server messages mark names with backticks** (`` `{name}` must be a name
+  like BASE_URL ``), which the web shows literally. The project messages
+  are plain text now; the rest, and the tests and specs that quote them,
+  follow in the design-system pass.
 
 - **ferridriver ignores test files under any directory named `target`**,
   so a work directory there breaks the sandbox; the tests use
