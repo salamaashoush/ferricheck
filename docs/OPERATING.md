@@ -46,11 +46,14 @@
 | `FERRICHECK_TRUST_PROXY` | Read the client address from `X-Forwarded-For` |
 | `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain; the system resolver when unset |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
+| `FERRICHECK_RUNNER_PRUNE_DAYS` | Days a runner that registered with a location key may stay offline before it is removed (default 7); runners added with their own token are kept |
 | `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a browser session between replicas; leave it unset with one replica |
 | `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes), and how long any browser session may go unused unless it asks for another (default 300 seconds) |
 
-Runners take `FERRICHECK_URL`, `FERRICHECK_RUNNER_TOKEN` (from the location's
-settings page), `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
+Runners take `FERRICHECK_URL`, `FERRICHECK_LOCATION_KEY` (from the location's
+Runners page; `FERRICHECK_RUNNER_TOKEN` for a runner added by hand before
+keys), `FERRICHECK_RUNNER_NAME`, `FERRICHECK_RUNNER_WORK_DIR`,
+`FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
 `FERRICHECK_RUNNER_LABELS`, `FERRICHECK_ALLOW_PRIVATE_TARGETS`,
 `FERRICHECK_EGRESS_PROXY`, `FERRICHECK_CA_FILE`,
 `FERRICHECK_RUNNER_LISTEN` and the `FERRICHECK_SANDBOX*` settings; see the
@@ -74,23 +77,50 @@ A private location is a set of runners you run; they only call out to the
 control plane, over HTTPS, so nothing needs to be opened inbound.
 
 1. Create the location under Settings, Locations. Its Add a runner page
-   creates a token and shows the commands for Docker, Compose, Kubernetes,
-   a Linux service and the binary with it filled in, then turns to
-   connected when the runner calls in. Set `FERRICHECK_RUNNER_IMAGE` on the
-   control plane (for example `registry.example.com/ferricheck:0.9.0`) so
-   those commands name your image, and `FERRICHECK_SANDBOX_IMAGE` so a
-   sandboxed location's commands carry the job image.
-2. Start the runner where it can reach the services to watch:
+   creates a location key (`fcl_`, shown once) and shows the commands for
+   Docker, Compose, Kubernetes, a Linux service and the binary with it
+   filled in, then names the runner that joins with it. Set
+   `FERRICHECK_RUNNER_IMAGE` on the control plane (for example
+   `registry.example.com/ferricheck:0.9.0`) so those commands name your
+   image, and `FERRICHECK_SANDBOX_IMAGE` so a sandboxed location's commands
+   carry the job image.
+2. Start runners where they can reach the services to watch, as many as
+   you like with one key:
 
    ```bash
    FERRICHECK_URL=https://ferricheck.example.com \
-   FERRICHECK_RUNNER_TOKEN=fcr_... \
+   FERRICHECK_LOCATION_KEY=fcl_... \
+   FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \
    FERRICHECK_ALLOW_PRIVATE_TARGETS=true \
    FERRICHECK_RUNNER_LISTEN=0.0.0.0:9465 \
    ferricheck runner
    ```
 
-3. Point your platform's probes at it: `/healthz` answers 200 while the
+   Each process registers as a runner of its own, named after its host
+   (`FERRICHECK_RUNNER_NAME` overrides it), and keeps an `instance` id in
+   its work directory, so a restart is the same runner and a fresh machine
+   or pod a new one. Give each process its own work directory. Runners
+   that registered and stay offline for 7 days are removed
+   (`FERRICHECK_RUNNER_PRUNE_DAYS` on the control plane).
+3. Rotate a key without stopping anything: create a second key on the
+   Runners tab, roll it out, then revoke the first. Revoking always stops
+   new registrations; "Also remove the runners that joined with it", on by
+   default, ends their sessions too, which a leaked key calls for. A
+   removed runner is told `410 Gone` and its process exits; whatever
+   restarts it registers again only with a key that still works.
+4. Stop a runner gracefully with SIGTERM: it finishes its jobs (for up to
+   two minutes) and says goodbye, so it reads Disconnected rather than
+   Lost. "Drain and stop" on its menu does the same from the control plane
+   and waits for every job, for upgrades and scaling in. Give Kubernetes a
+   `terminationGracePeriodSeconds` longer than two minutes, and `docker
+   stop` a `-t` to match.
+
+   A runner added by hand with an `fcr_` token before keys keeps working
+   as it did, every process started with the token sharing one runner, and
+   is never pruned. `POST /api/v1/orgs/{org}/locations/{id}/runners` still
+   makes one and is deprecated.
+
+5. Point your platform's probes at it: `/healthz` answers 200 while the
    runner's claim loop is turning (a liveness probe), `/readyz` while the
    control plane has answered a claim or heartbeat in the last two minutes
    (a readiness probe). `/metrics` is Prometheus text:
@@ -274,7 +304,7 @@ A sandboxed runner:
 
 ```bash
 FERRICHECK_URL=https://ferricheck.example.com \
-FERRICHECK_RUNNER_TOKEN=fcr_... \
+FERRICHECK_LOCATION_KEY=fcl_... \
 FERRICHECK_SANDBOX=docker \
 FERRICHECK_SANDBOX_IMAGE=registry.example.com/ferricheck-job@sha256:... \
 FERRICHECK_RUNNER_WORK_DIR=/var/lib/ferricheck \

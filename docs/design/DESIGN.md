@@ -761,7 +761,8 @@ Decide by the size of the input and what it changes:
    - add a variable, a secret, a domain, a group role, a SCIM token;
    - invite a member, set a member's project access;
    - add an environment, rename one; add a private location, rename a
-     runner, add a warm-floor window;
+     runner, create a location key (revealed in the same modal), add a
+     warm-floor window;
    - add a browser file, replace a secret's value;
    - add or edit an alert channel, a route, an escalation policy;
    - create a project, a tunnel, a status page (which then opens its editor);
@@ -773,9 +774,9 @@ Decide by the size of the input and what it changes:
    - a check (new and edit), a status page's editor, a maintenance window,
      the identity provider, a CI trust policy;
    - adding a runner to a location. It is an exception to "a few fields":
-     the form is one name, but the page around it is instructions, a token
-     shown once, install commands per platform, and a connection state that
-     turns live when the runner calls in. An admin sends its link to
+     the form is one key name, but the page around it is instructions, a
+     key shown once, install commands per platform, and a connection state
+     that turns live when a runner joins. An admin sends its link to
      whoever runs the machines, and it must survive a reload while they do.
      Its parts are SettingsCards, as an editor of independent parts is.
 5. **A ConfirmDialog** before anything that destroys data or cannot be
@@ -948,6 +949,9 @@ modal.
   `inline: true` on the action): the dialog stays open with a spinner, and a
   failure shows inside it ("Could not delete project") rather than in a
   toast.
+- `body` holds an option the confirmation offers, such as "Also remove
+  the 3 runners that joined with it" when revoking a key, checked when it
+  is the safe default.
 - `confirmText` asks the person to type a name first ("To confirm, type
   acme"), with the input focused; only deleting an organization uses it.
 - A wide change that loses nothing (approving many screenshots) uses
@@ -1095,16 +1099,18 @@ is in the URL (`?entry=`), so a link lands on it.
   the alerts agree:
   - Online (`ok`): called in within the last 2 minutes; a location is
     online while any of its runners is.
-  - Offline: called in before, not within 2 minutes. A location reads
-    `bad` when checks run there or its offline alert is on (the API's
-    `attention`), `neutral` otherwise, so an unused lab never paints the
-    page red. A runner reads `neutral`; its location carries the alarm.
+  - Offline (locations): called in before, not within 2 minutes. It
+    reads `bad` when checks run there or its offline alert is on (the
+    API's `attention`), `neutral` otherwise, so an unused lab never paints
+    the page red.
   - Never connected (`info`): no runner ever called in. A location turns
     `bad` once checks run there and the offline alert's delay has passed,
     which is when its admins are told.
   - Paused (`neutral`): takes no work; it wins over the others.
-  - Revoked (`neutral`, runners only): its token stopped working; listed
-    for 30 days.
+  - Runners only: Draining (`info`), online and asked to stop;
+    Disconnected (`neutral`), it said goodbye when it stopped; Lost
+    (`warn`), silent for 2 minutes without saying goodbye, which replaces
+    Offline for a runner; Removed (`neutral`), listed for 30 days.
   - Outdated is a plain `Badge` beside any of them, never a status.
   The rule "Online means it called in within the last 2 minutes" is
   written in the footer of every runner list.
@@ -1296,8 +1302,9 @@ current specifications.
 - Errors say what happened and what to do, in that order, without "Oops",
   exclamation marks or blame, and never "Something went wrong" when the
   server said more. Include the request ID in mono when there is one.
-- Status words: locations and runners are Online, Offline, Never
-  connected, Paused (runners also Revoked); checks are Passing, Degraded, Failing, Paused; runs Passed,
+- Status words: locations and runners are Online, Never connected,
+  Paused; locations also Offline, runners Draining, Disconnected, Lost and
+  Removed; checks are Passing, Degraded, Failing, Paused; runs Passed,
   Degraded, Failed; incidents Open, Acknowledged, Resolved; screenshots
   Passed, Changed, New, Missing; reviews Unreviewed, Approved, Rejected.
 - Empty states name the next action: "No checks yet. Create one to start
