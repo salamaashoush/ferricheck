@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO check_metrics_hourly (check_id, location_id, hour, name, unit, samples, total, minimum, maximum)\n         SELECT $1, $2, date_trunc('hour', $3::timestamptz), m.name, (array_agg(m.unit ORDER BY m.at DESC))[1], count(*)::integer,\n                sum(m.value), min(m.value), max(m.value)\n         FROM unnest($4::text[], $5::text[], $6::float8[]) WITH ORDINALITY AS m(name, unit, value, at)\n         GROUP BY m.name\n         ON CONFLICT (check_id, name, hour, location_id) DO UPDATE SET\n           unit = coalesce(EXCLUDED.unit, check_metrics_hourly.unit),\n           samples = check_metrics_hourly.samples + EXCLUDED.samples,\n           total = check_metrics_hourly.total + EXCLUDED.total,\n           minimum = least(check_metrics_hourly.minimum, EXCLUDED.minimum),\n           maximum = greatest(check_metrics_hourly.maximum, EXCLUDED.maximum)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "TextArray",
+        "TextArray",
+        "Float8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8fb30d43bce6f880d692c8d2188ee41d8960482a64b39aae452cfeaeb3b3f5fd"
+}

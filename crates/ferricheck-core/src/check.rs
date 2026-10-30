@@ -248,6 +248,90 @@ pub struct BrowserConfig {
   /// change does to the run.
   #[serde(default, skip_serializing_if = "crate::visual::VisualOptions::is_default")]
   pub visual: crate::visual::VisualOptions,
+  /// Bounds on what the script records with `check.metric`: a run whose
+  /// tests passed fails when a value is outside its budget, or a budgeted
+  /// name was not recorded.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub metric_budgets: Vec<MetricBudget>,
+}
+
+/// The values a `check.metric` name may take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MetricBudget {
+  pub name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub min: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub max: Option<f64>,
+}
+
+/// The most metric budgets one check holds.
+pub const MAX_METRIC_BUDGETS: usize = 50;
+
+impl MetricBudget {
+  /// Why `value` is outside the budget, if it is.
+  #[must_use]
+  pub fn breach(&self, value: f64, unit: Option<&str>) -> Option<String> {
+    let shown = |n: f64| match unit {
+      Some(unit) => format!("{n} {unit}"),
+      None => n.to_string(),
+    };
+    if let Some(max) = self.max.filter(|max| value > *max) {
+      return Some(format!(
+        "check.metric(\"{}\") was {}, over its budget of {}",
+        self.name,
+        shown(value),
+        shown(max)
+      ));
+    }
+    self.min.filter(|min| value < *min).map(|min| {
+      format!(
+        "check.metric(\"{}\") was {}, under its budget of {}",
+        self.name,
+        shown(value),
+        shown(min)
+      )
+    })
+  }
+}
+
+fn validate_metric_budgets(budgets: &mut [MetricBudget]) -> Result<(), ConfigError> {
+  let invalid = |message: String| ConfigError::Invalid {
+    field: "config.metricBudgets".to_owned(),
+    message,
+  };
+  if budgets.len() > MAX_METRIC_BUDGETS {
+    return Err(invalid(format!(
+      "a check holds at most {MAX_METRIC_BUDGETS} metric budgets"
+    )));
+  }
+  for budget in budgets.iter_mut() {
+    budget.name = budget.name.trim().to_owned();
+    if budget.name.is_empty() || budget.name.len() > 100 {
+      return Err(invalid(
+        "a budget names the metric, in at most 100 characters".to_owned(),
+      ));
+    }
+    let bounds = [budget.min, budget.max];
+    if bounds.iter().all(Option::is_none) || bounds.iter().flatten().any(|bound| !bound.is_finite()) {
+      return Err(invalid(format!("`{}` needs a finite min, max or both", budget.name)));
+    }
+    if let (Some(min), Some(max)) = (budget.min, budget.max)
+      && min > max
+    {
+      return Err(invalid(format!("`{}` has a min above its max", budget.name)));
+    }
+  }
+  if let Some(twice) = budgets
+    .iter()
+    .enumerate()
+    .find(|(i, budget)| budgets[..*i].iter().any(|other| other.name == budget.name))
+  {
+    return Err(invalid(format!("`{}` has two budgets", twice.1.name)));
+  }
+  Ok(())
 }
 
 /// How a browser check's script is written.
@@ -1118,6 +1202,7 @@ impl CheckConfig {
         config.context.check_browsers(&targets)?;
         config.tls.validate("config.tls")?;
         validate_trace_hosts(&mut config.trace_hosts)?;
+        validate_metric_budgets(&mut config.metric_budgets)?;
         config
           .visual
           .validate()
@@ -1326,6 +1411,33 @@ mod tests {
     let mut ftp: CheckConfig =
       serde_json::from_value(serde_json::json!({ "kind": "http", "config": { "url": "ftp://{{HOST}}/" } })).unwrap();
     assert_eq!(ftp.validate().unwrap_err().field().as_deref(), Some("config.url"));
+  }
+
+  #[test]
+  fn metric_budgets_need_a_name_and_a_sound_bound() {
+    let check = |budgets: serde_json::Value| {
+      let mut config: CheckConfig = serde_json::from_value(serde_json::json!({
+        "kind": "browser", "config": { "script": "x", "style": "script", "metricBudgets": budgets }
+      }))
+      .unwrap();
+      config.validate().map(|()| config)
+    };
+    let fine =
+      check(serde_json::json!([{ "name": " checkout ", "max": 1000 }, { "name": "results", "min": 1, "max": 9 }]))
+        .unwrap();
+    let CheckConfig::Browser(browser) = fine else {
+      unreachable!()
+    };
+    assert_eq!(browser.metric_budgets[0].name, "checkout");
+    for bad in [
+      serde_json::json!([{ "name": "checkout" }]),
+      serde_json::json!([{ "name": "", "max": 1 }]),
+      serde_json::json!([{ "name": "n", "min": 5, "max": 1 }]),
+      serde_json::json!([{ "name": "n", "max": 1 }, { "name": "n", "min": 0 }]),
+    ] {
+      let error = check(bad.clone()).unwrap_err();
+      assert_eq!(error.field().as_deref(), Some("config.metricBudgets"), "{bad}");
+    }
   }
 
   #[test]

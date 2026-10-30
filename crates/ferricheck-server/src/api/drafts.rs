@@ -375,6 +375,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
     tls: ferricheck_core::TlsOptions::default(),
     trace_hosts: Vec::new(),
     visual: ferricheck_core::visual::VisualOptions::default(),
+    metric_budgets: Vec::new(),
   }));
   enqueue_trial(
     state,

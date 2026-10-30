@@ -741,6 +741,17 @@ test('records through the same API', async ({{ page }}) => {{
     let bad = create("Signup (script, broken)", failing, Some("script")).await;
     assert_eq!(bad.status, StatusCode::CREATED, "{}", bad.body);
     let file = create("Signup (test file)", test_file, None).await;
+    let budgeted = app
+      .post(
+        &checks,
+        &cookie,
+        json!({ "projectId": project, "name": "Checkout budget", "kind": "browser",
+                "config": { "script": "check.metric('checkout', 1500, { unit: 'ms' });\n", "style": "script",
+                            "metricBudgets": [{ "name": "checkout", "max": 1000 }] },
+                "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(budgeted.status, StatusCode::CREATED, "{}", budgeted.body);
     assert_eq!(file.status, StatusCode::CREATED, "{}", file.body);
     assert!(
       file.body["config"].get("style").is_none(),
@@ -860,6 +871,40 @@ test('records through the same API', async ({{ page }}) => {{
     assert!(
       !tests.body.to_string().contains(SECRET),
       "the run's tests leak the secret"
+    );
+
+    // History comes from the hourly rollup, every location together.
+    let history = app
+      .get(
+        &format!("{checks}/{}/metrics?window=24h", good.body["id"].as_str().unwrap()),
+        &cookie,
+      )
+      .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    let named: Vec<(&str, &Value, &Value)> = history
+      .body
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|m| (m["name"].as_str().unwrap(), &m["samples"], &m["mean"]))
+      .collect();
+    assert_eq!(
+      named,
+      [
+        ("cart items", &json!(1), &json!(3.0)),
+        ("checkout", &json!(1), &json!(812.5))
+      ],
+      "{}",
+      history.body
+    );
+    assert_eq!(history.body[1]["unit"], "ms");
+    assert_eq!(history.body[1]["series"].as_array().unwrap().len(), 1);
+
+    let (_, over) = latest(budgeted.body["id"].as_str().unwrap().to_owned()).await;
+    assert_eq!(over["status"], "failed", "{over}");
+    assert_eq!(
+      over["error"], "check.metric(\"checkout\") was 1500 ms, over its budget of 1000 ms",
+      "{over}"
     );
 
     let (_, recorded) = latest(file.body["id"].as_str().unwrap().to_owned()).await;

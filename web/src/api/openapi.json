@@ -2675,6 +2675,57 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/checks/{id}/metrics": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "What a browser check's script recorded with `check.metric`, every\nlocation together, from the hourly rollup.",
+        "operationId": "checks_check_metrics",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d`, `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MetricHistory"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/checks/{id}/mute": {
       "post": {
         "tags": [
@@ -10776,6 +10827,13 @@
           "visual": {
             "$ref": "#/components/schemas/VisualOptions",
             "description": "Defaults for the script's `toHaveScreenshot` calls and what a visual\nchange does to the run."
+          },
+          "metricBudgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricBudget"
+            },
+            "description": "Bounds on what the script records with `check.metric`: a run whose\ntests passed fails when a value is outside its budget, or a budgeted\nname was not recorded."
           }
         }
       },
@@ -11389,6 +11447,10 @@
           "tunnels": {
             "type": "boolean",
             "description": "Whether it sends a job's traffic through the tunnel the job names.\nA runner from before tunnels is never handed a job that names one."
+          },
+          "plainScripts": {
+            "type": "boolean",
+            "description": "Whether it runs a browser check written as a plain script and asks\nthe recorder for one. A runner from before plain scripts runs every\nscript as a test file."
           }
         }
       },
@@ -17027,6 +17089,113 @@
           "requests",
           "transfer_bytes"
         ]
+      },
+      "MetricBudget": {
+        "type": "object",
+        "description": "The values a `check.metric` name may take.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "MetricHistory": {
+        "type": "object",
+        "description": "One name a check's script records with `check.metric`, over a window.",
+        "required": [
+          "name",
+          "samples",
+          "mean",
+          "min",
+          "max",
+          "series"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The unit last recorded with the name."
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mean": {
+            "type": "number",
+            "format": "double"
+          },
+          "min": {
+            "type": "number",
+            "format": "double"
+          },
+          "max": {
+            "type": "number",
+            "format": "double"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricPoint"
+            },
+            "description": "Hourly up to a week, daily beyond, oldest first."
+          }
+        }
+      },
+      "MetricPoint": {
+        "type": "object",
+        "required": [
+          "at",
+          "samples",
+          "mean",
+          "min",
+          "max"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mean": {
+            "type": "number",
+            "format": "double"
+          },
+          "min": {
+            "type": "number",
+            "format": "double"
+          },
+          "max": {
+            "type": "number",
+            "format": "double"
+          }
+        }
       },
       "MfaChallenge": {
         "type": "object",

@@ -16,8 +16,10 @@ interface FerricheckCheck {
   /** Where and how this run happens. */
   readonly run: FerricheckRun;
   /**
-   * Records a number on the run, shown on its page beside its steps. Recording
-   * a name again replaces its value. At most 100 names a run.
+   * Records a number on the run, shown on its page beside its steps, and kept
+   * as the check's history. Recording a name again replaces its value. At most
+   * 100 names a run. A check's metric budgets fail a run on a value outside
+   * them.
    *
    * @example check.metric('search results', count)
    * @example check.metric('checkout', Date.now() - started, { unit: 'ms' })

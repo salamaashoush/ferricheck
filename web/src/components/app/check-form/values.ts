@@ -177,6 +177,8 @@ export type CheckValues = {
     tls: TlsOptions | undefined;
     traceHosts: string[];
     visual: VisualValues;
+    /** Bounds kept as typed, an empty one meaning none. */
+    metricBudgets: MetricBudgetValues[];
   };
   performance: { url: string; device: Schemas["Device"]; budgets: Budget[]; capture: CapturePolicy };
   heartbeat: { periodSeconds: number; graceSeconds: number };
@@ -212,6 +214,10 @@ export function newStep(index: number): StepValues {
 }
 
 export type ScriptStyle = Schemas["ScriptStyle"];
+
+export type MetricBudgetValues = { name: string; min: string; max: string };
+
+const bound = (text: string): number | undefined => (text.trim() === "" ? undefined : Number(text));
 
 /** What a new check's editor starts with, in each style. */
 export const STARTER_SCRIPTS: Record<ScriptStyle, string> = {
@@ -313,6 +319,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
       tls: undefined,
       traceHosts: [],
       visual: emptyVisual(),
+      metricBudgets: [],
     },
     performance: {
       url: "https://",
@@ -446,6 +453,11 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
       context: contextValues(check.config.context),
       tls: check.config.tls ?? undefined,
       traceHosts: check.config.traceHosts ?? [],
+      metricBudgets: (check.config.metricBudgets ?? []).map((budget) => ({
+        name: budget.name,
+        min: budget.min == null ? "" : String(budget.min),
+        max: budget.max == null ? "" : String(budget.max),
+      })),
       visual: visualValues(check.config.visual),
     };
   if (check.kind === "performance")
@@ -606,6 +618,14 @@ export function configOf(values: CheckValues): Schemas["CheckConfig"] {
           context: contextOf(values.browser.context),
           tls: values.browser.tls,
           traceHosts: values.browser.traceHosts.length > 0 ? values.browser.traceHosts : undefined,
+          metricBudgets:
+            values.browser.metricBudgets.length > 0
+              ? values.browser.metricBudgets.map((budget) => ({
+                  name: budget.name,
+                  min: bound(budget.min),
+                  max: bound(budget.max),
+                }))
+              : undefined,
           visual: visualOf(values.browser.visual),
         },
       };

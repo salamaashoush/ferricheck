@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, unit, hour, samples, total, minimum, maximum\n     FROM check_metrics_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY name, hour",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "hour",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "hour"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "samples",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "samples"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "total",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "minimum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "minimum"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "maximum",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "check_metrics_hourly",
+            "name": "maximum"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7c4d32dafa35a1e592a813e612a9665db3257b0c292a5ec010e29606a4031102"
+}

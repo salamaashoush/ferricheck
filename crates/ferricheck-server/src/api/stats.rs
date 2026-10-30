@@ -18,6 +18,7 @@ use crate::state::AppState;
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(check_stats))
+    .routes(routes!(check_metrics))
     .routes(routes!(vitals))
     .routes(routes!(overview))
     .routes(routes!(usage))
@@ -164,6 +165,154 @@ pub struct CheckStats {
   pub total: Aggregate,
   pub locations: Vec<LocationStats>,
   pub series: Vec<Point>,
+}
+
+/// One name a check's script records with `check.metric`, over a window.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricHistory {
+  pub name: String,
+  /// The unit last recorded with the name.
+  pub unit: Option<String>,
+  pub samples: u32,
+  pub mean: f64,
+  pub min: f64,
+  pub max: f64,
+  /// Hourly up to a week, daily beyond, oldest first.
+  pub series: Vec<MetricPoint>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricPoint {
+  pub at: DateTime<Utc>,
+  pub samples: u32,
+  pub mean: f64,
+  pub min: f64,
+  pub max: f64,
+}
+
+#[derive(Debug, Default)]
+struct MetricAccumulator {
+  samples: u32,
+  total: f64,
+  min: f64,
+  max: f64,
+}
+
+impl MetricAccumulator {
+  fn add(&mut self, samples: i32, total: f64, min: f64, max: f64) {
+    if self.samples == 0 {
+      self.min = min;
+      self.max = max;
+    } else {
+      self.min = self.min.min(min);
+      self.max = self.max.max(max);
+    }
+    self.samples = self.samples.saturating_add(u32::try_from(samples).unwrap_or(0));
+    self.total += total;
+  }
+
+  fn mean(&self) -> f64 {
+    if self.samples == 0 {
+      0.0
+    } else {
+      self.total / f64::from(self.samples)
+    }
+  }
+}
+
+/// What a browser check's script recorded with `check.metric`, every
+/// location together, from the hourly rollup.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/metrics", tag = "checks",
+  params(("org" = String, Path), ("id" = Uuid, Path), WindowQuery), responses((status = 200, body = Vec<MetricHistory>)))]
+async fn check_metrics(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Query(query): Query<WindowQuery>,
+) -> ApiResult<Json<Vec<MetricHistory>>> {
+  let (_, id) = path;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))) AS "e!""#,
+    id,
+    access.org_id,
+    access.visible(),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if !owned {
+    return Err(ApiError::NotFound("check"));
+  }
+  let window = query.window;
+  let since = (Utc::now() - window.span())
+    .duration_trunc(Duration::hours(1))
+    .unwrap_or_else(|_| Utc::now() - window.span());
+  let rows = sqlx::query!(
+    "SELECT name, unit, hour, samples, total, minimum, maximum
+     FROM check_metrics_hourly WHERE check_id = $1 AND hour >= $2 ORDER BY name, hour",
+    id,
+    since,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut gathered: Vec<Gathered> = Vec::new();
+  for row in rows {
+    if gathered.last().is_none_or(|metric| metric.name != row.name) {
+      gathered.push(Gathered {
+        name: row.name.clone(),
+        unit: None,
+        total: MetricAccumulator::default(),
+        points: Vec::new(),
+      });
+    }
+    let Some(metric) = gathered.last_mut() else {
+      continue;
+    };
+    if row.unit.is_some() {
+      metric.unit = row.unit;
+    }
+    metric.total.add(row.samples, row.total, row.minimum, row.maximum);
+    let at = row.hour.duration_trunc(window.step()).unwrap_or(row.hour);
+    if metric.points.last().is_none_or(|(last, _)| *last != at) {
+      metric.points.push((at, MetricAccumulator::default()));
+    }
+    if let Some((_, point)) = metric.points.last_mut() {
+      point.add(row.samples, row.total, row.minimum, row.maximum);
+    }
+  }
+  Ok(Json(
+    gathered
+      .into_iter()
+      .map(|metric| MetricHistory {
+        name: metric.name,
+        unit: metric.unit,
+        samples: metric.total.samples,
+        mean: metric.total.mean(),
+        min: metric.total.min,
+        max: metric.total.max,
+        series: metric
+          .points
+          .into_iter()
+          .map(|(at, point)| MetricPoint {
+            at,
+            samples: point.samples,
+            mean: point.mean(),
+            min: point.min,
+            max: point.max,
+          })
+          .collect(),
+      })
+      .collect(),
+  ))
+}
+
+/// One name's rows, as they are read.
+struct Gathered {
+  name: String,
+  unit: Option<String>,
+  total: MetricAccumulator,
+  points: Vec<(DateTime<Utc>, MetricAccumulator)>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/checks/{id}/stats", tag = "checks",

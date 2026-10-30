@@ -28,7 +28,7 @@ pub use accessibility::AccessibilityConfig;
 pub use assertion::{Assertion, AssertionResult, Comparison, Source};
 pub use check::{
   ApiStep, BrowserConfig, BrowserContext, BrowserName, Budget, CheckConfig, ColorScheme, ConfigError, Credentials,
-  Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MultistepConfig, Network,
+  Device, DnsConfig, Extract, Geolocation, HeartbeatConfig, HttpConfig, Metric, MetricBudget, MultistepConfig, Network,
   NetworkPreset, PerformanceConfig, RecordType, ScriptStyle, SslConfig, TcpConfig, Viewport,
 };
 pub use model::{

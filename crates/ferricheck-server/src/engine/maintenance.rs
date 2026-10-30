@@ -97,6 +97,9 @@ pub async fn maintain(state: &AppState) -> anyhow::Result<()> {
   sqlx::query!("DELETE FROM check_stats_hourly WHERE hour < now() - interval '400 days'")
     .execute(&state.db)
     .await?;
+  sqlx::query!("DELETE FROM check_metrics_hourly WHERE hour < now() - interval '400 days'")
+    .execute(&state.db)
+    .await?;
   sweep_usage(state).await?;
   crate::api::idempotency::sweep(state).await?;
   crate::api::authorize::sweep(state).await?;

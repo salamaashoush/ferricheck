@@ -46,3 +46,19 @@ test("the editor completes the check API and a plain script's page", async ({ pa
   await page.keyboard.type("page.got");
   await expect(options.getByRole("option", { name: /^goto/ })).toBeVisible({ timeout: 30000 });
 });
+
+test("a metric outside its budget fails the test with the value and the bound", async ({ page }) => {
+  const org = await signUp(page, "Budget");
+  await open(page, `/${org}/checks/new?kind=browser`);
+  const editor = page.getByLabel("Script", { exact: true });
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("check.metric('checkout', 1500, { unit: 'ms' });\n");
+  await page.getByRole("button", { name: "Budget", exact: true }).click();
+  await page.getByLabel("Budget 1 metric").fill("checkout");
+  await page.getByLabel("Budget 1 at most").fill("1000");
+  await page.getByRole("button", { name: "Run test" }).click();
+  const trial = page.getByRole("region", { name: "Test results" });
+  await expect(trial.getByText("Failed")).toBeVisible({ timeout: 90000 });
+  await expect(trial).toContainText('check.metric("checkout") was 1500 ms, over its budget of 1000 ms');
+});

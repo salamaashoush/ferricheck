@@ -826,6 +826,12 @@ pub async fn run(
     &dir.join("out"),
   )
   .await;
+  if outcome.status == RunStatus::Passed
+    && let Some(breach) = over_budget(&config.metric_budgets, &outcome.detail.metrics)
+  {
+    outcome.status = RunStatus::Failed;
+    outcome.error = Some(breach);
+  }
   outcome.results = Some(UnitResults {
     tests: listing.tests,
     finished: streamed.finished,
@@ -1070,6 +1076,34 @@ async fn assemble(
   outcome.detail.steps = evidence.steps;
   outcome.detail.page_errors = evidence.page_errors;
   outcome.detail.counts = Some(evidence.counts);
+}
+
+/// Every budget the recorded metrics break, or name and nobody recorded,
+/// in one sentence each.
+fn over_budget(budgets: &[ferricheck_core::MetricBudget], metrics: &[ScriptMetric]) -> Option<String> {
+  let breaches: Vec<String> = budgets
+    .iter()
+    .flat_map(|budget| {
+      let recorded: Vec<&ScriptMetric> = metrics.iter().filter(|m| m.name == budget.name).collect();
+      if recorded.is_empty() {
+        return vec![format!(
+          "check.metric(\"{}\") was not recorded, and a budget names it",
+          budget.name
+        )];
+      }
+      recorded
+        .into_iter()
+        .filter_map(|metric| {
+          let breach = budget.breach(metric.value, metric.unit.as_deref())?;
+          Some(match &metric.test {
+            Some(test) => format!("{test}: {breach}"),
+            None => breach,
+          })
+        })
+        .collect()
+    })
+    .collect();
+  (!breaches.is_empty()).then(|| breaches.join("; "))
 }
 
 /// What the tests recorded through the check API, each named by its test
@@ -1726,6 +1760,36 @@ mod tests {
     );
     assert!(source.contains("auto: true"));
     assert!(!source.contains("routeFromHAR"));
+  }
+
+  #[test]
+  fn a_metric_outside_its_budget_or_missing_fails_the_run() {
+    let metric = |name: &str, value: f64| ScriptMetric {
+      name: name.into(),
+      value,
+      unit: Some("ms".into()),
+      test: None,
+    };
+    let budgets: Vec<ferricheck_core::MetricBudget> = serde_json::from_value(json!([
+      { "name": "checkout", "max": 1000 },
+      { "name": "results", "min": 1 },
+    ]))
+    .unwrap();
+    assert_eq!(
+      over_budget(&budgets, &[metric("checkout", 800.0), metric("results", 3.0)]),
+      None
+    );
+    assert_eq!(
+      over_budget(&budgets, &[metric("checkout", 1200.0), metric("results", 0.0)]).as_deref(),
+      Some(
+        "check.metric(\"checkout\") was 1200 ms, over its budget of 1000 ms; \
+         check.metric(\"results\") was 0 ms, under its budget of 1 ms"
+      )
+    );
+    assert_eq!(
+      over_budget(&budgets[..1], &[]).as_deref(),
+      Some("check.metric(\"checkout\") was not recorded, and a budget names it")
+    );
   }
 
   #[test]

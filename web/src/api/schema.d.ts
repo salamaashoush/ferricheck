@@ -1065,6 +1065,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/checks/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a browser check's script recorded with `check.metric`, every
+         *     location together, from the hourly rollup.
+         */
+        get: operations["checks_check_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/checks/{id}/mute": {
         parameters: {
             query?: never;
@@ -3676,6 +3696,12 @@ export interface components {
              *     change does to the run.
              */
             visual?: components["schemas"]["VisualOptions"];
+            /**
+             * @description Bounds on what the script records with `check.metric`: a run whose
+             *     tests passed fails when a value is outside its budget, or a budgeted
+             *     name was not recorded.
+             */
+            metricBudgets?: components["schemas"]["MetricBudget"][];
         };
         /**
          * @description The browser context a browser check's page opens in: Playwright's `use`
@@ -3914,6 +3940,12 @@ export interface components {
              *     A runner from before tunnels is never handed a job that names one.
              */
             tunnels?: boolean;
+            /**
+             * @description Whether it runs a browser check written as a plain script and asks
+             *     the recorder for one. A runner from before plain scripts runs every
+             *     script as a test file.
+             */
+            plainScripts?: boolean;
         };
         /**
          * @description When to keep an artifact, as a check's owner chooses it.
@@ -5849,6 +5881,42 @@ export interface components {
          * @enum {string}
          */
         Metric: "lcp" | "fcp" | "cls" | "ttfb" | "load" | "requests" | "transfer_bytes";
+        /** @description The values a `check.metric` name may take. */
+        MetricBudget: {
+            name: string;
+            /** Format: double */
+            min?: number | null;
+            /** Format: double */
+            max?: number | null;
+        };
+        /** @description One name a check's script records with `check.metric`, over a window. */
+        MetricHistory: {
+            name: string;
+            /** @description The unit last recorded with the name. */
+            unit?: string | null;
+            /** Format: int32 */
+            samples: number;
+            /** Format: double */
+            mean: number;
+            /** Format: double */
+            min: number;
+            /** Format: double */
+            max: number;
+            /** @description Hourly up to a week, daily beyond, oldest first. */
+            series: components["schemas"]["MetricPoint"][];
+        };
+        MetricPoint: {
+            /** Format: date-time */
+            at: string;
+            /** Format: int32 */
+            samples: number;
+            /** Format: double */
+            mean: number;
+            /** Format: double */
+            min: number;
+            /** Format: double */
+            max: number;
+        };
         MfaChallenge: {
             /**
              * @description The password was right; answer `POST /api/v1/auth/mfa` with a code to
@@ -10702,6 +10770,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Check"];
+                };
+            };
+        };
+    };
+    checks_check_metrics: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d`, `30d` or `90d`. */
+                window?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricHistory"][];
                 };
             };
         };

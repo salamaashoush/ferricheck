@@ -673,6 +673,34 @@ async fn rollup(
   )
   .execute(&mut **tx)
   .await?;
+  let metrics = &input.report.detail.metrics;
+  if !metrics.is_empty() {
+    let names: Vec<&str> = metrics.iter().map(|m| m.name.as_str()).collect();
+    let units: Vec<Option<&str>> = metrics.iter().map(|m| m.unit.as_deref()).collect();
+    let values: Vec<f64> = metrics.iter().map(|m| m.value).collect();
+    // One row per name, however many tests of the run recorded it.
+    sqlx::query!(
+      r#"INSERT INTO check_metrics_hourly (check_id, location_id, hour, name, unit, samples, total, minimum, maximum)
+         SELECT $1, $2, date_trunc('hour', $3::timestamptz), m.name, (array_agg(m.unit ORDER BY m.at DESC))[1], count(*)::integer,
+                sum(m.value), min(m.value), max(m.value)
+         FROM unnest($4::text[], $5::text[], $6::float8[]) WITH ORDINALITY AS m(name, unit, value, at)
+         GROUP BY m.name
+         ON CONFLICT (check_id, name, hour, location_id) DO UPDATE SET
+           unit = coalesce(EXCLUDED.unit, check_metrics_hourly.unit),
+           samples = check_metrics_hourly.samples + EXCLUDED.samples,
+           total = check_metrics_hourly.total + EXCLUDED.total,
+           minimum = least(check_metrics_hourly.minimum, EXCLUDED.minimum),
+           maximum = greatest(check_metrics_hourly.maximum, EXCLUDED.maximum)"#,
+      input.check_id,
+      input.location_id,
+      input.report.started_at,
+      &names as &[&str],
+      &units as &[Option<&str>],
+      &values,
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
   Ok(())
 }
 

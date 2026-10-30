@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Extension } from "@codemirror/state";
-import { Check, ChevronsUpDown, Monitor, Smartphone } from "lucide-react";
+import { Check, ChevronsUpDown, Monitor, Plus, Smartphone, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
@@ -15,7 +15,8 @@ import type { BrowserName, CaptureMode, ScriptStyle } from "#/components/app/che
 import { MultiSegmentedControl, SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "#/components/ui/command";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "#/components/ui/field";
+import { Input } from "#/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
@@ -219,6 +220,78 @@ export const BrowserFields = withForm({
                 </Field>
               )}
             </form.Field>
+          )}
+        </form.Field>
+
+        <form.Field name="browser.metricBudgets" mode="array">
+          {(budgets) => (
+            <FieldSet>
+              <FieldLegend variant="label">Metric budgets</FieldLegend>
+              <FieldDescription>
+                A run fails when a number the script records with <code>check.metric()</code> is outside its bounds, or
+                is not recorded at all.
+              </FieldDescription>
+              {budgets.state.value.map((_, index) => (
+                <div key={index} className="flex flex-wrap gap-2">
+                  <form.Field name={`browser.metricBudgets[${index}].name`}>
+                    {(field) => (
+                      <Input
+                        aria-label={`Budget ${index + 1} metric`}
+                        placeholder="checkout"
+                        className="w-56"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                      />
+                    )}
+                  </form.Field>
+                  <form.Field name={`browser.metricBudgets[${index}].min`}>
+                    {(field) => (
+                      <Input
+                        aria-label={`Budget ${index + 1} at least`}
+                        placeholder="at least"
+                        type="number"
+                        step="any"
+                        className="w-32"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                      />
+                    )}
+                  </form.Field>
+                  <form.Field name={`browser.metricBudgets[${index}].max`}>
+                    {(field) => (
+                      <Input
+                        aria-label={`Budget ${index + 1} at most`}
+                        placeholder="at most"
+                        type="number"
+                        step="any"
+                        className="w-32"
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                      />
+                    )}
+                  </form.Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => budgets.removeValue(index)}
+                    aria-label={`Remove budget ${index + 1}`}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => budgets.pushValue({ name: "", min: "", max: "" })}
+              >
+                <Plus /> Budget
+              </Button>
+              <Errors meta={budgets.state.meta} />
+            </FieldSet>
           )}
         </form.Field>
 
