@@ -1,7 +1,7 @@
 import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Sparkles, Wrench } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, MoreHorizontal, Sparkles, Wrench } from "lucide-react";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { keys, locationNamesQuery, runContextQuery, runQuery } from "#/api/queries";
@@ -18,11 +18,18 @@ import type { Tone } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { Progress } from "#/components/ui/progress";
 import { Spinner } from "#/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { clock, ms } from "#/lib/format";
+import { hasRequestTab } from "./-evidence";
 import { useRunPage } from "./-shared";
 
 export const Route = createFileRoute("/_app/$org/runs/$runId")({
@@ -92,7 +99,19 @@ function RunDetail() {
         ]}
         actions={
           <>
-            <div className="flex">
+            {failed && !run.diagnosis && (
+              <Button onClick={() => diagnose.mutate(undefined)} disabled={diagnose.isPending}>
+                {diagnose.isPending ? <Spinner /> : <Sparkles />}
+                Explain this failure
+              </Button>
+            )}
+            <Button variant="outline" asChild>
+              <Link to="/$org/checks/$checkId" params={{ org, checkId: run.checkId }}>
+                View check <ArrowUpRight />
+              </Link>
+            </Button>
+            {/* Beside the buttons where they fit; one menu on a phone, so the actions keep one row. */}
+            <div className="hidden sm:flex">
               <NavButton org={org} id={context.previous} label={`Previous run at ${location}`}>
                 <ChevronLeft />
               </NavButton>
@@ -100,17 +119,7 @@ function RunDetail() {
                 <ChevronRight />
               </NavButton>
             </div>
-            <Button variant="outline" asChild>
-              <Link to="/$org/checks/$checkId" params={{ org, checkId: run.checkId }}>
-                View check <ArrowUpRight />
-              </Link>
-            </Button>
-            {failed && !run.diagnosis && (
-              <Button onClick={() => diagnose.mutate(undefined)} disabled={diagnose.isPending}>
-                {diagnose.isPending ? <Spinner /> : <Sparkles />}
-                Explain this failure
-              </Button>
-            )}
+            <NavMenu org={org} previous={context.previous} next={context.next} location={location} />
           </>
         }
       />
@@ -129,6 +138,13 @@ function RunDetail() {
             shared={SHARED}
             tabs={[
               { label: steps ? "Steps" : "Result", to: "/$org/runs/$runId", params },
+              {
+                label: "Timing",
+                to: "/$org/runs/$runId/timing",
+                params,
+                hidden: run.checkKind !== "http" || !detail.exchange,
+              },
+              { label: "Request", to: "/$org/runs/$runId/request", params, hidden: !hasRequestTab(run) },
               { label: "Recording", to: "/$org/runs/$runId/recording", params, hidden: page.videos.length === 0 },
               {
                 label: "Tests",
@@ -304,6 +320,52 @@ function NavButton({
       </TooltipTrigger>
       <TooltipContent>{id ? label : `No ${label.toLowerCase()}`}</TooltipContent>
     </Tooltip>
+  );
+}
+
+function NavMenu({
+  org,
+  previous,
+  next,
+  location,
+}: {
+  org: string;
+  previous: string | null | undefined;
+  next: string | null | undefined;
+  location: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="icon" aria-label={`Other runs at ${location}`} className="sm:hidden">
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem disabled={!previous} asChild={Boolean(previous)}>
+          {previous ? (
+            <Link to="/$org/runs/$runId" params={{ org, runId: previous }}>
+              <ChevronLeft /> Previous run at {location}
+            </Link>
+          ) : (
+            <>
+              <ChevronLeft /> No previous run at {location}
+            </>
+          )}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!next} asChild={Boolean(next)}>
+          {next ? (
+            <Link to="/$org/runs/$runId" params={{ org, runId: next }}>
+              <ChevronRight /> Next run at {location}
+            </Link>
+          ) : (
+            <>
+              <ChevronRight /> No next run at {location}
+            </>
+          )}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

@@ -10,7 +10,7 @@ import { AssertionTable, TlsDetails } from "#/components/app/run/http";
 import { Recorded } from "#/components/app/run/browser";
 import { ApiSteps, DnsRecords, TcpConversation } from "#/components/app/run/kinds";
 import { Tests } from "#/components/app/run-result";
-import { BrowserEvidence, HeartbeatEvidence, HttpEvidence, PerformanceEvidence } from "./-evidence";
+import { BrowserEvidence, HeartbeatEvidence, HttpResult, PerformanceEvidence } from "./-evidence";
 import { useRunPage } from "./-shared";
 
 export const Route = createFileRoute("/_app/$org/runs/$runId/")({
@@ -66,12 +66,7 @@ function ResultTab() {
           </>
         );
       case "http":
-        return (
-          <>
-            {assertions}
-            <HttpEvidence run={run} context={context} />
-          </>
-        );
+        return <HttpResult run={run} />;
       case "tcp":
         return (
           <>

@@ -9,7 +9,7 @@ import { Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-resu
 import { FramePlayer, NetworkWaterfall, StepList, requestFailed, stepAt } from "#/components/app/run/browser";
 import type { NetworkFilter } from "#/components/app/run/browser";
 import { PhaseLegend } from "#/components/app/run/common";
-import { Body, Exchange, Headers, HopChain, contentTypeOf } from "#/components/app/run/http";
+import { AssertionTable, Body, Exchange, Headers, HopChain, contentTypeOf } from "#/components/app/run/http";
 import type { Frame, NetworkEntry, NetworkLog, Run, RunContext, Step } from "#/components/app/run/types";
 import { StatusBadge } from "#/components/app/status";
 import { SegmentedControl } from "#/components/app/toolbar";
@@ -122,48 +122,74 @@ export function NetworkSection({
   );
 }
 
-export function HttpEvidence({ run, context }: { run: Run; context: RunContext }) {
+/** What an HTTP run's Result tab holds: its assertions, or the exchange itself when it made none. */
+export function HttpResult({ run }: { run: Run }) {
   const detail = run.detail;
-  const exchange = detail.exchange;
-  const reference = context.lastPass ? [{ label: "Last pass", ms: context.lastPass.durationMs }] : [];
-  if (!exchange) {
-    return detail.response ? (
-      <Section id="response" title="Response">
-        <div className="flex flex-col gap-3">
-          {detail.timings && (
-            <Panel className="p-4">
-              <Timings timings={detail.timings} />
-            </Panel>
-          )}
-          <Panel className="p-4">
-            <Headers headers={detail.response.headers} />
-          </Panel>
-          <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
-        </div>
-      </Section>
-    ) : null;
+  const assertions = detail.assertions ?? [];
+  if (assertions.length > 0) {
+    return (
+      <>
+        <PanelToolbar description="Each assertion the check makes, against what the response held." />
+        <AssertionTable assertions={assertions} />
+      </>
+    );
   }
+  if (detail.exchange) return <HttpRequest run={run} />;
+  if (!detail.response) return null;
   return (
     <>
-      <Section
-        id="timing"
-        title="Requests and timing"
+      <PanelToolbar description={`The response, status ${detail.response.status}.`} />
+      <div className="flex flex-col gap-3">
+        {detail.timings && (
+          <Panel className="p-4">
+            <Timings timings={detail.timings} />
+          </Panel>
+        )}
+        <Panel className="p-4">
+          <Headers headers={detail.response.headers} />
+        </Panel>
+        <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
+      </div>
+    </>
+  );
+}
+
+/** Whether an HTTP run has a Request tab of its own: an exchange, and assertions holding the Result tab. */
+export const hasRequestTab = (run: Run) =>
+  run.checkKind === "http" && Boolean(run.detail.exchange) && (run.detail.assertions?.length ?? 0) > 0;
+
+export function HttpTiming({ run, context }: { run: Run; context: RunContext }) {
+  const exchange = run.detail.exchange;
+  if (!exchange) return null;
+  const reference = context.lastPass ? [{ label: "Last pass", ms: context.lastPass.durationMs }] : [];
+  const hops = exchange.hops.length;
+  return (
+    <>
+      <PanelToolbar
         description={[
-          exchange.hops.length === 1 ? "One request" : `${exchange.hops.length} requests`,
-          exchange.hops.length > 1 && `${exchange.hops.length - 1} redirect${exchange.hops.length > 2 ? "s" : ""}`,
-          context.lastPass && `Dashed line: the last pass (${ms(context.lastPass.durationMs)})`,
+          hops === 1 ? "One request" : `${hops} requests`,
+          hops > 1 && `${hops - 1} redirect${hops > 2 ? "s" : ""}`,
+          context.lastPass && `The dashed line is the last pass (${ms(context.lastPass.durationMs)})`,
         ]
           .filter(Boolean)
-          .join(". ")}
-      >
-        <div className="flex flex-col gap-2">
-          <HopChain hops={exchange.hops} reference={reference} />
-          <PhaseLegend />
-        </div>
-      </Section>
-      <Section id="exchange" title="Request and response">
-        <Exchange exchange={exchange} response={detail.response} assertions={detail.assertions ?? []} />
-      </Section>
+          .join(". ")
+          .concat(".")}
+      />
+      <div className="flex flex-col gap-2">
+        <HopChain hops={exchange.hops} reference={reference} />
+        <PhaseLegend />
+      </div>
+    </>
+  );
+}
+
+export function HttpRequest({ run }: { run: Run }) {
+  const detail = run.detail;
+  if (!detail.exchange) return null;
+  return (
+    <>
+      <PanelToolbar description="What the runner sent, beside what came back." />
+      <Exchange exchange={detail.exchange} response={detail.response} assertions={detail.assertions ?? []} />
     </>
   );
 }
