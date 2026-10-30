@@ -99,7 +99,21 @@ repetition starts from a fresh top level.
   of an unsaved definition.
 
 The run page shows what a script recorded under "Recorded by the script",
-and the form's test results show it too. Recording a name again replaces
+and the form's test results show it too. Metrics are also rolled up per
+hour, check, location and name (`check_metrics_hourly`, written in the
+run's own transaction like the latency rollup), and
+`GET /api/v1/orgs/{org}/checks/{id}/metrics?window=7d` answers each name's
+mean, minimum and maximum over the window with a point per hour, or per
+day past a week.
+
+A check's `metricBudgets` (the form's "Metric budgets") bound what its
+script records: `{ "name": "checkout", "max": 1500 }`, a `min`, or both.
+A run whose tests passed fails when a value is outside its budget, or
+when a budgeted name was not recorded at all, since a journey that stopped
+measuring has changed; the run's error names the metric, the value and
+the bound. A failed run alerts like any other, through the check's
+failure threshold and its incident, so a slow checkout pages someone the
+way a broken one does. Recording a name again replaces
 its value; a run records at most 100 names of each kind, and each value is
 bounded, so a script cannot grow a run's row without limit. Names, values
 and units go through the job's secret redaction like everything else a run
@@ -176,11 +190,17 @@ globals are ferridriver's `@ferridriver/test/script.d.ts` and the check
 API; a test file's are the check API alone, since its fixtures arrive as
 the test function's argument.
 
+## Runners from before plain scripts
+
+A runner says it runs plain scripts in its capabilities
+(`plainScripts`). One that does not would run a plain script as a test
+file and fail the check for declaring no tests, so it is never given one:
+a plain-script job it took is settled as a platform error, which says to
+upgrade it and is retried from another location, without touching the
+check's streak. A recording it hosts records a test file, as such runners
+always did, and the recording says so, so the check made from it runs.
+
 ## Not yet
 
-- A runner older than plain scripts runs a plain script as a test file and
-  reports that it defines no tests, which counts as a failure. Runners and
-  the control plane are released together today; a mixed fleet would need
-  runners to advertise the capability and claims to match on it.
-- Metrics are kept on each run. They are not rolled up per hour, charted
-  or alerted on the way latency is.
+- Metric history has an API and no chart: the check page that would show
+  it is being redesigned elsewhere, and the chart belongs to that design.
