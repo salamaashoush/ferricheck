@@ -11,6 +11,7 @@
 //! (`--yes`), 3 when `run` has no verdict (the platform could not run the
 //! suite, or it was cancelled), and 1 for anything else.
 
+use std::fmt::Write as _;
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
@@ -124,11 +125,49 @@ fn envelope(outcome: &anyhow::Result<Value>) -> (Value, u8) {
   }
 }
 
+/// Rows under their headers, each column as wide as its widest cell.
+#[must_use]
+pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
+  let mut widths: Vec<usize> = headers.iter().map(|header| header.chars().count()).collect();
+  for row in rows {
+    for (width, cell) in widths.iter_mut().zip(row) {
+      *width = (*width).max(cell.chars().count());
+    }
+  }
+  let line = |cells: Vec<&str>| {
+    let last = cells.len().saturating_sub(1);
+    let mut text = String::new();
+    for (at, (cell, width)) in cells.into_iter().zip(&widths).enumerate() {
+      if at == last {
+        text.push_str(cell);
+      } else {
+        let _ = write!(text, "{cell:<width$}  ");
+      }
+    }
+    text.trim_end().to_owned()
+  };
+  let mut lines = vec![line(headers.to_vec())];
+  lines.extend(rows.iter().map(|row| line(row.iter().map(String::as_str).collect())));
+  lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
   use serde_json::json;
 
-  use super::{Failure, envelope};
+  use super::{Failure, envelope, table};
+
+  #[test]
+  fn tables_line_up_their_columns() {
+    let rows = vec![
+      vec!["office".to_owned(), "online".to_owned(), "2/3".to_owned()],
+      vec!["eu-west-datacenter".to_owned(), "offline".to_owned(), "0/1".to_owned()],
+    ];
+    assert_eq!(
+      table(&["ID", "STATUS", "RUNNERS"], &rows),
+      "ID                  STATUS   RUNNERS\noffice              online   2/3\neu-west-datacenter  offline  0/1"
+    );
+  }
 
   #[test]
   fn every_outcome_has_the_same_shape() {

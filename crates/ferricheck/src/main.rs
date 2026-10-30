@@ -4,10 +4,12 @@ mod ci;
 mod deploy;
 mod ephemeral;
 mod files;
+mod locations;
 mod oidc;
 mod output;
 mod remote;
 mod run;
+mod runners;
 mod session;
 mod skills;
 mod telemetry;
@@ -128,6 +130,17 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck visual merge --project web --branch feature/checkout")]
   Visual(visual::VisualArgs),
+  /// List locations, and manage the keys runners join a private one with.
+  #[command(after_help = "Examples:
+  ferricheck locations list
+  ferricheck locations keys create office --name k8s")]
+  Locations(locations::LocationsArgs),
+  /// List the runners at private locations; pause, resume, drain or
+  /// remove one.
+  #[command(after_help = "Examples:
+  ferricheck runners list --location office
+  ferricheck runners drain runner-7f3a")]
+  Runners(runners::RunnersArgs),
   /// Print the API's `OpenAPI` document.
   Openapi,
   /// Print what an agent needs to drive ferricheck: the rules, every command
@@ -146,61 +159,68 @@ async fn main() -> ExitCode {
   out.finish(&run(cli.command, out).await)
 }
 
+async fn serve(
+  mut server: Box<ServerConfig>,
+  embedded_runner: bool,
+  ferridriver: std::path::PathBuf,
+  sandbox: ferricheck_runner::sandbox::SandboxConfig,
+) -> anyhow::Result<Value> {
+  server.sandbox_image.clone_from(&sandbox.image);
+  let metrics = metrics_exporter_prometheus::PrometheusBuilder::new()
+    .install_recorder()
+    .context("installing the metrics recorder")?;
+  if embedded_runner {
+    let isolation = if sandbox.runtime.is_some() {
+      ferricheck_core::Isolation::Sandbox
+    } else {
+      ferricheck_core::Isolation::Process
+    };
+    let token = embedded::register(&server, isolation).await?;
+    let runner = RunnerConfig {
+      url: url::Url::parse(&format!("http://127.0.0.1:{}", server.bind.port()))?,
+      location_key: None,
+      token: Some(token),
+      name: None,
+      concurrency: 16,
+      browsers: 2,
+      ferridriver,
+      work_dir: None,
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sandbox,
+    };
+    let shutdown = CancellationToken::new();
+    let runner_shutdown = shutdown.clone();
+    let (listening, ready) = tokio::sync::oneshot::channel();
+    // A runner that starts before the port is open backs off, and its
+    // location reads offline for that long.
+    let runner_task = tokio::spawn(async move {
+      if ready.await.is_err() {
+        return Ok(());
+      }
+      ferricheck_runner::run(runner, runner_shutdown).await
+    });
+    let outcome = ferricheck_server::serve(*server, Some(metrics), Some(listening)).await;
+    shutdown.cancel();
+    runner_task.await??;
+    outcome?;
+  } else {
+    ferricheck_server::serve(*server, Some(metrics), None).await?;
+  }
+  Ok(Value::Null)
+}
+
 async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
   match command {
     Command::Serve {
-      mut server,
+      server,
       embedded_runner,
       ferridriver,
       sandbox,
-    } => {
-      server.sandbox_image.clone_from(&sandbox.image);
-      let metrics = metrics_exporter_prometheus::PrometheusBuilder::new()
-        .install_recorder()
-        .context("installing the metrics recorder")?;
-      if embedded_runner {
-        let isolation = if sandbox.runtime.is_some() {
-          ferricheck_core::Isolation::Sandbox
-        } else {
-          ferricheck_core::Isolation::Process
-        };
-        let token = embedded::register(&server, isolation).await?;
-        let runner = RunnerConfig {
-          url: url::Url::parse(&format!("http://127.0.0.1:{}", server.bind.port()))?,
-          location_key: None,
-          token: Some(token),
-          name: None,
-          concurrency: 16,
-          browsers: 2,
-          ferridriver,
-          work_dir: None,
-          allow_private_targets: true,
-          ca_file: None,
-          listen: None,
-          labels: Vec::new(),
-          egress_proxy: false,
-          sandbox,
-        };
-        let shutdown = CancellationToken::new();
-        let runner_shutdown = shutdown.clone();
-        let (listening, ready) = tokio::sync::oneshot::channel();
-        // A runner that starts before the port is open backs off, and its
-        // location reads offline for that long.
-        let runner_task = tokio::spawn(async move {
-          if ready.await.is_err() {
-            return Ok(());
-          }
-          ferricheck_runner::run(runner, runner_shutdown).await
-        });
-        let served = ferricheck_server::serve(*server, Some(metrics), Some(listening)).await;
-        shutdown.cancel();
-        runner_task.await??;
-        served?;
-      } else {
-        ferricheck_server::serve(*server, Some(metrics), None).await?;
-      }
-      Ok(Value::Null)
-    },
+    } => serve(server, embedded_runner, ferridriver, sandbox).await,
     Command::Runner { runner } => {
       let shutdown = CancellationToken::new();
       let signal = shutdown.clone();
@@ -237,6 +257,8 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Run(args) => run::run(*args, out).await,
     Command::Session(args) => session::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
+    Command::Locations(args) => locations::run(args, out).await,
+    Command::Runners(args) => runners::run(args, out).await,
     Command::Openapi => {
       let document = ferricheck_server::api::openapi();
       if out.human() {
