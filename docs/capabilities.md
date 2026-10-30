@@ -146,10 +146,22 @@ plan's size; the run says which file was not kept and why.
 | Labels every runner of a key carries | Keys, Create key, Labels | `labels` on the key | `locations.rs` `every_process_with_a_key_registers_as_a_runner_of_its_own` |
 | A runner that finishes its jobs and stops | Runner menu, Drain and stop | `POST .../runners/{id}/drain` | `e2e.rs` `a_drained_runner_finishes_its_job_and_stops` |
 | A runner added by hand before keys | none (the API, deprecated) | `POST .../locations/{id}/runners` | `e2e.rs` `every_runner_process_with_a_key_is_a_runner_of_its_own` |
+| A check only runners with labels take | Check form, Schedule, Runner labels; `runnerLabels` in a deploy file | `runnerLabels` on the check | `e2e.rs` `a_check_requiring_a_label_runs_only_on_the_runner_carrying_it`, `locations.rs` `checks_require_runner_labels_and_their_jobs_carry_them`, `web/e2e/locations.test.ts` |
+| At most N jobs at once at a location | Location, Settings, Concurrency | `maxRunning` on the location | `locations.rs` `the_cap_holds_exactly_with_serial_claims`, `the_cap_holds_within_one_batch_under_concurrent_claims`, `web/e2e/locations.test.ts` |
+| Refusing runners older than a version | `FERRICHECK_MIN_RUNNER_VERSION` on the control plane | `426` on register and claim; `versionStatus` on a runner | `locations.rs` `runners_older_than_the_minimum_are_refused_with_426`, `e2e.rs` `a_runner_older_than_the_minimum_stops_instead_of_retrying` |
+| Locations, keys and runners from a terminal | `ferricheck locations`, `ferricheck runners` | the same routes | `crates/ferricheck/tests/locations.rs` |
 
 A browser check's capabilities reach ferridriver the same way on any
 runner: a runner that joined with a key and one added by hand run the same
 jobs, matched on what each advertises.
+
+A check's runner labels are matched like a suite's: a runner takes its
+runs only when it carries every one, from `--labels` or its key. The
+check form says when no runner at a chosen location carries them, and
+such runs are recorded as not run 30 seconds after they fall due. The
+cap counts the jobs a location's runners hold, offered or running, and is
+read without locking the location, so two runners asking at once may pass
+it by one claim's batch.
 
 ## Every surface takes the same shape
 

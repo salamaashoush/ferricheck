@@ -47,6 +47,7 @@
 | `FERRICHECK_DNS_RESOLVER` | The nameserver (`address` or `address:port`) asked for the TXT records that prove an organization's email domain; the system resolver when unset |
 | `FERRICHECK_RETENTION_DAYS` | Raw runs kept at most, whatever an organization's plan or setting allows; hourly rollups are kept 400 days |
 | `FERRICHECK_RUNNER_PRUNE_DAYS` | Days a runner that registered with a location key may stay offline before it is removed (default 7); runners added with their own token are kept |
+| `FERRICHECK_MIN_RUNNER_VERSION` | The oldest runner version (`0.9.0`) allowed to register and claim work; older runners are answered `426` and stop. Unset by default: older runners only read Outdated. See Upgrading runners |
 | `FERRICHECK_INTERNAL_URL` | How the other replicas reach this one directly (`http://10.0.3.7:8080`), for relaying a browser session between replicas; leave it unset with one replica |
 | `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes), and how long any browser session may go unused unless it asks for another (default 300 seconds) |
 
@@ -144,9 +145,19 @@ labels. It is offered only work it can start now, so a runner with every
 browser slot busy takes HTTP work but no browser checks until one frees.
 
 - `FERRICHECK_RUNNER_LABELS=gpu,region:eu` labels a runner: lowercase
-  letters, digits and `:._-/`, at most 32. Work that asks for labels goes
-  only to runners carrying all of them; suite runs ask for them with
-  `ferricheck run --label`.
+  letters, digits and `:._-/`, at most 32; a location key's labels are
+  added to those of every runner joining with it. Work that asks for
+  labels goes only to runners carrying all of them. A check asks for them
+  under Runner labels in its form (`runnerLabels` in the API and a deploy
+  file), for one location whose runners sit in networks that reach
+  different targets; suite runs ask with `ferricheck run --label`. The
+  form says when no runner at a chosen location carries them.
+- A location's Concurrency setting (`maxRunning`) caps the jobs its
+  runners hold at once, for targets that cannot take more. Work past it
+  waits in the queue, marked as held by the cap. The claim reads the count
+  without locking the location, so two runners asking at the same moment
+  may pass it by one claim's batch; a hard limit would make every claim at
+  a busy location wait on the others.
 - Work is taken in priority order: scheduled runs and their retries first,
   then work a person waits on (Run now, tests, drafts, browser sessions), then runs
   triggered through the API from CI. Within a priority the organization with
@@ -459,6 +470,45 @@ chosen under Settings, Observability, Location alerts; with none chosen,
 the organization's owners and admins are emailed. PagerDuty and other
 incident tools receive an offline report and its recovery under one
 deduplication key, so the recovery resolves the page.
+
+### Upgrading runners
+
+Upgrade the control plane first: a runner refuses to work against one
+older than its protocol. A runner older than the control plane reads
+Outdated beside its status and keeps working; the location page offers
+the commands to upgrade, one runner at a time.
+
+To stop old runners taking work, set `FERRICHECK_MIN_RUNNER_VERSION` on
+the control plane, such as `0.9.0`. Runners older than it are answered
+`426 Upgrade Required` on register and claim, with the minimum and how to
+upgrade. Such a runner logs that one line, finishes the jobs it holds,
+says goodbye and exits non-zero, rather than retrying; it reads
+Unsupported on its location and runner pages until it is upgraded and
+started again with the same work directory, when it is the same runner.
+Leave it unset unless you mean it: a refused runner at a private location
+stops that customer's monitoring.
+
+### Locations and runners from a terminal
+
+The CLI drives the same API as the location pages, with an API key whose
+role is admin, and prints a table, or `--output json` for scripts:
+
+```bash
+ferricheck locations list
+ferricheck locations keys list office
+ferricheck locations keys create office --name k8s --label subnet:a
+ferricheck locations keys revoke office k8s --disconnect
+ferricheck runners list --location office
+ferricheck runners pause office-1
+ferricheck runners resume office-1
+ferricheck runners drain office-1
+ferricheck runners remove 0192a3b4-0000-7000-8000-000000000000
+```
+
+`locations list` shows each location's ID, status, runners online of
+total and the versions they run. `keys create` prints the key once. A
+runner is named by its id or its name; `--location` narrows a name that
+two locations share.
 
 ## Capacity
 

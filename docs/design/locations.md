@@ -4,7 +4,7 @@ How ferricheck models where work runs, what each screen shows, and how the
 server keeps one account of it. `DESIGN.md` holds the components and the
 status vocabulary; `ARCHITECTURE.md` (Executing work, Private locations)
 holds the claim, registration and the health loop. This document is the
-product design the two serve, and the plan for what is not built yet.
+product design the two serve.
 
 ## The model
 
@@ -53,7 +53,9 @@ every screen, the check form's picker and the alerts:
 | | Draining | Online, asked to stop: takes no work, finishes its jobs, exits |
 | | Removed | Removed, with its key or with its location; listed for 30 days |
 
-Outdated (older than the control plane) is a badge beside any status. An
+Outdated (older than the control plane) is a badge beside any status;
+Unsupported (older than the operator's `FERRICHECK_MIN_RUNNER_VERSION`,
+so refused work) is the same badge in red. An
 offline location is red only when checks run there or its offline alert
 is on (`attention` in the API); a location that never connected turns red
 once the never-connected alert has gone out. Unused locations stay calm.
@@ -167,7 +169,11 @@ Settings
   with it" checked); Queue (the waiting work by what it needs);
   Scaling (the autoscaler signal with its URL for KEDA, and the warm floor
   with its time zone and windows); Settings (name and region with the ID
-  read-only, isolation, the offline alert and TLS defaults). Pause and
+  read-only, isolation, concurrency, the offline alert and TLS defaults).
+  With a cap, the Running number reads "N of cap", the condition line says
+  when the cap is reached with work waiting, and Queue marks that work as
+  held by the cap. With a minimum runner version, the header names it and
+  the condition line counts the runners it refuses. Pause and
   delete act on the whole location, so they sit in the header's menu on
   every tab; delete shows the checks that block it instead of a confirm
   button. Shared locations have no Runners, Keys, Scaling or Settings,
@@ -175,7 +181,8 @@ Settings
 - **A runner** is a detail page too: status, hostname, version, platform,
   the key it joined with and connection time; pause and a menu to rename,
   drain and stop, and remove; the one condition (removed, draining,
-  paused, waiting to connect, lost, outdated with how to upgrade); four
+  unsupported or outdated with how to upgrade, paused, waiting to
+  connect, lost); the minimum version, when the operator set one; four
   numbers. Tabs: Runs (its recent runs), Capabilities and Connections.
 - **Add a runner** is a page, not a dialog (DESIGN.md says why). Its
   first card is the Key: create one (named `default` first), revealed once
@@ -192,7 +199,9 @@ Settings
   `FERRICHECK_SANDBOX_IMAGE`.
 - **The check form's picker** lists your private locations, then shared
   ones, each with its status, and says under it when a picked location is
-  paused or has no runner online.
+  paused, has no runner online, or has no runner carrying every label the
+  check's Runner labels field asks for. It is help text, never a refusal:
+  a runner may join later.
 
 Members see locations, their checks and runner counts; the queue is for
 owners and admins, and runners and settings say who can change them.
@@ -208,12 +217,16 @@ Under `/api/v1/orgs/{org}`:
 - `GET /locations/{id}/runners` (`?revoked=true` adds the last 30 days'
   removed ones), and `POST /locations/{id}/runners`, deprecated: it makes a
   runner with an `fcr_` token of its own.
+- `PATCH /locations/{id}` takes `maxRunning`, the most jobs the
+  location's runners hold at once (`null` removes it).
 - `GET`, `PATCH` (`name`, `paused`) and `DELETE /runners/{id}`, `POST
   /runners/{id}/drain`, `GET /runners/{id}/connections`.
 - `GET` and `POST /locations/{id}/keys` (`name`, `labels`, `expiresAt`;
   the token is in the answer once), `DELETE /locations/{id}/keys/{key}`
   (`?disconnect=true` removes its runners too).
 - `GET /runs?runner=`.
+- Checks take `runnerLabels`, copied onto their jobs, in the API, `deploy`
+  files and tests of unsaved definitions.
 
 The runner protocol (3) adds `POST /runner/v1/register` with the key,
 `{ instance, name, hostname, version, protocol, capabilities }`, answered
@@ -221,12 +234,19 @@ The runner protocol (3) adds `POST /runner/v1/register` with the key,
 expire after 10 minutes without a heartbeat, a heartbeat in their second
 half answering with the next; `paused` and `drain` in claim and heartbeat
 answers; `410 Gone` with the reason for a removed runner, a revoked key's
-runners and a deleted location's; and `POST /runner/v1/goodbye`.
+runners and a deleted location's; and `POST /runner/v1/goodbye`. With
+`FERRICHECK_MIN_RUNNER_VERSION` set, register and claim answer an older
+runner `426` with the minimum and how to upgrade; the runner finishes
+its jobs and exits instead of retrying.
 
 `Location` gains `status`, `attention`, `checks`, `exclusiveChecks`,
 `keys`, `pausedAt`, `createdAt` and `deletedAt`; `Runner` gains `status`,
 `locationId`, `hostname`, `registered`, `keyId`, `keyName`, `connectedAt`,
-`pausedAt`, `drainAt` and `revokedAt`. All additive. Deleting a location
+`pausedAt`, `drainAt` and `revokedAt`. Later, `Location` gained
+`maxRunning`, `running`, `runnerLabels` (each distinct set its runners
+carry), `unsupportedRunners` and `minRunnerVersion`; `Runner`
+`versionStatus` (`current`, `outdated`, `unsupported`); a queue row
+`capped`. All additive. Deleting a location
 changed meaning: it is soft and refused while a check runs only there,
 where it used to cascade. `runnersTotal` counts processes now, not
 credentials, so the signal's `workers` is right for autoscaled pods.
@@ -257,9 +277,25 @@ viewer and editor), one-job ephemeral runners with a controller (the
 sandbox gives per-job isolation), source CIDR allowlists on keys, and
 dropping work silently at capacity (ours records "not run").
 
-## Later phases
+## Routing, limits and versions
 
-**Phase 4, routing, limits, versions, CLI**: label requirements on checks;
-an approximate per-location concurrency cap; `FERRICHECK_MIN_RUNNER_VERSION`,
-warning by default and refusing with `426` only when set; `ferricheck
-locations` and `ferricheck runners` subcommands on the same API.
+- **Runner labels on checks.** A location whose runners sit in networks
+  that reach different targets routes each check with `runnerLabels`: its
+  jobs require them, as a suite's do, and only a runner carrying every
+  one takes them. Work no runner at its location can run is recorded as
+  not run 30 seconds after it falls due, as before.
+- **A concurrency cap.** `maxRunning` bounds the jobs a location's
+  runners hold, offered or leased. The claim takes what the cap leaves
+  (`location_room`) without locking the location, so two claims at once
+  may pass it by one claim's batch: locking would make every claim at a
+  busy shared pool wait on the others, and a monitor gains nothing from
+  an exact count.
+- **A minimum runner version.** Unset, nothing is refused and older
+  runners read Outdated. Set, older runners are refused with `426` on
+  register and claim and read Unsupported, and the outdated alert says
+  they take no work. A refused runner at a private location stops its
+  owner's monitoring, which is why it is the operator's choice.
+- **The CLI.** `ferricheck locations list`, `ferricheck locations keys
+  list|create|revoke <location>` and `ferricheck runners
+  list|pause|resume|drain|remove`, on the same API, with the CLI's usual
+  `--output json`.

@@ -49,7 +49,11 @@ for the platform it is deployed on; the control plane never calls it.
   nothing while runners keep up, about 70 ms with 20,000 jobs waiting at
   one location. Locking walks only a window of the ranking (four times the
   room, plus 64) by primary key and skips rows another claim holds, so
-  concurrent claims share the head of the queue rather than collide on it. A runner with nothing to do long-polls; the API parks it
+  concurrent claims share the head of the queue rather than collide on it.
+  A location's cap (`max_running`) limits a claim to what is left under
+  it once the jobs held there are counted (`location_room`), read without
+  locking the location, so concurrent claims may pass it by one claim's
+  batch rather than queue behind each other. A runner with nothing to do long-polls; the API parks it
   on a per-location `Notify` that the scheduler's `NOTIFY` wakes, so idle
   runners cost no queries.
 - **Recording a result.** One transaction: insert the run, upsert the hourly
@@ -338,7 +342,8 @@ runner is a worker in the pool its location stands for.
   (a check on several needs every one of them, in `browsers`, and runs them
   in turn in one browser slot),
   performance, accessibility, exploring and sessions need Chromium; `labels`
-  default to none, and `isolation` is the pool's own for work that runs
+  are a check's `runner_labels` (none by default; a suite unit and a test
+  of an unsaved definition set their own), and `isolation` is the pool's own for work that runs
   customer code (below) and `process` for the rest. Scheduled runs and their
   retries are priority 30, work a person waits on 20, runs triggered through
   the API 10. A test pins the trigger to `CheckKind::uses_browser`.
@@ -397,7 +402,10 @@ runner is a worker in the pool its location stands for.
   merged into the runner's own in the claim's advertisement, so job
   matching sees them. Revoking a key takes a lock registration shares, so
   a registration in flight finishes first and its runner is removed with
-  the rest.
+  the rest. With `FERRICHECK_MIN_RUNNER_VERSION` set, register and claim
+  answer an older runner `426` with the minimum and how to upgrade; it
+  finishes what it holds and exits rather than retrying (heartbeats still
+  renew its leases meanwhile).
 - **Control.** Claim and heartbeat answers say whether the runner is
   paused (it stops claiming until a heartbeat says otherwise) or draining
   (it stops claiming, finishes its jobs, says goodbye and exits 0).
@@ -1087,7 +1095,8 @@ once that long has passed since it was made, is marked and reported once;
 a runner calling in again clears it with a recovery message sharing the
 alert's deduplication key. Paused and deleted locations are not reported.
 A runner older than the control plane is reported once per pair of
-versions. These alerts go through the outbox to the channels the
+versions, saying it takes no work when it is also older than the
+operator's minimum. These alerts go through the outbox to the channels the
 organization picked for them, or by email to its owners and admins.
 
 A runner calling in after two minutes of silence opens a row in
@@ -1211,6 +1220,7 @@ delivered the request.
   image only.
 - `ferricheck`: the binary (`serve`, `runner`, `tunnel`, `migrate`) and the CLI that
   drives a control plane (`deploy`, `export`, `test`, `trigger`, `run`,
-  `session`, `visual`, `skills`), each with `--output json`.
+  `session`, `visual`, `locations`, `runners`, `skills`), each with
+  `--output json`.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.

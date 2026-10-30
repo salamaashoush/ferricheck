@@ -1112,6 +1112,8 @@ is in the URL (`?entry=`), so a link lands on it.
     (`warn`), silent for 2 minutes without saying goodbye, which replaces
     Offline for a runner; Removed (`neutral`), listed for 30 days.
   - Outdated is a plain `Badge` beside any of them, never a status.
+    Unsupported is the same outline `Badge` in `bad` text with a `bad`
+    border: older than the minimum the operator set, so refused work.
   The rule "Online means it called in within the last 2 minutes" is
   written in the footer of every runner list.
 - Plain `Badge` (`outline`, `secondary`) for facts that are not status:
