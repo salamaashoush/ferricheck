@@ -29,7 +29,7 @@ import { Spinner } from "#/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { clock, ms } from "#/lib/format";
-import { hasRequestTab } from "./-evidence";
+import { PART_LABEL, runParts } from "./-parts";
 import { useRunPage } from "./-shared";
 
 export const Route = createFileRoute("/_app/$org/runs/$runId")({
@@ -83,7 +83,7 @@ function RunDetail() {
   ]
     .filter(Boolean)
     .join(", ");
-  const steps = page.browser && (detail.steps ?? []).length > 0;
+  const parts = runParts(run, context);
 
   return (
     <Page>
@@ -137,14 +137,12 @@ function RunDetail() {
             label="Run"
             shared={SHARED}
             tabs={[
-              { label: steps ? "Steps" : "Result", to: "/$org/runs/$runId", params },
-              {
-                label: "Timing",
-                to: "/$org/runs/$runId/timing",
-                params,
-                hidden: run.checkKind !== "http" || !detail.exchange,
-              },
-              { label: "Request", to: "/$org/runs/$runId/request", params, hidden: !hasRequestTab(run) },
+              { label: parts[0] === "steps" ? "Steps" : "Result", to: "/$org/runs/$runId", params },
+              ...parts.slice(1).map((part) => ({
+                label: PART_LABEL[part],
+                to: "/$org/runs/$runId/$part" as const,
+                params: { ...params, part },
+              })),
               { label: "Recording", to: "/$org/runs/$runId/recording", params, hidden: page.videos.length === 0 },
               {
                 label: "Tests",

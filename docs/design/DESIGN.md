@@ -576,14 +576,25 @@ their expiry, and the run's details. Step and time live in the URL
 (`?step=`, `?t=`) and carry across tabs, so a link lands on the failing
 moment.
 
-An HTTP run's evidence is three kinds of thing: the assertions, the
-requests on a time axis, and the request beside the response. Each is a
-tab (Result, Timing, Request) rather than a headed section of one panel,
-because the template already routes kinds of thing and one table cannot
-hold a waterfall and two bodies. Result is the assertion table, since an
-assertion is what fails; a run whose check asserts nothing shows the
-request and response there and has no Request tab. The other kinds keep
-their single Result panel until they get the same split.
+A run's evidence is split by kind of thing (`runParts` in the run route's
+`-parts.tsx`), never stacked as headed sections in one panel: the first
+part is the default tab, each other part a tab of its own at
+`/runs/$runId/$part`, in this order and only when the run has it:
+
+- HTTP: Result (the assertions), Request (the request beside the
+  response), Timing (the HopChain on the run's time axis).
+- TCP: Result (assertions), Connection, Timing. DNS: Result, Answer. SSL:
+  Result, Certificate. Multistep: Result (the requests in order).
+- Heartbeat: Result (the ping), Pings (the last 10, 44px rows).
+- Performance: Result (the Web Vitals), Insights.
+- Accessibility: Result (the audit), Page quality, Screenshot.
+- Browser: Steps, Metrics (what `check.metric()` and `check.note()`
+  recorded).
+
+Result is the assertions wherever a check asserts, since an assertion is
+what fails; a run with none opens on the next part instead. One table
+cannot hold a waterfall and two bodies, so tabs, which the template
+already routes, are the split.
 
 The header's actions are one row at every width: the primary (Explain this
 failure) first, then View check, then the previous and next run at this

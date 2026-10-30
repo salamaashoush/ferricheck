@@ -81,14 +81,13 @@ import { Route as AppOrgChecksCheckIdEditRouteImport } from './routes/_app/$org/
 import { Route as AppOrgChecksCheckIdVisualRouteImport } from './routes/_app/$org/checks/$checkId/visual'
 import { Route as AppOrgRunsRunIdIndexRouteImport } from './routes/_app/$org/runs/$runId/index'
 import { Route as AppOrgRunsRunIdSplatRouteImport } from './routes/_app/$org/runs/$runId/$'
+import { Route as AppOrgRunsRunIdPartRouteImport } from './routes/_app/$org/runs/$runId/$part'
 import { Route as AppOrgRunsRunIdChangesRouteImport } from './routes/_app/$org/runs/$runId/changes'
 import { Route as AppOrgRunsRunIdConsoleRouteImport } from './routes/_app/$org/runs/$runId/console'
 import { Route as AppOrgRunsRunIdNetworkRouteImport } from './routes/_app/$org/runs/$runId/network'
 import { Route as AppOrgRunsRunIdOutputRouteImport } from './routes/_app/$org/runs/$runId/output'
 import { Route as AppOrgRunsRunIdRecordingRouteImport } from './routes/_app/$org/runs/$runId/recording'
-import { Route as AppOrgRunsRunIdRequestRouteImport } from './routes/_app/$org/runs/$runId/request'
 import { Route as AppOrgRunsRunIdTestsRouteImport } from './routes/_app/$org/runs/$runId/tests'
-import { Route as AppOrgRunsRunIdTimingRouteImport } from './routes/_app/$org/runs/$runId/timing'
 import { Route as AppOrgRunsRunIdTraceRouteImport } from './routes/_app/$org/runs/$runId/trace'
 import { Route as AppOrgSettingsLocationsIndexRouteImport } from './routes/_app/$org/settings/locations/index'
 import { Route as AppOrgSettingsLocationsLocationIdRouteRouteImport } from './routes/_app/$org/settings/locations/$locationId/route'
@@ -503,6 +502,11 @@ const AppOrgRunsRunIdSplatRoute = AppOrgRunsRunIdSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => AppOrgRunsRunIdRouteRoute,
 } as any)
+const AppOrgRunsRunIdPartRoute = AppOrgRunsRunIdPartRouteImport.update({
+  id: '/$part',
+  path: '/$part',
+  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
+} as any)
 const AppOrgRunsRunIdChangesRoute = AppOrgRunsRunIdChangesRouteImport.update({
   id: '/changes',
   path: '/changes',
@@ -529,19 +533,9 @@ const AppOrgRunsRunIdRecordingRoute =
     path: '/recording',
     getParentRoute: () => AppOrgRunsRunIdRouteRoute,
   } as any)
-const AppOrgRunsRunIdRequestRoute = AppOrgRunsRunIdRequestRouteImport.update({
-  id: '/request',
-  path: '/request',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
 const AppOrgRunsRunIdTestsRoute = AppOrgRunsRunIdTestsRouteImport.update({
   id: '/tests',
   path: '/tests',
-  getParentRoute: () => AppOrgRunsRunIdRouteRoute,
-} as any)
-const AppOrgRunsRunIdTimingRoute = AppOrgRunsRunIdTimingRouteImport.update({
-  id: '/timing',
-  path: '/timing',
   getParentRoute: () => AppOrgRunsRunIdRouteRoute,
 } as any)
 const AppOrgRunsRunIdTraceRoute = AppOrgRunsRunIdTraceRouteImport.update({
@@ -889,14 +883,13 @@ export interface FileRoutesByFullPath {
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
   '/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
+  '/$org/runs/$runId/$part': typeof AppOrgRunsRunIdPartRoute
   '/$org/runs/$runId/changes': typeof AppOrgRunsRunIdChangesRoute
   '/$org/runs/$runId/console': typeof AppOrgRunsRunIdConsoleRoute
   '/$org/runs/$runId/network': typeof AppOrgRunsRunIdNetworkRoute
   '/$org/runs/$runId/output': typeof AppOrgRunsRunIdOutputRoute
   '/$org/runs/$runId/recording': typeof AppOrgRunsRunIdRecordingRoute
-  '/$org/runs/$runId/request': typeof AppOrgRunsRunIdRequestRoute
   '/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
-  '/$org/runs/$runId/timing': typeof AppOrgRunsRunIdTimingRoute
   '/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -992,14 +985,13 @@ export interface FileRoutesByTo {
   '/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
   '/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
+  '/$org/runs/$runId/$part': typeof AppOrgRunsRunIdPartRoute
   '/$org/runs/$runId/changes': typeof AppOrgRunsRunIdChangesRoute
   '/$org/runs/$runId/console': typeof AppOrgRunsRunIdConsoleRoute
   '/$org/runs/$runId/network': typeof AppOrgRunsRunIdNetworkRoute
   '/$org/runs/$runId/output': typeof AppOrgRunsRunIdOutputRoute
   '/$org/runs/$runId/recording': typeof AppOrgRunsRunIdRecordingRoute
-  '/$org/runs/$runId/request': typeof AppOrgRunsRunIdRequestRoute
   '/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
-  '/$org/runs/$runId/timing': typeof AppOrgRunsRunIdTimingRoute
   '/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1115,14 +1107,13 @@ export interface FileRoutesById {
   '/_app/$org/checks/$checkId/edit': typeof AppOrgChecksCheckIdEditRoute
   '/_app/$org/checks/$checkId/visual': typeof AppOrgChecksCheckIdVisualRoute
   '/_app/$org/runs/$runId/$': typeof AppOrgRunsRunIdSplatRoute
+  '/_app/$org/runs/$runId/$part': typeof AppOrgRunsRunIdPartRoute
   '/_app/$org/runs/$runId/changes': typeof AppOrgRunsRunIdChangesRoute
   '/_app/$org/runs/$runId/console': typeof AppOrgRunsRunIdConsoleRoute
   '/_app/$org/runs/$runId/network': typeof AppOrgRunsRunIdNetworkRoute
   '/_app/$org/runs/$runId/output': typeof AppOrgRunsRunIdOutputRoute
   '/_app/$org/runs/$runId/recording': typeof AppOrgRunsRunIdRecordingRoute
-  '/_app/$org/runs/$runId/request': typeof AppOrgRunsRunIdRequestRoute
   '/_app/$org/runs/$runId/tests': typeof AppOrgRunsRunIdTestsRoute
-  '/_app/$org/runs/$runId/timing': typeof AppOrgRunsRunIdTimingRoute
   '/_app/$org/runs/$runId/trace': typeof AppOrgRunsRunIdTraceRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1240,14 +1231,13 @@ export interface FileRouteTypes {
     | '/$org/checks/$checkId/edit'
     | '/$org/checks/$checkId/visual'
     | '/$org/runs/$runId/$'
+    | '/$org/runs/$runId/$part'
     | '/$org/runs/$runId/changes'
     | '/$org/runs/$runId/console'
     | '/$org/runs/$runId/network'
     | '/$org/runs/$runId/output'
     | '/$org/runs/$runId/recording'
-    | '/$org/runs/$runId/request'
     | '/$org/runs/$runId/tests'
-    | '/$org/runs/$runId/timing'
     | '/$org/runs/$runId/trace'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -1343,14 +1333,13 @@ export interface FileRouteTypes {
     | '/$org/checks/$checkId/edit'
     | '/$org/checks/$checkId/visual'
     | '/$org/runs/$runId/$'
+    | '/$org/runs/$runId/$part'
     | '/$org/runs/$runId/changes'
     | '/$org/runs/$runId/console'
     | '/$org/runs/$runId/network'
     | '/$org/runs/$runId/output'
     | '/$org/runs/$runId/recording'
-    | '/$org/runs/$runId/request'
     | '/$org/runs/$runId/tests'
-    | '/$org/runs/$runId/timing'
     | '/$org/runs/$runId/trace'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -1465,14 +1454,13 @@ export interface FileRouteTypes {
     | '/_app/$org/checks/$checkId/edit'
     | '/_app/$org/checks/$checkId/visual'
     | '/_app/$org/runs/$runId/$'
+    | '/_app/$org/runs/$runId/$part'
     | '/_app/$org/runs/$runId/changes'
     | '/_app/$org/runs/$runId/console'
     | '/_app/$org/runs/$runId/network'
     | '/_app/$org/runs/$runId/output'
     | '/_app/$org/runs/$runId/recording'
-    | '/_app/$org/runs/$runId/request'
     | '/_app/$org/runs/$runId/tests'
-    | '/_app/$org/runs/$runId/timing'
     | '/_app/$org/runs/$runId/trace'
     | '/_app/$org/settings/sso/provider'
     | '/_app/$org/status-pages/$pageId/$'
@@ -2031,6 +2019,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgRunsRunIdSplatRouteImport
       parentRoute: typeof AppOrgRunsRunIdRouteRoute
     }
+    '/_app/$org/runs/$runId/$part': {
+      id: '/_app/$org/runs/$runId/$part'
+      path: '/$part'
+      fullPath: '/$org/runs/$runId/$part'
+      preLoaderRoute: typeof AppOrgRunsRunIdPartRouteImport
+      parentRoute: typeof AppOrgRunsRunIdRouteRoute
+    }
     '/_app/$org/runs/$runId/changes': {
       id: '/_app/$org/runs/$runId/changes'
       path: '/changes'
@@ -2066,25 +2061,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgRunsRunIdRecordingRouteImport
       parentRoute: typeof AppOrgRunsRunIdRouteRoute
     }
-    '/_app/$org/runs/$runId/request': {
-      id: '/_app/$org/runs/$runId/request'
-      path: '/request'
-      fullPath: '/$org/runs/$runId/request'
-      preLoaderRoute: typeof AppOrgRunsRunIdRequestRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
     '/_app/$org/runs/$runId/tests': {
       id: '/_app/$org/runs/$runId/tests'
       path: '/tests'
       fullPath: '/$org/runs/$runId/tests'
       preLoaderRoute: typeof AppOrgRunsRunIdTestsRouteImport
-      parentRoute: typeof AppOrgRunsRunIdRouteRoute
-    }
-    '/_app/$org/runs/$runId/timing': {
-      id: '/_app/$org/runs/$runId/timing'
-      path: '/timing'
-      fullPath: '/$org/runs/$runId/timing'
-      preLoaderRoute: typeof AppOrgRunsRunIdTimingRouteImport
       parentRoute: typeof AppOrgRunsRunIdRouteRoute
     }
     '/_app/$org/runs/$runId/trace': {
@@ -2527,28 +2508,26 @@ const AppOrgRecordingsRouteRouteWithChildren =
 
 interface AppOrgRunsRunIdRouteRouteChildren {
   AppOrgRunsRunIdSplatRoute: typeof AppOrgRunsRunIdSplatRoute
+  AppOrgRunsRunIdPartRoute: typeof AppOrgRunsRunIdPartRoute
   AppOrgRunsRunIdChangesRoute: typeof AppOrgRunsRunIdChangesRoute
   AppOrgRunsRunIdConsoleRoute: typeof AppOrgRunsRunIdConsoleRoute
   AppOrgRunsRunIdNetworkRoute: typeof AppOrgRunsRunIdNetworkRoute
   AppOrgRunsRunIdOutputRoute: typeof AppOrgRunsRunIdOutputRoute
   AppOrgRunsRunIdRecordingRoute: typeof AppOrgRunsRunIdRecordingRoute
-  AppOrgRunsRunIdRequestRoute: typeof AppOrgRunsRunIdRequestRoute
   AppOrgRunsRunIdTestsRoute: typeof AppOrgRunsRunIdTestsRoute
-  AppOrgRunsRunIdTimingRoute: typeof AppOrgRunsRunIdTimingRoute
   AppOrgRunsRunIdTraceRoute: typeof AppOrgRunsRunIdTraceRoute
   AppOrgRunsRunIdIndexRoute: typeof AppOrgRunsRunIdIndexRoute
 }
 
 const AppOrgRunsRunIdRouteRouteChildren: AppOrgRunsRunIdRouteRouteChildren = {
   AppOrgRunsRunIdSplatRoute: AppOrgRunsRunIdSplatRoute,
+  AppOrgRunsRunIdPartRoute: AppOrgRunsRunIdPartRoute,
   AppOrgRunsRunIdChangesRoute: AppOrgRunsRunIdChangesRoute,
   AppOrgRunsRunIdConsoleRoute: AppOrgRunsRunIdConsoleRoute,
   AppOrgRunsRunIdNetworkRoute: AppOrgRunsRunIdNetworkRoute,
   AppOrgRunsRunIdOutputRoute: AppOrgRunsRunIdOutputRoute,
   AppOrgRunsRunIdRecordingRoute: AppOrgRunsRunIdRecordingRoute,
-  AppOrgRunsRunIdRequestRoute: AppOrgRunsRunIdRequestRoute,
   AppOrgRunsRunIdTestsRoute: AppOrgRunsRunIdTestsRoute,
-  AppOrgRunsRunIdTimingRoute: AppOrgRunsRunIdTimingRoute,
   AppOrgRunsRunIdTraceRoute: AppOrgRunsRunIdTraceRoute,
   AppOrgRunsRunIdIndexRoute: AppOrgRunsRunIdIndexRoute,
 }

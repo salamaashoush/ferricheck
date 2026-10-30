@@ -210,16 +210,15 @@ function PageQuality({ quality }: { quality: Quality }) {
 }
 
 /** Everything an accessibility run found: counts, violations by impact, page quality, and what needs a person. */
-export function AccessibilityEvidence({
-  audit,
-  diff,
-  screenshot,
-}: {
-  audit: Audit;
-  diff?: Diff | null;
-  screenshot?: string;
-}) {
-  const quality = audit.pageQuality;
+/** What the audit ran and over which rules, as the panel's one-line description. */
+export function auditScope(audit: Audit): string {
+  return [
+    `${audit.engine || "axe-core"} on ${audit.url}`,
+    audit.tags && audit.tags.length > 0 ? `rules tagged ${audit.tags.join(", ")}` : "every rule",
+  ].join(", ");
+}
+
+export function AccessibilityAudit({ audit, diff }: { audit: Audit; diff?: Diff | null }) {
   const stats: StatItem[] = IMPACTS.map(({ impact, label, tone }) => {
     const count = audit.counts[impact];
     return {
@@ -233,48 +232,71 @@ export function AccessibilityEvidence({
   const ignored = audit.ignored ?? [];
   const fixed = diff?.fixedRules ?? [];
   return (
+    <div className="flex flex-col gap-4">
+      <StatStrip items={stats} />
+      <AccessibilityViolations audit={audit} diff={diff} />
+      {fixed.length > 0 && (
+        <p className="text-muted-foreground">
+          Fixed since the last pass: <span className="font-mono type-meta">{fixed.join(", ")}</span>.
+        </p>
+      )}
+      {ignored.length > 0 && (
+        <p className="text-muted-foreground">
+          Also violated, and ignored by this check: <span className="font-mono type-meta">{ignored.join(", ")}</span>.
+        </p>
+      )}
+      {review.length > 0 && (
+        <Disclosure label={`${review.length} ${review.length === 1 ? "rule needs" : "rules need"} a person to decide`}>
+          <ul className="flex flex-col gap-1.5">
+            {review.map((rule) => (
+              <li key={rule.id} className="flex flex-wrap items-baseline gap-x-2">
+                <a href={rule.helpUrl} target="_blank" rel="noreferrer" className="text-link hover:underline">
+                  {rule.help}
+                </a>
+                <span className="font-mono type-meta text-faint">
+                  {rule.id}, {rule.nodeCount} {rule.nodeCount === 1 ? "element" : "elements"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+    </div>
+  );
+}
+
+export function PageQualityScores({ quality }: { quality: NonNullable<Audit["pageQuality"]> }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <StatStrip
+        items={[
+          { label: "SEO", value: quality.seo == null ? "—" : String(quality.seo), sub: "of 100" },
+          {
+            label: "Best practices",
+            value: quality.bestPractices == null ? "—" : String(quality.bestPractices),
+            sub: "of 100",
+          },
+        ]}
+      />
+      <PageQuality quality={quality} />
+    </div>
+  );
+}
+
+export function AccessibilityEvidence({
+  audit,
+  diff,
+  screenshot,
+}: {
+  audit: Audit;
+  diff?: Diff | null;
+  screenshot?: string;
+}) {
+  const quality = audit.pageQuality;
+  return (
     <>
-      <Section
-        id="accessibility"
-        title="Accessibility"
-        description={[
-          `${audit.engine || "axe-core"} on ${audit.url}`,
-          audit.tags && audit.tags.length > 0 ? `rules tagged ${audit.tags.join(", ")}` : "every rule",
-        ].join(", ")}
-      >
-        <div className="flex flex-col gap-4">
-          <StatStrip items={stats} />
-          <AccessibilityViolations audit={audit} diff={diff} />
-          {fixed.length > 0 && (
-            <p className="text-muted-foreground">
-              Fixed since the last pass: <span className="font-mono type-meta">{fixed.join(", ")}</span>.
-            </p>
-          )}
-          {ignored.length > 0 && (
-            <p className="text-muted-foreground">
-              Also violated, and ignored by this check:{" "}
-              <span className="font-mono type-meta">{ignored.join(", ")}</span>.
-            </p>
-          )}
-          {review.length > 0 && (
-            <Disclosure
-              label={`${review.length} ${review.length === 1 ? "rule needs" : "rules need"} a person to decide`}
-            >
-              <ul className="flex flex-col gap-1.5">
-                {review.map((rule) => (
-                  <li key={rule.id} className="flex flex-wrap items-baseline gap-x-2">
-                    <a href={rule.helpUrl} target="_blank" rel="noreferrer" className="text-link hover:underline">
-                      {rule.help}
-                    </a>
-                    <span className="font-mono type-meta text-faint">
-                      {rule.id}, {rule.nodeCount} {rule.nodeCount === 1 ? "element" : "elements"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
-          )}
-        </div>
+      <Section id="accessibility" title="Accessibility" description={auditScope(audit)}>
+        <AccessibilityAudit audit={audit} diff={diff} />
       </Section>
       {quality && (
         <Section
@@ -282,19 +304,7 @@ export function AccessibilityEvidence({
           title="Page quality"
           description="Lighthouse's SEO and best-practices audits; a score is the share of the audits that applied and passed."
         >
-          <div className="flex flex-col gap-3">
-            <StatStrip
-              items={[
-                { label: "SEO", value: quality.seo == null ? "—" : String(quality.seo), sub: "of 100" },
-                {
-                  label: "Best practices",
-                  value: quality.bestPractices == null ? "—" : String(quality.bestPractices),
-                  sub: "of 100",
-                },
-              ]}
-            />
-            <PageQuality quality={quality} />
-          </div>
+          <PageQualityScores quality={quality} />
         </Section>
       )}
       {screenshot && (

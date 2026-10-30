@@ -135,3 +135,64 @@ test.describe('account', () => {
     page.getByRole("table", { name: "Runs of this test" }).getByText("Failed", { exact: true }),
   ).toBeVisible();
 });
+
+test("an HTTP run's evidence is one kind of thing per tab", async ({ page }) => {
+  const org = await signUp(page, "HTTP runs");
+  const headers = { origin: new URL(page.url()).origin };
+  const base = `/api/v1/orgs/${org}`;
+  const [project] = (await (await page.request.get(`${base}/projects`)).json()) as { id: string }[];
+  const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
+  const created = await page.request.post(`${base}/checks`, {
+    headers,
+    data: {
+      projectId: project!.id,
+      name: "Readiness",
+      kind: "http",
+      intervalSeconds: 3600,
+      locations: [location!.id],
+      config: {
+        url: `${apiUrl}/readyz`,
+        assertions: [
+          { source: "status_code", comparison: "equals", target: "200" },
+          { source: "body", comparison: "contains", target: "maintenance" },
+        ],
+      },
+    },
+  });
+  expect(created.status()).toBe(201);
+  const check = (await created.json()) as { id: string };
+  let run: { id: string; status: string } | undefined;
+  await expect
+    .poll(
+      async () => {
+        const runs = (await (await page.request.get(`${base}/checks/${check.id}/runs`)).json()) as {
+          items: { id: string; status: string }[];
+        };
+        run = runs.items[0];
+        return run?.status;
+      },
+      { timeout: 60000 },
+    )
+    .toBe("failed");
+
+  await open(page, `/${org}/runs/${run!.id}`);
+  const tabs = page.getByRole("navigation", { name: "Run" });
+  await expect(tabs.getByRole("link")).toHaveText(["Result", "Request", "Timing"]);
+  await expect(page.getByRole("table").getByText("maintenance")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Assertions" })).toHaveCount(0);
+
+  await tabs.getByRole("link", { name: "Request" }).click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${run!.id}/request$`));
+  await expect(page.getByText("What the runner sent, beside what came back.")).toBeVisible();
+  await expect(page.getByText(`${apiUrl}/readyz`).first()).toBeVisible();
+
+  await tabs.getByRole("link", { name: "Timing" }).click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${run!.id}/timing$`));
+  await expect(page.getByText("One request.")).toBeVisible();
+  await expect(page.getByText("First byte", { exact: true })).toBeVisible();
+
+  // A part this kind of run does not have is not found under the run's header.
+  await page.goto(`/${org}/runs/${run!.id}/certificate`);
+  await expect(page.getByText("Nothing here")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Readiness" })).toBeVisible();
+});
