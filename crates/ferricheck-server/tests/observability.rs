@@ -554,7 +554,9 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   let runner = tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
-      token,
+      location_key: None,
+      token: Some(token),
+      name: None,
       concurrency: 4,
       browsers: 1,
       ferridriver: "ferridriver-not-installed".into(),

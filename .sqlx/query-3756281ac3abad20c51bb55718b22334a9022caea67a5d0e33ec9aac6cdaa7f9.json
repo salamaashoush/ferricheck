@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET drain_at = now() WHERE id = $1 AND revoked_at IS NULL AND drain_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3756281ac3abad20c51bb55718b22334a9022caea67a5d0e33ec9aac6cdaa7f9"
+}

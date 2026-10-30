@@ -54,6 +54,7 @@ pub fn config(database_url: String) -> ServerConfig {
     recording_idle_seconds: 300,
     role: Role::All,
     runner_image: None,
+    runner_prune_days: 7,
     sandbox_image: None,
   }
 }
@@ -130,7 +131,10 @@ impl TestApp {
       builder = builder.header(*name, *value);
     }
     if let Some(auth) = auth {
-      builder = if ["fck_", "fcr_", "fcj_"].iter().any(|prefix| auth.starts_with(prefix)) {
+      builder = if ["fck_", "fcr_", "fcj_", "fcl_", "fcs_"]
+        .iter()
+        .any(|prefix| auth.starts_with(prefix))
+      {
         builder.header(header::AUTHORIZATION, format!("Bearer {auth}"))
       } else {
         builder.header(header::COOKIE, auth)

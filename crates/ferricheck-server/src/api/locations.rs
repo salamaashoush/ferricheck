@@ -12,7 +12,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::protocol::{BrowserBuild, Capabilities, is_outdated};
+use ferricheck_core::protocol::{BrowserBuild, Capabilities, MAX_LABELS, is_outdated, valid_label};
 use ferricheck_core::{BrowserName, Isolation, JobKind, Resource, Role, TlsOptions};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
@@ -22,13 +22,14 @@ use uuid::Uuid;
 
 use crate::api::audit;
 use crate::api::checks::{FirstRun, sync_schedules};
+use crate::api::runner::LOCATION_KEY_PREFIX;
 use crate::api::types::{required, slugify};
 use crate::auth::{Actor, OrgAccess};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, call_off};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
-use crate::events::{publish, wake_location};
+use crate::events::{nudge_runners, publish, wake_location};
 use crate::state::AppState;
 
 pub const RUNNER_TOKEN_PREFIX: &str = "fcr";
@@ -44,8 +45,11 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(location_checks))
     .routes(routes!(install))
     .routes(routes!(list_runners, create_runner))
-    .routes(routes!(get_runner, update_runner, revoke_runner))
+    .routes(routes!(get_runner, update_runner, remove_runner))
+    .routes(routes!(drain_runner))
     .routes(routes!(runner_connections))
+    .routes(routes!(list_keys, create_key))
+    .routes(routes!(revoke_key))
     .routes(routes!(queue))
 }
 
@@ -68,16 +72,22 @@ pub enum LocationStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RunnerStatus {
-  /// Its token was never used.
+  /// Added with a token that was never used.
   NeverConnected,
   /// Called in within the last two minutes.
   Online,
-  /// Called in before, not within the last two minutes.
-  Offline,
   /// Connected or not, it is offered no work; what it holds it finishes.
   Paused,
-  /// Its token stopped working.
-  Revoked,
+  /// Online and asked to stop: it takes no work, finishes what it holds
+  /// and exits.
+  Draining,
+  /// Said goodbye when it stopped.
+  Disconnected,
+  /// Went silent for two minutes without saying goodbye.
+  Lost,
+  /// Removed by an admin, with its key or with its location: it can no
+  /// longer call in.
+  Removed,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -96,7 +106,8 @@ pub struct Location {
   pub attention: bool,
   /// Runners seen in the last two minutes.
   pub runners_online: i64,
-  /// Runners not revoked, online or not.
+  /// Runners not removed, online or not: one per process for runners that
+  /// joined with a key.
   pub runners_total: i64,
   /// Jobs waiting for a runner right now.
   pub queued: i64,
@@ -321,18 +332,19 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
               l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS "desired_minimum!",
               l.isolation, l.paused_at, l.deleted_at, l.created_at,
               EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM location_keys k WHERE k.location_id = l.id AND k.last_used_at IS NOT NULL)
                 AS "ever_connected!",
               coalesce(c.checks, 0) AS "checks!", coalesce(c.exclusive, 0) AS "exclusive_checks!"
        FROM locations l
        LEFT JOIN LATERAL (
-         SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes') AS online,
+         SELECT count(*) FILTER (WHERE r.online) AS online,
                 count(*) AS total,
-                sum(r.slots) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS slots,
-                sum(r.in_flight) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes')::bigint AS in_flight,
+                sum(r.slots) FILTER (WHERE r.online)::bigint AS slots,
+                sum(r.in_flight) FILTER (WHERE r.online)::bigint AS in_flight,
                 max(r.last_seen_at) AS last_seen_at,
-                array_agg(r.version) FILTER (WHERE r.last_seen_at > now() - interval '2 minutes'
-                                              AND r.version IS NOT NULL) AS versions
-         FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
+                array_agg(r.version) FILTER (WHERE r.online AND r.version IS NOT NULL) AS versions
+         FROM (SELECT r.*, r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL AS online
+               FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL) r
        ) h ON true
        LEFT JOIN LATERAL (
          SELECT count(*) AS checks,
@@ -811,15 +823,9 @@ async fn delete(
   sqlx::query!("DELETE FROM capture_state WHERE location_id = $1", id)
     .execute(&mut *tx)
     .await?;
+  remove_runners(&mut tx, access.org_id, Removing::Location(id)).await?;
   sqlx::query!(
-    "UPDATE runner_connections c SET disconnected_at = coalesce(r.last_seen_at, now())
-     FROM runners r WHERE r.id = c.runner_id AND r.location_id = $1 AND c.disconnected_at IS NULL",
-    id
-  )
-  .execute(&mut *tx)
-  .await?;
-  sqlx::query!(
-    "UPDATE runners SET revoked_at = now() WHERE location_id = $1 AND revoked_at IS NULL",
+    "UPDATE location_keys SET revoked_at = now() WHERE location_id = $1 AND revoked_at IS NULL",
     id
   )
   .execute(&mut *tx)
@@ -932,6 +938,15 @@ pub struct Runner {
   pub location_id: Uuid,
   pub name: String,
   pub status: RunnerStatus,
+  /// The host it reported when it registered; absent for a runner added
+  /// with its own token.
+  pub hostname: Option<String>,
+  /// It joined with a location key and registered, rather than being
+  /// added with a token of its own.
+  pub registered: bool,
+  /// The key it joined with, while that key exists.
+  pub key_id: Option<Uuid>,
+  pub key_name: Option<String>,
   pub version: Option<String>,
   /// Older than the control plane.
   pub outdated: bool,
@@ -950,6 +965,9 @@ pub struct Runner {
   pub connected_at: Option<DateTime<Utc>>,
   pub created_at: DateTime<Utc>,
   pub paused_at: Option<DateTime<Utc>>,
+  /// When it was asked to drain, until it says goodbye.
+  pub drain_at: Option<DateTime<Utc>>,
+  /// When it was removed.
   pub revoked_at: Option<DateTime<Utc>>,
   /// What it last said it can do: job kinds, browsers, slots per resource,
   /// labels, isolation, platform. Absent for a runner of the first
@@ -963,6 +981,12 @@ struct RunnerRow {
   id: Uuid,
   location_id: Uuid,
   name: String,
+  hostname: Option<String>,
+  registered: bool,
+  key_id: Option<Uuid>,
+  key_name: Option<String>,
+  drain_at: Option<DateTime<Utc>>,
+  goodbye: bool,
   version: Option<String>,
   ferridriver_version: Option<String>,
   browsers: serde_json::Value,
@@ -982,13 +1006,17 @@ struct RunnerRow {
 impl From<RunnerRow> for Runner {
   fn from(row: RunnerRow) -> Self {
     let status = if row.revoked_at.is_some() {
-      RunnerStatus::Revoked
+      RunnerStatus::Removed
+    } else if row.drain_at.is_some() && row.online {
+      RunnerStatus::Draining
     } else if row.paused_at.is_some() {
       RunnerStatus::Paused
     } else if row.online {
       RunnerStatus::Online
+    } else if row.goodbye {
+      RunnerStatus::Disconnected
     } else if row.last_seen_at.is_some() {
-      RunnerStatus::Offline
+      RunnerStatus::Lost
     } else {
       RunnerStatus::NeverConnected
     };
@@ -1001,6 +1029,10 @@ impl From<RunnerRow> for Runner {
       location_id: row.location_id,
       name: row.name,
       status,
+      hostname: row.hostname,
+      registered: row.registered,
+      key_id: row.key_id,
+      key_name: row.key_name,
       version: row.version,
       ferridriver_version: row.ferridriver_version,
       browsers: serde_json::from_value(row.browsers).unwrap_or_default(),
@@ -1012,6 +1044,7 @@ impl From<RunnerRow> for Runner {
       connected_at: row.connected_at.filter(|_| row.online),
       created_at: row.created_at,
       paused_at: row.paused_at,
+      drain_at: row.drain_at,
       revoked_at: row.revoked_at,
       capabilities: row.capabilities.and_then(|value| serde_json::from_value(value).ok()),
       protocol: row.protocol,
@@ -1023,7 +1056,7 @@ impl From<RunnerRow> for Runner {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct RunnerQuery {
-  /// Also list runners revoked in the last 30 days, after the others.
+  /// Also list runners removed in the last 30 days, after the others.
   #[serde(default)]
   pub revoked: bool,
 }
@@ -1041,12 +1074,15 @@ async fn list_runners(
   owned_location(&state, &access, id).await?;
   let runners = sqlx::query_as!(
     RunnerRow,
-    r#"SELECT r.id, r.location_id, r.name, r.version, r.ferridriver_version, r.browsers, r.capacity, r.slots,
-              r.in_flight, coalesce(r.last_seen_at > now() - interval '2 minutes', false) AS "online!",
+    r#"SELECT r.id, r.location_id, r.name, r.hostname, r.instance IS NOT NULL AS "registered!", r.key_id,
+              k.name AS "key_name?", r.drain_at, r.goodbye_at IS NOT NULL AS "goodbye!", r.version,
+              r.ferridriver_version, r.browsers, r.capacity, r.slots, r.in_flight,
+              coalesce(r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL, false) AS "online!",
               r.last_seen_at, c.connected_at AS "connected_at?", r.created_at, r.paused_at, r.revoked_at,
               r.capabilities, r.protocol
        FROM runners r
        LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL
+       LEFT JOIN location_keys k ON k.id = r.key_id
        WHERE r.location_id = $1
          AND (r.revoked_at IS NULL OR ($2 AND r.revoked_at > now() - make_interval(days => $3)))
        ORDER BY r.revoked_at IS NOT NULL, r.revoked_at DESC, r.name"#,
@@ -1063,12 +1099,15 @@ async fn list_runners(
 async fn runner(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Runner> {
   let row = sqlx::query_as!(
     RunnerRow,
-    r#"SELECT r.id, r.location_id, r.name, r.version, r.ferridriver_version, r.browsers, r.capacity, r.slots,
-              r.in_flight, coalesce(r.last_seen_at > now() - interval '2 minutes', false) AS "online!",
+    r#"SELECT r.id, r.location_id, r.name, r.hostname, r.instance IS NOT NULL AS "registered!", r.key_id,
+              k.name AS "key_name?", r.drain_at, r.goodbye_at IS NOT NULL AS "goodbye!", r.version,
+              r.ferridriver_version, r.browsers, r.capacity, r.slots, r.in_flight,
+              coalesce(r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL, false) AS "online!",
               r.last_seen_at, c.connected_at AS "connected_at?", r.created_at, r.paused_at, r.revoked_at,
               r.capabilities, r.protocol
        FROM runners r
        LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL
+       LEFT JOIN location_keys k ON k.id = r.key_id
        WHERE r.id = $1"#,
     id,
   )
@@ -1104,6 +1143,10 @@ pub struct RunnerCreated {
   pub token: String,
 }
 
+/// Deprecated: runners join with a location key (`POST
+/// /locations/{id}/keys`) and register themselves, one runner per process.
+/// A runner added here has a token of its own that every process started
+/// with it shares.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RunnerInput, responses((status = 201, body = RunnerCreated)))]
 async fn create_runner(
@@ -1168,7 +1211,7 @@ async fn update_runner(
   let current = runner(&state, &access, id).await?;
   if current.revoked_at.is_some() {
     return Err(ApiError::Conflict(
-      "the runner was revoked; add a new one instead".to_owned(),
+      "the runner was removed; add a new one instead".to_owned(),
     ));
   }
   let name = changes
@@ -1192,6 +1235,9 @@ async fn update_runner(
   .await?;
   if resuming {
     wake_location(&mut *tx, current.location_id).await?;
+  }
+  if pausing || resuming {
+    nudge_runners(&mut *tx, &[id]).await?;
   }
   let change = if pausing {
     "paused"
@@ -1219,12 +1265,13 @@ async fn update_runner(
   Ok(Json(runner(&state, &access, id).await?))
 }
 
-/// Revokes the runner's token: its next call is refused, and the jobs it
-/// held go to another runner once their leases lapse. It stays listed as
-/// revoked for 30 days.
+/// Removes the runner: its next call is answered `410 Gone` and the
+/// process stops, and the jobs it held go to another runner once their
+/// leases lapse. A process holding a key that still works can register
+/// again, as a new runner. It stays listed as removed for 30 days.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
   params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204)))]
-async fn revoke_runner(
+async fn remove_runner(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
@@ -1236,36 +1283,136 @@ async fn revoke_runner(
     return Ok(StatusCode::NO_CONTENT);
   }
   let mut tx = state.db.begin().await?;
-  sqlx::query!(
-    "UPDATE runners SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
-    id
-  )
-  .execute(&mut *tx)
-  .await?;
-  sqlx::query!(
-    "UPDATE runner_connections SET disconnected_at = coalesce($2, now()) WHERE runner_id = $1 AND disconnected_at IS NULL",
-    id,
-    current.last_seen_at,
-  )
-  .execute(&mut *tx)
-  .await?;
-  audit::record(
-    &mut *tx,
-    &access,
-    "runner.revoked",
-    id,
-    json!({ "name": current.name, "location": current.location_id }),
-  )
-  .await?;
-  publish(
-    &mut *tx,
-    access.org_id,
-    "runner.updated",
-    json!({ "locationId": current.location_id, "runnerId": id, "change": "revoked" }),
-  )
-  .await?;
+  let removed = remove_runners(&mut tx, access.org_id, Removing::Runner(id)).await?;
+  for runner in &removed {
+    audit::record(
+      &mut *tx,
+      &access,
+      "runner.removed",
+      runner.id,
+      json!({ "name": runner.name, "location": runner.location_id }),
+    )
+    .await?;
+  }
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+struct Removed {
+  id: Uuid,
+  name: String,
+  location_id: Uuid,
+}
+
+/// Which runners to remove.
+#[derive(Debug, Clone, Copy)]
+enum Removing {
+  Runner(Uuid),
+  /// Every runner that joined with the key.
+  Key(Uuid),
+  /// Every runner at the location, which is being deleted and says so
+  /// itself.
+  Location(Uuid),
+}
+
+/// Removes runners, closing their connections, telling the web app and
+/// making their heartbeats answer, so each process learns at once that it
+/// must stop.
+async fn remove_runners(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  org: Uuid,
+  which: Removing,
+) -> ApiResult<Vec<Removed>> {
+  let (runner, key, location) = match which {
+    Removing::Runner(id) => (Some(id), None, None),
+    Removing::Key(id) => (None, Some(id), None),
+    Removing::Location(id) => (None, None, Some(id)),
+  };
+  let removed = sqlx::query_as!(
+    Removed,
+    "UPDATE runners SET revoked_at = now()
+     WHERE revoked_at IS NULL AND (id = $1 OR key_id = $2 OR location_id = $3)
+     RETURNING id, name, location_id",
+    runner,
+    key,
+    location,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if removed.is_empty() {
+    return Ok(removed);
+  }
+  let ids: Vec<Uuid> = removed.iter().map(|runner| runner.id).collect();
+  sqlx::query!(
+    "UPDATE runner_connections c SET disconnected_at = coalesce(r.last_seen_at, now())
+     FROM runners r WHERE r.id = c.runner_id AND c.runner_id = ANY($1) AND c.disconnected_at IS NULL",
+    &ids,
+  )
+  .execute(&mut **tx)
+  .await?;
+  if !matches!(which, Removing::Location(_)) {
+    for runner in &removed {
+      publish(
+        &mut **tx,
+        org,
+        "runner.updated",
+        json!({ "locationId": runner.location_id, "runnerId": runner.id, "change": "removed" }),
+      )
+      .await?;
+    }
+  }
+  nudge_runners(&mut **tx, &ids).await?;
+  Ok(removed)
+}
+
+/// Asks the runner to stop: it is offered no more work, finishes what it
+/// holds and exits, and its orchestrator may start a replacement. Only a
+/// runner of protocol 3 or later knows to.
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/runners/{id}/drain", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Runner), (status = 409)))]
+async fn drain_runner(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Runner>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  let current = runner(&state, &access, id).await?;
+  if current.revoked_at.is_some() {
+    return Err(ApiError::Conflict("the runner was removed".to_owned()));
+  }
+  if current.protocol < 3 {
+    return Err(ApiError::Conflict(
+      "this runner is too old to drain; upgrade it, or remove it".to_owned(),
+    ));
+  }
+  if current.drain_at.is_none() {
+    let mut tx = state.db.begin().await?;
+    sqlx::query!(
+      "UPDATE runners SET drain_at = now() WHERE id = $1 AND revoked_at IS NULL AND drain_at IS NULL",
+      id
+    )
+    .execute(&mut *tx)
+    .await?;
+    nudge_runners(&mut *tx, &[id]).await?;
+    audit::record(
+      &mut *tx,
+      &access,
+      "runner.draining",
+      id,
+      json!({ "name": current.name, "location": current.location_id }),
+    )
+    .await?;
+    publish(
+      &mut *tx,
+      access.org_id,
+      "runner.updated",
+      json!({ "locationId": current.location_id, "runnerId": id, "change": "draining" }),
+    )
+    .await?;
+    tx.commit().await?;
+  }
+  Ok(Json(runner(&state, &access, id).await?))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1327,6 +1474,225 @@ async fn runner_connections(
       .map(|share| share.clamp(0.0, 1.0))
       .filter(|_| current.last_seen_at.is_some()),
   }))
+}
+
+/// A secret runners join a location with. Any number of processes can
+/// start with one; each registers as a runner of its own.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationKey {
+  pub id: Uuid,
+  pub location_id: Uuid,
+  pub name: String,
+  /// The key's last four characters, to tell it apart once it is no
+  /// longer shown.
+  pub last_four: String,
+  /// Every runner that joins with the key carries these.
+  pub labels: Vec<String>,
+  /// Runners that joined with it and have not been removed.
+  pub runners: i64,
+  pub created_at: DateTime<Utc>,
+  /// Who made it, while that account exists.
+  pub created_by: Option<String>,
+  /// When a runner last registered with it.
+  pub last_used_at: Option<DateTime<Utc>>,
+  /// After this no runner can register with it; runners that already
+  /// did keep working.
+  pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<LocationKey>)))]
+async fn list_keys(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+) -> ApiResult<Json<Vec<LocationKey>>> {
+  let (_, id) = path;
+  access.require(Role::Admin)?;
+  owned_location(&state, &access, id).await?;
+  Ok(Json(keys(&state, id, None).await?))
+}
+
+/// The location's keys that were not revoked, oldest first, or the one
+/// named.
+async fn keys(state: &AppState, location: Uuid, only: Option<Uuid>) -> ApiResult<Vec<LocationKey>> {
+  Ok(
+    sqlx::query_as!(
+      LocationKey,
+      r#"SELECT k.id, k.location_id, k.name, k.last_four, k.labels, k.created_at, u.name AS "created_by?",
+                k.last_used_at, k.expires_at,
+                (SELECT count(*) FROM runners r WHERE r.key_id = k.id AND r.revoked_at IS NULL) AS "runners!"
+         FROM location_keys k LEFT JOIN users u ON u.id = k.created_by
+         WHERE k.location_id = $1 AND k.revoked_at IS NULL AND ($2::uuid IS NULL OR k.id = $2)
+         ORDER BY k.created_at, k.id"#,
+      location,
+      only,
+    )
+    .fetch_all(&state.db)
+    .await?,
+  )
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationKeyInput {
+  pub name: String,
+  #[serde(default)]
+  pub labels: Vec<String>,
+  /// Fixed at creation; absent for a key that never expires.
+  pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LocationKeyCreated {
+  pub key: LocationKey,
+  /// Shown once. Start runners with `FERRICHECK_LOCATION_KEY=<token>`.
+  pub token: String,
+}
+
+#[utoipa::path(post, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = LocationKeyInput,
+  responses((status = 201, body = LocationKeyCreated)))]
+async fn create_key(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid)>,
+  Json(input): Json<LocationKeyInput>,
+) -> ApiResult<(StatusCode, Json<LocationKeyCreated>)> {
+  let (_, location) = path;
+  access.require(Role::Admin)?;
+  if !owned_location(&state, &access, location).await? {
+    return Err(ApiError::Forbidden("public locations take runners from the platform"));
+  }
+  let name = required("name", &input.name, 60)?;
+  let mut labels: Vec<String> = input.labels.iter().map(|label| label.trim().to_owned()).collect();
+  labels.retain(|label| !label.is_empty());
+  if let Some(bad) = labels.iter().find(|label| !valid_label(label)) {
+    return Err(ApiError::invalid(
+      "labels",
+      format!("`{bad}` is not a valid label: use lowercase letters, digits and `:._-/`"),
+    ));
+  }
+  labels.sort();
+  labels.dedup();
+  if labels.len() > MAX_LABELS {
+    return Err(ApiError::invalid(
+      "labels",
+      format!("a key carries at most {MAX_LABELS} labels"),
+    ));
+  }
+  if input.expires_at.is_some_and(|at| at <= Utc::now()) {
+    return Err(ApiError::invalid("expiresAt", "the expiry is in the past"));
+  }
+  let token = new_token(LOCATION_KEY_PREFIX);
+  let last_four: String = token.chars().skip(token.chars().count().saturating_sub(4)).collect();
+  let mut tx = state.db.begin().await?;
+  let id = sqlx::query_scalar!(
+    "INSERT INTO location_keys (location_id, name, token_hash, last_four, labels, created_by, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+    location,
+    name,
+    hash_token(&token),
+    last_four,
+    &labels,
+    access.actor.user_id(),
+    input.expires_at,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  audit::record(
+    &mut *tx,
+    &access,
+    "location_key.created",
+    id,
+    json!({ "name": name, "location": location, "labels": labels, "expiresAt": input.expires_at }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "location.updated",
+    json!({ "locationId": location, "keyId": id, "change": "key_created" }),
+  )
+  .await?;
+  tx.commit().await?;
+  let key = keys(&state, location, Some(id))
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("location key"))?;
+  Ok((StatusCode::CREATED, Json(LocationKeyCreated { key, token })))
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct RevokeKeyQuery {
+  /// Also remove the runners that joined with the key, ending their
+  /// sessions, as after a leak. Without it they keep working, which makes
+  /// rotation painless.
+  #[serde(default)]
+  pub disconnect: bool,
+}
+
+/// Revokes the key: no runner can register with it again. With
+/// `disconnect`, the runners that joined with it are removed too.
+#[utoipa::path(delete, path = "/api/v1/orgs/{org}/locations/{id}/keys/{key}", tag = "locations",
+  params(("org" = String, Path), ("id" = Uuid, Path), ("key" = Uuid, Path), RevokeKeyQuery),
+  responses((status = 204)))]
+async fn revoke_key(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Path(path): Path<(String, Uuid, Uuid)>,
+  Query(query): Query<RevokeKeyQuery>,
+) -> ApiResult<StatusCode> {
+  let (_, location, key) = path;
+  access.require(Role::Admin)?;
+  owned_location(&state, &access, location).await?;
+  let mut tx = state.db.begin().await?;
+  let name = sqlx::query_scalar!(
+    "UPDATE location_keys SET revoked_at = now() WHERE id = $1 AND location_id = $2 AND revoked_at IS NULL
+     RETURNING name",
+    key,
+    location,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("location key"))?;
+  let removed = if query.disconnect {
+    remove_runners(&mut tx, access.org_id, Removing::Key(key)).await?
+  } else {
+    Vec::new()
+  };
+  audit::record(
+    &mut *tx,
+    &access,
+    "location_key.revoked",
+    key,
+    json!({ "name": name, "location": location, "runnersRemoved": removed.len() }),
+  )
+  .await?;
+  publish(
+    &mut *tx,
+    access.org_id,
+    "location.updated",
+    json!({ "locationId": location, "keyId": key, "change": "key_revoked" }),
+  )
+  .await?;
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
+}
+
+/// Marks the routes kept for older clients as deprecated in the document.
+pub fn document(doc: &mut utoipa::openapi::OpenApi) {
+  if let Some(operation) = doc
+    .paths
+    .paths
+    .get_mut("/api/v1/orgs/{org}/locations/{id}/runners")
+    .and_then(|item| item.post.as_mut())
+  {
+    operation.deprecated = Some(utoipa::openapi::Deprecated::True);
+  }
 }
 
 /// Due work waiting at a location, grouped by what it needs: the signal an

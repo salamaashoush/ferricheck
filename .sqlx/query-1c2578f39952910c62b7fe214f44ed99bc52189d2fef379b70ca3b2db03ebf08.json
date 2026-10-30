@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO runners (location_id, name, key_id, instance, hostname, session_hash, session_expires_at)\n       VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))\n       ON CONFLICT (location_id, instance) WHERE instance IS NOT NULL AND revoked_at IS NULL\n       DO UPDATE SET key_id = EXCLUDED.key_id, hostname = EXCLUDED.hostname, session_hash = EXCLUDED.session_hash,\n                     session_expires_at = EXCLUDED.session_expires_at, previous_session_hash = NULL,\n                     previous_session_expires_at = NULL, drain_at = NULL\n       RETURNING id, old.id IS NULL AS \"created!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "1c2578f39952910c62b7fe214f44ed99bc52189d2fef379b70ca3b2db03ebf08"
+}

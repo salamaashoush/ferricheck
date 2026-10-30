@@ -59,6 +59,7 @@ fn config(storage: &std::path::Path) -> ServerConfig {
     recording_idle_seconds: 300,
     role: Role::All,
     runner_image: None,
+    runner_prune_days: 7,
     sandbox_image: None,
   }
 }

@@ -154,6 +154,7 @@ impl Worker {
       loop {
         let request = HeartbeatRequest {
           version: env!("CARGO_PKG_VERSION").to_owned(),
+          protocol: ferricheck_core::protocol::PROTOCOL_VERSION,
           running: vec![id],
           capabilities: capabilities(),
           wait_ms: 15_000,

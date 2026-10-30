@@ -4,7 +4,7 @@
 //! once the delay has passed since it was made; a runner older than the
 //! control plane is reported once per version. It also closes the
 //! connection of every runner silent for two minutes, which is when a
-//! runner reads offline.
+//! runner reads offline, and prunes registered runners long gone.
 
 use std::time::Duration;
 
@@ -40,6 +40,7 @@ pub async fn run_location_health(state: AppState) {
 pub async fn check_locations(state: &AppState) -> anyhow::Result<usize> {
   let mut tx = state.db.begin().await?;
   disconnected(&mut tx).await?;
+  prune(&mut tx, state.config.runner_prune_days).await?;
   let queued = offline(&mut tx).await? + recovered(&mut tx).await? + outdated(&mut tx).await?;
   tx.commit().await?;
   Ok(queued)
@@ -120,6 +121,40 @@ async fn disconnected(tx: &mut Tx<'_>) -> anyhow::Result<()> {
   Ok(())
 }
 
+/// Removes runners that registered with a key and have been offline for
+/// `days`, and those removed more than 30 days ago: pods come and go, and
+/// each was a runner of its own. Runners added with their own token are
+/// kept, since someone made each by hand. Their runs keep the runner's name.
+async fn prune(tx: &mut Tx<'_>, days: u32) -> anyhow::Result<()> {
+  let pruned = sqlx::query!(
+    r#"WITH stale AS (
+         SELECT r.id FROM runners r
+         WHERE r.instance IS NOT NULL
+           AND ((r.revoked_at IS NULL AND coalesce(r.last_seen_at, r.created_at) < now() - make_interval(days => $1))
+                OR r.revoked_at < now() - interval '30 days')
+         FOR UPDATE OF r SKIP LOCKED
+       )
+       DELETE FROM runners r USING stale s, locations l
+       WHERE r.id = s.id AND l.id = r.location_id
+       RETURNING r.id, r.location_id, l.org_id"#,
+    i32::try_from(days).unwrap_or(i32::MAX),
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  for runner in pruned {
+    if let Some(org) = runner.org_id {
+      publish(
+        &mut **tx,
+        org,
+        "runner.updated",
+        json!({ "locationId": runner.location_id, "runnerId": runner.id, "change": "pruned" }),
+      )
+      .await?;
+    }
+  }
+  Ok(())
+}
+
 async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
   let mut queued = 0;
   // A location whose runners never connected is still being set up, so it
@@ -128,7 +163,8 @@ async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
   let offline = sqlx::query!(
     r#"SELECT l.id, l.org_id AS "org_id!", l.name, l.offline_alert_minutes AS "minutes!",
               NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)
-                AS "never!",
+                AND NOT EXISTS (SELECT 1 FROM location_keys k WHERE k.location_id = l.id
+                                AND k.last_used_at IS NOT NULL) AS "never!",
               (SELECT count(*) FROM check_locations cl WHERE cl.location_id = l.id) AS "checks!"
        FROM locations l
        WHERE l.org_id IS NOT NULL AND l.offline_alert_minutes IS NOT NULL AND l.offline_alerted_at IS NULL
@@ -138,6 +174,8 @@ async fn offline(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
          AND (EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
                       AND r.last_seen_at IS NOT NULL)
               OR (NOT EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)
+                  AND NOT EXISTS (SELECT 1 FROM location_keys k WHERE k.location_id = l.id
+                                  AND k.last_used_at IS NOT NULL)
                   AND EXISTS (SELECT 1 FROM check_locations cl WHERE cl.location_id = l.id)
                   AND l.created_at < now() - make_interval(mins => l.offline_alert_minutes)))
        FOR UPDATE OF l SKIP LOCKED"#,
@@ -197,7 +235,7 @@ async fn recovered(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
        WHERE l.org_id IS NOT NULL AND l.offline_alerted_at IS NOT NULL
          AND (l.offline_alert_minutes IS NULL OR l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL
               OR EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL
-                         AND r.last_seen_at > now() - interval '2 minutes'))
+                         AND r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL))
        FOR UPDATE OF l SKIP LOCKED"#,
   )
   .fetch_all(&mut **tx)

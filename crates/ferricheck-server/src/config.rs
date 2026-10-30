@@ -133,6 +133,11 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_RUNNER_IMAGE")]
   pub runner_image: Option<String>,
 
+  /// Days a runner that registered with a location key may stay offline
+  /// before it is removed. Runners added with their own token are kept.
+  #[arg(long, env = "FERRICHECK_RUNNER_PRUNE_DAYS", default_value_t = 7)]
+  pub runner_prune_days: u32,
+
   /// The job image sandboxed runners use, filled into the same commands.
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]
@@ -188,3 +193,6 @@ pub const RUNNER_LEASE: Duration = Duration::from_secs(90);
 /// the queue.
 pub const OFFER_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_CLAIM_WAIT: Duration = Duration::from_secs(25);
+/// How long a registered runner's session token stays good without a
+/// heartbeat. A heartbeat in its second half hands over the next one.
+pub const RUNNER_SESSION_TTL: Duration = Duration::from_mins(10);

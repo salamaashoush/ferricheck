@@ -149,7 +149,9 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 4,
         browsers: 1,
         ferridriver: "ferridriver".into(),
@@ -404,7 +406,9 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -678,7 +682,9 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 3,
         browsers: 3,
         ferridriver: ferridriver(),
@@ -946,7 +952,9 @@ async fn browser_checks_run_on_a_throttled_network(_: PgPoolOptions, connect: Pg
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 1,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -1032,7 +1040,9 @@ async fn browser_checks_carry_the_trace_to_their_trace_hosts(_: PgPoolOptions, c
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 1,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -1133,7 +1143,9 @@ async fn browser_checks_record_each_test_and_its_attempts(_: PgPoolOptions, conn
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -1314,7 +1326,9 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -1382,7 +1396,9 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -1496,7 +1512,9 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -1968,7 +1986,9 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: "ferridriver".into(),
@@ -2109,7 +2129,9 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -2380,7 +2402,9 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{first}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -2573,7 +2597,9 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 2,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -2675,7 +2701,9 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 1,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -2942,7 +2970,9 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{first}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 4,
         browsers: 3,
         ferridriver: ferridriver(),
@@ -3165,7 +3195,9 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -3376,7 +3408,9 @@ async fn browser_checks_reach_private_hosts_only_through_their_tunnel(_: PgPoolO
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{second}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -3495,7 +3529,9 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{plane}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 4,
         browsers: 3,
         ferridriver: ferridriver(),
@@ -3891,7 +3927,9 @@ async fn sandboxed_pool(
   let work_dir = sandbox_work_dir();
   let config = RunnerConfig {
     url: format!("http://{plane}").parse().unwrap(),
-    token: runner.body["token"].as_str().unwrap().to_owned(),
+    location_key: None,
+    token: Some(runner.body["token"].as_str().unwrap().to_owned()),
+    name: None,
     concurrency: 4,
     browsers: 2,
     ferridriver: ferridriver(),
@@ -4378,7 +4416,9 @@ fn visual_runner(
   tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
-      token,
+      location_key: None,
+      token: Some(token),
+      name: None,
       concurrency: 2,
       browsers: 1,
       ferridriver: ferridriver(),
@@ -4826,7 +4866,9 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{link}").parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 4,
         browsers: 1,
         ferridriver: ferridriver(),
@@ -4984,7 +5026,9 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
     let runner = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: format!("http://{}", balancer.address).parse().unwrap(),
-        token,
+        location_key: None,
+        token: Some(token),
+        name: None,
         concurrency: 6,
         browsers: 4,
         ferridriver: ferridriver(),
@@ -5073,6 +5117,263 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
     shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(30), runner).await;
     std::fs::remove_dir_all(&work_dir).ok();
+  })
+  .await;
+}
+
+/// A runner that joins with a location key, keeping its instance in
+/// `work_dir`.
+fn key_runner(
+  plane: SocketAddr,
+  key: &str,
+  name: Option<&str>,
+  work_dir: &std::path::Path,
+  shutdown: CancellationToken,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  tokio::spawn(ferricheck_runner::run(
+    RunnerConfig {
+      url: format!("http://{plane}").parse().unwrap(),
+      location_key: Some(key.to_owned()),
+      token: None,
+      name: name.map(str::to_owned),
+      concurrency: 4,
+      browsers: 1,
+      ferridriver: "ferridriver".into(),
+      work_dir: Some(work_dir.to_path_buf()),
+      allow_private_targets: true,
+      ca_file: None,
+      listen: None,
+      labels: Vec::new(),
+      egress_proxy: false,
+      sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+    },
+    shutdown,
+  ))
+}
+
+async fn location_key(app: &TestApp, org: &str, location: &str, cookie: &str) -> (String, String) {
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/locations/{location}/keys"),
+      cookie,
+      json!({ "name": "default" }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  (
+    created.body["key"]["id"].as_str().unwrap().to_owned(),
+    created.body["token"].as_str().unwrap().to_owned(),
+  )
+}
+
+/// The location's runners that registered with a key, by name.
+async fn registered(app: &TestApp, org: &str, location: &str, cookie: &str) -> Vec<Value> {
+  let runners = app
+    .get(&format!("/api/v1/orgs/{org}/locations/{location}/runners"), cookie)
+    .await;
+  let mut found: Vec<Value> = runners
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter(|runner| runner["registered"] == true)
+    .cloned()
+    .collect();
+  found.sort_by_key(|runner| runner["name"].as_str().unwrap_or_default().to_owned());
+  found
+}
+
+fn scratch_dir(what: &str) -> std::path::PathBuf {
+  let dir = std::env::temp_dir().join(format!("ferricheck-{what}-{}", uuid::Uuid::now_v7()));
+  std::fs::create_dir_all(&dir).unwrap();
+  dir
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn every_runner_process_with_a_key_is_a_runner_of_its_own(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, legacy) = app.location(&cookie, &org).await;
+    let (key, token) = location_key(&app, &org, &location, &cookie).await;
+    let (dir_a, dir_b) = (scratch_dir("pod-a"), scratch_dir("pod-b"));
+
+    let (stop_a, stop_b) = (CancellationToken::new(), CancellationToken::new());
+    let pod_a = key_runner(plane, &token, Some("pod-a"), &dir_a, stop_a.clone());
+    let pod_b = key_runner(plane, &token, Some("pod-b"), &dir_b, stop_b.clone());
+    let both = eventually("two runners online", || async {
+      let found = registered(&app, &org, &location, &cookie).await;
+      (found.len() == 2 && found.iter().all(|runner| runner["status"] == "online")).then(|| json!(found))
+    })
+    .await;
+    assert_eq!(both[0]["name"], "pod-a");
+    assert_eq!(both[1]["name"], "pod-b");
+    assert_eq!(both[0]["keyName"], "default");
+    let first = both[0]["id"].as_str().unwrap().to_owned();
+    let signals = app
+      .get(&format!("/api/v1/orgs/{org}/locations/{location}/signals"), &cookie)
+      .await;
+    assert_eq!(signals.body["workers"], 2, "{}", signals.body);
+
+    // A graceful stop says goodbye; a restart from the same work
+    // directory is the same runner.
+    stop_a.cancel();
+    pod_a.await.unwrap().unwrap();
+    let left = app.get(&format!("/api/v1/orgs/{org}/runners/{first}"), &cookie).await;
+    assert_eq!(left.body["status"], "disconnected", "{}", left.body);
+    let stop_a = CancellationToken::new();
+    let pod_a = key_runner(plane, &token, Some("pod-a"), &dir_a, stop_a.clone());
+    eventually("the restarted runner online", || async {
+      let back = app.get(&format!("/api/v1/orgs/{org}/runners/{first}"), &cookie).await;
+      (back.body["status"] == "online").then_some(back.body)
+    })
+    .await;
+    assert_eq!(registered(&app, &org, &location, &cookie).await.len(), 2);
+
+    // Revoking the key and its runners stops both processes.
+    let revoked = app
+      .request(
+        Method::DELETE,
+        &format!("/api/v1/orgs/{org}/locations/{location}/keys/{key}?disconnect=true"),
+        Some(&cookie),
+        None,
+      )
+      .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+    for pod in [pod_a, pod_b] {
+      let ended = tokio::time::timeout(Duration::from_secs(30), pod)
+        .await
+        .expect("the runner stopped")
+        .unwrap();
+      let error = ended.expect_err("a removed runner stops with the reason");
+      assert_eq!(error.to_string(), "the key the runner joined with was revoked");
+    }
+    drop((stop_a, stop_b));
+
+    // A runner added with its own token still takes work.
+    let site = target(Arc::new(AtomicBool::new(true))).await;
+    let shutdown = CancellationToken::new();
+    let by_hand = tokio::spawn(ferricheck_runner::run(
+      RunnerConfig {
+        url: format!("http://{plane}").parse().unwrap(),
+        location_key: None,
+        token: Some(legacy),
+        name: None,
+        concurrency: 4,
+        browsers: 1,
+        ferridriver: "ferridriver".into(),
+        work_dir: None,
+        allow_private_targets: true,
+        ca_file: None,
+        listen: None,
+        labels: Vec::new(),
+        egress_proxy: false,
+        sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
+      },
+      shutdown.clone(),
+    ));
+    let check = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Health", "kind": "http",
+              "config": { "url": format!("http://{site}/health") },
+              "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+    let id = check.body["id"].as_str().unwrap();
+    let run = eventually("a run by the runner added by hand", || async {
+      let runs = app.get(&format!("/api/v1/orgs/{org}/checks/{id}/runs"), &cookie).await;
+      runs.body["items"].as_array().and_then(|items| items.first().cloned())
+    })
+    .await;
+    assert_eq!(run["status"], "passed", "{run}");
+    shutdown.cancel();
+    by_hand.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+  })
+  .await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_drained_runner_finishes_its_job_and_stops(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let slow = serve(Router::new().route(
+      "/slow",
+      get(|| async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        "ok"
+      }),
+    ))
+    .await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, _) = app.location(&cookie, &org).await;
+    let (_, token) = location_key(&app, &org, &location, &cookie).await;
+    let dir = scratch_dir("drained");
+    let shutdown = CancellationToken::new();
+    let runner = key_runner(plane, &token, None, &dir, shutdown.clone());
+    let joined = eventually("the runner online", || async {
+      let found = registered(&app, &org, &location, &cookie).await;
+      found.first().filter(|runner| runner["status"] == "online").cloned()
+    })
+    .await;
+    let runner_id = joined["id"].as_str().unwrap().to_owned();
+
+    let check = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Slow", "kind": "http",
+              "config": { "url": format!("http://{slow}/slow") },
+              "intervalSeconds": 3600, "locations": [location] }),
+      )
+      .await;
+    assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+    let id: uuid::Uuid = check.body["id"].as_str().unwrap().parse().unwrap();
+    eventually("the run under way", || async {
+      let leased: Option<String> =
+        sqlx::query_scalar("SELECT status FROM jobs WHERE check_id = $1 AND status = 'leased'")
+          .bind(id)
+          .fetch_optional(&pool)
+          .await
+          .unwrap();
+      leased.map(Value::String)
+    })
+    .await;
+
+    let drained = app
+      .post(
+        &format!("/api/v1/orgs/{org}/runners/{runner_id}/drain"),
+        &cookie,
+        json!({}),
+      )
+      .await;
+    assert_eq!(drained.status, StatusCode::OK, "{}", drained.body);
+    assert_eq!(drained.body["status"], "draining");
+    tokio::time::timeout(Duration::from_secs(60), runner)
+      .await
+      .expect("the drained runner stopped")
+      .unwrap()
+      .expect("a drained runner stops cleanly");
+    let runs = app.get(&format!("/api/v1/orgs/{org}/checks/{id}/runs"), &cookie).await;
+    assert_eq!(runs.body["items"][0]["status"], "passed", "{}", runs.body);
+    let left = app
+      .get(&format!("/api/v1/orgs/{org}/runners/{runner_id}"), &cookie)
+      .await;
+    assert_eq!(left.body["status"], "disconnected", "{}", left.body);
+    drop(shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
   })
   .await;
 }

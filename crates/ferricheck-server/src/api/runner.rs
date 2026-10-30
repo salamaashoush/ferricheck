@@ -13,7 +13,8 @@ use ferricheck_core::capture::{CaptureDirective, CaptureMode, CaptureState, Keep
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, BrowserBuild, Capabilities, CheckSpec, ClaimRequest, ClaimResponse, EnvVar,
   HeartbeatRequest, HeartbeatResponse, Job, LiveStep, MAX_LABELS, MAX_LIVE_STEPS, Offer, PROTOCOL_VERSION,
-  Requirements, ResourceSlots, RunReport, Slot, Task, UploadTarget, valid_label,
+  RegisterRequest, RegisterResponse, Requirements, ResourceSlots, RunReport, Session, Slot, Task, UploadTarget,
+  valid_label,
 };
 use ferricheck_core::session::SessionEnd;
 use ferricheck_core::tunnel::JobTunnel;
@@ -29,7 +30,8 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::api::checks::{EnvOverride, TRIAL_ENV};
-use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, RUNNER_LEASE};
+use crate::api::types::required;
+use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, RUNNER_LEASE, RUNNER_SESSION_TTL};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::connected;
 use crate::engine::record::{RunInput, record_run};
@@ -46,11 +48,15 @@ const MAX_JOBS_PER_CLAIM: u32 = 32;
 /// How long a presigned upload URL stays good.
 const PRESIGN_TTL: Duration = Duration::from_mins(15);
 pub const JOB_TOKEN_PREFIX: &str = "fcj";
+pub const SESSION_TOKEN_PREFIX: &str = "fcs";
+pub const LOCATION_KEY_PREFIX: &str = "fcl";
 
 pub fn router() -> Router<AppState> {
   Router::new()
+    .route("/runner/v1/register", post(register))
     .route("/runner/v1/claim", post(claim))
     .route("/runner/v1/heartbeat", post(heartbeat))
+    .route("/runner/v1/goodbye", post(goodbye))
     .route("/runner/v1/jobs/{job}/ack", post(ack))
     .route("/runner/v1/jobs/{job}/release", post(release))
     .route("/runner/v1/jobs/{job}/artifacts", post(upload_target))
@@ -128,6 +134,12 @@ pub struct RunnerAuth {
   /// Private locations belong to one organization; jobs from no other
   /// organization ever reach their runners.
   pub org: Option<Uuid>,
+  /// It called with a session token it registered for, which its
+  /// heartbeat renews.
+  pub session: bool,
+  /// Paused or draining when it called: a claim is answered at once, with
+  /// nothing.
+  pub idle: bool,
 }
 
 fn bearer(parts: &Parts) -> ApiResult<&str> {
@@ -140,10 +152,27 @@ fn bearer(parts: &Parts) -> ApiResult<&str> {
     .ok_or(ApiError::Unauthenticated)
 }
 
+fn has_prefix(token: &str, prefix: &str) -> bool {
+  token.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('_'))
+}
+
 fn is_job_token(token: &str) -> bool {
-  token
-    .strip_prefix(JOB_TOKEN_PREFIX)
-    .is_some_and(|rest| rest.starts_with('_'))
+  has_prefix(token, JOB_TOKEN_PREFIX)
+}
+
+/// Why a runner that is known but may no longer work is turned away: `410`
+/// with the reason, so the process stops instead of retrying.
+fn gone(location_deleted: bool, removed: bool, key_revoked: bool) -> Option<ApiError> {
+  let reason = if location_deleted {
+    "the runner's location was deleted"
+  } else if removed && key_revoked {
+    "the key the runner joined with was revoked"
+  } else if removed {
+    "the runner was removed from its location"
+  } else {
+    return None;
+  };
+  Some(ApiError::Gone(reason.to_owned()))
 }
 
 impl FromRequestParts<AppState> for RunnerAuth {
@@ -151,21 +180,78 @@ impl FromRequestParts<AppState> for RunnerAuth {
 
   async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
     let token = bearer(parts)?;
-    if is_job_token(token) {
+    if is_job_token(token) || has_prefix(token, LOCATION_KEY_PREFIX) {
       return Err(ApiError::Unauthenticated);
     }
-    let row = sqlx::query!(
-      "SELECT r.id, r.location_id, l.org_id FROM runners r JOIN locations l ON l.id = r.location_id
-       WHERE r.token_hash = $1 AND r.revoked_at IS NULL AND l.deleted_at IS NULL",
-      hash_token(token),
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::Unauthenticated)?;
+    let session = has_prefix(token, SESSION_TOKEN_PREFIX);
+    let hash = hash_token(token);
+    // A removed runner is still found, so it is told why rather than
+    // refused like a stranger. A session token is also found once it has
+    // expired, and refused with `401`, which sends the runner to register
+    // again.
+    let row = if session {
+      sqlx::query!(
+        r#"SELECT r.id, r.location_id, l.org_id, r.paused_at IS NOT NULL OR r.drain_at IS NOT NULL AS "idle!",
+                  l.deleted_at IS NOT NULL AS "location_deleted!", r.revoked_at IS NOT NULL AS "removed!",
+                  coalesce(k.revoked_at <= r.revoked_at, false) AS "key_revoked!",
+                  (r.session_hash = $1 AND r.session_expires_at > now())
+                    OR (r.previous_session_hash = $1 AND r.previous_session_expires_at > now()) AS "live!"
+           FROM runners r JOIN locations l ON l.id = r.location_id
+           LEFT JOIN location_keys k ON k.id = r.key_id
+           WHERE r.session_hash = $1 OR r.previous_session_hash = $1"#,
+        hash,
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .map(|r| {
+        (
+          r.id,
+          r.location_id,
+          r.org_id,
+          r.idle,
+          r.location_deleted,
+          r.removed,
+          r.key_revoked,
+          r.live,
+        )
+      })
+    } else {
+      sqlx::query!(
+        r#"SELECT r.id, r.location_id, l.org_id, r.paused_at IS NOT NULL OR r.drain_at IS NOT NULL AS "idle!",
+                  l.deleted_at IS NOT NULL AS "location_deleted!", r.revoked_at IS NOT NULL AS "removed!"
+           FROM runners r JOIN locations l ON l.id = r.location_id
+           WHERE r.token_hash = $1"#,
+        hash,
+      )
+      .fetch_optional(&state.db)
+      .await?
+      .map(|r| {
+        (
+          r.id,
+          r.location_id,
+          r.org_id,
+          r.idle,
+          r.location_deleted,
+          r.removed,
+          false,
+          true,
+        )
+      })
+    };
+    let (runner, location, org, idle, location_deleted, removed, key_revoked, live) =
+      row.ok_or(ApiError::Unauthenticated)?;
+    if let Some(refusal) = gone(location_deleted, removed, key_revoked) {
+      return Err(refusal);
+    }
+    if !live {
+      return Err(ApiError::Unauthenticated);
+    }
     Ok(Self {
-      runner: row.id,
-      location: row.location_id,
-      org: row.org_id,
+      runner,
+      location,
+      org,
+      session,
+      idle,
     })
   }
 }
@@ -250,15 +336,28 @@ fn validate(capabilities: &Capabilities) -> ApiResult<()> {
 }
 
 /// What the runner said about itself, kept for the locations page and for
-/// telling whether any runner at its location can run a job.
-async fn advertise(state: &AppState, runner: RunnerAuth, version: &str, capabilities: &Capabilities) -> ApiResult<()> {
+/// telling whether any runner at its location can run a job. The labels of
+/// the key it joined with are merged into its own; the merged set is
+/// returned for matching.
+async fn advertise(
+  state: &AppState,
+  runner: RunnerAuth,
+  version: &str,
+  protocol: u32,
+  capabilities: &Capabilities,
+) -> ApiResult<Vec<String>> {
   let slots = capabilities.slots.cpu;
   let before = sqlx::query!(
-    r#"UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
-                          ferridriver_version = $6, browsers = $7, capabilities = $8, protocol = $9
-       WHERE id = $1
-       RETURNING old.last_seen_at AS "previous?",
-                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes' AS "reconnected!""#,
+    r#"UPDATE runners r SET last_seen_at = now(), goodbye_at = NULL, version = $2, capacity = $3, slots = $4,
+                            in_flight = $5, ferridriver_version = $6, browsers = $7,
+                            capabilities = jsonb_set($8, '{labels}', to_jsonb(m.labels)), protocol = $9
+       FROM (SELECT ARRAY(SELECT DISTINCT label FROM unnest($10::text[] || coalesce(
+                (SELECT k.labels FROM runners o JOIN location_keys k ON k.id = o.key_id WHERE o.id = $1),
+                '{}')) AS label ORDER BY label) AS labels) m
+       WHERE r.id = $1
+       RETURNING old.last_seen_at AS "previous?", m.labels AS "labels!",
+                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes'
+                   OR old.goodbye_at IS NOT NULL AS "reconnected!""#,
     runner.runner,
     version,
     i32::try_from(slots.free).unwrap_or(i32::MAX),
@@ -267,12 +366,13 @@ async fn advertise(state: &AppState, runner: RunnerAuth, version: &str, capabili
     capabilities.ferridriver.as_deref(),
     serde_json::to_value(&capabilities.browsers).map_err(anyhow::Error::from)?,
     serde_json::to_value(capabilities).map_err(anyhow::Error::from)?,
-    i16::try_from(PROTOCOL_VERSION).unwrap_or(i16::MAX),
+    i16::try_from(protocol.min(PROTOCOL_VERSION)).unwrap_or(i16::MAX),
+    &capabilities.labels,
   )
   .fetch_one(&state.db)
   .await?;
-  // Calling in after two minutes of silence, or for the first time, starts
-  // a connection the runner's page lists.
+  // Calling in after two minutes of silence, after saying goodbye, or for
+  // the first time, starts a connection the runner's page lists.
   if before.reconnected {
     connected(
       state,
@@ -284,7 +384,7 @@ async fn advertise(state: &AppState, runner: RunnerAuth, version: &str, capabili
     )
     .await?;
   }
-  Ok(())
+  Ok(before.labels)
 }
 
 async fn claim(
@@ -293,15 +393,22 @@ async fn claim(
   Json(request): Json<ClaimRequest>,
 ) -> ApiResult<Json<ClaimResponse>> {
   match &request.capabilities {
-    Some(capabilities) if request.protocol >= 2 => {
-      validate(capabilities)?;
-      advertise(&state, runner, &request.version, capabilities).await?;
+    Some(advertised) if request.protocol >= 2 => {
+      validate(advertised)?;
+      let capabilities = Capabilities {
+        labels: advertise(&state, runner, &request.version, request.protocol, advertised).await?,
+        ..advertised.clone()
+      };
       let room = Room {
-        cpu: capabilities.free(Resource::Cpu).min(MAX_JOBS_PER_CLAIM),
+        cpu: if runner.idle {
+          0
+        } else {
+          capabilities.free(Resource::Cpu).min(MAX_JOBS_PER_CLAIM)
+        },
         browser: capabilities.free(Resource::Browser).min(MAX_JOBS_PER_CLAIM),
       };
       let taken = long_poll(&state, runner, room, request.wait_ms, |state| {
-        take(state, runner, capabilities, room, Hold::Offer)
+        take(state, runner, &capabilities, room, Hold::Offer)
       })
       .await?;
       let offers = taken
@@ -327,11 +434,12 @@ async fn claim_first_protocol(
   request: &ClaimRequest,
 ) -> ApiResult<Json<ClaimResponse>> {
   let before = sqlx::query!(
-    r#"UPDATE runners SET last_seen_at = now(), version = $2, capacity = $3, slots = $4, in_flight = $5,
-                          ferridriver_version = $6, browsers = $7, capabilities = NULL, protocol = 1
+    r#"UPDATE runners SET last_seen_at = now(), goodbye_at = NULL, version = $2, capacity = $3, slots = $4,
+                          in_flight = $5, ferridriver_version = $6, browsers = $7, capabilities = NULL, protocol = 1
        WHERE id = $1
        RETURNING old.last_seen_at AS "previous?",
-                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes' AS "reconnected!""#,
+                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes'
+                   OR old.goodbye_at IS NOT NULL AS "reconnected!""#,
     runner.runner,
     request.version,
     i32::try_from(request.capacity).unwrap_or(i32::MAX),
@@ -469,20 +577,26 @@ async fn respond(
   offers: Vec<Offer>,
   cancelled: Vec<Uuid>,
 ) -> ApiResult<Json<ClaimResponse>> {
-  let queued = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "count!" FROM jobs
-       WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now() AND ($2::uuid IS NULL OR org_id = $2)"#,
+  let answer = sqlx::query!(
+    r#"SELECT (SELECT count(*) FROM jobs
+               WHERE location_id = $1 AND status = 'queued' AND scheduled_at <= now()
+                 AND ($2::uuid IS NULL OR org_id = $2)) AS "queued!",
+              r.paused_at IS NOT NULL AS "paused!", r.drain_at IS NOT NULL AS "drain!"
+       FROM runners r WHERE r.id = $3"#,
     runner.location,
     runner.org,
+    runner.runner,
   )
   .fetch_one(&state.db)
   .await?;
   Ok(Json(ClaimResponse {
     jobs,
     cancelled,
-    queued: u32::try_from(queued).unwrap_or(u32::MAX),
+    queued: u32::try_from(answer.queued).unwrap_or(u32::MAX),
     offers,
     protocol: PROTOCOL_VERSION,
+    paused: answer.paused,
+    drain: answer.drain,
   }))
 }
 
@@ -548,11 +662,11 @@ async fn take(
            AND ($2::uuid IS NULL OR j.org_id = $2)
            AND job_matches(j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, $4, $10, $11, $12, $13)
            AND pool_admits((SELECT l.isolation FROM locations l WHERE l.id = $1), j.kind, j.browser, $12)
-           -- A paused location or runner is offered nothing; the runner
-           -- stays parked on the location's wakeups until it is resumed.
+           -- A paused location or runner, or a draining one, is offered nothing;
+           -- the runner stays parked on the location's wakeups until resumed.
            AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id = $1
                            AND (l.paused_at IS NOT NULL OR l.deleted_at IS NOT NULL))
-           AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND r.paused_at IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM runners r WHERE r.id = $3 AND coalesce(r.paused_at, r.drain_at) IS NOT NULL)
        ),
        ranked AS (
          SELECT id, resource,
@@ -625,7 +739,9 @@ async fn take(
 
 /// Renews the leases of the jobs the runner is running and passes on any
 /// it must stop: at once when one already has, otherwise as soon as one is
-/// taken away, within the wait.
+/// taken away, within the wait. It also answers at once when an admin
+/// pauses, resumes, drains or removes the runner, and hands a registered
+/// runner its next session token once the current one is half spent.
 async fn heartbeat(
   State(state): State<AppState>,
   runner: RunnerAuth,
@@ -634,12 +750,20 @@ async fn heartbeat(
   validate(&request.capabilities)?;
   // Subscribed before renewing, so a job taken away in between is not missed.
   let mut withdrawn = state.hub.withdrawn();
-  advertise(&state, runner, &request.version, &request.capabilities).await?;
+  advertise(
+    &state,
+    runner,
+    &request.version,
+    request.protocol,
+    &request.capabilities,
+  )
+  .await?;
   let mut cancelled = renew(&state, runner, &request.running).await?;
   let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(request.wait_ms)).min(MAX_CLAIM_WAIT);
   while cancelled.is_empty() {
     tokio::select! {
       next = withdrawn.recv() => match next {
+        Ok(job) if job.runner == runner.runner && job.job.is_nil() => break,
         Ok(job) if job.runner == runner.runner => cancelled.push(job.job),
         // Something may have been missed: answer, and the next heartbeat's
         // renewal finds out.
@@ -651,10 +775,195 @@ async fn heartbeat(
       () = state.shutdown.cancelled() => break,
     }
   }
+  let session = if runner.session {
+    renew_session(&state, runner.runner).await?
+  } else {
+    None
+  };
+  let control = sqlx::query!(
+    r#"SELECT paused_at IS NOT NULL AS "paused!", drain_at IS NOT NULL AS "drain!" FROM runners WHERE id = $1"#,
+    runner.runner,
+  )
+  .fetch_one(&state.db)
+  .await?;
   Ok(Json(HeartbeatResponse {
     cancelled,
     lease_ms: u32::try_from(RUNNER_LEASE.as_millis()).unwrap_or(u32::MAX),
+    paused: control.paused,
+    drain: control.drain,
+    session,
   }))
+}
+
+fn session_ttl_ms() -> u64 {
+  u64::try_from(RUNNER_SESSION_TTL.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The runner's next session token, once less than half of the current
+/// one's life is left. The current one keeps working until it expires, so
+/// a claim already sent with it is not refused.
+async fn renew_session(state: &AppState, runner: Uuid) -> ApiResult<Option<Session>> {
+  let token = new_token(SESSION_TOKEN_PREFIX);
+  let renewed = sqlx::query_scalar!(
+    "UPDATE runners SET previous_session_hash = session_hash, previous_session_expires_at = session_expires_at,
+                        session_hash = $2, session_expires_at = now() + make_interval(secs => $3)
+     WHERE id = $1 AND session_expires_at < now() + make_interval(secs => $3::float8 / 2) RETURNING id",
+    runner,
+    hash_token(&token),
+    RUNNER_SESSION_TTL.as_secs_f64(),
+  )
+  .fetch_optional(&state.db)
+  .await?;
+  Ok(renewed.map(|_| Session {
+    token,
+    ttl_ms: session_ttl_ms(),
+  }))
+}
+
+/// A location key's holder joining its location: the same `instance` is
+/// the same runner, a new one is a new runner named after its host. The
+/// answer is a session token for claims and heartbeats.
+async fn register(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(request): Json<RegisterRequest>,
+) -> ApiResult<Json<RegisterResponse>> {
+  let token = headers
+    .get(header::AUTHORIZATION)
+    .and_then(|v| v.to_str().ok())
+    .and_then(|v| v.strip_prefix("Bearer "))
+    .map(str::trim)
+    .filter(|token| has_prefix(token, LOCATION_KEY_PREFIX))
+    .ok_or(ApiError::Unauthenticated)?;
+  if request.protocol < 3 {
+    return Err(ApiError::Unprocessable(
+      "registering needs runner protocol 3 or later".to_owned(),
+    ));
+  }
+  validate(&request.capabilities)?;
+  let hostname: String = request.hostname.trim().chars().take(255).collect();
+  let name = required(
+    "name",
+    request
+      .name
+      .as_deref()
+      .filter(|name| !name.trim().is_empty())
+      .unwrap_or(&hostname),
+    60,
+  )?;
+  let mut tx = state.db.begin().await?;
+  // Shared, so a revocation waits for this registration and then reaches
+  // the runner it made.
+  let key = sqlx::query!(
+    r#"SELECT k.id, k.location_id, l.org_id, k.revoked_at IS NOT NULL AS "revoked!",
+              coalesce(k.expires_at <= now(), false) AS "expired!", l.deleted_at IS NOT NULL AS "location_deleted!"
+       FROM location_keys k JOIN locations l ON l.id = k.location_id
+       WHERE k.token_hash = $1
+       FOR SHARE OF k"#,
+    hash_token(token),
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::Unauthenticated)?;
+  if key.location_deleted {
+    return Err(ApiError::Gone("the key's location was deleted".to_owned()));
+  }
+  if key.revoked {
+    return Err(ApiError::Gone("the location key was revoked".to_owned()));
+  }
+  if key.expired {
+    return Err(ApiError::Gone("the location key has expired".to_owned()));
+  }
+  let session = new_token(SESSION_TOKEN_PREFIX);
+  let registered = sqlx::query!(
+    r#"INSERT INTO runners (location_id, name, key_id, instance, hostname, session_hash, session_expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))
+       ON CONFLICT (location_id, instance) WHERE instance IS NOT NULL AND revoked_at IS NULL
+       DO UPDATE SET key_id = EXCLUDED.key_id, hostname = EXCLUDED.hostname, session_hash = EXCLUDED.session_hash,
+                     session_expires_at = EXCLUDED.session_expires_at, previous_session_hash = NULL,
+                     previous_session_expires_at = NULL, drain_at = NULL
+       RETURNING id, old.id IS NULL AS "created!""#,
+    key.location_id,
+    name,
+    key.id,
+    request.instance,
+    hostname,
+    hash_token(&session),
+    RUNNER_SESSION_TTL.as_secs_f64(),
+  )
+  .fetch_one(&mut *tx)
+  .await?;
+  sqlx::query!("UPDATE location_keys SET last_used_at = now() WHERE id = $1", key.id)
+    .execute(&mut *tx)
+    .await?;
+  if registered.created
+    && let Some(org) = key.org_id
+  {
+    publish(
+      &mut *tx,
+      org,
+      "runner.updated",
+      json!({ "locationId": key.location_id, "runnerId": registered.id, "change": "registered" }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  let runner = RunnerAuth {
+    runner: registered.id,
+    location: key.location_id,
+    org: key.org_id,
+    session: true,
+    idle: false,
+  };
+  advertise(
+    &state,
+    runner,
+    &request.version,
+    request.protocol,
+    &request.capabilities,
+  )
+  .await?;
+  Ok(Json(RegisterResponse {
+    runner_id: registered.id,
+    session_token: session,
+    session_ttl_ms: session_ttl_ms(),
+  }))
+}
+
+/// The runner is stopping. Its connection closes now, so its silence
+/// reads as a disconnect rather than a loss, and a drain it was asked for
+/// is done. A registered runner's session ends with it.
+async fn goodbye(State(state): State<AppState>, runner: RunnerAuth) -> ApiResult<StatusCode> {
+  let mut tx = state.db.begin().await?;
+  sqlx::query!(
+    "UPDATE runners SET goodbye_at = now(), drain_at = NULL,
+                        session_hash = CASE WHEN instance IS NULL THEN session_hash END,
+                        previous_session_hash = CASE WHEN instance IS NULL THEN previous_session_hash END
+     WHERE id = $1",
+    runner.runner,
+  )
+  .execute(&mut *tx)
+  .await?;
+  let closed = sqlx::query!(
+    "UPDATE runner_connections SET disconnected_at = now() WHERE runner_id = $1 AND disconnected_at IS NULL",
+    runner.runner,
+  )
+  .execute(&mut *tx)
+  .await?
+  .rows_affected();
+  if closed > 0
+    && let Some(org) = runner.org
+  {
+    publish(
+      &mut *tx,
+      org,
+      "runner.updated",
+      json!({ "locationId": runner.location, "runnerId": runner.runner, "change": "disconnected" }),
+    )
+    .await?;
+  }
+  tx.commit().await?;
+  Ok(StatusCode::NO_CONTENT)
 }
 
 /// The runner starts an offered job: the offer becomes a lease, the

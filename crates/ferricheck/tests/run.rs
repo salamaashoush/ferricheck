@@ -52,6 +52,7 @@ fn config(storage: &Path) -> ServerConfig {
     recording_idle_seconds: 300,
     role: Role::All,
     runner_image: None,
+    runner_prune_days: 7,
     sandbox_image: None,
   }
 }
@@ -295,7 +296,9 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        token: runner["token"].as_str().unwrap().to_owned(),
+        location_key: None,
+        token: Some(runner["token"].as_str().unwrap().to_owned()),
+        name: None,
         concurrency: 4,
         browsers: 4,
         ferridriver: ferridriver(),
@@ -624,7 +627,9 @@ async fn suites_reach_a_local_app_through_an_ephemeral_tunnel(_: PgPoolOptions, 
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        token: runner["token"].as_str().unwrap().to_owned(),
+        location_key: None,
+        token: Some(runner["token"].as_str().unwrap().to_owned()),
+        name: None,
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -799,7 +804,9 @@ async fn suite_units_run_in_a_sandbox_on_a_public_pool(_: PgPoolOptions, connect
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        token: runner["token"].as_str().unwrap().to_owned(),
+        location_key: None,
+        token: Some(runner["token"].as_str().unwrap().to_owned()),
+        name: None,
         concurrency: 4,
         browsers: 2,
         ferridriver: ferridriver(),
@@ -1029,7 +1036,9 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
     let worker = tokio::spawn(ferricheck_runner::run(
       RunnerConfig {
         url: base.parse().unwrap(),
-        token: runner["token"].as_str().unwrap().to_owned(),
+        location_key: None,
+        token: Some(runner["token"].as_str().unwrap().to_owned()),
+        name: None,
         concurrency: 2,
         browsers: 2,
         ferridriver: ferridriver(),

@@ -186,6 +186,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
   let mut doc = openapi_router().into_openapi();
   name_operations(&mut doc);
   idempotency::document(&mut doc);
+  locations::document(&mut doc);
   doc
 }
 
@@ -227,6 +228,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   doc.merge(socket_doc);
   name_operations(&mut doc);
   idempotency::document(&mut doc);
+  locations::document(&mut doc);
   // A route layer runs after routing, so the guard sees which route matched.
   let api = api
     .route_layer(axum::middleware::from_fn_with_state(state.clone(), idempotency::guard))

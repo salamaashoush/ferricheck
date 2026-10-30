@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runner_connections SET disconnected_at = now() WHERE runner_id = $1 AND disconnected_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ffc24d08d14570ad6275ff80a0191a08e0f49649cc7d287f4fdc9c78d468392d"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.location_id, l.org_id FROM runners r JOIN locations l ON l.id = r.location_id\n       WHERE r.token_hash = $1 AND r.revoked_at IS NULL AND l.deleted_at IS NULL",
+  "query": "WITH stale AS (\n         SELECT r.id FROM runners r\n         WHERE r.instance IS NOT NULL\n           AND ((r.revoked_at IS NULL AND coalesce(r.last_seen_at, r.created_at) < now() - make_interval(days => $1))\n                OR r.revoked_at < now() - interval '30 days')\n         FOR UPDATE OF r SKIP LOCKED\n       )\n       DELETE FROM runners r USING stale s, locations l\n       WHERE r.id = s.id AND l.id = r.location_id\n       RETURNING r.id, r.location_id, l.org_id",
   "describe": {
     "columns": [
       {
@@ -39,7 +39,7 @@
     ],
     "parameters": {
       "Left": [
-        "Bytea"
+        "Int4"
       ]
     },
     "nullable": [
@@ -48,5 +48,5 @@
       true
     ]
   },
-  "hash": "f5138e6ee961d05d2f6e8916ffb4c069d6dbe9cd414f13580ef84b295d8f71c4"
+  "hash": "16ef42c8cdefe36aa9933dc361fcd2e87335aaff61df4310a79168269dc25857"
 }

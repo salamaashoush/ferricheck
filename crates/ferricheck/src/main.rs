@@ -167,7 +167,9 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
         let token = embedded::register(&server, isolation).await?;
         let runner = RunnerConfig {
           url: url::Url::parse(&format!("http://127.0.0.1:{}", server.bind.port()))?,
-          token,
+          location_key: None,
+          token: Some(token),
+          name: None,
           concurrency: 16,
           browsers: 2,
           ferridriver,

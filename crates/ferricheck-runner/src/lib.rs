@@ -13,14 +13,15 @@ pub mod session;
 pub mod tunnel;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
 use ferricheck_core::protocol::{
   Artifact, BrowserBuild, Capabilities, ClaimRequest, ClaimResponse, HeartbeatRequest, Job, Offer, PROTOCOL_VERSION,
-  ResourceSlots, RunReport, Slot, Task, valid_label,
+  RegisterRequest, ResourceSlots, RunReport, Slot, Task, valid_label,
 };
 use ferricheck_core::session::{SessionEnd, SessionOutcome};
 use ferricheck_core::suite::{AttachedArtifact, UnitResults};
@@ -34,7 +35,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::client::{ControlPlane, UploadError};
+use crate::client::{ControlPlane, Refused, UploadError};
 use crate::environment::Environment;
 use crate::exec::{Context, LocalFile, Outcome, Policy};
 use crate::health::{Health, Slots};
@@ -49,9 +50,31 @@ pub struct RunnerConfig {
   #[arg(long, env = "FERRICHECK_URL", default_value = "http://localhost:8080")]
   pub url: url::Url,
 
-  /// The runner token from the location's settings page.
-  #[arg(long, env = "FERRICHECK_RUNNER_TOKEN", hide_env_values = true)]
-  pub token: String,
+  /// The location key from the location's Runners page. Each process
+  /// started with it registers as a runner of its own, kept across
+  /// restarts by an id in the work directory.
+  #[arg(
+    long,
+    env = "FERRICHECK_LOCATION_KEY",
+    hide_env_values = true,
+    conflicts_with = "token"
+  )]
+  pub location_key: Option<String>,
+
+  /// A runner token (`fcr_`) from before location keys, which every
+  /// process started with it shares.
+  #[arg(
+    long,
+    env = "FERRICHECK_RUNNER_TOKEN",
+    hide_env_values = true,
+    required_unless_present = "location_key"
+  )]
+  pub token: Option<String>,
+
+  /// What a runner that registers with a location key is called when it
+  /// is new; its hostname when unset.
+  #[arg(long, env = "FERRICHECK_RUNNER_NAME")]
+  pub name: Option<String>,
 
   /// Jobs run at once.
   #[arg(long, env = "FERRICHECK_RUNNER_CONCURRENCY", default_value_t = 16)]
@@ -151,6 +174,81 @@ impl InFlight {
       token.cancel();
     }
   }
+
+  fn cancel_all(&self) {
+    for token in self.0.lock().values() {
+      token.cancel();
+    }
+  }
+}
+
+/// What the control plane last said about the runner.
+#[derive(Default)]
+struct Control {
+  paused: AtomicBool,
+  /// Once asked to drain, the runner stops for good.
+  draining: AtomicBool,
+  /// Why the control plane turned the runner away for good.
+  gone: Mutex<Option<String>>,
+  /// Any of the above changed. Only the claim loop waits on it.
+  changed: Notify,
+}
+
+impl Control {
+  fn apply(&self, paused: bool, drain: bool) {
+    let was_paused = self.paused.swap(paused, Ordering::SeqCst);
+    let was_draining = self.draining.fetch_or(drain, Ordering::SeqCst);
+    if was_paused != paused {
+      tracing::info!(
+        paused,
+        "{}",
+        if paused {
+          "paused by an admin; taking no work"
+        } else {
+          "resumed"
+        }
+      );
+    }
+    if drain && !was_draining {
+      tracing::info!("asked to drain: finishing the jobs in flight, then stopping");
+    }
+    if was_paused != paused || drain != was_draining {
+      self.changed.notify_one();
+    }
+  }
+
+  fn stop(&self, reason: &str) {
+    let mut gone = self.gone.lock();
+    if gone.is_none() {
+      tracing::error!(reason, "the control plane turned this runner away; stopping");
+      *gone = Some(reason.to_owned());
+      self.changed.notify_one();
+    }
+  }
+
+  fn paused(&self) -> bool {
+    self.paused.load(Ordering::SeqCst)
+  }
+
+  fn draining(&self) -> bool {
+    self.draining.load(Ordering::SeqCst)
+  }
+
+  fn gone(&self) -> Option<String> {
+    self.gone.lock().clone()
+  }
+}
+
+/// How a runner started with a location key registers, at start and
+/// whenever its session has expired.
+struct Registration {
+  key: String,
+  instance: Uuid,
+  name: Option<String>,
+  hostname: String,
+  /// Held while registering, so a claim and a heartbeat refused together
+  /// register once.
+  lock: tokio::sync::Mutex<()>,
 }
 
 struct Runner {
@@ -176,6 +274,9 @@ struct Runner {
   egress_proxy: bool,
   /// Set when browser jobs run each in a sandbox of their own.
   sandbox: Option<Arc<sandbox::Runtime>>,
+  control: Control,
+  /// Absent for a runner started with a runner token.
+  registration: Option<Registration>,
 }
 
 impl Runner {
@@ -249,6 +350,39 @@ fn labels(given: &[String]) -> anyhow::Result<Vec<String>> {
   Ok(labels)
 }
 
+/// The id that makes a restarted process the same runner, kept in the work
+/// directory and made on the first start. Two processes sharing a work
+/// directory are one runner, so each needs its own.
+pub fn instance(work_dir: &Path) -> anyhow::Result<Uuid> {
+  let path = work_dir.join("instance");
+  match std::fs::read_to_string(&path) {
+    Ok(text) => {
+      if let Ok(id) = text.trim().parse() {
+        return Ok(id);
+      }
+      tracing::warn!(path = %path.display(), "the runner's instance file is not an id; starting as a new runner");
+    },
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+    Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+  }
+  let id = Uuid::now_v7();
+  // Written whole or not at all, so a crash cannot leave half an id.
+  let temp = work_dir.join(format!("instance.{id}.tmp"));
+  std::fs::write(&temp, id.to_string()).with_context(|| format!("writing {}", temp.display()))?;
+  std::fs::rename(&temp, &path).with_context(|| format!("writing {}", path.display()))?;
+  Ok(id)
+}
+
+fn hostname() -> String {
+  #[cfg(unix)]
+  if let Some(name) = nix::unistd::gethostname().ok().and_then(|name| name.into_string().ok()) {
+    return name;
+  }
+  std::env::var("HOSTNAME")
+    .or_else(|_| std::env::var("COMPUTERNAME"))
+    .unwrap_or_else(|_| "runner".to_owned())
+}
+
 async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
   let labels = labels(&config.labels)?;
   let work_dir = config
@@ -266,6 +400,21 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
       .with_context(|| format!("resolving {}", work_dir.display()))?
   } else {
     work_dir
+  };
+  let (credential, registration) = match (&config.token, &config.location_key) {
+    (Some(_), Some(_)) => anyhow::bail!("give a location key or a runner token, not both"),
+    (None, None) => anyhow::bail!("give the location key (FERRICHECK_LOCATION_KEY) the runner joins with"),
+    (Some(token), None) => (token.clone(), None),
+    (None, Some(key)) => (
+      String::new(),
+      Some(Registration {
+        key: key.clone(),
+        instance: instance(&work_dir)?,
+        name: config.name.clone(),
+        hostname: hostname(),
+        lock: tokio::sync::Mutex::new(()),
+      }),
+    ),
   };
   let sandbox = sandbox::Runtime::new(&config.sandbox, &work_dir).await?;
   let roots = extra_roots(config.ca_file.as_deref())?;
@@ -286,7 +435,7 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     environment.clone(),
   ));
   let runner = Runner {
-    plane: ControlPlane::new(config.url.clone(), &config.token, &roots)?,
+    plane: ControlPlane::new(config.url.clone(), &credential, &roots)?,
     ctx: Context {
       policy: Policy {
         allow_private: config.allow_private_targets,
@@ -313,6 +462,8 @@ async fn start(config: &RunnerConfig) -> anyhow::Result<Runner> {
     suites: exec::suite::Cache::new(&work_dir),
     egress_proxy: config.egress_proxy,
     sandbox,
+    control: Control::default(),
+    registration,
   };
   tracing::info!(
     url = %config.url,
@@ -348,19 +499,65 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     let runner = runner.clone();
     async move { runner.suites.sweep().await }
   });
+  if runner.registration.is_some() && !register_at_start(&runner, &shutdown).await {
+    return match runner.control.gone() {
+      Some(reason) => Err(anyhow::anyhow!("{reason}")),
+      None => Ok(()),
+    };
+  }
   // Leases are renewed until the last job drains, not until shutdown starts.
   let drained = CancellationToken::new();
   let heartbeat = tokio::spawn(heartbeats(runner.clone(), drained.clone()));
+  claims(&runner, &shutdown).await;
 
+  if let Some(reason) = runner.control.gone() {
+    // The control plane will not take this runner's reports, and its jobs
+    // go to other runners once their leases lapse.
+    runner.in_flight.cancel_all();
+    let _ = tokio::time::timeout(STOP_BOUND, runner.slots.acquire_many(runner.concurrency)).await;
+    drained.cancel();
+    let _ = heartbeat.await;
+    return Err(anyhow::anyhow!("{reason}"));
+  }
+  if runner.control.draining() && !shutdown.is_cancelled() {
+    // Asked to stop: every job finishes, however long it takes, unless
+    // the process is told to stop sooner.
+    tokio::select! {
+      _ = runner.slots.acquire_many(runner.concurrency) => {},
+      () = shutdown.cancelled() => drain(&runner).await,
+    }
+  } else {
+    drain(&runner).await;
+  }
+  drained.cancel();
+  let _ = heartbeat.await;
+  if let Err(error) = runner.plane.goodbye().await {
+    tracing::warn!(error = %format!("{error:#}"), "could not say goodbye to the control plane");
+  }
+  tracing::info!("stopped");
+  Ok(())
+}
+
+/// Claims work until the runner is told to stop, asked to drain or turned
+/// away, waiting while it is paused.
+async fn claims(runner: &Arc<Runner>, shutdown: &CancellationToken) {
   let mut backoff = Duration::from_secs(1);
-  while !shutdown.is_cancelled() {
+  while !shutdown.is_cancelled() && !runner.control.draining() && runner.control.gone().is_none() {
     runner.health.turned();
+    if runner.control.paused() {
+      tokio::select! {
+        () = runner.control.changed.notified() => {},
+        () = shutdown.cancelled() => break,
+      }
+      continue;
+    }
     let free = u32::try_from(runner.slots.available_permits()).unwrap_or(0);
     if free == 0 {
       // Full: claiming is pointless until a slot frees. Heartbeats keep
       // the leases.
       tokio::select! {
         () = runner.freed.notified() => {},
+        () = runner.control.changed.notified() => {},
         () = tokio::time::sleep(Duration::from_secs(20)) => {},
         () = shutdown.cancelled() => break,
       }
@@ -379,7 +576,8 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
       protocol: PROTOCOL_VERSION,
       capabilities: Some(capabilities),
     };
-    let Some(response) = claim(&runner, request, browsers_busy, &shutdown).await else {
+    let credential = runner.plane.credential();
+    let Some(response) = claim(runner, request, browsers_busy, shutdown).await else {
       if shutdown.is_cancelled() {
         break;
       }
@@ -398,11 +596,18 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
       Ok(response) => {
         backoff = Duration::from_secs(1);
         runner.health.polled(response.queued);
+        runner.control.apply(response.paused, response.drain);
         for offer in response.offers {
-          take_offer(&runner, &offer);
+          take_offer(runner, &offer);
         }
       },
       Err(error) => {
+        if turned_away(runner, &error, &credential).await {
+          continue;
+        }
+        if runner.control.gone().is_some() {
+          break;
+        }
         runner.health.claim_failed();
         tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "claim failed");
         tokio::select! {
@@ -413,12 +618,93 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
       },
     }
   }
+}
 
+async fn drain(runner: &Runner) {
   tracing::info!("draining jobs in flight");
   let _ = tokio::time::timeout(Duration::from_secs(120), runner.slots.acquire_many(runner.concurrency)).await;
-  drained.cancel();
-  let _ = heartbeat.await;
-  Ok(())
+}
+
+fn registration_request(runner: &Runner, registration: &Registration) -> RegisterRequest {
+  RegisterRequest {
+    instance: registration.instance,
+    name: registration.name.clone(),
+    hostname: registration.hostname.clone(),
+    version: VERSION.to_owned(),
+    protocol: PROTOCOL_VERSION,
+    capabilities: runner.capabilities(),
+  }
+}
+
+/// Registers with the location key, retrying while the control plane
+/// cannot be reached. False when the runner must not go on: it was turned
+/// away, or told to stop first.
+async fn register_at_start(runner: &Runner, shutdown: &CancellationToken) -> bool {
+  let Some(registration) = &runner.registration else {
+    return true;
+  };
+  let mut backoff = Duration::from_secs(1);
+  loop {
+    let request = registration_request(runner, registration);
+    let registered = tokio::select! {
+      registered = runner.plane.register(&registration.key, &request) => registered,
+      () = shutdown.cancelled() => return false,
+    };
+    match registered {
+      Ok(registered) => {
+        tracing::info!(runner = %registered.runner_id, instance = %registration.instance, "registered");
+        return true;
+      },
+      Err(error) => {
+        if let Some(Refused::Gone(reason)) = error.downcast_ref::<Refused>() {
+          runner.control.stop(reason);
+          return false;
+        }
+        tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "registering failed");
+        tokio::select! {
+          () = tokio::time::sleep(backoff) => {},
+          () = shutdown.cancelled() => return false,
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+      },
+    }
+  }
+}
+
+/// Acts on the control plane turning the runner away: a registered runner
+/// whose session expired registers again, unless another call already did
+/// since `credential` was sent; one removed stops. True when the call can
+/// be made again at once.
+async fn turned_away(runner: &Runner, error: &anyhow::Error, credential: &str) -> bool {
+  match error.downcast_ref::<Refused>() {
+    Some(Refused::Gone(reason)) => {
+      runner.control.stop(reason);
+      false
+    },
+    Some(Refused::Unauthorized) => {
+      let Some(registration) = &runner.registration else {
+        return false;
+      };
+      let _registering = registration.lock.lock().await;
+      if runner.plane.credential() != credential {
+        return true;
+      }
+      let request = registration_request(runner, registration);
+      match runner.plane.register(&registration.key, &request).await {
+        Ok(registered) => {
+          tracing::info!(runner = %registered.runner_id, "the session expired; registered again");
+          true
+        },
+        Err(error) => {
+          if let Some(Refused::Gone(reason)) = error.downcast_ref::<Refused>() {
+            runner.control.stop(reason);
+          }
+          false
+        },
+      }
+    },
+    None => false,
+  }
 }
 
 /// One claim, or `None` to ask again (or stop) because what the runner
@@ -437,6 +723,8 @@ async fn claim(
     tokio::select! {
       response = &mut claim => return Some(response),
       () = runner.advertised.notified() => break,
+      // Paused, draining or turned away, which the heartbeat learned.
+      () = runner.control.changed.notified() => break,
       // A browser slot freed while the claim said there was none: ask
       // again with it. Jobs without a browser ending change nothing the
       // claim said, so it is left to answer.
@@ -469,16 +757,19 @@ async fn claim(
 
 /// Renews the leases of the jobs in flight and stops any the control plane
 /// takes away. The control plane answers at once when it does, so a cancel
-/// reaches the job within a round trip.
+/// reaches the job within a round trip; likewise when an admin pauses,
+/// resumes, drains or removes the runner.
 async fn heartbeats(runner: Arc<Runner>, stop: CancellationToken) {
   let mut backoff = Duration::from_secs(1);
-  while !stop.is_cancelled() {
+  while !stop.is_cancelled() && runner.control.gone().is_none() {
     let request = HeartbeatRequest {
       version: VERSION.to_owned(),
+      protocol: PROTOCOL_VERSION,
       running: runner.in_flight.ids(),
       capabilities: runner.capabilities(),
       wait_ms: LONG_POLL_MS,
     };
+    let credential = runner.plane.credential();
     let response = tokio::select! {
       response = runner.plane.heartbeat(&request) => response,
       () = stop.cancelled() => break,
@@ -487,11 +778,21 @@ async fn heartbeats(runner: Arc<Runner>, stop: CancellationToken) {
       Ok(response) => {
         backoff = Duration::from_secs(1);
         runner.health.answered();
+        if let Some(session) = response.session {
+          runner.plane.set_credential(session.token);
+        }
+        runner.control.apply(response.paused, response.drain);
         for id in response.cancelled {
           runner.in_flight.cancel(id);
         }
       },
       Err(error) => {
+        if turned_away(&runner, &error, &credential).await {
+          continue;
+        }
+        if runner.control.gone().is_some() {
+          break;
+        }
         tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "heartbeat failed");
         tokio::select! {
           () = tokio::time::sleep(backoff) => {},
@@ -1120,12 +1421,38 @@ async fn run_unit(
 
 #[cfg(test)]
 mod tests {
-  use super::labels;
+  use super::{instance, labels};
 
   #[test]
   fn labels_are_checked_and_deduplicated() {
     let given = ["region:eu", " gpu ", "gpu", ""].map(str::to_owned);
     assert_eq!(labels(&given).unwrap(), ["gpu", "region:eu"]);
     assert!(labels(&["GPU".to_owned()]).is_err());
+  }
+
+  #[test]
+  fn a_work_directory_keeps_its_runner_instance() {
+    let root = std::env::temp_dir().join(format!("ferricheck-instance-{}", uuid::Uuid::now_v7()));
+    let (one, two) = (root.join("one"), root.join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+
+    let first = instance(&one).unwrap();
+    assert_eq!(instance(&one).unwrap(), first, "a restart is the same runner");
+    assert_ne!(
+      instance(&two).unwrap(),
+      first,
+      "another work directory is another runner"
+    );
+    assert_eq!(
+      std::fs::read_to_string(one.join("instance")).unwrap(),
+      first.to_string()
+    );
+
+    std::fs::write(one.join("instance"), "not an id").unwrap();
+    let fresh = instance(&one).unwrap();
+    assert_ne!(fresh, first);
+    assert_eq!(instance(&one).unwrap(), fresh, "a damaged file is replaced, once");
+    std::fs::remove_dir_all(&root).unwrap();
   }
 }

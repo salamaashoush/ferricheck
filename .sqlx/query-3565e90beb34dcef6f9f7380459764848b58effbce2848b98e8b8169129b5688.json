@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET previous_session_hash = session_hash, previous_session_expires_at = session_expires_at,\n                        session_hash = $2, session_expires_at = now() + make_interval(secs => $3)\n     WHERE id = $1 AND session_expires_at < now() + make_interval(secs => $3::float8 / 2) RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3565e90beb34dcef6f9f7380459764848b58effbce2848b98e8b8169129b5688"
+}

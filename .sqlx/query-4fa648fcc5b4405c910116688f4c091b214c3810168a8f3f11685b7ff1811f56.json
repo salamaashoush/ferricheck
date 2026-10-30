@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET goodbye_at = now(), drain_at = NULL,\n                        session_hash = CASE WHEN instance IS NULL THEN session_hash END,\n                        previous_session_hash = CASE WHEN instance IS NULL THEN previous_session_hash END\n     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4fa648fcc5b4405c910116688f4c091b214c3810168a8f3f11685b7ff1811f56"
+}

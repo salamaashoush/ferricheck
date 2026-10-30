@@ -4991,6 +4991,142 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/locations/{id}/keys": {
+      "get": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_list_keys",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LocationKey"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "locations"
+        ],
+        "operationId": "locations_create_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationKeyCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/locations/{id}/keys/{key}": {
+      "delete": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "Revokes the key: no runner can register with it again. With\n`disconnect`, the runners that joined with it are removed too.",
+        "operationId": "locations_revoke_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "disconnect",
+            "in": "query",
+            "description": "Also remove the runners that joined with the key, ending their\nsessions, as after a leak. Without it they keep working, which makes\nrotation painless.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/locations/{id}/queue": {
       "get": {
         "tags": [
@@ -5060,7 +5196,7 @@
           {
             "name": "revoked",
             "in": "query",
-            "description": "Also list runners revoked in the last 30 days, after the others.",
+            "description": "Also list runners removed in the last 30 days, after the others.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -5086,6 +5222,7 @@
         "tags": [
           "locations"
         ],
+        "summary": "Deprecated: runners join with a location key (`POST\n/locations/{id}/keys`) and register themselves, one runner per process.\nA runner added here has a token of its own that every process started\nwith it shares.",
         "operationId": "locations_create_runner",
         "parameters": [
           {
@@ -5126,7 +5263,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/api/v1/orgs/{org}/locations/{id}/signals": {
@@ -6701,8 +6839,8 @@
         "tags": [
           "locations"
         ],
-        "summary": "Revokes the runner's token: its next call is refused, and the jobs it\nheld go to another runner once their leases lapse. It stays listed as\nrevoked for 30 days.",
-        "operationId": "locations_revoke_runner",
+        "summary": "Removes the runner: its next call is answered `410 Gone` and the\nprocess stops, and the jobs it held go to another runner once their\nleases lapse. A process holding a key that still works can register\nagain, as a new runner. It stays listed as removed for 30 days.",
+        "operationId": "locations_remove_runner",
         "parameters": [
           {
             "name": "org",
@@ -6808,6 +6946,46 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runners/{id}/drain": {
+      "post": {
+        "tags": [
+          "locations"
+        ],
+        "summary": "Asks the runner to stop: it is offered no more work, finishes what it\nholds and exits, and its orchestrator may start a replacement. Only a\nrunner of protocol 3 or later knows to.",
+        "operationId": "locations_drain_runner",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runner"
+                }
+              }
+            }
+          },
+          "409": {}
         }
       }
     },
@@ -16466,7 +16644,7 @@
           "runnersTotal": {
             "type": "integer",
             "format": "int64",
-            "description": "Runners not revoked, online or not."
+            "description": "Runners not removed, online or not: one per process for runners that\njoined with a key."
           },
           "queued": {
             "type": "integer",
@@ -16630,6 +16808,116 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "LocationKey": {
+        "type": "object",
+        "description": "A secret runners join a location with. Any number of processes can\nstart with one; each registers as a runner of its own.",
+        "required": [
+          "id",
+          "locationId",
+          "name",
+          "lastFour",
+          "labels",
+          "runners",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "lastFour": {
+            "type": "string",
+            "description": "The key's last four characters, to tell it apart once it is no\nlonger shown."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every runner that joins with the key carries these."
+          },
+          "runners": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runners that joined with it and have not been removed."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who made it, while that account exists."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a runner last registered with it."
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "After this no runner can register with it; runners that already\ndid keep working."
+          }
+        }
+      },
+      "LocationKeyCreated": {
+        "type": "object",
+        "required": [
+          "key",
+          "token"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/LocationKey"
+          },
+          "token": {
+            "type": "string",
+            "description": "Shown once. Start runners with `FERRICHECK_LOCATION_KEY=<token>`."
+          }
+        }
+      },
+      "LocationKeyInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Fixed at creation; absent for a key that never expires."
           }
         }
       },
@@ -21511,6 +21799,7 @@
           "locationId",
           "name",
           "status",
+          "registered",
           "outdated",
           "browsers",
           "capacity",
@@ -21534,6 +21823,31 @@
           },
           "status": {
             "$ref": "#/components/schemas/RunnerStatus"
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host it reported when it registered; absent for a runner added\nwith its own token."
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "It joined with a location key and registered, rather than being\nadded with a token of its own."
+          },
+          "keyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The key it joined with, while that key exists."
+          },
+          "keyName": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": [
@@ -21602,12 +21916,21 @@
             ],
             "format": "date-time"
           },
+          "drainAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was asked to drain, until it says goodbye."
+          },
           "revokedAt": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When it was removed."
           },
           "capabilities": {
             "oneOf": [
@@ -21755,9 +22078,11 @@
         "enum": [
           "never_connected",
           "online",
-          "offline",
           "paused",
-          "revoked"
+          "draining",
+          "disconnected",
+          "lost",
+          "removed"
         ]
       },
       "ScimToken": {

@@ -1,16 +1,18 @@
 //! The runner's side of the protocol in `ferricheck_core::protocol`.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use ferricheck_core::protocol::{
   Artifact, ArtifactUpload, ClaimRequest, ClaimResponse, HeartbeatRequest, HeartbeatResponse, Job, LiveStep,
-  PresignedUpload, RunReport, UploadTarget,
+  PresignedUpload, RegisterRequest, RegisterResponse, RunReport, UploadTarget,
 };
 use ferricheck_core::session::SessionOutcome;
 use ferricheck_core::suite::{BlobRequest, EventAck, EventBatch, UnitOutcome};
-use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue};
+use parking_lot::RwLock;
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use uuid::Uuid;
 
 /// How long one artifact upload may take, a large video on a slow link
@@ -27,9 +29,25 @@ pub struct ControlPlane {
   /// the runner's token.
   store: reqwest::Client,
   base: url::Url,
+  /// The runner's own token: the one it was started with, or the session
+  /// token it registered for, which heartbeats replace.
+  credential: Arc<RwLock<String>>,
   /// The job token every request carries in place of the runner token,
   /// for a plane handed to one job.
   job_token: Option<String>,
+}
+
+/// The control plane turned the runner away.
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+  /// The runner was removed, its key revoked or its location deleted. It
+  /// must stop rather than retry.
+  #[error("{0}")]
+  Gone(String),
+  /// The token is unknown or has expired; a registered runner registers
+  /// again.
+  #[error("the control plane rejected the runner's token")]
+  Unauthorized,
 }
 
 /// Why a suite unit's events did not go through.
@@ -61,11 +79,6 @@ impl ControlPlane {
     token: &str,
     extra_roots: &[rustls::pki_types::CertificateDer<'static>],
   ) -> anyhow::Result<Self> {
-    let mut headers = HeaderMap::new();
-    let mut auth =
-      HeaderValue::from_str(&format!("Bearer {token}")).context("the runner token has invalid characters")?;
-    auth.set_sensitive(true);
-    headers.insert(AUTHORIZATION, auth);
     let roots = extra_roots
       .iter()
       .map(|der| reqwest::Certificate::from_der(der))
@@ -78,12 +91,24 @@ impl ControlPlane {
         .pool_idle_timeout(Duration::from_secs(90))
     };
     Ok(Self {
-      http: builder().default_headers(headers.clone()).build()?,
-      sockets: builder().default_headers(headers).http1_only().build()?,
+      http: builder().build()?,
+      sockets: builder().http1_only().build()?,
       store: builder().build()?,
       base,
+      credential: Arc::new(RwLock::new(token.to_owned())),
       job_token: None,
     })
+  }
+
+  /// The runner's own token, as requests carry it now.
+  #[must_use]
+  pub fn credential(&self) -> String {
+    self.credential.read().clone()
+  }
+
+  /// Replaces the runner's own token for every clone of this plane.
+  pub fn set_credential(&self, token: String) {
+    *self.credential.write() = token;
   }
 
   /// The same plane acting for one job with its token: the job routes
@@ -103,36 +128,59 @@ impl ControlPlane {
   fn authed(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     match &self.job_token {
       Some(token) => request.bearer_auth(token),
-      None => request,
+      None => request.bearer_auth(self.credential.read().as_str()),
     }
+  }
+
+  /// Exchanges the location key for a runner identity and a session
+  /// token, which every clone of this plane carries from then on.
+  pub async fn register(&self, key: &str, request: &RegisterRequest) -> anyhow::Result<RegisterResponse> {
+    let response = self
+      .http
+      .post(self.url("runner/v1/register")?)
+      .bearer_auth(key)
+      .timeout(Duration::from_secs(30))
+      .json(request)
+      .send()
+      .await?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+      return Err(Refused::Gone("the control plane does not know this location key".to_owned()).into());
+    }
+    let registered: RegisterResponse = refused(response).await?.json().await?;
+    self.set_credential(registered.session_token.clone());
+    Ok(registered)
   }
 
   pub async fn claim(&self, request: &ClaimRequest) -> anyhow::Result<ClaimResponse> {
     let response = self
-      .http
-      .post(self.url("runner/v1/claim")?)
+      .authed(self.http.post(self.url("runner/v1/claim")?))
       .timeout(Duration::from_millis(u64::from(request.wait_ms)) + Duration::from_secs(15))
       .json(request)
       .send()
       .await?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-      bail!("the control plane rejected the runner token");
-    }
-    Ok(response.error_for_status()?.json().await?)
+    Ok(refused(response).await?.json().await?)
   }
 
   pub async fn heartbeat(&self, request: &HeartbeatRequest) -> anyhow::Result<HeartbeatResponse> {
     let response = self
-      .http
-      .post(self.url("runner/v1/heartbeat")?)
+      .authed(self.http.post(self.url("runner/v1/heartbeat")?))
       .timeout(Duration::from_millis(u64::from(request.wait_ms)) + Duration::from_secs(15))
       .json(request)
       .send()
       .await?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-      bail!("the control plane rejected the runner token");
-    }
-    Ok(response.error_for_status()?.json().await?)
+    Ok(refused(response).await?.json().await?)
+  }
+
+  /// Says the runner is stopping, so it reads as disconnected rather than
+  /// lost.
+  pub async fn goodbye(&self) -> anyhow::Result<()> {
+    let response = self
+      .authed(self.http.post(self.url("runner/v1/goodbye")?))
+      .timeout(Duration::from_secs(5))
+      .send()
+      .await?;
+    refused(response).await?;
+    Ok(())
   }
 
   /// Starts an offered job, getting what to run. An error means the job
@@ -476,6 +524,16 @@ impl ControlPlane {
       delay *= 2;
     }
     bail!("gave up reporting after 5 attempts")
+  }
+}
+
+/// The response, or why the control plane turned the runner away.
+async fn refused(response: reqwest::Response) -> anyhow::Result<reqwest::Response> {
+  match response.status() {
+    reqwest::StatusCode::UNAUTHORIZED => Err(Refused::Unauthorized.into()),
+    reqwest::StatusCode::GONE => Err(Refused::Gone(refusal(response).await).into()),
+    status if !status.is_success() => bail!("{status}: {}", refusal(response).await),
+    _ => Ok(response),
   }
 }
 

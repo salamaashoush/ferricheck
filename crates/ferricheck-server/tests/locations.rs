@@ -157,6 +157,79 @@ impl Place {
   }
 }
 
+impl Place {
+  /// A location key here, and its token.
+  async fn key(&self, name: &str, labels: &[&str]) -> (String, String) {
+    let created = self
+      .send(
+        Method::POST,
+        &format!("locations/{}/keys", self.location),
+        Some(json!({ "name": name, "labels": labels })),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    (
+      created.body["key"]["id"].as_str().unwrap().to_owned(),
+      created.body["token"].as_str().unwrap().to_owned(),
+    )
+  }
+
+  async fn keys(&self) -> Vec<Value> {
+    let keys = self.get(&format!("locations/{}/keys", self.location)).await;
+    assert_eq!(keys.status, StatusCode::OK, "{}", keys.body);
+    keys.body.as_array().unwrap().clone()
+  }
+
+  /// A process registering with `key` as `instance`, the way a runner does.
+  async fn register(&self, key: &str, instance: Uuid, hostname: &str) -> common::Response {
+    self
+      .app
+      .post(
+        "/runner/v1/register",
+        key,
+        json!({ "instance": instance, "hostname": hostname, "version": "0.1.0", "protocol": 3,
+                "capabilities": capabilities() }),
+      )
+      .await
+  }
+
+  /// Registers and returns the runner's id and session token.
+  async fn joined(&self, key: &str, instance: Uuid, hostname: &str) -> (String, String) {
+    let registered = self.register(key, instance, hostname).await;
+    assert_eq!(registered.status, StatusCode::OK, "{}", registered.body);
+    (
+      registered.body["runnerId"].as_str().unwrap().to_owned(),
+      registered.body["sessionToken"].as_str().unwrap().to_owned(),
+    )
+  }
+
+  async fn claim_as(&self, token: &str) -> common::Response {
+    self
+      .app
+      .post(
+        "/runner/v1/claim",
+        token,
+        json!({ "capacity": 4, "waitMs": 0, "version": "0.1.0", "protocol": 3, "capabilities": capabilities() }),
+      )
+      .await
+  }
+
+  async fn heartbeat_as(&self, token: &str) -> common::Response {
+    self
+      .app
+      .post(
+        "/runner/v1/heartbeat",
+        token,
+        json!({ "version": "0.1.0", "protocol": 3, "running": [], "waitMs": 0, "capabilities": capabilities() }),
+      )
+      .await
+  }
+
+  async fn runner(&self, id: &str) -> common::Response {
+    self.get(&format!("runners/{id}")).await
+  }
+}
+
 fn offered(offers: &[Value]) -> Vec<Uuid> {
   offers
     .iter()
@@ -196,7 +269,11 @@ async fn status_reads_never_connected_then_online_then_offline_for_the_location_
   let location = p.location().await;
   assert_eq!(location["status"], "offline");
   assert_eq!(location["attention"], true, "its offline alert is on");
-  assert_eq!(p.runners(false).await[0]["status"], "offline");
+  assert_eq!(
+    p.runners(false).await[0]["status"],
+    "lost",
+    "silent without saying goodbye"
+  );
   p.send(
     Method::PATCH,
     &format!("locations/{}", p.location),
@@ -487,11 +564,8 @@ async fn a_deleted_location_keeps_its_history_frees_its_slug_and_stops_its_runne
       json!({ "capacity": 1, "waitMs": 0, "version": "0.1.0", "protocol": 2, "capabilities": capabilities() }),
     )
     .await;
-  assert_eq!(
-    refused.status,
-    StatusCode::UNAUTHORIZED,
-    "its runners' tokens stop working"
-  );
+  assert_eq!(refused.status, StatusCode::GONE, "its runners are told to stop");
+  assert_eq!(refused.body["error"]["message"], "the runner's location was deleted");
 
   let again = p
     .app
@@ -509,7 +583,7 @@ async fn a_deleted_location_keeps_its_history_frees_its_slug_and_stops_its_runne
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn a_revoked_runner_stays_listed_as_revoked(pool: PgPool) {
+async fn a_removed_runner_stays_listed_as_removed(pool: PgPool) {
   let p = place(pool).await;
   p.claim(&p.runner).await;
   let runner = p.runners(false).await[0]["id"].as_str().unwrap().to_owned();
@@ -518,10 +592,10 @@ async fn a_revoked_runner_stays_listed_as_revoked(pool: PgPool) {
   assert!(p.runners(false).await.is_empty(), "the default list keeps its shape");
   let listed = p.runners(true).await;
   assert_eq!(listed.len(), 1);
-  assert_eq!(listed[0]["status"], "revoked");
+  assert_eq!(listed[0]["status"], "removed");
   assert_eq!(listed[0]["online"], false);
   let one = p.get(&format!("runners/{runner}")).await;
-  assert_eq!(one.body["status"], "revoked");
+  assert_eq!(one.body["status"], "removed");
   let refused = p
     .send(
       Method::PATCH,
@@ -666,7 +740,7 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
   check_locations(&p.app.state).await.unwrap();
   assert_eq!(next().await, ("runner.updated".to_owned(), "disconnected".to_owned()));
   p.send(Method::DELETE, &format!("runners/{runner}"), None).await;
-  assert_eq!(next().await, ("runner.updated".to_owned(), "revoked".to_owned()));
+  assert_eq!(next().await, ("runner.updated".to_owned(), "removed".to_owned()));
 
   p.send(
     Method::PATCH,
@@ -677,4 +751,446 @@ async fn runner_and_location_changes_reach_the_web_app_as_events(_: PgPoolOption
   assert_eq!(next().await, ("location.updated".to_owned(), "paused".to_owned()));
   p.send(Method::DELETE, &format!("locations/{}", p.location), None).await;
   assert_eq!(next().await, ("location.updated".to_owned(), "deleted".to_owned()));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn every_process_with_a_key_registers_as_a_runner_of_its_own(pool: PgPool) {
+  let p = place(pool).await;
+  let (key, token) = p.key("k8s-prod", &["gpu", "region:eu"]).await;
+  assert!(token.starts_with("fcl_"));
+  let keys = p.keys().await;
+  assert_eq!(keys.len(), 1);
+  assert_eq!(keys[0]["lastFour"], token[token.len() - 4..]);
+  assert_eq!(keys[0]["labels"], json!(["gpu", "region:eu"]));
+  assert_eq!(keys[0]["createdBy"], "Salama");
+  assert!(keys[0]["lastUsedAt"].is_null());
+  assert!(keys[0].get("token").is_none(), "shown once");
+
+  let (pod_a, pod_b) = (Uuid::now_v7(), Uuid::now_v7());
+  let registered = p.register(&token, pod_a, "office-1").await;
+  assert_eq!(registered.status, StatusCode::OK, "{}", registered.body);
+  let first = registered.body["runnerId"].as_str().unwrap().to_owned();
+  let session = registered.body["sessionToken"].as_str().unwrap().to_owned();
+  assert!(session.starts_with("fcs_"));
+  assert_eq!(registered.body["sessionTtlMs"], 600_000);
+
+  let (again, renewed) = p.joined(&token, pod_a, "office-1").await;
+  assert_eq!(again, first, "the same instance is the same runner");
+  assert_eq!(
+    p.claim_as(&session).await.status,
+    StatusCode::UNAUTHORIZED,
+    "registering again replaces the session"
+  );
+  assert_eq!(p.claim_as(&renewed).await.status, StatusCode::OK);
+  let (second, _) = p.joined(&token, pod_b, "office-2").await;
+  assert_ne!(second, first, "another instance is another runner");
+
+  let runner = p.runner(&first).await.body;
+  assert_eq!(runner["name"], "office-1", "named after its host");
+  assert_eq!(runner["hostname"], "office-1");
+  assert_eq!(runner["registered"], true);
+  assert_eq!(runner["keyId"], key);
+  assert_eq!(runner["keyName"], "k8s-prod");
+  assert_eq!(runner["status"], "online");
+  assert_eq!(
+    runner["capabilities"]["labels"],
+    json!(["gpu", "region:eu"]),
+    "the key's labels are merged into the runner's"
+  );
+
+  let location = p.location().await;
+  assert_eq!(
+    location["runnersTotal"], 3,
+    "two processes and the runner added by hand"
+  );
+  assert_eq!(location["runnersOnline"], 2);
+  let keys = p.keys().await;
+  assert_eq!(keys[0]["runners"], 2);
+  assert!(keys[0]["lastUsedAt"].is_string());
+
+  // A job needing a key's label goes to a runner that joined with it.
+  let job = p.trial().await;
+  sqlx::query("UPDATE jobs SET labels = '{gpu}' WHERE id = $1")
+    .bind(job)
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  assert!(
+    p.claim(&p.runner).await.is_empty(),
+    "the runner added by hand lacks the label"
+  );
+  let claimed = p.claim_as(&renewed).await;
+  assert_eq!(
+    offered(claimed.body["offers"].as_array().unwrap()),
+    vec![job],
+    "{}",
+    claimed.body
+  );
+
+  let unknown = p.register("fcl_unknown", Uuid::now_v7(), "office-3").await;
+  assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
+  let old = p
+    .app
+    .post(
+      "/runner/v1/register",
+      &token,
+      json!({ "instance": Uuid::now_v7(), "hostname": "office-3", "version": "0.1.0", "protocol": 2,
+              "capabilities": capabilities() }),
+    )
+    .await;
+  assert_eq!(old.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_session_expires_without_heartbeats_and_a_heartbeat_renews_it(pool: PgPool) {
+  let p = place(pool).await;
+  let (_, key) = p.key("default", &[]).await;
+  let instance = Uuid::now_v7();
+  let (runner, session) = p.joined(&key, instance, "office-1").await;
+
+  let beat = p.heartbeat_as(&session).await;
+  assert_eq!(beat.status, StatusCode::OK, "{}", beat.body);
+  assert!(beat.body.get("session").is_none(), "a fresh session is kept");
+
+  // Less than half its life left: the heartbeat hands over the next one.
+  sqlx::query("UPDATE runners SET session_expires_at = now() + interval '4 minutes' WHERE id = $1::uuid")
+    .bind(&runner)
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  let beat = p.heartbeat_as(&session).await;
+  let next = beat.body["session"]["token"].as_str().unwrap().to_owned();
+  assert!(next.starts_with("fcs_"));
+  assert_ne!(next, session);
+  assert_eq!(beat.body["session"]["ttlMs"], 600_000);
+  assert_eq!(
+    p.claim_as(&session).await.status,
+    StatusCode::OK,
+    "a claim sent with the old one still goes through"
+  );
+  assert_eq!(p.claim_as(&next).await.status, StatusCode::OK);
+
+  // Ten minutes without a heartbeat.
+  sqlx::query(
+    "UPDATE runners SET session_expires_at = now() - interval '1 second',
+                        previous_session_expires_at = now() - interval '1 second' WHERE id = $1::uuid",
+  )
+  .bind(&runner)
+  .execute(&p.app.state.db)
+  .await
+  .unwrap();
+  assert_eq!(p.claim_as(&next).await.status, StatusCode::UNAUTHORIZED);
+  assert_eq!(p.heartbeat_as(&next).await.status, StatusCode::UNAUTHORIZED);
+  let (again, fresh) = p.joined(&key, instance, "office-1").await;
+  assert_eq!(again, runner, "registering again keeps the runner");
+  assert_eq!(p.claim_as(&fresh).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_removed_runner_and_a_deleted_location_are_told_to_stop(pool: PgPool) {
+  let p = place(pool).await;
+  let (_, key) = p.key("default", &[]).await;
+  let instance = Uuid::now_v7();
+  let (runner, session) = p.joined(&key, instance, "office-1").await;
+
+  let removed = p.send(Method::DELETE, &format!("runners/{runner}"), None).await;
+  assert_eq!(removed.status, StatusCode::NO_CONTENT);
+  for refused in [p.claim_as(&session).await, p.heartbeat_as(&session).await] {
+    assert_eq!(refused.status, StatusCode::GONE, "{}", refused.body);
+    assert_eq!(
+      refused.body["error"]["message"],
+      "the runner was removed from its location"
+    );
+  }
+  assert_eq!(p.runner(&runner).await.body["status"], "removed");
+
+  // Its key still works, so the process can come back, as a new runner.
+  let (back, session) = p.joined(&key, instance, "office-1").await;
+  assert_ne!(back, runner);
+  assert_eq!(p.claim_as(&session).await.status, StatusCode::OK);
+
+  let deleted = p.send(Method::DELETE, &format!("locations/{}", p.location), None).await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  let refused = p.heartbeat_as(&session).await;
+  assert_eq!(refused.status, StatusCode::GONE);
+  assert_eq!(refused.body["error"]["message"], "the runner's location was deleted");
+  let refused = p.register(&key, Uuid::now_v7(), "office-2").await;
+  assert_eq!(refused.status, StatusCode::GONE);
+  assert_eq!(refused.body["error"]["message"], "the key's location was deleted");
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn revoking_a_key_blocks_registering_and_can_disconnect_its_runners(pool: PgPool) {
+  let p = place(pool).await;
+  let (old, old_token) = p.key("old", &[]).await;
+  let (leaked, leaked_token) = p.key("leaked", &[]).await;
+  let (_, kept) = p.joined(&old_token, Uuid::now_v7(), "office-1").await;
+  let (gone, cut) = p.joined(&leaked_token, Uuid::now_v7(), "office-2").await;
+
+  // Rotation: revoked, its runners keep working.
+  let revoked = p
+    .send(Method::DELETE, &format!("locations/{}/keys/{old}", p.location), None)
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+  assert_eq!(p.claim_as(&kept).await.status, StatusCode::OK);
+  let refused = p.register(&old_token, Uuid::now_v7(), "office-3").await;
+  assert_eq!(refused.status, StatusCode::GONE);
+  assert_eq!(refused.body["error"]["message"], "the location key was revoked");
+
+  // A leak: its runners go too.
+  let revoked = p
+    .send(
+      Method::DELETE,
+      &format!("locations/{}/keys/{leaked}?disconnect=true", p.location),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+  let refused = p.claim_as(&cut).await;
+  assert_eq!(refused.status, StatusCode::GONE);
+  assert_eq!(
+    refused.body["error"]["message"],
+    "the key the runner joined with was revoked"
+  );
+  assert_eq!(p.runner(&gone).await.body["status"], "removed");
+  assert!(p.keys().await.is_empty(), "revoked keys leave the list");
+  assert_eq!(
+    p.send(Method::DELETE, &format!("locations/{}/keys/{old}", p.location), None)
+      .await
+      .status,
+    StatusCode::NOT_FOUND
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_expired_key_registers_no_one(pool: PgPool) {
+  let p = place(pool).await;
+  let past = p
+    .send(
+      Method::POST,
+      &format!("locations/{}/keys", p.location),
+      Some(json!({ "name": "late", "expiresAt": "2020-01-01T00:00:00Z" })),
+    )
+    .await;
+  assert_eq!(past.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", past.body);
+  let bad = p
+    .send(
+      Method::POST,
+      &format!("locations/{}/keys", p.location),
+      Some(json!({ "name": "loud", "labels": ["GPU"] })),
+    )
+    .await;
+  assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", bad.body);
+
+  let created = p
+    .send(
+      Method::POST,
+      &format!("locations/{}/keys", p.location),
+      Some(json!({ "name": "short-lived", "expiresAt": "2099-01-01T00:00:00Z" })),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["key"]["expiresAt"], "2099-01-01T00:00:00Z");
+  let token = created.body["token"].as_str().unwrap().to_owned();
+  let (_, session) = p.joined(&token, Uuid::now_v7(), "office-1").await;
+  sqlx::query("UPDATE location_keys SET expires_at = now() - interval '1 second'")
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  let refused = p.register(&token, Uuid::now_v7(), "office-2").await;
+  assert_eq!(refused.status, StatusCode::GONE);
+  assert_eq!(refused.body["error"]["message"], "the location key has expired");
+  assert_eq!(
+    p.claim_as(&session).await.status,
+    StatusCode::OK,
+    "runners that already joined keep working"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn registered_runners_long_offline_are_pruned_and_runners_added_by_hand_never(pool: PgPool) {
+  let p = place(pool).await;
+  let (_, key) = p.key("default", &[]).await;
+  let (stale, _) = p.joined(&key, Uuid::now_v7(), "office-1").await;
+  let (removed, _) = p.joined(&key, Uuid::now_v7(), "office-2").await;
+  p.send(Method::DELETE, &format!("runners/{removed}"), None).await;
+  p.claim(&p.runner).await;
+  p.silent_for("8 days").await;
+  sqlx::query("UPDATE runners SET revoked_at = now() - interval '31 days' WHERE id = $1::uuid")
+    .bind(&removed)
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  let (fresh, _) = p.joined(&key, Uuid::now_v7(), "office-3").await;
+
+  check_locations(&p.app.state).await.unwrap();
+  assert_eq!(p.runner(&stale).await.status, StatusCode::NOT_FOUND);
+  assert_eq!(p.runner(&removed).await.status, StatusCode::NOT_FOUND);
+  assert_eq!(p.runner(&fresh).await.status, StatusCode::OK);
+  let by_hand = p.runners(false).await;
+  assert!(
+    by_hand.iter().any(|runner| runner["registered"] == false),
+    "the runner added by hand stays however long it is offline"
+  );
+
+  // The period is the server's to set.
+  sqlx::query("UPDATE runners SET last_seen_at = now() - interval '2 days' WHERE id = $1::uuid")
+    .bind(&fresh)
+    .execute(&p.app.state.db)
+    .await
+    .unwrap();
+  let strict = TestApp::with(p.app.state.db.clone(), |config| config.runner_prune_days = 1);
+  check_locations(&strict.state).await.unwrap();
+  assert_eq!(p.runner(&fresh).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn pausing_and_draining_reach_the_runner_and_goodbye_reads_as_disconnected(
+  _: PgPoolOptions,
+  connect: PgConnectOptions,
+) {
+  let pool = listening(connect).await;
+  let p = place(pool).await;
+  ferricheck_server::engine::spawn_hub(&p.app.state);
+  let (_, key) = p.key("default", &[]).await;
+  let (runner, session) = p.joined(&key, Uuid::now_v7(), "office-1").await;
+  let answer = p.claim_as(&session).await.body;
+  assert_eq!(
+    (answer["paused"].clone(), answer["drain"].clone()),
+    (json!(false), json!(false))
+  );
+
+  // A heartbeat waiting on the control plane answers as soon as an admin
+  // pauses the runner.
+  let started = std::time::Instant::now();
+  let heartbeat = p.app.post(
+    "/runner/v1/heartbeat",
+    &session,
+    json!({ "version": "0.1.0", "protocol": 3, "running": [], "waitMs": 20_000, "capabilities": capabilities() }),
+  );
+  let pause = async {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    p.send(
+      Method::PATCH,
+      &format!("runners/{runner}"),
+      Some(json!({ "paused": true })),
+    )
+    .await
+  };
+  let (beat, paused) = tokio::join!(heartbeat, pause);
+  assert!(
+    started.elapsed() < Duration::from_secs(10),
+    "the heartbeat answered early"
+  );
+  assert_eq!(paused.status, StatusCode::OK, "{}", paused.body);
+  assert_eq!(paused.body["status"], "paused");
+  assert_eq!(beat.body["paused"], true, "{}", beat.body);
+  let job = p.trial().await;
+  let answer = p.claim_as(&session).await.body;
+  assert_eq!(answer["paused"], true);
+  assert_eq!(answer["offers"], Value::Null, "{answer}");
+
+  p.send(
+    Method::PATCH,
+    &format!("runners/{runner}"),
+    Some(json!({ "paused": false })),
+  )
+  .await;
+  let drained = p.send(Method::POST, &format!("runners/{runner}/drain"), None).await;
+  assert_eq!(drained.status, StatusCode::OK, "{}", drained.body);
+  assert_eq!(drained.body["status"], "draining");
+  assert!(drained.body["drainAt"].is_string());
+  let answer = p.claim_as(&session).await.body;
+  assert_eq!(answer["drain"], true);
+  assert_eq!(answer["offers"], Value::Null, "a draining runner takes nothing");
+  assert_eq!(p.job_status(job).await, "queued");
+  assert_eq!(p.heartbeat_as(&session).await.body["drain"], true);
+
+  let left = p.app.post("/runner/v1/goodbye", &session, json!({})).await;
+  assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+  let gone = p.runner(&runner).await.body;
+  assert_eq!(gone["status"], "disconnected", "{gone}");
+  assert!(gone["drainAt"].is_null(), "the drain is done");
+  let connections = p.get(&format!("runners/{runner}/connections")).await;
+  assert!(connections.body["items"][0]["disconnectedAt"].is_string());
+  assert_eq!(p.location().await["runnersOnline"], 0);
+  assert_eq!(
+    p.claim_as(&session).await.status,
+    StatusCode::UNAUTHORIZED,
+    "its session ended with it"
+  );
+
+  // A runner too old to know about draining is not asked to.
+  p.claim(&p.runner).await;
+  let legacy = p
+    .runners(false)
+    .await
+    .into_iter()
+    .find(|runner| runner["registered"] == false)
+    .unwrap();
+  assert_eq!(legacy["protocol"], 2);
+  let refused = p
+    .send(
+      Method::POST,
+      &format!("runners/{}/drain", legacy["id"].as_str().unwrap()),
+      None,
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn keys_and_registrations_reach_the_web_app_as_events(_: PgPoolOptions, connect: PgConnectOptions) {
+  let pool = listening(connect).await;
+  let p = place(pool).await;
+  ferricheck_server::engine::spawn_hub(&p.app.state);
+  let mut events = p.app.state.hub.subscribe();
+  loop {
+    ferricheck_server::events::publish(&p.app.state.db, p.org, "test.ping", json!({}))
+      .await
+      .unwrap();
+    if tokio::time::timeout(Duration::from_millis(200), events.recv())
+      .await
+      .is_ok()
+    {
+      break;
+    }
+  }
+  let mut next = async || loop {
+    let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+      .await
+      .expect("an event")
+      .unwrap();
+    if event.kind != "test.ping" {
+      return (
+        event.kind.clone(),
+        event.data["change"].as_str().unwrap_or_default().to_owned(),
+      );
+    }
+  };
+  let event = |kind: &str, change: &str| (kind.to_owned(), change.to_owned());
+
+  let (key, token) = p.key("default", &[]).await;
+  assert_eq!(next().await, event("location.updated", "key_created"));
+  let (runner, session) = p.joined(&token, Uuid::now_v7(), "office-1").await;
+  assert_eq!(next().await, event("runner.updated", "registered"));
+  assert_eq!(next().await, event("runner.updated", "connected"));
+  p.send(Method::POST, &format!("runners/{runner}/drain"), None).await;
+  assert_eq!(next().await, event("runner.updated", "draining"));
+  p.app.post("/runner/v1/goodbye", &session, json!({})).await;
+  assert_eq!(next().await, event("runner.updated", "disconnected"));
+  let (_, session) = p.joined(&token, Uuid::now_v7(), "office-2").await;
+  assert_eq!(next().await, event("runner.updated", "registered"));
+  assert_eq!(next().await, event("runner.updated", "connected"));
+  p.send(
+    Method::DELETE,
+    &format!("locations/{}/keys/{key}?disconnect=true", p.location),
+    None,
+  )
+  .await;
+  // Both runners that joined with it, the one that left included.
+  assert_eq!(next().await, event("runner.updated", "removed"));
+  assert_eq!(next().await, event("runner.updated", "removed"));
+  assert_eq!(next().await, event("location.updated", "key_revoked"));
+  assert_eq!(p.claim_as(&session).await.status, StatusCode::GONE);
 }

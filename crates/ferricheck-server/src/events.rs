@@ -22,7 +22,9 @@ pub const JOBS_CHANNEL: &str = "fc_jobs";
 pub const CANCEL_CHANNEL: &str = "fc_cancel";
 
 /// A job its runner must stop. `runner` is nil when the listener lost its
-/// connection and anything may have been missed.
+/// connection and anything may have been missed; `job` is nil when what an
+/// admin said about the runner changed (paused, resumed, draining,
+/// removed), so its heartbeat answers at once.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Withdrawn {
   pub runner: Uuid,
@@ -81,6 +83,23 @@ where
     .bind(location_id.to_string())
     .execute(executor)
     .await?;
+  Ok(())
+}
+
+/// Makes the runner's heartbeat in flight answer now, so it learns at
+/// once that it was paused, resumed, asked to drain or removed.
+pub async fn nudge_runners<'e, E>(executor: E, runners: &[Uuid]) -> sqlx::Result<()>
+where
+  E: sqlx::Executor<'e, Database = Postgres>,
+{
+  sqlx::query(
+    "SELECT pg_notify($1, json_build_object('runner', r, 'job', '00000000-0000-0000-0000-000000000000'::uuid)::text)
+     FROM unnest($2::uuid[]) AS r",
+  )
+  .bind(CANCEL_CHANNEL)
+  .bind(runners)
+  .execute(executor)
+  .await?;
   Ok(())
 }
 

@@ -3,7 +3,17 @@
 //! heartbeats, and a token per job, minted when the job is offered, which
 //! can only act on that job.
 //!
-//! With the runner token:
+//! A runner's own token is either a session token (`fcs_`) it registered
+//! for with its location's key, or a runner token (`fcr_`) an admin added
+//! it with:
+//!
+//! - `POST /runner/v1/register` with the location key (`fcl_`) and a
+//!   [`RegisterRequest`], answered with a [`RegisterResponse`]. The same
+//!   `instance` is the same runner; the session token expires unless a
+//!   heartbeat renews it, and a heartbeat answer carries its replacement
+//!   when it nears expiry.
+//!
+//! With the runner's own token:
 //!
 //! - `POST /runner/v1/claim` with [`ClaimRequest`], long-polling for
 //!   [`ClaimResponse`]. The runner advertises its [`Capabilities`] and gets
@@ -11,6 +21,13 @@
 //! - `POST /runner/v1/heartbeat` with [`HeartbeatRequest`], long-polling for
 //!   [`HeartbeatResponse`]. It renews the leases of the jobs the runner is
 //!   running and answers early with any it must stop.
+//! - `POST /runner/v1/goodbye` when it stops, so its silence reads as a
+//!   disconnect rather than a loss.
+//!
+//! Both answers say whether the runner is paused (it claims nothing until
+//! resumed) or draining (it claims nothing, finishes its jobs and exits).
+//! A runner that was removed, or whose location was deleted, is answered
+//! `410 Gone` with the reason, and stops rather than retrying.
 //!
 //! With an offer's job token:
 //!
@@ -55,12 +72,17 @@ use crate::detail::{ConsoleEntry, Counts, HeartbeatMiss, HttpExchange, PageError
 use crate::model::{ErrorCause, Isolation, JobKind, Resource, RunStatus};
 use crate::trace::TraceContext;
 
-/// 2: capabilities, offers and job tokens, heartbeats. A request or answer
-/// without a version is the first protocol.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// 2: capabilities, offers and job tokens, heartbeats. 3: registration
+/// with a location key, session tokens, pause and drain in answers,
+/// goodbye. A request or answer without a version is the first protocol.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 const fn first_protocol() -> u32 {
   1
+}
+
+const fn second_protocol() -> u32 {
+  2
 }
 
 /// The most labels a runner carries.
@@ -237,6 +259,10 @@ impl std::fmt::Debug for Offer {
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatRequest {
   pub version: String,
+  /// Absent from a runner of the second protocol, the first to send
+  /// heartbeats.
+  #[serde(default = "second_protocol")]
+  pub protocol: u32,
   /// The jobs it is running, whose leases this renews.
   #[serde(default)]
   pub running: Vec<Uuid>,
@@ -255,6 +281,74 @@ pub struct HeartbeatResponse {
   pub cancelled: Vec<Uuid>,
   /// How long the renewed leases last.
   pub lease_ms: u32,
+  /// An admin paused the runner: it claims nothing until resumed.
+  #[serde(default)]
+  pub paused: bool,
+  /// An admin asked the runner to stop: it claims nothing, finishes its
+  /// jobs and exits.
+  #[serde(default)]
+  pub drain: bool,
+  /// The session token to use from now on, when the current one nears
+  /// expiry.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub session: Option<Session>,
+}
+
+/// A process joining its location: sent with the location key, answered
+/// with a [`RegisterResponse`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterRequest {
+  /// Kept in the runner's work directory, so a restart is the same runner
+  /// and a fresh machine a new one.
+  pub instance: Uuid,
+  /// What to call the runner when it is new; its hostname when absent.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub name: Option<String>,
+  pub hostname: String,
+  pub version: String,
+  pub protocol: u32,
+  pub capabilities: Capabilities,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterResponse {
+  pub runner_id: Uuid,
+  /// Claims and heartbeats carry it until a heartbeat hands over the next.
+  pub session_token: String,
+  /// How long it stays good without a heartbeat.
+  pub session_ttl_ms: u64,
+}
+
+impl std::fmt::Debug for RegisterResponse {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("RegisterResponse")
+      .field("runner_id", &self.runner_id)
+      .field("session_token", &"<redacted>")
+      .field("session_ttl_ms", &self.session_ttl_ms)
+      .finish()
+  }
+}
+
+/// A renewed session token.
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+  pub token: String,
+  pub ttl_ms: u64,
+}
+
+impl std::fmt::Debug for Session {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("Session")
+      .field("token", &"<redacted>")
+      .field("ttl_ms", &self.ttl_ms)
+      .finish()
+  }
 }
 
 /// A file the runner is about to upload for a job.
@@ -326,6 +420,12 @@ pub struct ClaimResponse {
   /// A control plane of the first protocol sends none.
   #[serde(default = "first_protocol")]
   pub protocol: u32,
+  /// As in [`HeartbeatResponse::paused`].
+  #[serde(default)]
+  pub paused: bool,
+  /// As in [`HeartbeatResponse::drain`].
+  #[serde(default)]
+  pub drain: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

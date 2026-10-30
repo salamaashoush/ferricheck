@@ -154,7 +154,7 @@ pub async fn signals(db: &sqlx::PgPool, location: Option<Uuid>) -> anyhow::Resul
                 AS "slots_per_worker!"
        FROM locations l
        LEFT JOIN LATERAL (
-         SELECT r.id, r.last_seen_at > now() - interval '2 minutes' AS online,
+         SELECT r.id, r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL AS online,
                 coalesce((r.capabilities->'slots'->'cpu'->>'free')::int, r.capacity) AS cpu_free,
                 coalesce((r.capabilities->'slots'->'cpu'->>'total')::int, r.slots) AS cpu_total,
                 coalesce((r.capabilities->'slots'->'browser'->>'free')::int, 0) AS browser_free,
@@ -207,7 +207,7 @@ async fn requirements(db: &sqlx::PgPool, location: Option<Uuid>) -> sqlx::Result
                                   ELSE (r.capabilities->'slots'->a.resource->>'free')::int END), 0)::bigint AS free_slots
          FROM runners r
          WHERE r.location_id = a.location_id AND r.revoked_at IS NULL
-           AND r.last_seen_at > now() - interval '2 minutes'
+           AND r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL
            AND CASE WHEN r.capabilities IS NULL THEN cardinality(a.labels) = 0 AND a.isolation = 'process'
                     ELSE job_fits(r.capabilities, a.kind, a.resource, a.browser, a.browsers, a.labels, a.isolation,
                                   false) END

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.location_id, r.name, r.version, r.ferridriver_version, r.browsers, r.capacity, r.slots,\n              r.in_flight, coalesce(r.last_seen_at > now() - interval '2 minutes', false) AS \"online!\",\n              r.last_seen_at, c.connected_at AS \"connected_at?\", r.created_at, r.paused_at, r.revoked_at,\n              r.capabilities, r.protocol\n       FROM runners r\n       LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL\n       WHERE r.location_id = $1\n         AND (r.revoked_at IS NULL OR ($2 AND r.revoked_at > now() - make_interval(days => $3)))\n       ORDER BY r.revoked_at IS NOT NULL, r.revoked_at DESC, r.name",
+  "query": "SELECT r.id, r.location_id, r.name, r.hostname, r.instance IS NOT NULL AS \"registered!\", r.key_id,\n              k.name AS \"key_name?\", r.drain_at, r.goodbye_at IS NOT NULL AS \"goodbye!\", r.version,\n              r.ferridriver_version, r.browsers, r.capacity, r.slots, r.in_flight,\n              coalesce(r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL, false) AS \"online!\",\n              r.last_seen_at, c.connected_at AS \"connected_at?\", r.created_at, r.paused_at, r.revoked_at,\n              r.capabilities, r.protocol\n       FROM runners r\n       LEFT JOIN runner_connections c ON c.runner_id = r.id AND c.disconnected_at IS NULL\n       LEFT JOIN location_keys k ON k.id = r.key_id\n       WHERE r.location_id = $1\n         AND (r.revoked_at IS NULL OR ($2 AND r.revoked_at > now() - make_interval(days => $3)))\n       ORDER BY r.revoked_at IS NOT NULL, r.revoked_at DESC, r.name",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,62 @@
       },
       {
         "ordinal": 3,
+        "name": "hostname",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "hostname"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "registered!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "key_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "location_keys",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "drain_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "drain_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "goodbye!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
         "name": "version",
         "type_info": "Text",
         "origin": {
@@ -48,7 +104,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 10,
         "name": "ferridriver_version",
         "type_info": "Text",
         "origin": {
@@ -59,7 +115,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 11,
         "name": "browsers",
         "type_info": "Jsonb",
         "origin": {
@@ -70,7 +126,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 12,
         "name": "capacity",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +137,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 13,
         "name": "slots",
         "type_info": "Int4",
         "origin": {
@@ -92,7 +148,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 14,
         "name": "in_flight",
         "type_info": "Int4",
         "origin": {
@@ -103,13 +159,13 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 15,
         "name": "online!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 16,
         "name": "last_seen_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -120,7 +176,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 17,
         "name": "connected_at?",
         "type_info": "Timestamptz",
         "origin": {
@@ -131,7 +187,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 18,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -142,7 +198,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 19,
         "name": "paused_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -153,7 +209,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 20,
         "name": "revoked_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -164,7 +220,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 21,
         "name": "capabilities",
         "type_info": "Jsonb",
         "origin": {
@@ -175,7 +231,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 22,
         "name": "protocol",
         "type_info": "Int2",
         "origin": {
@@ -198,6 +254,12 @@
       false,
       false,
       true,
+      null,
+      true,
+      false,
+      true,
+      null,
+      true,
       true,
       false,
       false,
@@ -213,5 +275,5 @@
       false
     ]
   },
-  "hash": "c563015ca31c97628db777518982342f50ee07e6b023900fcad28c6f10b0ab57"
+  "hash": "654da0f8def0018fd574e529edfa6c090a9d642183ce0e8facc5b24b46e59f64"
 }

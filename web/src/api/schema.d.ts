@@ -1799,6 +1799,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/locations/{id}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["locations_list_keys"];
+        put?: never;
+        post: operations["locations_create_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/locations/{id}/keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revokes the key: no runner can register with it again. With
+         *     `disconnect`, the runners that joined with it are removed too.
+         */
+        delete: operations["locations_revoke_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/locations/{id}/queue": {
         parameters: {
             query?: never;
@@ -1828,6 +1864,13 @@ export interface paths {
         };
         get: operations["locations_list_runners"];
         put?: never;
+        /**
+         * Deprecated: runners join with a location key (`POST
+         *     /locations/{id}/keys`) and register themselves, one runner per process.
+         *     A runner added here has a token of its own that every process started
+         *     with it shares.
+         * @deprecated
+         */
         post: operations["locations_create_runner"];
         delete?: never;
         options?: never;
@@ -2291,11 +2334,12 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Revokes the runner's token: its next call is refused, and the jobs it
-         *     held go to another runner once their leases lapse. It stays listed as
-         *     revoked for 30 days.
+         * Removes the runner: its next call is answered `410 Gone` and the
+         *     process stops, and the jobs it held go to another runner once their
+         *     leases lapse. A process holding a key that still works can register
+         *     again, as a new runner. It stays listed as removed for 30 days.
          */
-        delete: operations["locations_revoke_runner"];
+        delete: operations["locations_remove_runner"];
         options?: never;
         head?: never;
         patch: operations["locations_update_runner"];
@@ -2311,6 +2355,27 @@ export interface paths {
         get: operations["locations_runner_connections"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/runners/{id}/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Asks the runner to stop: it is offered no more work, finishes what it
+         *     holds and exits, and its orchestrator may start a replacement. Only a
+         *     runner of protocol 3 or later knows to.
+         */
+        post: operations["locations_drain_runner"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5625,7 +5690,8 @@ export interface components {
             runnersOnline: number;
             /**
              * Format: int64
-             * @description Runners not revoked, online or not.
+             * @description Runners not removed, online or not: one per process for runners that
+             *     joined with a key.
              */
             runnersTotal: number;
             /**
@@ -5724,6 +5790,58 @@ export interface components {
             /** @description Staff only: a location every organization can use. */
             public?: boolean;
             isolation?: components["schemas"]["Isolation"] | null;
+        };
+        /**
+         * @description A secret runners join a location with. Any number of processes can
+         *     start with one; each registers as a runner of its own.
+         */
+        LocationKey: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            locationId: string;
+            name: string;
+            /**
+             * @description The key's last four characters, to tell it apart once it is no
+             *     longer shown.
+             */
+            lastFour: string;
+            /** @description Every runner that joins with the key carries these. */
+            labels: string[];
+            /**
+             * Format: int64
+             * @description Runners that joined with it and have not been removed.
+             */
+            runners: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description Who made it, while that account exists. */
+            createdBy?: string | null;
+            /**
+             * Format: date-time
+             * @description When a runner last registered with it.
+             */
+            lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description After this no runner can register with it; runners that already
+             *     did keep working.
+             */
+            expiresAt?: string | null;
+        };
+        LocationKeyCreated: {
+            key: components["schemas"]["LocationKey"];
+            /** @description Shown once. Start runners with `FERRICHECK_LOCATION_KEY=<token>`. */
+            token: string;
+        };
+        LocationKeyInput: {
+            name: string;
+            labels?: string[];
+            /**
+             * Format: date-time
+             * @description Fixed at creation; absent for a key that never expires.
+             */
+            expiresAt?: string | null;
         };
         LocationPatch: {
             name?: string | null;
@@ -7372,6 +7490,22 @@ export interface components {
             locationId: string;
             name: string;
             status: components["schemas"]["RunnerStatus"];
+            /**
+             * @description The host it reported when it registered; absent for a runner added
+             *     with its own token.
+             */
+            hostname?: string | null;
+            /**
+             * @description It joined with a location key and registered, rather than being
+             *     added with a token of its own.
+             */
+            registered: boolean;
+            /**
+             * Format: uuid
+             * @description The key it joined with, while that key exists.
+             */
+            keyId?: string | null;
+            keyName?: string | null;
             version?: string | null;
             /** @description Older than the control plane. */
             outdated: boolean;
@@ -7403,7 +7537,15 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             pausedAt?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When it was asked to drain, until it says goodbye.
+             */
+            drainAt?: string | null;
+            /**
+             * Format: date-time
+             * @description When it was removed.
+             */
             revokedAt?: string | null;
             capabilities?: components["schemas"]["Capabilities"] | null;
             /**
@@ -7469,7 +7611,7 @@ export interface components {
          * @description A runner's state, in the same words as a location's.
          * @enum {string}
          */
-        RunnerStatus: "never_connected" | "online" | "offline" | "paused" | "revoked";
+        RunnerStatus: "never_connected" | "online" | "paused" | "draining" | "disconnected" | "lost" | "removed";
         ScimToken: {
             /** Format: uuid */
             id: string;
@@ -12128,6 +12270,82 @@ export interface operations {
             };
         };
     };
+    locations_list_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationKey"][];
+                };
+            };
+        };
+    };
+    locations_create_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationKeyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationKeyCreated"];
+                };
+            };
+        };
+    };
+    locations_revoke_key: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Also remove the runners that joined with the key, ending their
+                 *     sessions, as after a leak. Without it they keep working, which makes
+                 *     rotation painless.
+                 */
+                disconnect?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     locations_queue: {
         parameters: {
             query?: never;
@@ -12153,7 +12371,7 @@ export interface operations {
     locations_list_runners: {
         parameters: {
             query?: {
-                /** @description Also list runners revoked in the last 30 days, after the others. */
+                /** @description Also list runners removed in the last 30 days, after the others. */
                 revoked?: boolean;
             };
             header?: never;
@@ -13108,7 +13326,7 @@ export interface operations {
             };
         };
     };
-    locations_revoke_runner: {
+    locations_remove_runner: {
         parameters: {
             query?: never;
             header?: never;
@@ -13173,6 +13391,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RunnerConnections"];
                 };
+            };
+        };
+    };
+    locations_drain_runner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runner"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
