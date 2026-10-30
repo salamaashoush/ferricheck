@@ -120,7 +120,7 @@ export const BrowserFields = withForm({
   },
   render: function BrowserFields({ form, org, variables, secretNames, scriptExtensions, onRun, record }) {
     return (
-      <FieldGroup>
+      <FieldGroup data-wide className="[&>*:not([data-wide])]:max-w-[42rem]">
         <div className="grid gap-4 @xl:grid-cols-[auto_1fr]">
           <form.Field name="browser.browsers">
             {(field) => (
@@ -164,7 +164,7 @@ export const BrowserFields = withForm({
           {(style) => (
             <form.Field name="browser.script">
               {(field) => (
-                <Field>
+                <Field data-wide>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-3">
                       <FieldLabel htmlFor="script">Script</FieldLabel>

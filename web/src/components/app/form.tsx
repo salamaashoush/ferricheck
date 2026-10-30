@@ -265,7 +265,8 @@ export function FormSection({
         tone === "bad" && "border-bad/40",
       )}
     >
-      <div className="flex flex-col gap-5 p-6">
+      {/* Fields keep the form's measure in a wide form; a part that needs the width carries data-wide. */}
+      <div className="flex flex-col gap-5 p-6 [&>*:not([data-wide])]:max-w-[42rem]">
         <div className="flex flex-col gap-1">
           <h2 id={id ? `${id}-title` : undefined} className="type-heading">
             {title}
