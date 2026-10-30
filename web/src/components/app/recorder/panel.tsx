@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Eye, Heading, Link2, ListVideo, TextCursorInput, Type } from "lucide-react";
+import type { ReactNode } from "react";
+import { ListVideo } from "lucide-react";
 import { cn } from "cn";
 import { highlight } from "#/components/app/code/highlight";
+import { Truncate } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
+import { Panel } from "#/components/app/page";
 import type { Command } from "#/components/app/recorder/input";
 import type { RecordedStep, RecorderMode } from "#/components/app/recorder/socket";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Button } from "#/components/ui/button";
 
-const ASSERTIONS: { mode: RecorderMode; label: string; icon: typeof Eye }[] = [
-  { mode: "assertingVisibility", label: "Visible", icon: Eye },
-  { mode: "assertingText", label: "Text", icon: Type },
-  { mode: "assertingValue", label: "Value", icon: TextCursorInput },
+const ASSERTIONS: { mode: RecorderMode; label: string }[] = [
+  { mode: "assertingVisibility", label: "Visible" },
+  { mode: "assertingText", label: "Text" },
+  { mode: "assertingValue", label: "Value" },
 ];
 
 /** What a click on the page does in each mode, for the person about to click. */
@@ -21,6 +24,15 @@ export const MODE_HINT: Partial<Record<RecorderMode, string>> = {
   assertingValue: "Click a field to assert its value.",
   none: "Paused: what you do on the page is not recorded.",
 };
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-center gap-3 px-3">
+      <span className="w-14 shrink-0 type-label text-faint">{label}</span>
+      <div className="flex min-w-0 flex-1 gap-1.5">{children}</div>
+    </div>
+  );
+}
 
 export function RecorderControls({
   mode,
@@ -33,60 +45,64 @@ export function RecorderControls({
 }) {
   const recording = mode === "none" ? "none" : "recording";
   return (
-    <div className="flex flex-col gap-3">
-      <SegmentedControl
-        label="Recorder"
-        size="sm"
-        value={recording}
-        onChange={(next) => send({ type: "mode", mode: next })}
-        items={[
-          { value: "recording", label: "Recording" },
-          { value: "none", label: "Paused" },
-        ]}
-      />
-      <div>
-        <p className="mb-1.5 type-label text-faint">Assert</p>
-        <div className="grid grid-cols-3 gap-2">
-          {ASSERTIONS.map(({ mode: target, label, icon: Icon }) => (
-            <Button
-              key={target}
-              type="button"
-              size="sm"
-              variant={mode === target ? "secondary" : "outline"}
-              aria-pressed={mode === target}
-              disabled={disabled}
-              onClick={() => send({ type: "mode", mode: mode === target ? "recording" : target })}
-            >
-              <Icon /> {label}
-            </Button>
-          ))}
+    <Panel className="divide-y">
+      <Row label="Mode">
+        <SegmentedControl
+          label="Recorder"
+          size="sm"
+          value={recording}
+          onChange={(next) => send({ type: "mode", mode: next })}
+          items={[
+            { value: "recording", label: "Recording" },
+            { value: "none", label: "Paused" },
+          ]}
+        />
+      </Row>
+      <Row label="Element">
+        {ASSERTIONS.map(({ mode: target, label }) => (
           <Button
+            key={target}
             type="button"
             size="sm"
-            variant="outline"
+            variant={mode === target ? "secondary" : "outline"}
+            aria-pressed={mode === target}
             disabled={disabled}
-            onClick={() => send({ type: "assert", kind: "url" })}
+            className="flex-1"
+            onClick={() => send({ type: "mode", mode: mode === target ? "recording" : target })}
           >
-            <Link2 /> URL
+            {label}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => send({ type: "assert", kind: "title" })}
-          >
-            <Heading /> Title
-          </Button>
-        </div>
-      </div>
-    </div>
+        ))}
+      </Row>
+      <Row label="Page">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          className="flex-1"
+          onClick={() => send({ type: "assert", kind: "url" })}
+        >
+          URL
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          className="flex-1"
+          onClick={() => send({ type: "assert", kind: "title" })}
+        >
+          Title
+        </Button>
+      </Row>
+    </Panel>
   );
 }
 
 function StepCode({ code }: { code: string }) {
   const content = useMemo(() => highlight(code, "typescript"), [code]);
-  return <code className="block font-mono type-meta break-all whitespace-pre-wrap">{content}</code>;
+  return <Truncate className="flex-1 font-mono type-meta">{content}</Truncate>;
 }
 
 /** The steps recorded so far, newest kept in view. */
@@ -112,7 +128,7 @@ export function StepList({ steps }: { steps: RecordedStep[] }) {
         <li
           key={index}
           ref={index === steps.length - 1 ? end : undefined}
-          className={cn("flex gap-3 px-3 py-2", index > 0 && "border-t")}
+          className={cn("flex h-11 items-center gap-3 px-3", index > 0 && "border-t")}
         >
           <span className="w-5 shrink-0 text-right type-meta text-faint tabular-nums">{index + 1}</span>
           <StepCode code={step.code} />
