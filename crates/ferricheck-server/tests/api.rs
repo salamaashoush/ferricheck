@@ -1257,7 +1257,8 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
 
   let definition = json!({ "projectId": project, "name": "Home", "kind": "http", "intervalSeconds": 300,
           "locations": [location], "tags": ["smoke"], "config": { "url": "https://example.com/", "method": "HEAD" },
-          "severity": "critical", "retryElsewhere": true, "retryDelaySeconds": 30, "retries": 2 });
+          "severity": "critical", "retryElsewhere": true, "retryDelaySeconds": 30, "retries": 2,
+          "runnerLabels": ["region:eu"] });
   let check = agent
     .call(
       "create_check",
@@ -1294,9 +1295,31 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   assert_eq!(updated["config"]["method"], "HEAD", "config keys merge");
   assert_eq!(updated["tags"], json!(["smoke"]));
   assert_eq!(updated["version"], 2);
-  for field in ["severity", "retryElsewhere", "retryDelaySeconds", "retries"] {
+  assert_eq!(check["runnerLabels"], json!(["region:eu"]), "{check}");
+  for field in [
+    "severity",
+    "retryElsewhere",
+    "retryDelaySeconds",
+    "retries",
+    "runnerLabels",
+  ] {
     assert_eq!(updated[field], check[field], "an update keeps {field}");
   }
+  let relabelled = agent
+    .call(
+      "update_check",
+      json!({ "id": id, "runner_labels": ["gpu", "region:eu"] }),
+    )
+    .await
+    .unwrap();
+  assert_eq!(relabelled["runnerLabels"], json!(["gpu", "region:eu"]), "{relabelled}");
+  let read = agent.call("get_check", json!({ "id": id })).await.unwrap();
+  assert_eq!(read["check"]["runnerLabels"], json!(["gpu", "region:eu"]), "{read}");
+  let unlabelled = agent
+    .call("update_check", json!({ "id": id, "runner_labels": [] }))
+    .await
+    .unwrap();
+  assert_eq!(unlabelled["runnerLabels"], json!([]));
   let stale = agent
     .call("update_check", json!({ "id": id, "version": 1, "name": "Stale" }))
     .await

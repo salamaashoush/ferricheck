@@ -415,6 +415,10 @@ pub struct UpdateCheck {
   pub tags: Option<Vec<String>>,
   /// Location ids from `list_locations`.
   pub locations: Option<Vec<String>>,
+  /// Labels a runner must carry, every one, to run the check (`gpu`,
+  /// `region:eu`); runners carry what they advertise. An empty list lets
+  /// any runner at its locations run it.
+  pub runner_labels: Option<Vec<String>>,
   /// Keys of the check's `config` to set, shaped as `create_check` describes
   /// for its kind; `null` removes a key. The kind cannot change.
   pub config: Option<Map<String, Value>>,
@@ -1278,6 +1282,7 @@ impl Mcp {
             ("runStrategy", p.run_strategy.clone().map(Value::from)),
             ("tags", p.tags.clone().map(Value::from)),
             ("locations", p.locations.clone().map(Value::from)),
+            ("runnerLabels", p.runner_labels.clone().map(Value::from)),
           ];
           for (field, value) in fields {
             if let Some(value) = value {
