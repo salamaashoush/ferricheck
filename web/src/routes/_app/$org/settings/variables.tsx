@@ -23,7 +23,7 @@ function Variables() {
   const { org } = Route.useParams();
   const { data: variables } = useSuspenseQuery(variablesQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = organization.can.includes("values.edit");
   return (
     <>
       <PageHeader

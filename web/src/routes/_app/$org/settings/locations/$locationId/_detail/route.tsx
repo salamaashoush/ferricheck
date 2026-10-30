@@ -8,7 +8,7 @@ import type { Location, QueueDepth } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationHeader, UpgradeModal, isAdmin, load, needs, plural } from "#/components/app/locations";
+import { LocationHeader, UpgradeModal, managesLocations, load, needs, plural } from "#/components/app/locations";
 import { Panel } from "#/components/app/page";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
@@ -144,7 +144,7 @@ function LocationDetail() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = isAdmin(organization);
+  const admin = managesLocations(organization);
   const manage = admin && location.private;
   const queue = useQuery({ ...locationQueueQuery(org, locationId), enabled: admin });
   const install = useQuery({ ...locationInstallQuery(org, locationId), enabled: manage });

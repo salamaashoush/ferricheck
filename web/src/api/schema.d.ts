@@ -2007,29 +2007,10 @@ export interface paths {
         head?: never;
         /**
          * Owners manage owners; admins manage everyone else. An organization
-         *     always keeps at least one owner.
+         *     always keeps at least one owner. A member's project memberships stay
+         *     whatever their role becomes.
          */
         patch: operations["organizations_update_member"];
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/members/{user}/projects": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Limits a member or viewer to some projects, or lifts the limit. Admins
-         *     and owners always reach every project.
-         */
-        put: operations["organizations_set_member_projects"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/notices/{id}": {
@@ -2127,8 +2108,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The projects the caller reaches, each with the caller's role and rights. */
         get: operations["projects_list"];
         put?: never;
+        /** Creates a project. A person who creates one becomes its admin. */
         post: operations["projects_create"];
         delete?: never;
         options?: never;
@@ -2143,7 +2126,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["projects_get_project"];
         put?: never;
         post?: never;
         /** Deletes the project's checks with it. */
@@ -2151,6 +2134,63 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["projects_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{id}/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes an API key for this project alone: a guest of the organization
+         *     holding `role` here. Its token is shown once.
+         */
+        post: operations["projects_create_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects_list_members"];
+        /**
+         * Gives a person, group or key of the organization a role in the project,
+         *     replacing the one they held here. Inviting someone new to the
+         *     organization is its admins' work.
+         */
+        put: operations["projects_put_member"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{id}/members/{member}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["projects_remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/projects/{id}/trust-policies": {
@@ -3400,6 +3440,22 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Where a principal's role in a project comes from, most decisive first. */
+        AccessSource: {
+            role: components["schemas"]["Role"];
+            /** @enum {string} */
+            kind: "organization";
+        } | {
+            /** @enum {string} */
+            kind: "membership";
+        } | {
+            name: string;
+            /** @enum {string} */
+            kind: "group";
+        } | {
+            /** @enum {string} */
+            kind: "defaultAccess";
+        };
         /** @description What an accessibility run found. */
         AccessibilityAudit: {
             /** @description The engine and its version, such as `axe-core/4.12.1`. */
@@ -3538,19 +3594,20 @@ export interface components {
             /** @description The first characters, to tell keys apart. */
             prefix: string;
             /**
-             * @description The role handlers check: the one the key was made with, or what its
+             * @description The key's organization role: the one it was made with, or what its
              *     scopes amount to.
              */
-            role: string;
+            role: components["schemas"]["Role"];
             /**
              * @description Every scope the key holds, those its role or other scopes imply
-             *     included.
+             *     included. A key made with a role holds those of the most it does in
+             *     any project.
              */
             scopes: components["schemas"]["Scope"][];
             /** @description The key was made with explicit scopes rather than a role. */
             scoped: boolean;
-            /** @description The projects the key reaches; `null` for every project. */
-            projectIds?: string[] | null;
+            /** @description The projects the key is a member of, beyond what its role reaches. */
+            projects: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -3964,6 +4021,11 @@ export interface components {
              */
             touchedAt?: string | null;
             connect?: components["schemas"]["ConnectUrl"] | null;
+            /**
+             * @description The caller may drive and end it: whoever started it, or an admin of
+             *     its project, holding the right to run sessions there.
+             */
+            drivable: boolean;
         };
         Budget: {
             metric: components["schemas"]["Metric"];
@@ -4775,6 +4837,11 @@ export interface components {
             };
             checks: components["schemas"]["DeployCheck"][];
         };
+        /**
+         * @description What everyone in the organization gets in a project unless given more.
+         * @enum {string}
+         */
+        DefaultAccess: "none" | "viewer" | "member" | "admin";
         Delivery: {
             /** Format: uuid */
             id: string;
@@ -5247,16 +5314,22 @@ export interface components {
              */
             accuracy?: number | null;
         };
+        GroupAccess: {
+            /** @description As the identity provider names it. */
+            name: string;
+            membership: components["schemas"]["Membership"];
+            /** @description How many people in the organization are in the group now. */
+            people: number;
+        };
         GroupRole: {
             /** Format: uuid */
             id: string;
             groupName: string;
-            role: string;
             /**
-             * Format: uuid
-             * @description Set: the role in this project only. Unset: the organization role.
+             * @description The organization role the group's members get. A group's role in a
+             *     project is a project membership.
              */
-            projectId?: string | null;
+            role: string;
         };
         GroupRoleInput: {
             /**
@@ -5265,8 +5338,6 @@ export interface components {
              */
             groupName: string;
             role: components["schemas"]["Role"];
-            /** Format: uuid */
-            projectId?: string | null;
         };
         /**
          * @description What a replayed archive does with a request it holds no response for.
@@ -5512,7 +5583,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             email: string;
-            role: string;
+            role: components["schemas"]["Role"];
+            /** @description The memberships the invitee holds once they accept. */
+            projects: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
             expiresAt: string;
             /** Format: date-time */
@@ -5535,6 +5608,11 @@ export interface components {
         Invite: {
             email: string;
             role: components["schemas"]["Role"];
+            /**
+             * @description Memberships the invitee holds once they accept; a guest reaches
+             *     nothing else.
+             */
+            projects?: components["schemas"]["ProjectGrant"][];
         };
         /**
          * @description How a runner separates jobs: as processes on a machine its owner
@@ -5569,21 +5647,35 @@ export interface components {
             /** @description Browser tests: the steps so far while it runs. */
             progress?: components["schemas"]["LiveStep"][] | null;
         };
+        KeyAccess: {
+            /** Format: uuid */
+            keyId: string;
+            name: string;
+            prefix: string;
+            orgRole: components["schemas"]["Role"];
+            role?: components["schemas"]["ProjectRole"] | null;
+            source?: components["schemas"]["AccessSource"] | null;
+            membership?: components["schemas"]["Membership"] | null;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+        };
         KeyCreated: {
             key: components["schemas"]["ApiKey"];
             /** @description Shown once. */
             token: string;
         };
         /**
-         * @description A key holds either a role (and every scope it implies) or explicit
-         *     scopes; with scopes, its role is what they amount to.
+         * @description A key has an organization role and, like a person, any number of
+         *     project memberships; a guest key reaches only those. Explicit scopes
+         *     limit what it may do further; without them it holds every scope its
+         *     role and memberships imply, and without a role it takes the one its
+         *     scopes amount to.
          */
         KeyInput: {
             name: string;
             role?: components["schemas"]["Role"] | null;
             scopes?: components["schemas"]["Scope"][] | null;
-            /** @description Limits the key to these projects; omit for every project. */
-            projectIds?: string[] | null;
+            projects?: components["schemas"]["ProjectGrant"][];
             /** Format: date-time */
             expiresAt?: string | null;
         };
@@ -5999,10 +6091,9 @@ export interface components {
             userId: string;
             name: string;
             email: string;
-            role: string;
-            /** @description Reaches only the projects listed in `projects`. */
-            restricted: boolean;
-            projects: components["schemas"]["ProjectRole"][];
+            role: components["schemas"]["Role"];
+            /** @description Their own memberships, in the projects the caller reaches. */
+            projects: components["schemas"]["ProjectGrant"][];
             /** @description Deactivated by the identity provider: still listed, no access. */
             suspended: boolean;
             /** @description Has a second factor enrolled. */
@@ -6010,13 +6101,26 @@ export interface components {
             /** Format: date-time */
             joinedAt: string;
         };
-        MemberProjects: {
+        /** @description Exactly one of `userId`, `groupName` and `keyId`. */
+        MemberInput: {
             /**
-             * @description The projects the member reaches and their role in each; `null` lifts
-             *     the restriction, so the member reaches every project with their
-             *     organization role.
+             * Format: uuid
+             * @description A member of the organization.
              */
-            projects?: components["schemas"]["ProjectRole"][] | null;
+            userId?: string | null;
+            /** @description An identity-provider group, as the provider names it. */
+            groupName?: string | null;
+            /**
+             * Format: uuid
+             * @description One of the organization's API keys.
+             */
+            keyId?: string | null;
+            role: components["schemas"]["ProjectRole"];
+        };
+        Membership: {
+            /** Format: uuid */
+            id: string;
+            role: components["schemas"]["ProjectRole"];
         };
         MergeOutcome: {
             branch: string;
@@ -6310,6 +6414,11 @@ export interface components {
              */
             platformAlertChannelIds: string[];
         };
+        /**
+         * @description Something a caller may do across the organization.
+         * @enum {string}
+         */
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "incidents.open" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -6340,14 +6449,17 @@ export interface components {
             slug: string;
             name: string;
             plan: string;
-            role: string;
-            /** @description The caller reaches only some projects. */
-            restricted: boolean;
+            /** @description The caller's role here. */
+            role: components["schemas"]["Role"];
+            /** @description What the caller may do across the organization. */
+            can: components["schemas"]["OrgAction"][];
             /**
              * @description Members without a second factor are refused, except in sessions from
              *     the organization's own identity provider.
              */
             requireMfa: boolean;
+            /** @description Members may create projects; admins always may. */
+            membersCreateProjects: boolean;
             /** Format: date-time */
             createdAt: string;
         };
@@ -6535,6 +6647,11 @@ export interface components {
                  */
                 touchedAt?: string | null;
                 connect?: components["schemas"]["ConnectUrl"] | null;
+                /**
+                 * @description The caller may drive and end it: whoever started it, or an admin of
+                 *     its project, holding the right to run sessions there.
+                 */
+                drivable: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -6684,6 +6801,11 @@ export interface components {
                 startedAt?: string | null;
                 /** Format: date-time */
                 endedAt?: string | null;
+                /**
+                 * @description The caller may stop or cancel it: whoever started it, or an admin of
+                 *     its project, holding the right to edit checks there.
+                 */
+                drivable: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -6772,6 +6894,18 @@ export interface components {
          * @enum {string}
          */
         Permission: "geolocation" | "notifications" | "camera" | "microphone" | "clipboard-read" | "clipboard-write" | "midi" | "midi-sysex" | "background-sync" | "ambient-light-sensor" | "accelerometer" | "gyroscope" | "magnetometer" | "payment-handler" | "storage-access" | "local-fonts" | "local-network-access" | "screen-wake-lock";
+        PersonAccess: {
+            /** Format: uuid */
+            userId: string;
+            name: string;
+            email: string;
+            orgRole: components["schemas"]["Role"];
+            role?: components["schemas"]["ProjectRole"] | null;
+            source?: components["schemas"]["AccessSource"] | null;
+            membership?: components["schemas"]["Membership"] | null;
+            /** @description Deactivated by the identity provider: no access anywhere. */
+            suspended: boolean;
+        };
         /** @description Who sent a heartbeat ping. */
         Ping: {
             method: string;
@@ -6857,22 +6991,70 @@ export interface components {
             id: string;
             slug: string;
             name: string;
+            defaultAccess: components["schemas"]["DefaultAccess"];
+            /** @description The caller's role here. */
+            role: components["schemas"]["ProjectRole"];
+            /** @description What the caller may do here. */
+            can: components["schemas"]["ProjectAction"][];
             /** Format: int64 */
             checks: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Open incidents on the project's checks.
+             */
             failing: number;
             /** Format: date-time */
             createdAt: string;
         };
+        /**
+         * @description Who reaches a project, in what role, and why. Its admins also see the
+         *     people of the organization it does not reach, to add them, every API
+         *     key, and group names the identity provider has reported.
+         */
+        ProjectAccess: {
+            /** Format: uuid */
+            projectId: string;
+            defaultAccess: components["schemas"]["DefaultAccess"];
+            people: components["schemas"]["PersonAccess"][];
+            groups: components["schemas"]["GroupAccess"][];
+            keys: components["schemas"]["KeyAccess"][];
+            /** @description Groups with no membership here yet, as suggestions. */
+            knownGroups: string[];
+        };
+        /**
+         * @description Something a caller may do inside one project.
+         * @enum {string}
+         */
+        ProjectAction: "checks.edit" | "checks.run" | "incidents.respond" | "suites.run" | "sessions.run" | "visual.review" | "values.edit" | "tunnels.edit" | "project.edit" | "access.edit" | "project.delete";
+        /** @description A role in one project. */
+        ProjectGrant: {
+            /** Format: uuid */
+            projectId: string;
+            role: components["schemas"]["ProjectRole"];
+        };
         ProjectInput: {
             name: string;
             slug?: string | null;
+            /** @description What everyone in the organization gets here; members by default. */
+            defaultAccess?: components["schemas"]["DefaultAccess"];
         };
-        ProjectRole: {
-            /** Format: uuid */
-            projectId: string;
-            role: components["schemas"]["Role"];
+        ProjectKeyInput: {
+            name: string;
+            /** @description The key's role in this project, the only one it reaches. */
+            role: components["schemas"]["ProjectRole"];
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
+        ProjectPatch: {
+            name?: string | null;
+            slug?: string | null;
+            defaultAccess?: components["schemas"]["DefaultAccess"] | null;
+        };
+        /**
+         * @description A role in one project, ordered from most to least privileged.
+         * @enum {string}
+         */
+        ProjectRole: "admin" | "member" | "viewer";
         /** @enum {string} */
         Provider: "github" | "google";
         /** @description A provider as the web app offers it. */
@@ -7118,6 +7300,11 @@ export interface components {
             startedAt?: string | null;
             /** Format: date-time */
             endedAt?: string | null;
+            /**
+             * @description The caller may stop or cancel it: whoever started it, or an admin of
+             *     its project, holding the right to edit checks there.
+             */
+            drivable: boolean;
         };
         RecordingInput: {
             /**
@@ -7308,10 +7495,11 @@ export interface components {
             confirmation?: string | null;
         };
         /**
-         * @description Ordered from most to least privileged.
+         * @description A role in an organization, ordered from most to least privileged. A
+         *     guest reaches no project by default, only those it is a member of.
          * @enum {string}
          */
-        Role: "owner" | "admin" | "member" | "viewer";
+        Role: "owner" | "admin" | "member" | "viewer" | "guest";
         RotatedSecret: {
             /** @description The new signing secret, shown this once. */
             secret: string;
@@ -8464,9 +8652,10 @@ export interface components {
             timeoutMs?: number | null;
             /**
              * Format: uuid
-             * @description Resolves secrets and variables as this project's checks would.
+             * @description Resolves secrets and variables as this project's checks would, and
+             *     belongs to it like they do.
              */
-            projectId?: string | null;
+            projectId: string;
             /**
              * Format: uuid
              * @description And as those running in this environment of the project would.
@@ -8811,6 +9000,7 @@ export interface components {
             name?: string | null;
             slug?: string | null;
             requireMfa?: boolean | null;
+            membersCreateProjects?: boolean | null;
         };
         UploadedBlobs: {
             /** @description Blobs written now. */
@@ -9158,8 +9348,11 @@ export interface components {
             role?: string | null;
             /** @description For an API key or agent: every scope it holds. */
             scopes?: components["schemas"]["Scope"][] | null;
-            /** @description For an API key or agent limited to some projects: their ids. */
-            projectIds?: string[] | null;
+            /**
+             * @description For an API key or agent: the projects it reaches and its role in
+             *     each; `null` when it reaches every one as an admin.
+             */
+            projects?: components["schemas"]["ProjectGrant"][] | null;
         };
         Window: {
             /** Format: uuid */
@@ -12803,30 +12996,6 @@ export interface operations {
             };
         };
     };
-    organizations_set_member_projects: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                user: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemberProjects"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     status_pages_update_notice: {
         parameters: {
             query?: never;
@@ -13036,6 +13205,28 @@ export interface operations {
             };
         };
     };
+    projects_get_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+        };
+    };
     projects_delete: {
         parameters: {
             query?: never;
@@ -13068,9 +13259,105 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProjectInput"];
+                "application/json": components["schemas"]["ProjectPatch"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+        };
+    };
+    projects_create_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectKeyInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyCreated"];
+                };
+            };
+        };
+    };
+    projects_list_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAccess"];
+                };
+            };
+        };
+    };
+    projects_put_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects_remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                /** @description The membership's id */
+                member: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             204: {
                 headers: {

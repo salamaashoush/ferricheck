@@ -13,7 +13,7 @@ import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { KeyValue } from "#/components/app/key-value";
-import { READ_ONLY, isAdmin, load, plural, useLocationPatch } from "#/components/app/locations";
+import { READ_ONLY, managesLocations, load, plural, useLocationPatch } from "#/components/app/locations";
 import { TimeZonePicker } from "#/components/app/maintenance-form";
 import { SettingsCard } from "#/components/app/settings";
 import { MultiSegmentedControl } from "#/components/app/toolbar";
@@ -45,7 +45,7 @@ function ScalingTab() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const readOnly = !isAdmin(organization);
+  const readOnly = !managesLocations(organization);
   return (
     <>
       <Signal org={org} location={location} />

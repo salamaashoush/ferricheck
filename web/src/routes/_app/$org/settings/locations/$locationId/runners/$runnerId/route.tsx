@@ -15,6 +15,7 @@ import {
   VersionBadge,
   canDrain,
   load,
+  managesLocations,
   useRunnerActions,
 } from "#/components/app/locations";
 import { PageHeader } from "#/components/app/page";
@@ -143,7 +144,7 @@ function RunnerPage() {
   const { data: runner } = useSuspenseQuery(runnerQuery(org, locationId, runnerId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = managesLocations(organization);
   const share = useQuery(runnerConnectionsQuery(org, locationId, runnerId)).data?.onlineShare7d;
   const install = useQuery({ ...locationInstallQuery(org, locationId), enabled: admin });
   const params = { org, locationId, runnerId };

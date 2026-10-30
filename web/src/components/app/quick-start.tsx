@@ -17,7 +17,8 @@ import { Spinner } from "#/components/ui/spinner";
 export function QuickStart({ org }: { org: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  // Only the projects the caller may make checks in.
+  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const [url, setUrl] = useState("");
   const [vitals, setVitals] = useState(true);

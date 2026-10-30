@@ -7,7 +7,7 @@ import type { Schemas } from "#/api/client";
 import {
   environmentsQuery,
   keys,
-  orgQuery,
+  projectAccessQuery,
   projectsQuery,
   secretsQuery,
   trustPoliciesQuery,
@@ -18,6 +18,7 @@ import { ValuesCard, atScope } from "#/components/app/config-values";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
+import { ProjectAccessCards } from "#/components/app/project-access";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { TrustPolicies } from "#/components/app/trust-policies";
@@ -30,7 +31,7 @@ import { Input } from "#/components/ui/input";
 export const Route = createFileRoute("/_app/$org/settings/projects/$projectId/")({
   loader: ({ context, params }) =>
     Promise.all([
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
+      context.queryClient.ensureQueryData(projectAccessQuery(params.org, params.projectId)),
       context.queryClient.ensureQueryData(variablesQuery(params.org)),
       context.queryClient.ensureQueryData(secretsQuery(params.org)),
       context.queryClient.ensureQueryData(environmentsQuery(params.org)),
@@ -239,13 +240,13 @@ function EnvironmentCard({
 function ProjectSettings() {
   const { org, projectId } = Route.useParams();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: variables } = useSuspenseQuery(variablesQuery(org));
   const { data: secrets } = useSuspenseQuery(secretsQuery(org));
   const { data: environments } = useSuspenseQuery(environmentsQuery(org));
   const [adding, setAdding] = useState(false);
   const project = projects.find((p) => p.id === projectId);
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = project?.can.includes("values.edit") ?? false;
+  const settings = project?.can.includes("project.edit") ?? false;
   const own = environments.filter((e) => e.projectId === projectId);
   const scope = { projectId, environmentId: null };
   if (!project) return null;
@@ -263,12 +264,14 @@ function ProjectSettings() {
         }
         description={
           <>
-            The values this project's checks read as <code className="font-mono type-meta">{"{{NAME}}"}</code> or{" "}
+            Who reaches the project, then the values its checks read as{" "}
+            <code className="font-mono type-meta">{"{{NAME}}"}</code> or{" "}
             <code className="font-mono type-meta">process.env.NAME</code>. A check reads each name from its own
             variables first, then its environment, then this project, then the organization.
           </>
         }
       />
+      <ProjectAccessCards org={org} project={project} />
       <ValuesCard
         id="project-values"
         org={org}
@@ -320,9 +323,9 @@ function ProjectSettings() {
       ))}
       {admin && <AddEnvironmentDialog org={org} projectId={projectId} open={adding} onOpenChange={setAdding} />}
 
-      <VisualSettingsSection org={org} projectId={projectId} admin={admin} />
+      <VisualSettingsSection org={org} projectId={projectId} admin={settings} />
 
-      <TrustPolicies org={org} projectId={projectId} environments={environments} admin={admin} />
+      <TrustPolicies org={org} projectId={projectId} environments={environments} admin={settings} />
     </>
   );
 }

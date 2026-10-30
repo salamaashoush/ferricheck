@@ -4,14 +4,14 @@ import { locationQuery, locationQueueQuery, orgQuery } from "#/api/queries";
 import { DataTable, TableNote } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
-import { isAdmin, needs, plural } from "#/components/app/locations";
+import { managesLocations, needs, plural } from "#/components/app/locations";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 
 export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/_detail/queue")({
   loader: async ({ context, params }) => {
     const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
-    if (!isAdmin(organization)) throw notFound();
+    if (!managesLocations(organization)) throw notFound();
   },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Location", "Queue") }] }),
   pendingComponent: () => <PanelSkeleton />,

@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, ssoQuery } from "#/api/queries";
+import { keys, orgQuery, ssoQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { FormSection, clearServerErrors, placeError, retireServerError, useAppForm } from "#/components/app/form";
 import { ActionBar, LeaveGuard } from "#/components/app/form-page";
@@ -20,11 +20,11 @@ import { Spinner } from "#/components/ui/spinner";
 
 type Role = Schemas["Role"];
 
-const admins = (role: string) => role === "owner" || role === "admin";
-
 export const Route = createFileRoute("/_app/$org/settings/sso/provider")({
-  loader: ({ context, params }) =>
-    admins(context.role) ? context.queryClient.ensureQueryData(ssoQuery(params.org)) : undefined,
+  loader: async ({ context, params }) => {
+    const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
+    if (organization.can.includes("sso.manage")) await context.queryClient.ensureQueryData(ssoQuery(params.org));
+  },
   staticData: { crumb: "Identity provider" },
   head: () => ({ meta: [{ title: "Identity provider · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
@@ -43,8 +43,9 @@ type ProviderValues = {
 };
 
 function IdentityProvider() {
-  const { role } = Route.useRouteContext();
-  if (!admins(role)) {
+  const { org } = Route.useParams();
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  if (!organization.can.includes("sso.manage")) {
     return (
       <>
         <PageHeader title="Identity provider" />
@@ -199,6 +200,7 @@ function ProviderForm() {
                       <SelectItem value="admin">Admin</SelectItem>
                       <SelectItem value="member">Member</SelectItem>
                       <SelectItem value="viewer">Viewer</SelectItem>
+                      <SelectItem value="guest">Guest</SelectItem>
                     </SelectContent>
                   </Select>
                 </Field>

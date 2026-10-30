@@ -4,16 +4,16 @@ import { initials } from "#/components/app/app-sidebar";
 import { Badge } from "#/components/ui/badge";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { FolderLock, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { invitationsQuery, keys, meQuery, membersQuery, projectsQuery } from "#/api/queries";
+import { invitationsQuery, keys, meQuery, membersQuery, orgQuery, projectsQuery } from "#/api/queries";
 import { StatusBadge } from "#/components/app/status";
-import { Checkbox } from "#/components/ui/checkbox";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { PageHeader } from "#/components/app/page";
-import { RadioCards } from "#/components/app/radio-cards";
+import { ProjectGrants, projectRoleText } from "#/components/app/project-grants";
+import type { Grant } from "#/components/app/project-grants";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { Timestamp } from "#/components/app/time";
@@ -38,22 +38,29 @@ export const Route = createFileRoute("/_app/$org/settings/members")({
   component: Members,
 });
 
-const ROLES: { value: Role; text: string }[] = [
-  { value: "owner", text: "Owner" },
-  { value: "admin", text: "Admin" },
-  { value: "member", text: "Member" },
-  { value: "viewer", text: "Viewer" },
+const ROLES: { value: Role; text: string; description: string }[] = [
+  {
+    value: "owner",
+    text: "Owner",
+    description: "Billing, owners and deleting the organization, besides an admin's work.",
+  },
+  { value: "admin", text: "Admin", description: "Every setting, and admin of every project." },
+  { value: "member", text: "Member", description: "Works in every project its default access opens to members." },
+  { value: "viewer", text: "Viewer", description: "Reads every project open to the organization, changes nothing." },
+  { value: "guest", text: "Guest", description: "Reaches only the projects they are added to." },
 ];
 
 function Members() {
   const { org } = Route.useParams();
-  const { role } = Route.useRouteContext();
   const { data: members } = useSuspenseQuery(membersQuery(org));
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const [limiting, setLimiting] = useState<Schemas["Member"]>();
-  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "Deleted project";
-  const admin = role === "owner" || role === "admin";
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "a project";
+  const admin = organization.can.includes("members.manage");
+  const owners = organization.can.includes("owners.manage");
+  const memberships = (grants: Grant[]) =>
+    grants.map((grant) => `${projectName(grant.projectId)} (${projectRoleText(grant.role)})`).join(", ");
   const [inviting, setInviting] = useCreateDialog();
   const invitations = useQuery({ ...invitationsQuery(org), enabled: admin });
   const invalidates = [
@@ -84,7 +91,7 @@ function Members() {
     <>
       <PageHeader
         title="Members"
-        description="Owners manage owners and billing; admins manage settings; members edit checks; viewers look."
+        description="Admins manage settings and every project; members and viewers reach projects open to the organization; guests reach only the projects they are added to. Project memberships are set on each project's Access cards."
       />
       <SettingsCard
         id="members"
@@ -120,7 +127,7 @@ function Members() {
                     <span className="truncate font-medium">{member.name}</span>
                     {member.userId === me.user.id && <span className="shrink-0 text-muted-foreground">(you)</span>}
                     {member.suspended && <StatusBadge status="suspended" className="shrink-0" />}
-                    {member.restricted && (
+                    {(member.projects.length > 0 || member.role === "guest") && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
@@ -131,8 +138,8 @@ function Members() {
                         </TooltipTrigger>
                         <TooltipContent>
                           {member.projects.length === 0
-                            ? "Restricted to no projects yet"
-                            : `Only ${member.projects.map((p) => `${projectName(p.projectId)} (${roleText(p.role)})`).join(", ")}`}
+                            ? "A guest of no project yet, so they reach nothing"
+                            : `Member of ${memberships(member.projects)}`}
                         </TooltipContent>
                       </Tooltip>
                     )}
@@ -163,7 +170,7 @@ function Members() {
                 id: "role",
                 header: "Role",
                 cell: (member) =>
-                  admin && member.userId !== me.user.id ? (
+                  admin && member.userId !== me.user.id && (owners || member.role !== "owner") ? (
                     <Select
                       value={member.role}
                       onValueChange={(value) => change.mutate({ user: member.userId, role: value as Role })}
@@ -172,7 +179,7 @@ function Members() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {ROLES.filter((r) => role === "owner" || r.value !== "owner").map((r) => (
+                        {ROLES.filter((r) => owners || r.value !== "owner").map((r) => (
                           <SelectItem key={r.value} value={r.value}>
                             {r.text}
                           </SelectItem>
@@ -191,30 +198,13 @@ function Members() {
                 cell: (member) => <Timestamp iso={member.joinedAt} className="text-muted-foreground" />,
               },
               {
-                id: "projects",
-                header: <span className="sr-only">Projects</span>,
-                align: "end",
-                cell: (member) =>
-                  admin &&
-                  (member.role === "member" || member.role === "viewer") && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Projects ${member.name} reaches`}
-                      onClick={() => setLimiting(member)}
-                    >
-                      <FolderLock /> Projects
-                    </Button>
-                  ),
-              },
-              {
                 id: "remove",
                 header: <span className="sr-only">Remove</span>,
                 width: "w-10",
                 cell: (member) => {
                   const self = member.userId === me.user.id;
                   return (
-                    (admin || self) && (
+                    ((admin && (owners || member.role !== "owner")) || self) && (
                       <ConfirmDialog
                         title={self ? "Leave this organization?" : `Remove ${member.name}?`}
                         description={
@@ -259,6 +249,16 @@ function Members() {
                 },
                 { id: "role", header: "Role", cell: (inv) => roleText(inv.role) },
                 {
+                  id: "projects",
+                  header: "Projects",
+                  hideBelow: "md",
+                  cell: (inv) => (
+                    <Truncate className="text-muted-foreground">
+                      {inv.projects.length > 0 ? memberships(inv.projects) : "None"}
+                    </Truncate>
+                  ),
+                },
+                {
                   id: "expires",
                   header: "Expires",
                   align: "end",
@@ -288,30 +288,33 @@ function Members() {
         />
       )}
 
-      {admin && <InviteDialog org={org} open={inviting} onOpenChange={setInviting} />}
-      <ProjectAccessDialog
-        org={org}
-        member={limiting}
-        projects={projects}
-        onOpenChange={(open) => !open && setLimiting(undefined)}
-      />
+      {admin && <InviteDialog org={org} projects={projects} open={inviting} onOpenChange={setInviting} />}
     </>
   );
 }
 
 function InviteDialog({
   org,
+  projects,
   open,
   onOpenChange,
 }: {
   org: string;
+  projects: Schemas["Project"][];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
+  const [grants, setGrants] = useState<Grant[]>([]);
   const invite = useAction(
-    () => unwrap(api.POST("/api/v1/orgs/{org}/invitations", { params: { path: { org } }, body: { email, role } })),
+    () =>
+      unwrap(
+        api.POST("/api/v1/orgs/{org}/invitations", {
+          params: { path: { org } },
+          body: { email, role, projects: grants },
+        }),
+      ),
     {
       success: (inv) => `Invitation sent to ${inv.email}`,
       invalidates: [[...keys.org(org), "invitations"]],
@@ -326,10 +329,12 @@ function InviteDialog({
         if (!next) {
           setEmail("");
           setRole("member");
+          setGrants([]);
         }
       }}
+      size="lg"
       title="Invite a member"
-      description="They get an email with a link that works for 7 days."
+      description="They get an email with a link that works for 7 days, and join with the role and memberships below."
       submitLabel="Send invitation"
       errorTitle="Invitation not sent"
       submitDisabled={!email.trim()}
@@ -353,9 +358,9 @@ function InviteDialog({
         </DialogField>
       </Field>
       <Field>
-        <FieldLabel>Role</FieldLabel>
+        <FieldLabel>Organization role</FieldLabel>
         <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-          <SelectTrigger aria-label="Role">
+          <SelectTrigger aria-label="Organization role">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -366,126 +371,22 @@ function InviteDialog({
             ))}
           </SelectContent>
         </Select>
-        <FieldDescription>Admins manage settings and alerts; members create and edit checks.</FieldDescription>
+        <FieldDescription>{ROLES.find((r) => r.value === role)?.description}</FieldDescription>
       </Field>
-    </FormDialog>
-  );
-}
-
-const PROJECT_ROLES: { value: Role; text: string }[] = [
-  { value: "admin", text: "Admin" },
-  { value: "member", text: "Member" },
-  { value: "viewer", text: "Viewer" },
-];
-
-function ProjectAccessDialog({
-  org,
-  member,
-  projects,
-  onOpenChange,
-}: {
-  org: string;
-  member: Schemas["Member"] | undefined;
-  projects: Schemas["Project"][];
-  onOpenChange: (open: boolean) => void;
-}) {
-  return (
-    <ProjectAccessForm key={member?.userId} org={org} member={member} projects={projects} onOpenChange={onOpenChange} />
-  );
-}
-
-function ProjectAccessForm({
-  org,
-  member,
-  projects,
-  onOpenChange,
-}: {
-  org: string;
-  member: Schemas["Member"] | undefined;
-  projects: Schemas["Project"][];
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [mode, setMode] = useState<"all" | "some">(member?.restricted ? "some" : "all");
-  const [picked, setPicked] = useState<Map<string, Role>>(
-    () => new Map(member?.projects.map((p) => [p.projectId, p.role])),
-  );
-  const save = useAction(
-    () =>
-      unwrap(
-        api.PUT("/api/v1/orgs/{org}/members/{user}/projects", {
-          params: { path: { org, user: member?.userId ?? "" } },
-          body: {
-            projects: mode === "all" ? null : [...picked].map(([projectId, role]) => ({ projectId, role })),
-          },
-        }),
-      ),
-    { success: "Project access saved", invalidates: [[...keys.org(org), "members"]], inline: true },
-  );
-  const toggle = (id: string, on: boolean) =>
-    setPicked((current) => {
-      const next = new Map(current);
-      if (on) next.set(id, member?.role === "viewer" ? "viewer" : "member");
-      else next.delete(id);
-      return next;
-    });
-  return (
-    <FormDialog
-      open={member !== undefined}
-      onOpenChange={onOpenChange}
-      title={`Projects ${member?.name ?? ""} reaches`}
-      description="Limited to some projects, they see and change only those, with the role given for each, and read organization settings without changing them."
-      submitLabel="Save access"
-      errorTitle="Project access not saved"
-      submitDisabled={mode === "some" && picked.size === 0}
-      onSubmit={() => save.mutateAsync(undefined)}
-    >
-      <RadioCards
-        legend="Reach"
-        name="project-reach"
-        value={mode}
-        onValueChange={setMode}
-        columns={2}
-        options={[
-          { value: "all", title: "Every project", description: "With their organization role." },
-          { value: "some", title: "Only some projects", description: "Picked below, each with its own role." },
-        ]}
-      />
-      {mode === "some" && (
-        <div className="flex flex-col divide-y rounded-md border">
-          {projects.map((project) => {
-            const role = picked.get(project.id);
-            return (
-              <div key={project.id} className="flex h-12 items-center gap-3 px-3">
-                <Checkbox
-                  id={`limit-${project.id}`}
-                  checked={role !== undefined}
-                  onCheckedChange={(checked) => toggle(project.id, checked === true)}
-                />
-                <label htmlFor={`limit-${project.id}`} className="flex-1 cursor-pointer truncate">
-                  {project.name}
-                </label>
-                {role !== undefined && (
-                  <Select
-                    value={role}
-                    onValueChange={(value) => setPicked((current) => new Map(current).set(project.id, value as Role))}
-                  >
-                    <SelectTrigger size="sm" aria-label={`Role in ${project.name}`} className="w-28">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PROJECT_ROLES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          {r.text}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <DialogField name="projects">
+        {() => (
+          <ProjectGrants
+            projects={projects}
+            value={grants}
+            onChange={setGrants}
+            description={
+              role === "guest"
+                ? "A guest reaches these projects and nothing else."
+                : "Optional. A membership gives more than the organization role does in that project, never less."
+            }
+          />
+        )}
+      </DialogField>
     </FormDialog>
   );
 }

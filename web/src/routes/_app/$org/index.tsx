@@ -11,6 +11,7 @@ import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { QuickStart } from "#/components/app/quick-start";
+import { useRights } from "#/hooks/use-rights";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusBadge } from "#/components/app/status";
@@ -41,6 +42,22 @@ function Overview() {
   const { data: overview } = useSuspenseQuery(overviewQuery(org));
   const { data: checks } = useSuspenseQuery(checksQuery(org));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
+  const can = useRights(org);
+
+  if (checks.length === 0 && !can.projectsWhere("checks.edit").length) {
+    return (
+      <Page>
+        <PageHeader title="Overview" />
+        <Panel>
+          <EmptyState
+            icon={Plus}
+            title="Nothing here for you yet"
+            description="You reach no project you can add checks to. A project's admins can add you to theirs."
+          />
+        </Panel>
+      </Page>
+    );
+  }
 
   if (checks.length === 0) {
     return (

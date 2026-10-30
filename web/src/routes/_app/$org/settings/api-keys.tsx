@@ -9,7 +9,8 @@ import { scopeSummary } from "#/lib/scopes";
 import type { Scope } from "#/lib/scopes";
 import { ScopePicker } from "#/components/app/scope-picker";
 import { SegmentedControl } from "#/components/app/toolbar";
-import { Checkbox } from "#/components/ui/checkbox";
+import { ProjectGrants, projectRoleText } from "#/components/app/project-grants";
+import type { Grant } from "#/components/app/project-grants";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { Errors } from "#/components/app/check-form/shared";
 import { ConfirmDialog, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
@@ -51,12 +52,19 @@ const EXPIRY = [
 
 type KeyValues = {
   name: string;
-  grant: "role" | "scopes";
   role: Schemas["Role"];
+  limit: "role" | "scopes";
   scopes: Scope[];
-  projectIds: string[];
+  projects: Grant[];
   expiry: (typeof EXPIRY)[number]["value"];
 };
+
+const KEY_ROLES: { value: Schemas["Role"]; text: string; description: string }[] = [
+  { value: "admin", text: "Admin", description: "Every setting, and admin of every project." },
+  { value: "member", text: "Member", description: "Works in every project open to members." },
+  { value: "viewer", text: "Viewer", description: "Reads every project open to the organization." },
+  { value: "guest", text: "Guest", description: "Reaches only the projects picked below." },
+];
 
 function expiresAt(expiry: KeyValues["expiry"]): string | null {
   return expiry === "never" ? null : new Date(Date.now() + Number(expiry) * 86_400_000).toISOString();
@@ -73,28 +81,28 @@ function Expiry({ iso }: { iso: string | null | undefined }) {
   return <Timestamp iso={iso} className="text-muted-foreground" />;
 }
 
-/** A key's role, or its scopes in short, and the projects it is limited to. */
+/** A key's role, its scopes in short when it has its own, and its memberships. */
 function Access({ apiKey, projectName }: { apiKey: Schemas["ApiKey"]; projectName: (id: string) => string }) {
   const shown = apiKey.scoped ? scopeSummary(apiKey.scopes) : [];
-  const label = apiKey.scoped
-    ? shown.length <= 2
-      ? shown.join(", ")
-      : `${shown.slice(0, 2).join(", ")} +${shown.length - 2}`
-    : statusLabel(apiKey.role);
-  const limited = apiKey.projectIds?.map(projectName);
+  const scopes = shown.length <= 2 ? shown.join(", ") : `${shown.slice(0, 2).join(", ")} +${shown.length - 2}`;
+  const label = apiKey.scoped ? `${statusLabel(apiKey.role)}: ${scopes}` : statusLabel(apiKey.role);
+  const memberOf = apiKey.projects.map((grant) => `${projectName(grant.projectId)} (${projectRoleText(grant.role)})`);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="block min-w-0 truncate text-muted-foreground">
           {label}
-          {limited && (
-            <span className="text-faint"> in {limited.length === 1 ? limited[0] : `${limited.length} projects`}</span>
+          {memberOf.length > 0 && (
+            <span className="text-faint">
+              {" "}
+              in {memberOf.length === 1 ? projectName(apiKey.projects[0]!.projectId) : `${memberOf.length} projects`}
+            </span>
           )}
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-72">
-        {apiKey.scoped ? apiKey.scopes.join(", ") : `Every scope a ${apiKey.role} holds`}
-        {limited ? `. Only in ${limited.join(", ")}.` : ". Every project."}
+        {apiKey.scoped ? apiKey.scopes.join(", ") : `Every scope its role and memberships hold`}
+        {memberOf.length > 0 ? `. Member of ${memberOf.join(", ")}.` : "."}
       </TooltipContent>
     </Tooltip>
   );
@@ -118,10 +126,10 @@ function CreateKeyDialog({
   const form = useAppForm({
     defaultValues: {
       name: "",
-      grant: "scopes",
       role: "member",
+      limit: "role",
       scopes: ["checks:read"],
-      projectIds: [],
+      projects: [],
       expiry: "90",
     } as KeyValues,
     listeners: { onChange: retireServerError },
@@ -129,7 +137,7 @@ function CreateKeyDialog({
       onSubmit: ({ value }) => {
         const fields: Partial<Record<keyof KeyValues, string>> = {};
         if (!value.name.trim()) fields.name = "Name the key after what uses it.";
-        if (value.grant === "scopes" && value.scopes.length === 0) fields.scopes = "Pick at least one scope.";
+        if (value.limit === "scopes" && value.scopes.length === 0) fields.scopes = "Pick at least one scope.";
         return Object.keys(fields).length > 0 ? { fields } : undefined;
       },
     },
@@ -139,8 +147,9 @@ function CreateKeyDialog({
           params: { path: { org } },
           body: {
             name: value.name,
-            ...(value.grant === "role" ? { role: value.role } : { scopes: value.scopes }),
-            projectIds: value.projectIds.length > 0 ? value.projectIds : undefined,
+            role: value.role,
+            ...(value.limit === "scopes" ? { scopes: value.scopes } : {}),
+            projects: value.projects,
             expiresAt: expiresAt(value.expiry),
           },
         }),
@@ -162,7 +171,7 @@ function CreateKeyDialog({
       description={
         token
           ? "Store it where the CI job, script or agent can read it."
-          : "A key acts in this organization only, with its scopes or role, until it expires or you revoke it."
+          : "A key acts in this organization only, with its role, memberships and scopes, until it expires or you revoke it."
       }
       submitLabel="Create key"
       errorTitle="Key not created"
@@ -174,52 +183,64 @@ function CreateKeyDialog({
       <form.AppField name="name">
         {(field) => <field.TextField label="Name" placeholder="GitHub Actions" autoComplete="off" />}
       </form.AppField>
-      <form.Field name="grant">
+      <form.Field name="role">
         {(field) => (
           <Field>
-            <FieldLabel>Access</FieldLabel>
+            <FieldLabel>Organization role</FieldLabel>
+            <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
+              <SelectTrigger aria-label="Organization role" className="sm:w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {KEY_ROLES.map((r) => (
+                  <SelectItem key={r.value} value={r.value}>
+                    {r.text}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>{KEY_ROLES.find((r) => r.value === field.state.value)?.description}</FieldDescription>
+          </Field>
+        )}
+      </form.Field>
+      <form.Field name="projects">
+        {(field) => (
+          <ProjectGrants
+            projects={projects}
+            value={field.state.value}
+            onChange={field.handleChange}
+            description="Optional. In these projects the key holds the role picked, above what its organization role gives."
+          />
+        )}
+      </form.Field>
+      <form.Field name="limit">
+        {(field) => (
+          <Field>
+            <FieldLabel>Scopes</FieldLabel>
             <SegmentedControl
-              label="Access"
+              label="Scopes"
               value={field.state.value}
               onChange={field.handleChange}
               items={[
-                { value: "scopes", label: "Scopes" },
-                { value: "role", label: "Role" },
+                { value: "role", label: "Every scope it holds" },
+                { value: "scopes", label: "Only some" },
               ]}
             />
             <FieldDescription>
               {field.state.value === "scopes"
-                ? "Only the routes and MCP tools the scopes cover; writing a resource includes reading it."
-                : "Everything the role can do, as a person with it would."}
+                ? "Only the routes and MCP tools the scopes cover, wherever its role reaches; writing includes reading."
+                : "Everything its role and memberships allow, as a person holding them would."}
             </FieldDescription>
           </Field>
         )}
       </form.Field>
-      <form.Subscribe selector={(state) => state.values.grant}>
-        {(grant) =>
-          grant === "role" ? (
-            <form.Field name="role">
-              {(field) => (
-                <Field>
-                  <FieldLabel>Role</FieldLabel>
-                  <Select value={field.state.value} onValueChange={(v) => field.handleChange(v as Schemas["Role"])}>
-                    <SelectTrigger aria-label="Role" className="sm:w-48">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="member">Member</SelectItem>
-                      <SelectItem value="viewer">Viewer</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              )}
-            </form.Field>
-          ) : (
+      <form.Subscribe selector={(state) => state.values.limit}>
+        {(limit) =>
+          limit === "scopes" && (
             <form.Field name="scopes">
               {(field) => (
                 <FieldSet data-invalid={field.state.meta.errors.length > 0 || undefined}>
-                  <FieldLegend variant="label">Scopes</FieldLegend>
+                  <FieldLegend variant="label">Allowed scopes</FieldLegend>
                   <ScopePicker value={field.state.value} onChange={field.handleChange} />
                   <Errors meta={field.state.meta} />
                 </FieldSet>
@@ -228,40 +249,6 @@ function CreateKeyDialog({
           )
         }
       </form.Subscribe>
-      {projects.length > 1 && (
-        <form.Field name="projectIds">
-          {(field) => (
-            <FieldSet>
-              <FieldLegend variant="label">Projects</FieldLegend>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {projects.map((project) => (
-                  <FieldLabel key={project.id} htmlFor={`project-${project.id}`} className="cursor-pointer">
-                    <Field orientation="horizontal">
-                      <Checkbox
-                        id={`project-${project.id}`}
-                        checked={field.state.value.includes(project.id)}
-                        onCheckedChange={(checked) =>
-                          field.handleChange(
-                            checked
-                              ? [...field.state.value, project.id]
-                              : field.state.value.filter((id) => id !== project.id),
-                          )
-                        }
-                      />
-                      <span className="flex-1 font-normal">{project.name}</span>
-                    </Field>
-                  </FieldLabel>
-                ))}
-              </div>
-              <FieldDescription>
-                {field.state.value.length === 0
-                  ? "None picked: the key reaches every project."
-                  : "The key sees and changes nothing outside these, and no organization-wide settings."}
-              </FieldDescription>
-            </FieldSet>
-          )}
-        </form.Field>
-      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <form.Field name="expiry">
           {(field) => (

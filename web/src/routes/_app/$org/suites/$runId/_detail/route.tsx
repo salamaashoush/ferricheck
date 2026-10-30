@@ -3,7 +3,7 @@ import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, orgQuery, suiteRunQuery } from "#/api/queries";
+import { keys, projectsQuery, suiteRunQuery } from "#/api/queries";
 import type { SuiteRun } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { ConfirmDialog } from "#/components/app/dialog";
@@ -20,7 +20,7 @@ import { useAction } from "#/hooks/use-action";
 import { count } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/suites/$runId/_detail")({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(orgQuery(params.org)),
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(projectsQuery(params.org)),
   pendingComponent: () => <PageSkeleton template="detail" />,
   component: SuiteRunDetail,
 });
@@ -120,7 +120,7 @@ function SuiteRunDetail() {
   const { org, runId } = Route.useParams();
   const queryClient = useQueryClient();
   const { data: run } = useSuspenseQuery(suiteRunQuery(org, runId));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const running = run.status === "running";
   const cancel = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/suite-runs/{id}/cancel", { params: { path: { org, id: runId } } })),
@@ -148,7 +148,7 @@ function SuiteRunDetail() {
         ]}
         actions={
           running &&
-          organization.role !== "viewer" && (
+          projects.some((p) => p.id === run.projectId && p.can.includes("suites.run")) && (
             <ConfirmDialog
               title="Cancel this suite run?"
               description="No more tests are handed out, and the workers running some stop at once. The run ends without a verdict."

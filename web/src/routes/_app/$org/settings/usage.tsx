@@ -6,7 +6,7 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { meteredUsageQuery, usageQuery } from "#/api/queries";
+import { meteredUsageQuery, orgQuery, usageQuery } from "#/api/queries";
 import { ChartLegend, UsageChart, usageLegend } from "#/components/app/charts";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
@@ -57,7 +57,7 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
 }
 
 function Billing({ org, usage }: { org: string; usage: Schemas["Usage"] }) {
-  const { role } = Route.useRouteContext();
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { billing } = Route.useSearch();
   const go = useAction(
     (target: "checkout" | "portal") =>
@@ -69,7 +69,7 @@ function Billing({ org, usage }: { org: string; usage: Schemas["Usage"] }) {
     { onSuccess: (redirect) => window.location.assign(redirect.url) },
   );
   if (!usage.billingConfigured) return null;
-  const owner = role === "owner";
+  const owner = organization.can.includes("billing.manage");
   return (
     <SettingsCard
       title={`${statusLabel(usage.plan)} plan`}

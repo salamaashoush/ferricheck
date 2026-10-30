@@ -6,7 +6,15 @@ import { locationQuery, orgQuery, runnersQuery } from "#/api/queries";
 import type { Runner } from "#/api/queries";
 import { DataTable, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { isAdmin, ONLINE_RULE, RunnerMenu, RunnerStatus, VersionBadge, load, plural } from "#/components/app/locations";
+import {
+  managesLocations,
+  ONLINE_RULE,
+  RunnerMenu,
+  RunnerStatus,
+  VersionBadge,
+  load,
+  plural,
+} from "#/components/app/locations";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { Panel } from "#/components/app/page";
 import { Timestamp } from "#/components/app/time";
@@ -28,7 +36,7 @@ function Runners() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = isAdmin(organization);
+  const admin = managesLocations(organization);
   const runners = useQuery({ ...runnersQuery(org, locationId), enabled: admin && location.private });
   const active = (runners.data ?? []).filter((runner) => !runner.revokedAt);
   const online = active.filter((runner) => runner.online).length;

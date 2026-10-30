@@ -1,7 +1,7 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { api, unwrap } from "#/api/client";
-import { keys, orgQuery, suiteRunQuery, visualComparisonsQuery, visualSettingsQuery } from "#/api/queries";
+import { keys, projectsQuery, suiteRunQuery, visualComparisonsQuery, visualSettingsQuery } from "#/api/queries";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { suiteRunName } from "#/components/app/suites";
@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_app/$org/suites/$runId/visual")({
   loader: async ({ context, params }) => {
     const [run] = await Promise.all([
       context.queryClient.ensureQueryData(suiteRunQuery(params.org, params.runId)),
-      context.queryClient.ensureQueryData(orgQuery(params.org)),
+      context.queryClient.ensureQueryData(projectsQuery(params.org)),
       context.queryClient.ensureQueryData(visualComparisonsQuery(params.org, { suiteRun: params.runId })),
     ]);
     await context.queryClient.ensureQueryData(visualSettingsQuery(params.org, run.projectId));
@@ -33,10 +33,11 @@ function SuiteVisualReview() {
   const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
   const { data: run } = useSuspenseQuery(suiteRunQuery(org, runId));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: settings } = useSuspenseQuery(visualSettingsQuery(org, run.projectId));
   const branch = run.ci.branch ?? settings.branch;
   const mergeable = settings.baselines === "managed" && branch !== settings.branch;
+  const canReview = projects.some((p) => p.id === run.projectId && p.can.includes("visual.review"));
   const merge = useAction(
     () =>
       unwrap(
@@ -69,7 +70,7 @@ function SuiteVisualReview() {
       ]}
       actions={
         mergeable &&
-        organization.role !== "viewer" && (
+        canReview && (
           <ConfirmDialog
             title={`Merge ${branch}'s baselines into ${settings.branch}?`}
             description={`Every baseline approved on ${branch} replaces ${settings.branch}'s for the same screenshot, and ${branch} is left with none. Do this once the branch is merged.`}
@@ -83,7 +84,7 @@ function SuiteVisualReview() {
           </ConfirmDialog>
         )
       }
-      canReview={organization.role !== "viewer"}
+      canReview={canReview}
       defaultBranch={settings.branch}
       search={search}
       onSearch={(next) => void navigate({ search: (previous) => ({ ...previous, ...next }), replace: true })}

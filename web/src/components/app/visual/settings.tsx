@@ -66,7 +66,7 @@ export function VisualSettingsSection({ org, projectId, admin }: { org: string; 
       id="visual"
       title="Visual testing"
       description="How toHaveScreenshot comparisons in this project's suites are judged and approved. Browser checks always keep their baselines here."
-      hint={admin ? undefined : "Only owners and admins can change this."}
+      hint={admin ? undefined : "Only this project's admins can change this."}
       readOnly={!admin}
       save={{
         dirty: changed,

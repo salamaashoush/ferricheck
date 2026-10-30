@@ -47,6 +47,13 @@ export const projectsQuery = (org: string) =>
     staleTime: 30_000,
   });
 
+/** Who reaches a project, in what role and why. */
+export const projectAccessQuery = (org: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "projects", id, "members"],
+    queryFn: () => load(api.GET("/api/v1/orgs/{org}/projects/{id}/members", { params: { path: { org, id } } })),
+  });
+
 export const locationsQuery = (org: string) =>
   queryOptions({
     queryKey: [...keys.org(org), "locations"],

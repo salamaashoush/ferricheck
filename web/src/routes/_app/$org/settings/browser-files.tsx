@@ -281,6 +281,7 @@ function BrowserFiles() {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [adding, setAdding] = useState(false);
   const [replacing, setReplacing] = useState<BrowserFile>();
+  const editable = projects.filter((p) => p.can.includes("values.edit"));
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/browser-files/{id}", { params: { path: { org, id } } })),
     { success: "File deleted", invalidates: [[...keys.org(org), "browser-files"]], inline: true },
@@ -298,9 +299,11 @@ function BrowserFiles() {
         title="Files"
         description="Checks of a project refer to its files by name, under Starting state."
         headerActions={
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus /> Add file
-          </Button>
+          editable.length > 0 && (
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <Plus /> Add file
+            </Button>
+          )
         }
         hint={`${files.length} ${files.length === 1 ? "file" : "files"}`}
         list={
@@ -393,33 +396,34 @@ function BrowserFiles() {
                 id: "actions",
                 header: <span className="sr-only">Actions</span>,
                 align: "end",
-                cell: (file) => (
-                  <div className="flex justify-end gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => setReplacing(file)}>
-                      Replace
-                    </Button>
-                    <ConfirmDialog
-                      title={`Delete ${file.name}?`}
-                      description={
-                        file.usedBy.length > 0
-                          ? `${file.usedBy.map((c) => c.name).join(", ")} still ${file.usedBy.length === 1 ? "uses" : "use"} it, so it cannot be deleted until they point elsewhere.`
-                          : "Its content is gone for good; add it again to use it."
-                      }
-                      action="Delete file"
-                      onConfirm={() => remove.mutateAsync(file.id)}
-                    >
-                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${file.name}`}>
-                        <Trash2 />
+                cell: (file) =>
+                  editable.some((p) => p.id === file.projectId) && (
+                    <div className="flex justify-end gap-1">
+                      <Button variant="ghost" size="sm" onClick={() => setReplacing(file)}>
+                        Replace
                       </Button>
-                    </ConfirmDialog>
-                  </div>
-                ),
+                      <ConfirmDialog
+                        title={`Delete ${file.name}?`}
+                        description={
+                          file.usedBy.length > 0
+                            ? `${file.usedBy.map((c) => c.name).join(", ")} still ${file.usedBy.length === 1 ? "uses" : "use"} it, so it cannot be deleted until they point elsewhere.`
+                            : "Its content is gone for good; add it again to use it."
+                        }
+                        action="Delete file"
+                        onConfirm={() => remove.mutateAsync(file.id)}
+                      >
+                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${file.name}`}>
+                          <Trash2 />
+                        </Button>
+                      </ConfirmDialog>
+                    </div>
+                  ),
               },
             ]}
           />
         }
       />
-      <AddFileDialog org={org} projects={projects} open={adding} onOpenChange={setAdding} />
+      <AddFileDialog org={org} projects={editable} open={adding} onOpenChange={setAdding} />
       <ReplaceFileDialog org={org} file={replacing} onOpenChange={(open) => !open && setReplacing(undefined)} />
     </>
   );

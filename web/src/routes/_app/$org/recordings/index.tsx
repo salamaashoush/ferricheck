@@ -39,7 +39,8 @@ function Recordings() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  // Only the projects the caller may make checks in.
+  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const recordings = useInfiniteQuery(recordingsQuery(org));
   const rows = recordings.data?.pages.flatMap((page) => page.items);

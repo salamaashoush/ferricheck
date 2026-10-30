@@ -5,6 +5,7 @@ import { api, unwrap } from "#/api/client";
 import { keys } from "#/api/queries";
 import type { Check } from "#/api/queries";
 import { useAction } from "#/hooks/use-action";
+import { useRights } from "#/hooks/use-rights";
 import { ConfirmDialog } from "#/components/app/dialog";
 import { Button } from "#/components/ui/button";
 import {
@@ -45,11 +46,14 @@ export function useCheckActions(org: string, check: Check) {
 }
 
 export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check; onDeleted?: () => void }) {
-  const navigate = useNavigate();
-  const { runNow, toggle, mute, muteFromDialog, remove, duplicate } = useCheckActions(org, check);
+  const { runNow, muteFromDialog, remove } = useCheckActions(org, check);
   const [confirm, setConfirm] = useState(false);
   const [muting, setMuting] = useState(false);
   const muted = check.mutedUntil && new Date(check.mutedUntil) > new Date();
+  const can = useRights(org);
+  const run = check.kind !== "heartbeat" && can.project(check.projectId, "checks.run");
+  const edit = can.project(check.projectId, "checks.edit");
+  if (!run && !edit) return null;
   return (
     <>
       <DropdownMenu>
@@ -59,42 +63,20 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
-          {check.kind !== "heartbeat" && (
+          {run && (
             <DropdownMenuItem onSelect={() => runNow.mutate(undefined)}>
               <Zap /> Run now
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            onSelect={() => navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: check.id } })}
-          >
-            <Pencil /> Edit
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() =>
-              duplicate.mutate(undefined, {
-                onSuccess: (copy) =>
-                  void navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: copy.id } }),
-              })
-            }
-          >
-            <Copy /> Duplicate
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => toggle.mutate(undefined)}>
-            {check.enabled ? <Pause /> : <Play />} {check.enabled ? "Pause" : "Resume"}
-          </DropdownMenuItem>
-          {muted ? (
-            <DropdownMenuItem onSelect={() => mute.mutate({ until: null })}>
-              <BellOff /> Unmute alerts
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onSelect={() => setMuting(true)}>
-              <BellOff /> Mute alerts…
-            </DropdownMenuItem>
+          {edit && (
+            <CheckEditItems
+              org={org}
+              check={check}
+              muted={Boolean(muted)}
+              onMute={() => setMuting(true)}
+              onDelete={() => setConfirm(true)}
+            />
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => setConfirm(true)}>
-            <Trash2 /> Delete
-          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <MuteDialog
@@ -114,6 +96,58 @@ export function CheckMenu({ org, check, onDeleted }: { org: string; check: Check
           onDeleted?.();
         }}
       />
+    </>
+  );
+}
+
+/** The menu's entries for changing the check, for a caller who may. */
+function CheckEditItems({
+  org,
+  check,
+  muted,
+  onMute,
+  onDelete,
+}: {
+  org: string;
+  check: Check;
+  muted: boolean;
+  onMute: () => void;
+  onDelete: () => void;
+}) {
+  const navigate = useNavigate();
+  const { toggle, mute, duplicate } = useCheckActions(org, check);
+  return (
+    <>
+      <DropdownMenuItem
+        onSelect={() => navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: check.id } })}
+      >
+        <Pencil /> Edit
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onSelect={() =>
+          duplicate.mutate(undefined, {
+            onSuccess: (copy) => void navigate({ to: "/$org/checks/$checkId/edit", params: { org, checkId: copy.id } }),
+          })
+        }
+      >
+        <Copy /> Duplicate
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => toggle.mutate(undefined)}>
+        {check.enabled ? <Pause /> : <Play />} {check.enabled ? "Pause" : "Resume"}
+      </DropdownMenuItem>
+      {muted ? (
+        <DropdownMenuItem onSelect={() => mute.mutate({ until: null })}>
+          <BellOff /> Unmute alerts
+        </DropdownMenuItem>
+      ) : (
+        <DropdownMenuItem onSelect={onMute}>
+          <BellOff /> Mute alerts…
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+        <Trash2 /> Delete
+      </DropdownMenuItem>
     </>
   );
 }

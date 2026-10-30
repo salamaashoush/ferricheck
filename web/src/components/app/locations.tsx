@@ -190,9 +190,9 @@ export function needs(row: QueueDepth): string {
 
 export const READ_ONLY = "Only owners and admins can change this.";
 
-/** Who may change a location: owners and admins of an unrestricted organization. */
-export function isAdmin(organization: { restricted: boolean; role: string }): boolean {
-  return !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+/** Whether the caller may change locations and their runners, as the API says. */
+export function managesLocations(organization: { can: string[] }): boolean {
+  return organization.can.includes("locations.manage");
 }
 
 export function useLocationPatch(org: string, location: Location, success: string) {

@@ -54,7 +54,8 @@ function NewCheck() {
   const recording = useQuery({ ...recordingQuery(org, recordingId ?? ""), enabled: Boolean(recordingId) }).data;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  // Only the projects the caller may make checks in.
+  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const kind: CheckKind | undefined = draftId || recordingId ? "browser" : chosen;
 

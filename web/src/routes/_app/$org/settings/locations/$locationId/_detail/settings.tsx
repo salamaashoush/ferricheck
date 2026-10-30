@@ -5,7 +5,7 @@ import { api, unwrap } from "#/api/client";
 import { keys, locationQuery, orgQuery, secretsQuery } from "#/api/queries";
 import type { Location } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
-import { READ_ONLY, isAdmin, useLocationPatch } from "#/components/app/locations";
+import { READ_ONLY, managesLocations, useLocationPatch } from "#/components/app/locations";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { TlsFields } from "#/components/app/tls-fields";
@@ -286,7 +286,7 @@ function LocationSettings() {
   const { org, locationId } = Route.useParams();
   const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = isAdmin(organization);
+  const admin = managesLocations(organization);
   const readOnly = !admin || !location.private;
   return (
     <>

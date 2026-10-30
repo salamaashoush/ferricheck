@@ -15,6 +15,7 @@ import {
 import type { Check } from "#/api/queries";
 import type { Schemas } from "#/api/client";
 import { CheckMenu, useCheckActions } from "#/components/app/check-actions";
+import { useRights } from "#/hooks/use-rights";
 import {
   ChartLegend,
   LatencyChart,
@@ -93,6 +94,7 @@ function CheckDetail() {
   const visual = useQuery({ ...visualComparisonsQuery(org, { check: checkId }), enabled: check.kind === "browser" });
   const unreviewed = visual.data?.summary.unreviewed ?? 0;
   const { runNow } = useCheckActions(org, check);
+  const can = useRights(org);
   const environment = useQuery({ ...environmentsQuery(org), enabled: Boolean(check.environmentId) }).data?.find(
     (e) => e.id === check.environmentId,
   );
@@ -139,16 +141,18 @@ function CheckDetail() {
         ]}
         actions={
           <>
-            {check.kind !== "heartbeat" && (
+            {check.kind !== "heartbeat" && can.project(check.projectId, "checks.run") && (
               <Button variant="outline" onClick={() => runNow.mutate(undefined)} disabled={runNow.isPending}>
                 <Zap /> Run now
               </Button>
             )}
-            <Button variant="outline" asChild>
-              <Link to="/$org/checks/$checkId/edit" params={{ org, checkId }}>
-                <Pencil /> Edit
-              </Link>
-            </Button>
+            {can.project(check.projectId, "checks.edit") && (
+              <Button variant="outline" asChild>
+                <Link to="/$org/checks/$checkId/edit" params={{ org, checkId }}>
+                  <Pencil /> Edit
+                </Link>
+              </Button>
+            )}
             <CheckMenu
               org={org}
               check={check}

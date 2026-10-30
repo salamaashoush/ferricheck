@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { orgQuery, tunnelQuery } from "#/api/queries";
+import { projectsQuery, tunnelQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
 import { SettingsCard } from "#/components/app/settings";
@@ -15,8 +15,8 @@ export const Route = createFileRoute("/_app/$org/settings/tunnels/$tunnelId/allo
 function AllowlistTab() {
   const { org, tunnelId } = Route.useParams();
   const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const admin = projects.find((p) => p.id === tunnel.projectId)?.can.includes("tunnels.edit") ?? false;
   if (admin && !tunnel.closedAt) return <Allowlist org={org} tunnel={tunnel} />;
   return (
     <SettingsCard id="allowlist" title="Allowed hosts and ports" description="What jobs may reach through the tunnel.">

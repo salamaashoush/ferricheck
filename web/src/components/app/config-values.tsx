@@ -266,7 +266,7 @@ export function ValuesCard({
         id={id}
         title={title}
         description={description}
-        hint={canEdit ? undefined : "Only owners and admins can change these."}
+        hint={canEdit ? undefined : "Only admins can change these."}
         headerActions={
           (canEdit || actions) && (
             <>

@@ -192,7 +192,7 @@ function Data() {
   const { org } = Route.useParams();
   const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = organization.role === "owner" || organization.role === "admin";
+  const admin = organization.can.includes("organization.edit");
   return (
     <>
       <PageHeader

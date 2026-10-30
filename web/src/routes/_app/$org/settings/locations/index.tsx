@@ -10,7 +10,7 @@ import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
 import { FilterBar } from "#/components/app/filter-bar";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { LocationStatus, NewLocationDialog, plural } from "#/components/app/locations";
+import { LocationStatus, NewLocationDialog, managesLocations, plural } from "#/components/app/locations";
 import { PageHeader } from "#/components/app/page";
 import { SettingsCard } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
@@ -164,7 +164,7 @@ function Locations() {
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = managesLocations(organization);
   const [creating, setCreating] = useCreateDialog();
   const shared = locations.filter((l) => !l.private);
   const own = locations.filter((l) => l.private);

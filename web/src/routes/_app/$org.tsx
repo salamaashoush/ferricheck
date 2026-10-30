@@ -3,6 +3,7 @@ import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import { orgQuery, projectsQuery } from "#/api/queries";
 import { useLiveEvents } from "#/hooks/use-live-events";
 import { AppSidebar } from "#/components/app/app-sidebar";
 import { inSettings } from "#/components/app/settings-nav";
@@ -22,8 +23,14 @@ export const Route = createFileRoute("/_app/$org")({
     const membership = context.me.organizations.find((o) => o.slug === params.org);
     if (!membership && !context.me.user.isStaff) throw notFound();
     const sidebarOpen = !/(?:^|;\s*)sidebar_state=false/.test(sidebarCookie());
-    return { role: membership?.role ?? "viewer", sidebarOpen };
+    return { sidebarOpen };
   },
+  // Every page reads the caller's rights from these.
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(orgQuery(params.org)),
+      context.queryClient.ensureQueryData(projectsQuery(params.org)),
+    ]),
   component: OrgLayout,
 });
 
@@ -39,7 +46,7 @@ function useBackPath(org: string) {
 
 function OrgLayout() {
   const { org } = Route.useParams();
-  const { me, role, sidebarOpen } = Route.useRouteContext();
+  const { me, sidebarOpen } = Route.useRouteContext();
   const live = useLiveEvents(org);
   const back = useBackPath(org);
   return (
@@ -53,7 +60,7 @@ function OrgLayout() {
       </a>
       <AppSidebar me={me} org={org} back={back} />
       <SidebarInset className="min-w-0">
-        <TopBar org={org} role={role} live={live} />
+        <TopBar org={org} live={live} />
         <div id="main" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </div>

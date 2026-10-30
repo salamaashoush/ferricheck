@@ -169,12 +169,11 @@ function Tunnels() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const project = projects.find((p) => p.id === search.project) ?? projects[0];
   const projectId = project?.id ?? "";
   const ended = search.ended ?? false;
   const tunnels = useQuery({ ...tunnelsQuery(org, projectId, ended), enabled: Boolean(projectId) });
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
+  const admin = project?.can.includes("tunnels.edit") ?? false;
   const [creating, setCreating] = useCreateDialog();
   const own = tunnels.data?.filter((tunnel) => !tunnel.ephemeral);
   const runs = tunnels.data?.filter((tunnel) => tunnel.ephemeral);
@@ -208,7 +207,7 @@ function Tunnels() {
         id="tunnels"
         title="Tunnels"
         description={`The tunnels checks and sessions in ${project?.name ?? "the project"} can go through.`}
-        hint={admin ? undefined : "Only owners and admins can create and change tunnels."}
+        hint={admin ? undefined : "Only this project's admins can create and change its tunnels."}
         headerActions={
           admin && (
             <Button size="sm" onClick={() => setCreating(true)}>

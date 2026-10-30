@@ -6,7 +6,7 @@ import { Globe, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { domainsQuery, groupRolesQuery, keys, projectsQuery, scimTokensQuery, ssoQuery } from "#/api/queries";
+import { domainsQuery, groupRolesQuery, keys, orgQuery, scimTokensQuery, ssoQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { ConfirmDialog, DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
@@ -20,33 +20,32 @@ import { StatusBadge, statusLabel } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
-import { Field, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 
 type Role = Schemas["Role"];
 
-const admins = (role: string) => role === "owner" || role === "admin";
-
 export const Route = createFileRoute("/_app/$org/settings/sso/")({
-  loader: ({ context, params }) =>
-    admins(context.role)
-      ? Promise.all([
-          context.queryClient.ensureQueryData(ssoQuery(params.org)),
-          context.queryClient.ensureQueryData(domainsQuery(params.org)),
-          context.queryClient.ensureQueryData(groupRolesQuery(params.org)),
-          context.queryClient.ensureQueryData(scimTokensQuery(params.org)),
-          context.queryClient.ensureQueryData(projectsQuery(params.org)),
-        ])
-      : undefined,
+  loader: async ({ context, params }) => {
+    const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
+    if (!organization.can.includes("sso.manage")) return;
+    await Promise.all([
+      context.queryClient.ensureQueryData(ssoQuery(params.org)),
+      context.queryClient.ensureQueryData(domainsQuery(params.org)),
+      context.queryClient.ensureQueryData(groupRolesQuery(params.org)),
+      context.queryClient.ensureQueryData(scimTokensQuery(params.org)),
+    ]);
+  },
   head: () => ({ meta: [{ title: "Single sign-on · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: SingleSignOn,
 });
 
 function SingleSignOn() {
-  const { role } = Route.useRouteContext();
-  if (!admins(role)) {
+  const { org } = Route.useParams();
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  if (!organization.can.includes("sso.manage")) {
     return (
       <>
         <PageHeader title="Single sign-on" />
@@ -320,24 +319,21 @@ function Domains() {
 
 function MapGroupDialog({
   org,
-  projects,
   open,
   onOpenChange,
 }: {
   org: string;
-  projects: Schemas["Project"][];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [group, setGroup] = useState("");
   const [role, setRole] = useState<Role>("member");
-  const [project, setProject] = useState("organization");
   const add = useAction(
     () =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/group-roles", {
           params: { path: { org } },
-          body: { groupName: group.trim(), role, projectId: project === "organization" ? null : project },
+          body: { groupName: group.trim(), role },
         }),
       ),
     { success: "Group mapped", invalidates: [[...keys.org(org), "group-roles"]], inline: true },
@@ -350,7 +346,6 @@ function MapGroupDialog({
         if (!next) {
           setGroup("");
           setRole("member");
-          setProject("organization");
         }
       }}
       title="Map a group"
@@ -377,37 +372,23 @@ function MapGroupDialog({
           )}
         </DialogField>
       </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field>
-          <FieldLabel>Role</FieldLabel>
-          <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-            <SelectTrigger aria-label="Role">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="admin">Admin</SelectItem>
-              <SelectItem value="member">Member</SelectItem>
-              <SelectItem value="viewer">Viewer</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field>
-          <FieldLabel>Where the role applies</FieldLabel>
-          <Select value={project} onValueChange={setProject}>
-            <SelectTrigger aria-label="Where the role applies">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="organization">Whole organization</SelectItem>
-              {projects.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name} only
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      </div>
+      <Field>
+        <FieldLabel>Organization role</FieldLabel>
+        <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+          <SelectTrigger aria-label="Organization role">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="admin">Admin</SelectItem>
+            <SelectItem value="member">Member</SelectItem>
+            <SelectItem value="viewer">Viewer</SelectItem>
+            <SelectItem value="guest">Guest</SelectItem>
+          </SelectContent>
+        </Select>
+        <FieldDescription>
+          A group&apos;s role in one project is a membership there, added from the project&apos;s Access card.
+        </FieldDescription>
+      </Field>
     </FormDialog>
   );
 }
@@ -415,20 +396,17 @@ function MapGroupDialog({
 function GroupRoles() {
   const { org } = Route.useParams();
   const { data: mappings } = useSuspenseQuery(groupRolesQuery(org));
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [adding, setAdding] = useState(false);
   const remove = useAction(
     (id: string) => unwrap(api.DELETE("/api/v1/orgs/{org}/group-roles/{id}", { params: { path: { org, id } } })),
     { success: "Mapping removed", invalidates: [[...keys.org(org), "group-roles"]] },
   );
-  const projectName = (id?: string | null) =>
-    id ? (projects.find((p) => p.id === id)?.name ?? "Deleted project") : "Whole organization";
   return (
     <>
       <SettingsCard
         id="groups"
         title="Group roles"
-        description="Your provider's groups decide each member's role: the highest organization role any of their groups grants, else the project roles, else the default role. Changes apply at each member's next sign-in or provisioning update; owners are left alone."
+        description="Your provider's groups decide each member's organization role: the highest any of their groups grants; else guest, when one of their groups is a member of a project; else the default role. Changes apply at each member's next sign-in or provisioning update; owners are left alone."
         headerActions={
           <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
             <Plus /> Map group
@@ -461,12 +439,6 @@ function GroupRoles() {
                 cell: (m) => <span className="text-muted-foreground">{statusLabel(m.role)}</span>,
               },
               {
-                id: "where",
-                header: "In",
-                hideBelow: "sm",
-                cell: (m) => <span className="truncate text-muted-foreground">{projectName(m.projectId)}</span>,
-              },
-              {
                 id: "remove",
                 header: <span className="sr-only">Remove</span>,
                 width: "w-10",
@@ -485,7 +457,7 @@ function GroupRoles() {
           />
         }
       />
-      <MapGroupDialog org={org} projects={projects} open={adding} onOpenChange={setAdding} />
+      <MapGroupDialog org={org} open={adding} onOpenChange={setAdding} />
     </>
   );
 }

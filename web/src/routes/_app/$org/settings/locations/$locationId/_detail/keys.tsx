@@ -9,7 +9,7 @@ import { DataTable } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { ConfirmDialog, DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
-import { isAdmin, keyExpired, keySuffix, plural } from "#/components/app/locations";
+import { managesLocations, keyExpired, keySuffix, plural } from "#/components/app/locations";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -34,7 +34,7 @@ export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/
       context.queryClient.ensureQueryData(locationQuery(params.org, params.locationId)),
     ]);
     // Keys belong to private locations, and only owners and admins see them.
-    if (!location.private || !isAdmin(organization)) throw notFound();
+    if (!location.private || !managesLocations(organization)) throw notFound();
   },
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Location", "Keys") }] }),
   pendingComponent: () => <PanelSkeleton />,

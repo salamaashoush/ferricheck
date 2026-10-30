@@ -124,7 +124,8 @@ export function CheckForm({
   /** Offered beside a browser check's script: record one instead of writing it. */
   recordAction?: ReactNode;
 }) {
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  // Only the projects the caller may make checks in.
+  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const secrets = useQuery(secretsQuery(org)).data;
   const variables = useQuery(variablesQuery(org)).data;

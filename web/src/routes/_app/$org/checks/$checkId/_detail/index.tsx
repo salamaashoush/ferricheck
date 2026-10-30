@@ -7,6 +7,7 @@ import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-t
 import { EmptyState } from "#/components/app/empty-state";
 import { RunsTable } from "#/components/app/runs-table";
 import { SegmentedControl } from "#/components/app/toolbar";
+import { useRights } from "#/hooks/use-rights";
 
 export const Route = createFileRoute("/_app/$org/checks/$checkId/_detail/")({
   validateSearch: z.object({ runs: z.enum(["all", "failures", "flaky"]).default("all") }),
@@ -24,6 +25,7 @@ function RunsTab() {
   const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
   const runs = useInfiniteQuery(checkRunsQuery(org, checkId, filter));
   const locationName = new Map(locations.map((l) => [l.id, l.name]));
+  const runnable = useRights(org).project(check.projectId, "checks.run");
   return (
     <>
       <PanelToolbar description="Every result, newest first. A run opens with what failed and the evidence for it.">
@@ -64,7 +66,9 @@ function RunsTab() {
                   ? "No run has needed a retry to pass."
                   : check.kind === "heartbeat"
                     ? "A run is recorded each time the job pings, or misses its deadline."
-                    : "The first run starts within one interval, or now with Run now."
+                    : runnable
+                      ? "The first run starts within one interval, or now with Run now."
+                      : "The first run starts within one interval."
             }
           />
         }

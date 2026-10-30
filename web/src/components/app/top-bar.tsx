@@ -25,6 +25,7 @@ import {
 import { Separator } from "#/components/ui/separator";
 import { SidebarTrigger } from "#/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
+import { useRights } from "#/hooks/use-rights";
 
 /**
  * Breadcrumbs come from the matched routes: a section route names itself in
@@ -42,12 +43,20 @@ function useCrumbs() {
   });
 }
 
-type Role = "owner" | "admin" | "member" | "viewer" | string;
-
-/** One menu for making anything: pages for long forms, a list page's dialog for short ones. */
-function CreateMenu({ org, role }: { org: string; role: Role }) {
+/**
+ * One menu for making anything: pages for long forms, a list page's dialog
+ * for short ones. It offers only what the caller may make, and shows not at
+ * all when that is nothing.
+ */
+function CreateMenu({ org }: { org: string }) {
   const navigate = useNavigate();
-  const admin = role === "owner" || role === "admin";
+  const can = useRights(org);
+  const checks = can.projectsWhere("checks.edit").length > 0;
+  const incidents = can.org("incidents.open") || can.projectsWhere("incidents.respond").length > 0;
+  const monitoring = checks || incidents;
+  const communicate = can.org("status_pages.edit") || can.org("alerts.edit");
+  const organization = can.org("members.manage") || can.org("keys.manage");
+  if (!monitoring && !communicate && !organization) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -59,55 +68,81 @@ function CreateMenu({ org, role }: { org: string; role: Role }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuLabel className="type-label text-faint">Monitoring</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => navigate({ to: "/$org/checks/new", params: { org } })}>
-          <ListChecks />
-          Check
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => navigate({ to: "/$org/incidents", params: { org }, search: { create: true } })}
-        >
-          <CircleAlert />
-          Incident…
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => navigate({ to: "/$org/drafts", params: { org }, search: { create: true } })}>
-          <Sparkles />
-          AI draft…
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => navigate({ to: "/$org/recordings", params: { org }, search: { create: true } })}
-        >
-          <Video />
-          Recording…
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel className="type-label text-faint">Communicate</DropdownMenuLabel>
-        <DropdownMenuItem
-          onSelect={() => navigate({ to: "/$org/status-pages", params: { org }, search: { create: true } })}
-        >
-          <Megaphone />
-          Status page…
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => navigate({ to: "/$org/maintenance/new", params: { org } })}>
-          <CalendarClock />
-          Maintenance window
-        </DropdownMenuItem>
-        {admin && (
+        {monitoring && (
           <>
-            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="type-label text-faint">Monitoring</DropdownMenuLabel>
+            {checks && (
+              <DropdownMenuItem onSelect={() => navigate({ to: "/$org/checks/new", params: { org } })}>
+                <ListChecks />
+                Check
+              </DropdownMenuItem>
+            )}
+            {incidents && (
+              <DropdownMenuItem
+                onSelect={() => navigate({ to: "/$org/incidents", params: { org }, search: { create: true } })}
+              >
+                <CircleAlert />
+                Incident…
+              </DropdownMenuItem>
+            )}
+            {checks && (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => navigate({ to: "/$org/drafts", params: { org }, search: { create: true } })}
+                >
+                  <Sparkles />
+                  AI draft…
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => navigate({ to: "/$org/recordings", params: { org }, search: { create: true } })}
+                >
+                  <Video />
+                  Recording…
+                </DropdownMenuItem>
+              </>
+            )}
+          </>
+        )}
+        {communicate && (
+          <>
+            {monitoring && <DropdownMenuSeparator />}
+            <DropdownMenuLabel className="type-label text-faint">Communicate</DropdownMenuLabel>
+            {can.org("status_pages.edit") && (
+              <DropdownMenuItem
+                onSelect={() => navigate({ to: "/$org/status-pages", params: { org }, search: { create: true } })}
+              >
+                <Megaphone />
+                Status page…
+              </DropdownMenuItem>
+            )}
+            {can.org("alerts.edit") && (
+              <DropdownMenuItem onSelect={() => navigate({ to: "/$org/maintenance/new", params: { org } })}>
+                <CalendarClock />
+                Maintenance window
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
+        {organization && (
+          <>
+            {(monitoring || communicate) && <DropdownMenuSeparator />}
             <DropdownMenuLabel className="type-label text-faint">Organization</DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => navigate({ to: "/$org/settings/members", params: { org }, search: { create: true } })}
-            >
-              <UserPlus />
-              Invite member…
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => navigate({ to: "/$org/settings/api-keys", params: { org }, search: { create: true } })}
-            >
-              <KeyRound />
-              API key…
-            </DropdownMenuItem>
+            {can.org("members.manage") && (
+              <DropdownMenuItem
+                onSelect={() => navigate({ to: "/$org/settings/members", params: { org }, search: { create: true } })}
+              >
+                <UserPlus />
+                Invite member…
+              </DropdownMenuItem>
+            )}
+            {can.org("keys.manage") && (
+              <DropdownMenuItem
+                onSelect={() => navigate({ to: "/$org/settings/api-keys", params: { org }, search: { create: true } })}
+              >
+                <KeyRound />
+                API key…
+              </DropdownMenuItem>
+            )}
           </>
         )}
       </DropdownMenuContent>
@@ -169,7 +204,7 @@ export function Breadcrumbs({ items }: { items?: { label: string; to: string }[]
  * bottom lines meet: the sidebar toggle and the breadcrumb from the start,
  * what is global (the live indicator, Create) at the end.
  */
-export function TopBar({ org, role, live }: { org: string; role: Role; live: boolean }) {
+export function TopBar({ org, live }: { org: string; live: boolean }) {
   return (
     <header className="sticky top-0 z-(--z-header) flex h-14 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur md:px-4">
       <SidebarTrigger className="-ml-1 shrink-0" />
@@ -187,7 +222,7 @@ export function TopBar({ org, role, live }: { org: string; role: Role; live: boo
             {live ? "Results update as they arrive." : "Waiting for the event stream; data refreshes on navigation."}
           </TooltipContent>
         </Tooltip>
-        {role !== "viewer" && <CreateMenu org={org} role={role} />}
+        <CreateMenu org={org} />
       </div>
     </header>
   );

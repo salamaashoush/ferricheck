@@ -118,33 +118,34 @@ function SessionPage() {
   const watching = active && !session.stopRequested && live.connection === "live";
   const driving = watching && control;
   const until = session.startedAt ? Date.parse(session.startedAt) + session.maxSeconds * 1000 : undefined;
-  const actions = active ? (
-    <>
-      {session.recorder ? (
-        <Button variant="outline" asChild>
-          <Link to="/$org/recordings/$recordingId" params={{ org, recordingId: session.id }}>
-            <CircleDot /> Open the recording
-          </Link>
-        </Button>
-      ) : (
-        <Button variant="outline" disabled={!watching} onClick={() => setControl((taking) => !taking)}>
-          {control ? <Eye /> : <Hand />}
-          {control ? "Stop controlling" : "Take control"}
-        </Button>
-      )}
-      <ConfirmDialog
-        title="End this session?"
-        description="Its browser closes, and every client connected to it is disconnected."
-        action="End session"
-        onConfirm={() => end.mutate(undefined)}
-      >
-        <Button disabled={end.isPending || session.stopRequested}>
-          {end.isPending || session.stopRequested ? <Spinner /> : <Square />}
-          End session
-        </Button>
-      </ConfirmDialog>
-    </>
-  ) : undefined;
+  const actions =
+    active && session.drivable ? (
+      <>
+        {session.recorder ? (
+          <Button variant="outline" asChild>
+            <Link to="/$org/recordings/$recordingId" params={{ org, recordingId: session.id }}>
+              <CircleDot /> Open the recording
+            </Link>
+          </Button>
+        ) : (
+          <Button variant="outline" disabled={!watching} onClick={() => setControl((taking) => !taking)}>
+            {control ? <Eye /> : <Hand />}
+            {control ? "Stop controlling" : "Take control"}
+          </Button>
+        )}
+        <ConfirmDialog
+          title="End this session?"
+          description="Its browser closes, and every client connected to it is disconnected."
+          action="End session"
+          onConfirm={() => end.mutate(undefined)}
+        >
+          <Button disabled={end.isPending || session.stopRequested}>
+            {end.isPending || session.stopRequested ? <Spinner /> : <Square />}
+            End session
+          </Button>
+        </ConfirmDialog>
+      </>
+    ) : undefined;
 
   return (
     <Page>
@@ -207,11 +208,13 @@ function SessionPage() {
                       Opens this session only, until <Timestamp iso={connect.expiresAt} />. Treat it as a password.
                     </p>
                   </>
-                ) : (
+                ) : session.drivable ? (
                   <Button variant="outline" size="sm" disabled={mint.isPending} onClick={() => mint.mutate(undefined)}>
                     {mint.isPending ? <Spinner /> : <Link2 />}
                     Get a connect URL
                   </Button>
+                ) : (
+                  <p className="text-muted-foreground">Only whoever started it, or a project admin, can connect.</p>
                 )}
               </Section>
             )}

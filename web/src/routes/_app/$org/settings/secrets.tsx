@@ -4,7 +4,7 @@ import { useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { environmentsQuery, keys, projectsQuery, secretsQuery } from "#/api/queries";
+import { environmentsQuery, keys, orgQuery, projectsQuery, secretsQuery } from "#/api/queries";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { DataTable } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
@@ -94,17 +94,21 @@ function Multiline({ id, checked, onChange }: { id: string; checked: boolean; on
 function AddSecretDialog({
   org,
   projects,
+  everyProject,
   open,
   onOpenChange,
 }: {
   org: string;
+  /** The projects the caller may add values to. */
   projects: Schemas["Project"][];
+  /** The caller may add values every project reads. */
+  everyProject: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
-  const [project, setProject] = useState("all");
+  const [project, setProject] = useState(everyProject ? "all" : (projects[0]?.id ?? ""));
   const [multiline, setMultiline] = useState(false);
   const create = useAction(
     () =>
@@ -162,7 +166,7 @@ function AddSecretDialog({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Every project</SelectItem>
+            {everyProject && <SelectItem value="all">Every project</SelectItem>}
             {projects.map((p) => (
               <SelectItem key={p.id} value={p.id}>
                 {p.name}
@@ -224,7 +228,13 @@ function Secrets() {
   const { org } = Route.useParams();
   const { data: secrets } = useSuspenseQuery(secretsQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const environments = useQuery(environmentsQuery(org)).data ?? [];
+  const everyProject = organization.can.includes("values.edit");
+  const editable = projects.filter((p) => p.can.includes("values.edit"));
+  const canAdd = everyProject || editable.length > 0;
+  const mayChange = (secret: Schemas["Secret"]) =>
+    secret.projectId ? editable.some((p) => p.id === secret.projectId) : everyProject;
   const [adding, setAdding] = useCreateDialog();
   const [replacing, setReplacing] = useState<Schemas["Secret"]>();
   const remove = useAction(
@@ -250,9 +260,11 @@ function Secrets() {
         title="Secrets"
         description="Tokens, passwords and keys. A name is either a secret or a variable at one scope; values that need no hiding, like a base URL, belong under Variables."
         headerActions={
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus /> Add secret
-          </Button>
+          canAdd && (
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <Plus /> Add secret
+            </Button>
+          )
         }
         hint="Values are encrypted at rest and never shown again."
         list={
@@ -267,9 +279,11 @@ function Secrets() {
                 title="No secrets yet"
                 description="Add one to keep tokens and passwords out of check definitions."
                 action={
-                  <Button size="sm" onClick={() => setAdding(true)}>
-                    Add secret
-                  </Button>
+                  canAdd && (
+                    <Button size="sm" onClick={() => setAdding(true)}>
+                      Add secret
+                    </Button>
+                  )
                 }
               />
             }
@@ -301,34 +315,43 @@ function Secrets() {
                 id: "actions",
                 header: <span className="sr-only">Actions</span>,
                 align: "end",
-                cell: (secret) => (
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Replace ${secret.name}`}
-                      onClick={() => setReplacing(secret)}
-                    >
-                      Replace
-                    </Button>
-                    <ConfirmDialog
-                      title={`Delete ${secret.name}?`}
-                      description="Checks that use it will fail to authenticate. This cannot be undone."
-                      action="Delete secret"
-                      onConfirm={() => remove.mutateAsync(secret.id)}
-                    >
-                      <Button variant="ghost" size="icon-sm" aria-label={`Delete ${secret.name}`}>
-                        <Trash2 />
+                cell: (secret) =>
+                  mayChange(secret) && (
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Replace ${secret.name}`}
+                        onClick={() => setReplacing(secret)}
+                      >
+                        Replace
                       </Button>
-                    </ConfirmDialog>
-                  </div>
-                ),
+                      <ConfirmDialog
+                        title={`Delete ${secret.name}?`}
+                        description="Checks that use it will fail to authenticate. This cannot be undone."
+                        action="Delete secret"
+                        onConfirm={() => remove.mutateAsync(secret.id)}
+                      >
+                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${secret.name}`}>
+                          <Trash2 />
+                        </Button>
+                      </ConfirmDialog>
+                    </div>
+                  ),
               },
             ]}
           />
         }
       />
-      <AddSecretDialog org={org} projects={projects} open={adding} onOpenChange={setAdding} />
+      {canAdd && (
+        <AddSecretDialog
+          org={org}
+          projects={editable}
+          everyProject={everyProject}
+          open={adding}
+          onOpenChange={setAdding}
+        />
+      )}
       <ReplaceSecretDialog org={org} secret={replacing} onOpenChange={(open) => !open && setReplacing(undefined)} />
     </>
   );

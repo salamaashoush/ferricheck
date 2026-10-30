@@ -35,7 +35,8 @@ function Drafts() {
   const { org } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
+  // Only the projects the caller may make checks in.
+  const projects = useSuspenseQuery(projectsQuery(org)).data.filter((p) => p.can.includes("checks.edit"));
   const { data: locations } = useSuspenseQuery(locationsQuery(org));
   const drafts = useInfiniteQuery(draftsQuery(org));
   const rows = drafts.data?.pages.flatMap((page) => page.items);

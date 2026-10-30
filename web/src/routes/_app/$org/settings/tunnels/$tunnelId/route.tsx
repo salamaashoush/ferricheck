@@ -32,13 +32,12 @@ function TunnelPage() {
   const { org, tunnelId } = Route.useParams();
   const navigate = useNavigate();
   const { data: tunnel } = useSuspenseQuery(tunnelQuery(org, tunnelId));
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const params = { org, tunnelId };
   const [token, setToken] = useState<string>();
-  const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
   const open = !tunnel.closedAt;
   const project = projects.find((p) => p.id === tunnel.projectId);
+  const admin = project?.can.includes("tunnels.edit") ?? false;
   const rotate = useAction(
     () => unwrap(api.POST("/api/v1/orgs/{org}/tunnels/{id}/token", { params: { path: { org, id: tunnelId } } })),
     {

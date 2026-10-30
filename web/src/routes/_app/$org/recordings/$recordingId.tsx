@@ -127,7 +127,7 @@ function RecordingPage() {
   });
 
   const pause = waiting(recording, live.connection, location);
-  const canDrive = active && !recording.stopRequested && live.connection === "live";
+  const canDrive = recording.drivable && active && !recording.stopRequested && live.connection === "live";
   // The opening navigation is recorded on its own; only steps after it are the person's work.
   const worked = live.steps.length > 1;
   const discardButton = (
@@ -136,7 +136,7 @@ function RecordingPage() {
       Discard
     </Button>
   );
-  const actions = active ? (
+  const actions = !recording.drivable ? undefined : active ? (
     <>
       {worked ? (
         <ConfirmDialog

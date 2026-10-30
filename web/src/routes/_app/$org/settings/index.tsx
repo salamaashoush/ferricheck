@@ -9,6 +9,7 @@ import { DataTable, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { PageHeader } from "#/components/app/page";
+import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard, useDraft } from "#/components/app/settings";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { useAction } from "#/hooks/use-action";
@@ -168,6 +169,56 @@ function Security({ org, organization, admin }: { org: string; organization: Org
   );
 }
 
+/** The slug the server derives from a name: lowercase letters and digits, dashes between words. */
+function slugOf(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+}
+
+function MembersCreateProjects({
+  org,
+  organization,
+  admin,
+}: {
+  org: string;
+  organization: Organization;
+  admin: boolean;
+}) {
+  const toggle = useAction(
+    (on: boolean) =>
+      unwrap(api.PATCH("/api/v1/orgs/{org}", { params: { path: { org } }, body: { membersCreateProjects: on } })),
+    {
+      success: (updated) =>
+        updated.membersCreateProjects ? "Members can create projects" : "Only admins create projects",
+      invalidates: [[...keys.org(org), "detail"]],
+    },
+  );
+  return (
+    <SettingsCard
+      title="Project creation"
+      description="Who may start a project. Whoever creates one becomes its admin."
+      hint={admin ? "Owners and admins can always create projects." : READ_ONLY}
+    >
+      <Field orientation="horizontal" className="justify-between">
+        <div className="flex flex-col gap-1">
+          <FieldLabel htmlFor="members-create-projects">Members can create projects</FieldLabel>
+          <FieldDescription>Off, only owners and admins can.</FieldDescription>
+        </div>
+        <Switch
+          id="members-create-projects"
+          checked={organization.membersCreateProjects}
+          disabled={!admin || toggle.isPending}
+          onCheckedChange={(on) => toggle.mutate(on)}
+        />
+      </Field>
+    </SettingsCard>
+  );
+}
+
 function NewProjectDialog({
   org,
   open,
@@ -178,28 +229,43 @@ function NewProjectDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [name, setName] = useState("");
+  const [defaultAccess, setDefaultAccess] = useState<Schemas["DefaultAccess"]>("member");
   const add = useAction(
-    () => unwrap(api.POST("/api/v1/orgs/{org}/projects", { params: { path: { org } }, body: { name } })),
+    () => unwrap(api.POST("/api/v1/orgs/{org}/projects", { params: { path: { org } }, body: { name, defaultAccess } })),
     { success: (project) => `Created ${project.name}`, invalidates: [[...keys.org(org), "projects"]], inline: true },
   );
+  const slug = slugOf(name);
   return (
     <FormDialog
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
-        if (!next) setName("");
+        if (!next) {
+          setName("");
+          setDefaultAccess("member");
+        }
       }}
       title="New project"
-      description="Group checks by product or team. Alerts, secrets and variables can be scoped to one."
+      description="One team's or product's checks, configuration and access. You become its admin."
       submitLabel="Create project"
       errorTitle="Project not created"
       submitDisabled={!name.trim()}
       onSubmit={() => add.mutateAsync(undefined)}
-      size="sm"
     >
       <Field>
         <FieldLabel htmlFor="project-name">Name</FieldLabel>
-        <DialogField name="name">
+        <DialogField
+          name="name"
+          description={
+            slug ? (
+              <>
+                Its slug, in URLs, deploy files and CI: <code className="font-mono type-meta">{slug}</code>
+              </>
+            ) : (
+              "Its slug, in URLs, deploy files and CI, comes from the name."
+            )
+          }
+        >
           {(error) => (
             <Input
               id="project-name"
@@ -212,11 +278,22 @@ function NewProjectDialog({
           )}
         </DialogField>
       </Field>
+      <RadioCards<Schemas["DefaultAccess"]>
+        legend="Default access"
+        name="new-project-access"
+        value={defaultAccess}
+        onValueChange={setDefaultAccess}
+        options={[
+          { value: "member", title: "Everyone as members", description: "Everyone in the organization works here." },
+          { value: "viewer", title: "Everyone as viewers", description: "Everyone reads; people you add change it." },
+          { value: "none", title: "Only people added", description: "Nobody else sees it at all." },
+        ]}
+      />
     </FormDialog>
   );
 }
 
-function Projects({ org, admin }: { org: string; admin: boolean }) {
+function Projects({ org, create }: { org: string; create: boolean }) {
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const [creating, setCreating] = useCreateDialog();
   const remove = useAction(
@@ -230,7 +307,7 @@ function Projects({ org, admin }: { org: string; admin: boolean }) {
         title="Projects"
         description="Group checks by product or team; alerts, secrets and variables can be scoped to one. Open a project for its values and environments."
         headerActions={
-          admin && (
+          create && (
             <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
               <Plus /> New project
             </Button>
@@ -272,7 +349,7 @@ function Projects({ org, admin }: { org: string; admin: boolean }) {
                 header: <span className="sr-only">Delete</span>,
                 width: "w-12",
                 cell: (p) =>
-                  admin &&
+                  p.can.includes("project.delete") &&
                   projects.length > 1 && (
                     <ConfirmDialog
                       title={`Delete ${p.name}?`}
@@ -291,7 +368,7 @@ function Projects({ org, admin }: { org: string; admin: boolean }) {
         }
         hint={`${projects.length} ${projects.length === 1 ? "project" : "projects"}. The last one cannot be deleted.`}
       />
-      {admin && <NewProjectDialog org={org} open={creating} onOpenChange={setCreating} />}
+      {create && <NewProjectDialog org={org} open={creating} onOpenChange={setCreating} />}
     </>
   );
 }
@@ -332,15 +409,16 @@ function DeleteOrganization({ org, organization }: { org: string; organization: 
 function General() {
   const { org } = Route.useParams();
   const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const admin = organization.role === "owner" || organization.role === "admin";
+  const admin = organization.can.includes("organization.edit");
   return (
     <>
       <PageHeader title="General" description="Your organization's name, address, sign-in rules and projects." />
       <OrganizationName org={org} organization={organization} admin={admin} />
       <OrganizationUrl org={org} organization={organization} admin={admin} />
       <Security org={org} organization={organization} admin={admin} />
-      <Projects org={org} admin={admin} />
-      {organization.role === "owner" && <DeleteOrganization org={org} organization={organization} />}
+      <MembersCreateProjects org={org} organization={organization} admin={admin} />
+      <Projects org={org} create={organization.can.includes("projects.create")} />
+      {organization.can.includes("organization.delete") && <DeleteOrganization org={org} organization={organization} />}
     </>
   );
 }
