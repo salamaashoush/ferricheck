@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { cn } from "cn";
 import { CircleStop, MoreHorizontal, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -9,7 +10,7 @@ import type { Location, QueueDepth, Runner } from "#/api/queries";
 import { CodeBlock, CopyButton } from "#/components/app/code-block";
 import { ConfirmDialog, DialogField, FormDialog, Modal } from "#/components/app/dialog";
 import { PageHeader } from "#/components/app/page";
-import { StatusBadge, StatusDot } from "#/components/app/status";
+import { StatusBadge, StatusDot, TEXT } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
 import { useAction } from "#/hooks/use-action";
 import { Badge } from "#/components/ui/badge";
@@ -53,20 +54,53 @@ export function locationGroups(locations: Location[]): { label?: string; locatio
   ];
 }
 
-/** What a picked location's state means for work sent there, under the picker. */
-export function LocationHint({ locations }: { locations: Location[] }) {
+/** Whether some runner at the location carries every one of `labels`. */
+export function carriesLabels(location: Location, labels: string[]): boolean {
+  return location.runnerLabels.some((carried) => labels.every((label) => carried.includes(label)));
+}
+
+/**
+ * What a picked location's state means for work sent there, under the
+ * picker: paused, no runner online, or no runner carrying the labels the
+ * check requires. A hint, never a refusal: a runner may join later.
+ */
+export function LocationHint({ locations, labels = [] }: { locations: Location[]; labels?: string[] }) {
   const paused = locations.filter((l) => l.status === "paused");
   const down = locations.filter((l) => l.status === "offline" || l.status === "never_connected");
-  if (paused.length === 0 && down.length === 0) return null;
+  const unlabelled =
+    labels.length > 0
+      ? locations.filter((l) => !paused.includes(l) && !down.includes(l) && !carriesLabels(l, labels))
+      : [];
+  if (paused.length === 0 && down.length === 0 && unlabelled.length === 0) return null;
   const names = (list: Location[]) => list.map((l) => l.name).join(", ");
   return (
     <FieldDescription>
       {paused.length > 0 &&
         `${names(paused)} ${paused.length === 1 ? "is" : "are"} paused, so runs there are skipped. `}
       {down.length > 0 &&
-        `${names(down)} ${down.length === 1 ? "has" : "have"} no runner online, so runs there do not run until one connects.`}
+        `${names(down)} ${down.length === 1 ? "has" : "have"} no runner online, so runs there do not run until one connects. `}
+      {unlabelled.length > 0 &&
+        `No runner at ${names(unlabelled)} carries ${labels.length === 1 ? "the label" : "every label"} ${labels.join(", ")}, so runs there wait and are recorded as not run.`}
     </FieldDescription>
   );
+}
+
+/** Outdated or Unsupported beside a runner still listed, when its version is behind. */
+export function VersionBadge({ runner }: { runner: Runner }) {
+  if (runner.revokedAt) return null;
+  if (runner.versionStatus === "unsupported")
+    return (
+      <Badge variant="outline" className={cn("shrink-0 border-bad/40", TEXT.bad)}>
+        Unsupported
+      </Badge>
+    );
+  if (runner.versionStatus === "outdated")
+    return (
+      <Badge variant="outline" className="shrink-0">
+        Outdated
+      </Badge>
+    );
+  return null;
 }
 
 /** A location key as it can be shown after it was made: its prefix and last four characters. */
@@ -112,6 +146,7 @@ export function LocationHeader({ org, location, admin }: { org: string; location
         location.region || null,
         plural(location.checks, "check"),
         location.isolation === "sandbox" ? "Sandboxed" : null,
+        location.private && location.minRunnerVersion ? `Runners ${location.minRunnerVersion} or later` : null,
       ]}
       description={
         location.private ? undefined : "Run by this server's operator for every organization. You see your own work."

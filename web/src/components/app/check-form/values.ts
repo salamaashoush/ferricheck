@@ -154,6 +154,8 @@ export type CheckValues = {
   runStrategy: Schemas["RunStrategy"];
   severity: Schemas["Severity"];
   tags: string;
+  /** Comma separated: labels a runner must carry, every one, to run the check. */
+  runnerLabels: string;
   locations: string[];
   http: {
     method: string;
@@ -295,6 +297,7 @@ export function defaults(projectId: string, locations: string[]): CheckValues {
     runStrategy: "parallel",
     severity: "major",
     tags: "",
+    runnerLabels: "",
     locations,
     http: {
       method: "GET",
@@ -422,6 +425,7 @@ export function fromCheck(check: Schemas["Check"]): CheckValues {
     runStrategy: check.runStrategy ?? "parallel",
     severity: check.severity,
     tags: check.tags.join(", "),
+    runnerLabels: check.runnerLabels.join(", "),
   };
   if (check.kind === "http")
     values.http = {
@@ -726,9 +730,23 @@ export function inputFrom(values: CheckValues, version?: number): Schemas["Check
       .split(",")
       .map((tag) => tag.trim())
       .filter(Boolean),
+    runnerLabels: labelsOf(values),
     locations: values.locations,
     version,
   };
+}
+
+/** The runner labels the check requires, as the API takes them; none for a heartbeat. */
+export function labelsOf(values: CheckValues): string[] {
+  if (values.kind === "heartbeat") return [];
+  return [
+    ...new Set(
+      values.runnerLabels
+        .split(",")
+        .map((label) => label.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 export function canTunnel(kind: CheckKind): boolean {

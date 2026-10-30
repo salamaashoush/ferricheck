@@ -1,10 +1,10 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { locationQuery, locationQueueQuery, orgQuery } from "#/api/queries";
-import { DataTable } from "#/components/app/data-table";
+import { DataTable, TableNote } from "#/components/app/data-table";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { EmptyState } from "#/components/app/empty-state";
-import { isAdmin, needs } from "#/components/app/locations";
+import { isAdmin, needs, plural } from "#/components/app/locations";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 
@@ -35,6 +35,13 @@ function QueueTab() {
         onRetry={() => void queue.refetch()}
         rowKey={(row) => `${row.kind}-${row.browser}-${row.browsers?.join()}-${row.labels.join()}-${row.priority}`}
         empty={<EmptyState variant="inline" title="Nothing waiting." description="Runners here keep up." />}
+        footer={
+          location.maxRunning != null && (
+            <TableNote>
+              {`Runners here hold at most ${plural(location.maxRunning, "job")} at once and hold ${location.running} now; work past the cap waits here.`}
+            </TableNote>
+          )
+        }
         columns={[
           { id: "needs", header: "Needs", grow: true, cell: (row) => needs(row) },
           {
@@ -59,6 +66,8 @@ function QueueTab() {
             cell: (row) =>
               !online ? (
                 <span className="text-muted-foreground">None online</span>
+              ) : row.capped && row.satisfiable ? (
+                <span className="text-muted-foreground">Held by the cap</span>
               ) : row.satisfiable ? (
                 <span className="text-muted-foreground">Can run it</span>
               ) : (

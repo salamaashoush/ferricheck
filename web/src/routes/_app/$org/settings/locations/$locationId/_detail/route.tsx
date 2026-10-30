@@ -87,6 +87,32 @@ function Condition({
       </InlineAlert>
     );
   }
+  if (location.unsupportedRunners > 0) {
+    return (
+      <InlineAlert
+        tone="bad"
+        title={`${plural(location.unsupportedRunners, "runner")} ${location.unsupportedRunners === 1 ? "is" : "are"} older than this server accepts`}
+        action={
+          manage && (
+            <Button variant="outline" size="sm" onClick={onUpgrade}>
+              How to upgrade
+            </Button>
+          )
+        }
+      >
+        This server takes runners from ferricheck {location.minRunnerVersion} on. Older ones are refused work and stop
+        until they are upgraded.
+      </InlineAlert>
+    );
+  }
+  if (location.maxRunning != null && location.running >= location.maxRunning && location.queued > 0) {
+    return (
+      <InlineAlert tone="warn" title={`At its cap of ${plural(location.maxRunning, "running job")}`}>
+        {plural(location.queued, "job")} {location.queued === 1 ? "waits" : "wait"} until one finishes.
+        {manage ? " Raise the cap under Settings if the targets can take more." : ""}
+      </InlineAlert>
+    );
+  }
   if (location.outdatedRunners > 0) {
     return (
       <InlineAlert
@@ -170,11 +196,18 @@ function LocationDetail() {
                 tone: location.attention ? "bad" : undefined,
                 sub: location.lastSeenAt ? `last call ${ago(location.lastSeenAt)}` : "never connected",
               },
-              {
-                label: "Running",
-                value: load(location.inFlight, location.slots),
-                sub: location.slots > 0 ? "jobs, of the slots online" : "no runner online",
-              },
+              location.maxRunning == null
+                ? {
+                    label: "Running",
+                    value: load(location.inFlight, location.slots),
+                    sub: location.slots > 0 ? "jobs, of the slots online" : "no runner online",
+                  }
+                : {
+                    label: "Running",
+                    value: `${location.running} of ${location.maxRunning}`,
+                    tone: location.running >= location.maxRunning && location.queued > 0 ? "warn" : undefined,
+                    sub: "jobs, of the cap",
+                  },
               {
                 label: "Queued",
                 value: location.queued,

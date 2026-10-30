@@ -27,10 +27,16 @@ function instanceId(): string {
  * A runner process joining with a location key, as `ferricheck runner`
  * registers: its session token.
  */
-async function join(page: Page, key: string, hostname: string): Promise<string> {
+async function join(page: Page, key: string, hostname: string, labels: string[] = []): Promise<string> {
   const registered = await page.request.post(`${apiUrl}/runner/v1/register`, {
     headers: { authorization: `Bearer ${key}` },
-    data: { instance: instanceId(), hostname, version: "0.1.0", protocol: 3, capabilities },
+    data: {
+      instance: instanceId(),
+      hostname,
+      version: "0.1.0",
+      protocol: 3,
+      capabilities: { ...capabilities, labels },
+    },
   });
   expect(registered.status()).toBe(200);
   return ((await registered.json()) as { sessionToken: string }).sessionToken;
@@ -241,4 +247,66 @@ test("keys are created and revoked on their own tab, their runners removed with 
     data: { version: "0.1.0", protocol: 3, running: [], waitMs: 0, capabilities },
   });
   expect(refused.status()).toBe(410);
+});
+
+test("a check requiring runner labels says which chosen location has no runner carrying them", async ({ page }) => {
+  const org = await signUp(page, "Labels");
+  await newLocation(page, org, "Subnet A");
+  await join(page, await createKey(page), "subnet-a-1", ["subnet:a"]);
+  await newLocation(page, org, "Subnet B");
+  await join(page, await createKey(page), "subnet-b-1");
+
+  await open(page, `/${org}/checks/new?kind=http`);
+  await page.getByLabel("Name").fill("Billing API");
+  await page.getByLabel("URL").fill("https://example.com/");
+  // New checks start at the stack's shared location, whose runner has no labels.
+  await page.getByLabel("Local").uncheck();
+  await page.getByLabel("Subnet A").check();
+  await page.getByLabel("Subnet B").check();
+  const hint = page.getByText(/^No runner at/);
+  await expect(hint).toBeHidden();
+  await page.getByLabel("Runner labels").fill("subnet:a");
+  await expect(hint).toHaveText(
+    "No runner at Subnet B carries the label subnet:a, so runs there wait and are recorded as not run.",
+  );
+  await page.getByLabel("Subnet B").uncheck();
+  await expect(hint).toBeHidden();
+
+  // A hint, never a refusal: the check saves with the labels it asks for.
+  await page.getByLabel("Subnet B").check();
+  await page.getByRole("button", { name: "Create check" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Billing API" })).toBeVisible();
+  await open(page, `${new URL(page.url()).pathname}/edit`);
+  await expect(page.getByLabel("Runner labels")).toHaveValue("subnet:a");
+  await expect(hint).toBeVisible();
+});
+
+test("a cap set on the location's Settings tab shows on the location page", async ({ page }) => {
+  const org = await signUp(page, "Caps");
+  const location = await newLocation(page, org, "Lab");
+  await join(page, await createKey(page), "lab-1");
+  const base = `/${org}/settings/locations/${location}`;
+
+  await open(page, `${base}/settings`);
+  const card = page.getByRole("form", { name: "Concurrency" });
+  await expect(card.getByLabel("Jobs at once")).toBeDisabled();
+  await card.getByLabel("Run at most").click();
+  await card.getByLabel("Jobs at once").fill("3");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Concurrency saved")).toBeVisible();
+
+  await page
+    .getByRole("navigation", { name: "Location" })
+    .getByRole("link", { name: /^Checks/ })
+    .click();
+  await expect(page.getByText("0 of 3")).toBeVisible();
+  await expect(page.getByText("jobs, of the cap")).toBeVisible();
+
+  await open(page, `${base}/settings`);
+  await expect(card.getByLabel("Jobs at once")).toHaveValue("3");
+  await card.getByLabel("Run at most").click();
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Concurrency saved")).toBeVisible();
+  await open(page, base);
+  await expect(page.getByText("0 of 3")).toBeHidden();
 });

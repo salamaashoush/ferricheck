@@ -6,11 +6,10 @@ import { locationQuery, orgQuery, runnersQuery } from "#/api/queries";
 import type { Runner } from "#/api/queries";
 import { DataTable, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { isAdmin, ONLINE_RULE, RunnerMenu, RunnerStatus, load, plural } from "#/components/app/locations";
+import { isAdmin, ONLINE_RULE, RunnerMenu, RunnerStatus, VersionBadge, load, plural } from "#/components/app/locations";
 import { PanelSkeleton, PanelToolbar, tabTitle } from "#/components/app/detail-tabs";
 import { Panel } from "#/components/app/page";
 import { Timestamp } from "#/components/app/time";
-import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 
 export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/_detail/runners")({
@@ -92,11 +91,7 @@ function Runners() {
                 >
                   {runner.name}
                 </Link>
-                {runner.outdated && !runner.revokedAt && (
-                  <Badge variant="outline" className="shrink-0">
-                    Outdated
-                  </Badge>
-                )}
+                <VersionBadge runner={runner} />
               </span>
             ),
           },

@@ -29,7 +29,7 @@ import { Errors, HeaderRows, INTERVALS } from "#/components/app/check-form/share
 import { TestPanel } from "#/components/app/check-form/test-panel";
 import type { TestStatus } from "#/components/app/check-form/test-panel";
 import { SectionIndex } from "#/components/app/check-form/section-index";
-import { canTunnel, formField, inputFrom } from "#/components/app/check-form/values";
+import { canTunnel, formField, inputFrom, labelsOf } from "#/components/app/check-form/values";
 import type { CheckValues } from "#/components/app/check-form/values";
 import {
   FormSection,
@@ -201,6 +201,7 @@ export function CheckForm({
       .join("\n"),
   );
   const dirty = useStore(form.store, (state) => state.isDirty);
+  const runnerLabels = useStore(form.store, (state) => labelsOf(state.values).join(","));
   const projectTunnels = useQuery({ ...tunnelsQuery(org, projectId), enabled: Boolean(projectId) }).data?.filter(
     (tunnel) => !tunnel.ephemeral,
   );
@@ -512,11 +513,23 @@ export function CheckForm({
                         </Fragment>
                       ))}
                     </div>
-                    <LocationHint locations={locations.filter((l) => field.state.value.includes(l.id))} />
+                    <LocationHint
+                      locations={locations.filter((l) => field.state.value.includes(l.id))}
+                      labels={runnerLabels ? runnerLabels.split(",") : []}
+                    />
                     <Errors meta={field.state.meta} />
                   </FieldSet>
                 )}
               </form.Field>
+              <form.AppField name="runnerLabels">
+                {(field) => (
+                  <field.TextField
+                    label="Runner labels"
+                    placeholder="subnet:a, gpu"
+                    description="Comma separated. Only runners carrying every label take its runs, such as those inside one network."
+                  />
+                )}
+              </form.AppField>
               <form.Subscribe selector={(state) => state.values.locations.length}>
                 {(count) =>
                   count > 1 && (

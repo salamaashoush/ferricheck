@@ -122,6 +122,63 @@ function Isolation({ org, location, readOnly }: { org: string; location: Locatio
   );
 }
 
+function Concurrency({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
+  const { draft, update, dirty, commit } = useDraft({
+    capped: location.maxRunning != null,
+    cap: location.maxRunning ?? 10,
+  });
+  const save = useLocationPatch(org, location, "Concurrency saved");
+  return (
+    <SettingsCard
+      id="concurrency"
+      title="Concurrency"
+      description="The most jobs the location's runners hold at once, for targets that cannot take more. Work past it waits in the queue."
+      hint={
+        readOnly
+          ? READ_ONLY
+          : "Two runners asking at the same moment may pass it by one batch; it is a ceiling, not a lock."
+      }
+      readOnly={readOnly}
+      save={{
+        dirty,
+        pending: save.isPending,
+        onSave: () =>
+          save.mutate(
+            { maxRunning: draft.capped ? draft.cap : null },
+            {
+              onSuccess: (updated) =>
+                commit({ capped: updated.maxRunning != null, cap: updated.maxRunning ?? draft.cap }),
+            },
+          ),
+      }}
+      error={save.error}
+      errorTitle="Concurrency not saved"
+    >
+      <div className="flex flex-wrap items-end gap-4">
+        <Field orientation="horizontal" className="w-auto">
+          <Switch id="location-capped" checked={draft.capped} onCheckedChange={(capped) => update({ capped })} />
+          <FieldLabel htmlFor="location-capped">Run at most</FieldLabel>
+        </Field>
+        <Field className="w-28">
+          <FieldLabel htmlFor="location-cap" className="sr-only">
+            Jobs at once
+          </FieldLabel>
+          <Input
+            id="location-cap"
+            type="number"
+            min={1}
+            max={100000}
+            disabled={!draft.capped}
+            value={draft.cap}
+            onChange={(e) => update({ cap: Number(e.target.value) })}
+          />
+        </Field>
+        <span className="pb-2 text-muted-foreground">jobs at once</span>
+      </div>
+    </SettingsCard>
+  );
+}
+
 function OfflineAlert({ org, location, readOnly }: { org: string; location: Location; readOnly: boolean }) {
   const { draft, update, dirty, commit } = useDraft({
     alerting: location.offlineAlertMinutes != null,
@@ -235,6 +292,7 @@ function LocationSettings() {
     <>
       <General org={org} location={location} readOnly={readOnly} />
       <Isolation org={org} location={location} readOnly={readOnly} />
+      <Concurrency org={org} location={location} readOnly={readOnly} />
       <OfflineAlert org={org} location={location} readOnly={readOnly} />
       <Tls org={org} location={location} readOnly={readOnly} />
     </>

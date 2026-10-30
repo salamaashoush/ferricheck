@@ -2,7 +2,7 @@ import { Outlet, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { CircleStop, MoreHorizontal, Pause, Pencil, Play, Trash2 } from "lucide-react";
-import { locationInstallQuery, orgQuery, runnerConnectionsQuery, runnerQuery } from "#/api/queries";
+import { locationInstallQuery, locationQuery, orgQuery, runnerConnectionsQuery, runnerQuery } from "#/api/queries";
 import type { Runner } from "#/api/queries";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { InlineAlert } from "#/components/app/inline-alert";
@@ -12,6 +12,7 @@ import {
   RenameRunnerDialog,
   RunnerStatus,
   UpgradeModal,
+  VersionBadge,
   canDrain,
   load,
   useRunnerActions,
@@ -21,7 +22,6 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { StatStrip } from "#/components/app/stat";
 import { StatusDot } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
-import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
   DropdownMenu,
@@ -46,11 +46,13 @@ export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/
 function Condition({
   runner,
   version,
+  minimum,
   onResume,
   onUpgrade,
 }: {
   runner: Runner;
   version?: string;
+  minimum?: string | null;
   onResume: () => void;
   onUpgrade: () => void;
 }) {
@@ -60,6 +62,22 @@ function Condition({
         {runner.registered
           ? "It can no longer call in. A process with a working key joins again as a new runner. It stays listed for 30 days."
           : "Its token no longer works. It stays listed for 30 days."}
+      </InlineAlert>
+    );
+  }
+  if (runner.versionStatus === "unsupported") {
+    return (
+      <InlineAlert
+        tone="bad"
+        title={`Runs ${runner.version}; this server accepts ${minimum ?? "a newer version"} or later`}
+        action={
+          <Button variant="outline" size="sm" onClick={onUpgrade}>
+            How to upgrade
+          </Button>
+        }
+      >
+        It is refused work and stops until it is upgraded. Started again with the same key and work directory, it is the
+        same runner.
       </InlineAlert>
     );
   }
@@ -124,6 +142,7 @@ function RunnerPage() {
   const router = useRouter();
   const { data: runner } = useSuspenseQuery(runnerQuery(org, locationId, runnerId));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: location } = useSuspenseQuery(locationQuery(org, locationId));
   const admin = !organization.restricted && (organization.role === "owner" || organization.role === "admin");
   const share = useQuery(runnerConnectionsQuery(org, locationId, runnerId)).data?.onlineShare7d;
   const install = useQuery({ ...locationInstallQuery(org, locationId), enabled: admin });
@@ -140,11 +159,12 @@ function RunnerPage() {
       <PageHeader
         lead={<StatusDot status={runner.status} className="size-2.5" />}
         title={runner.name}
-        badge={runner.outdated && live ? <Badge variant="outline">Outdated</Badge> : undefined}
+        badge={runner.versionStatus === "current" ? undefined : <VersionBadge runner={runner} />}
         meta={[
           <RunnerStatus key="status" runner={runner} />,
           runner.hostname && runner.hostname !== runner.name ? runner.hostname : null,
           runner.version ? <span className="font-mono type-meta">v{runner.version}</span> : null,
+          location.minRunnerVersion ? `server takes ${location.minRunnerVersion} or later` : null,
           caps ? `${caps.os} ${caps.arch}` : null,
           runner.registered ? (runner.keyName ? `key ${runner.keyName}` : "key revoked") : "own token",
           runner.connectedAt ? (
@@ -193,6 +213,7 @@ function RunnerPage() {
         <Condition
           runner={runner}
           version={install.data?.version}
+          minimum={location.minRunnerVersion}
           onResume={() => pause.mutate(false)}
           onUpgrade={() => setUpgrading(true)}
         />
