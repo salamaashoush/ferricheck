@@ -7,7 +7,7 @@ FROM rust:1-bookworm AS build
 # The runner drives `ferridriver test` and `ferridriver run` with options
 # (`--no-inherit`, `[scripting].allowEnv`) newer than the last crates.io
 # release, so it is built from a pinned commit.
-ARG FERRIDRIVER_REV=f74755e8b47f6d3b152adfb37fa8af5a68d6c76b
+ARG FERRIDRIVER_REV=9d170cb4df4ccf7b15b5040ee3a78c2aaeae0ac4
 WORKDIR /src
 ENV SQLX_OFFLINE=true
 # ferridriver's `release` profile (fat LTO, one codegen unit) needs more

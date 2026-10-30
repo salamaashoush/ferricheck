@@ -12,14 +12,6 @@ async function countRequests(page: Page, pattern: RegExp) {
   return seen;
 }
 
-/**
- * The browser's Forward. ferridriver's page.goForward moves to a same-document
- * entry but never resolves for one (goBack does), so this goes through history.
- */
-async function forward(page: Page) {
-  await page.evaluate(() => history.forward());
-}
-
 /** Marks the page's H1 so a remount, which would drop the mark, shows. */
 async function markHeader(page: Page) {
   await page.locator("h1").evaluate((h1: Element) => h1.setAttribute("data-e2e-mark", "kept"));
@@ -88,7 +80,7 @@ test("a check's tabs are routes: links, deep links, history and per-tab filters"
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`${base}/locations$`));
   await expect(tabs.getByRole("link", { name: /^Locations/ })).toHaveAttribute("aria-current", "page");
-  await forward(page);
+  await page.goForward();
   await expect(page).toHaveURL(new RegExp(`${base}\\?runs=failures$`));
   await expect(page.getByRole("radio", { name: "Failures" })).toBeChecked();
 
@@ -148,7 +140,7 @@ test("a location's tabs are routes with the location's header kept across them",
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`${base}/runners$`));
   await expect(tabs.getByRole("link", { name: /^Runners/ })).toHaveAttribute("aria-current", "page");
-  await forward(page);
+  await page.goForward();
   await expect(tabs.getByRole("link", { name: /^Scaling/ })).toHaveAttribute("aria-current", "page");
 
   await page.reload();
