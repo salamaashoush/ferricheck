@@ -605,6 +605,39 @@
         }
       }
     },
+    "/api/v1/invitations/lookup": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Looks an invitation up by the token its link carries, without signing\nin. A token that names no invitation (mistyped, revoked, or of a\ndeleted organization) is a 404 that says nothing more. The token rides\nin the query, which the request log leaves out, and lookups count\nagainst the caller's address like sign-in attempts.",
+        "operationId": "organizations_look_up_invitation",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invitation"
+          }
+        }
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -16164,6 +16197,39 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "InvitationPreview": {
+        "type": "object",
+        "description": "What an invitation link shows before anyone signs in: only what the\ntoken itself proves.",
+        "required": [
+          "organization",
+          "role",
+          "expiresAt",
+          "state"
+        ],
+        "properties": {
+          "organization": {
+            "type": "string"
+          },
+          "inviter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person who sent it, unless their account has gone since."
+          },
+          "role": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`, `expired` or `accepted`."
           }
         }
       },

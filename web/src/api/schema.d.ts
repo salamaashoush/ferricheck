@@ -354,6 +354,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invitations/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Looks an invitation up by the token its link carries, without signing
+         *     in. A token that names no invitation (mistyped, revoked, or of a
+         *     deleted organization) is a 404 that says nothing more. The token rides
+         *     in the query, which the request log leaves out, and lookups count
+         *     against the caller's address like sign-in attempts.
+         */
+        get: operations["organizations_look_up_invitation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -5496,6 +5519,20 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /**
+         * @description What an invitation link shows before anyone signs in: only what the
+         *     token itself proves.
+         */
+        InvitationPreview: {
+            organization: string;
+            /** @description The person who sent it, unless their account has gone since. */
+            inviter?: string | null;
+            role: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description `pending`, `expired` or `accepted`. */
+            state: string;
+        };
         Invite: {
             email: string;
             role: components["schemas"]["Role"];
@@ -9653,6 +9690,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OrgSummary"];
                 };
+            };
+        };
+    };
+    organizations_look_up_invitation: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationPreview"];
+                };
+            };
+            /** @description No such invitation */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

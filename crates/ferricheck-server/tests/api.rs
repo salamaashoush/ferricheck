@@ -2919,3 +2919,110 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
     "slug",
   );
 }
+
+/// An invitation link says what it is before anyone signs in, and nothing
+/// a token for no invitation could learn from.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_invitation_is_looked_up_by_its_token(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("owner@example.com", "Acme").await;
+  let mut tokens = Vec::new();
+  for email in [
+    "dev@example.com",
+    "late@example.com",
+    "joined@example.com",
+    "gone@example.com",
+  ] {
+    let invite = app
+      .post(
+        &format!("/api/v1/orgs/{org}/invitations"),
+        &owner,
+        json!({ "email": email, "role": "member" }),
+      )
+      .await;
+    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
+    // The token only travels in the email, so give each a known one.
+    let token = format!("fci_{}", email.split('@').next().unwrap());
+    sqlx::query("UPDATE invitations SET token_hash = $1 WHERE email = $2")
+      .bind(ferricheck_server::crypto::hash_token(&token))
+      .bind(email)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
+    tokens.push((token, invite.body["id"].as_str().unwrap().to_owned()));
+  }
+  let look_up = |token: &str| {
+    let path = format!("/api/v1/invitations/lookup?token={token}");
+    let app = &app;
+    async move { app.request(Method::GET, &path, None, None).await }
+  };
+
+  let valid = look_up("fci_dev").await;
+  assert_eq!(valid.status, StatusCode::OK, "{}", valid.body);
+  assert_eq!(valid.body["organization"], "Acme");
+  assert_eq!(valid.body["inviter"], "Salama");
+  assert_eq!(valid.body["role"], "member");
+  assert_eq!(valid.body["state"], "pending");
+  assert!(valid.body["expiresAt"].is_string());
+  let keys: Vec<&String> = valid.body.as_object().unwrap().keys().collect();
+  assert_eq!(
+    keys,
+    ["expiresAt", "inviter", "organization", "role", "state"],
+    "no email, no ids"
+  );
+
+  sqlx::query("UPDATE invitations SET expires_at = now() - interval '1 minute' WHERE email = 'late@example.com'")
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  let expired = look_up("fci_late").await;
+  assert_eq!(expired.status, StatusCode::OK, "{}", expired.body);
+  assert_eq!(expired.body["state"], "expired");
+
+  let (joiner, _) = app.signup("joined@example.com", "Elsewhere").await;
+  let accepted = app
+    .post("/api/v1/invitations/accept", &joiner, json!({ "token": "fci_joined" }))
+    .await;
+  assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+  assert_eq!(look_up("fci_joined").await.body["state"], "accepted");
+
+  let revoked = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/invitations/{}", tokens[3].1),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+  for unknown in ["fci_gone", "fci_nobody", ""] {
+    let answer = look_up(unknown).await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{unknown}: {}", answer.body);
+    assert_eq!(answer.body["error"]["message"], "invitation not found");
+  }
+
+  let deleted = app
+    .request(Method::DELETE, &format!("/api/v1/orgs/{org}"), Some(&owner), None)
+    .await;
+  assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+  assert_eq!(
+    look_up("fci_dev").await.status,
+    StatusCode::NOT_FOUND,
+    "a deleted organization's invitations name nothing"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn invitation_lookups_are_rate_limited(pool: PgPool) {
+  let app = TestApp::with(pool, |config| config.auth_attempts = 3);
+  for _ in 0..3 {
+    let answer = app
+      .request(Method::GET, "/api/v1/invitations/lookup?token=fci_guess", None, None)
+      .await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+  }
+  let refused = app
+    .request(Method::GET, "/api/v1/invitations/lookup?token=fci_guess", None, None)
+    .await;
+  assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{}", refused.body);
+}

@@ -1,13 +1,17 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { api, errorMessage, unwrap } from "#/api/client";
+import { ApiError, api, errorMessage, unwrap } from "#/api/client";
+import type { Schemas } from "#/api/client";
 import { meQuery } from "#/api/queries";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
+import { day } from "#/lib/format";
 
 import { AuthHeader } from "#/components/app/auth-header";
+
+type Preview = Schemas["InvitationPreview"];
 
 export const Route = createFileRoute("/_auth/invite")({
   validateSearch: z.object({ token: z.string().default("") }),
@@ -15,17 +19,26 @@ export const Route = createFileRoute("/_auth/invite")({
   component: Invite,
 });
 
+function SignIn() {
+  return (
+    <Button variant="outline" asChild>
+      <Link to="/login">Go to sign in</Link>
+    </Button>
+  );
+}
+
+function role(preview: Preview) {
+  return `${/^[aeiou]/.test(preview.role) ? "an" : "a"} ${preview.role}`;
+}
+
 function Invite() {
   const { token } = Route.useSearch();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const me = useQuery({ ...meQuery, retry: false });
-  const accept = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/v1/invitations/accept", { body: { token } })),
-    onSuccess: async (org) => {
-      await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
-      await navigate({ to: "/$org", params: { org: org.slug } });
-    },
+  const lookup = useQuery({
+    queryKey: ["invitation", token],
+    queryFn: () => unwrap(api.GET("/api/v1/invitations/lookup", { params: { query: { token } } })),
+    enabled: Boolean(token),
+    retry: false,
+    staleTime: Infinity,
   });
   if (!token) {
     return (
@@ -37,15 +50,87 @@ function Invite() {
         <InlineAlert tone="warn" title="Open the link from the email again">
           Copy the whole address from the invitation email, or ask whoever invited you to send a new one.
         </InlineAlert>
-        <Button variant="outline" asChild>
-          <Link to="/login">Go to sign in</Link>
-        </Button>
+        <SignIn />
       </div>
     );
   }
+  if (lookup.isPending) {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthHeader title="You are invited" description="Looking the invitation up…" />
+        <Spinner className="size-6" />
+      </div>
+    );
+  }
+  if (lookup.isError) {
+    const unknown = lookup.error instanceof ApiError && lookup.error.status === 404;
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthHeader
+          title={unknown ? "This invitation link does not work" : "The invitation could not be looked up"}
+          description={
+            unknown
+              ? "It may have been mistyped, or the invitation was withdrawn."
+              : "The link may still be good; the server did not answer."
+          }
+        />
+        <InlineAlert
+          tone={unknown ? "warn" : "bad"}
+          title={unknown ? "Ask whoever invited you to send a new one" : "Try the link again shortly"}
+        >
+          {unknown ? "A new invitation arrives as a new email with its own link." : errorMessage(lookup.error)}
+        </InlineAlert>
+        <SignIn />
+      </div>
+    );
+  }
+  const preview = lookup.data;
+  const from = preview.inviter ?? "Someone";
+  if (preview.state === "expired") {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthHeader
+          title="This invitation has expired"
+          description={`${from} invited you to join ${preview.organization} as ${role(preview)}. The invitation ran out on ${day(preview.expiresAt)}.`}
+        />
+        <InlineAlert tone="warn" title={`Ask ${preview.inviter ?? "whoever invited you"} to send a new one`}>
+          A new invitation arrives as a new email with its own link.
+        </InlineAlert>
+        <SignIn />
+      </div>
+    );
+  }
+  if (preview.state === "accepted") {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthHeader
+          title="This invitation has been used"
+          description={`It was accepted, so sign in to ${preview.organization} with the account that accepted it.`}
+        />
+        <SignIn />
+      </div>
+    );
+  }
+  return <Pending token={token} preview={preview} from={from} />;
+}
+
+function Pending({ token, preview, from }: { token: string; preview: Preview; from: string }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const me = useQuery({ ...meQuery, retry: false });
+  const accept = useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/invitations/accept", { body: { token } })),
+    onSuccess: async (org) => {
+      await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
+      await navigate({ to: "/$org", params: { org: org.slug } });
+    },
+  });
   return (
     <div className="flex flex-col gap-6">
-      <AuthHeader title="You are invited" description="Join your team on ferricheck." />
+      <AuthHeader
+        title={`Join ${preview.organization}`}
+        description={`${from} invited you to join as ${role(preview)}. The invitation is open until ${day(preview.expiresAt)}.`}
+      />
       <div className="flex flex-col gap-3">
         {me.isPending ? (
           <Spinner className="mx-auto" />

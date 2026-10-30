@@ -1,4 +1,4 @@
-import { apiPort, apiUrl, databaseUrl, webPort, webUrl } from "./stack";
+import { apiPort, apiUrl, databaseUrl, mailPort, mailUrl, webPort, webUrl } from "./stack";
 
 // Servers already answering are reused; otherwise both are started here.
 // Only the control plane needs a database, and it gets one only when it is
@@ -12,6 +12,15 @@ export default {
   test: {
     baseUrl: webUrl,
     webServer: [
+      {
+        // Started before the control plane, which sends its email here.
+        name: "mail",
+        command: `bun scripts/mail-sink.ts ${mailPort} ${Number(mailPort) + 1}`,
+        cwd: "..",
+        url: `${mailUrl}/messages`,
+        reuseExistingServer: true,
+        timeout: 30000,
+      },
       {
         name: "control plane",
         command: controlPlane,
@@ -28,6 +37,7 @@ export default {
           // A fixed key for this throwaway stack only.
           FERRICHECK_SECRET_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
           FERRICHECK_PUBLIC_URL: webUrl,
+          FERRICHECK_SMTP_URL: `smtp://127.0.0.1:${mailPort}`,
           FERRICHECK_ALLOW_PRIVATE_EGRESS: "true",
           // Every spec signs up from the same address.
           FERRICHECK_AUTH_ATTEMPTS: "100000",

@@ -142,6 +142,16 @@ into an organization role or roles in projects only. "Require SSO" refuses
 password and social sign-in for addresses in the domains, except for the
 organization's owners, who keep a way back in.
 
+An invitation is a row holding the SHA-256 hash of a token that only its
+email carries, good for seven days. Revoking deletes the row. The invite
+page reads `GET /api/v1/invitations/lookup?token=` without signing in: the
+organization's name, the inviter's name, the role, the expiry and whether
+it is pending, expired or accepted, which is all the token itself proves.
+A token for no invitation, a revoked one, or one of a deleted organization
+is the same 404. The token rides in the query, which the request log
+leaves out, and lookups count against the caller's address with the
+sign-in attempts.
+
 SCIM 2.0 (`/scim/v2`, `api/scim.rs`) is authenticated by an organization's
 SCIM token. Users are memberships: `active: false` suspends one, deletion
 removes it, and either ends the person's sessions and revokes the keys they

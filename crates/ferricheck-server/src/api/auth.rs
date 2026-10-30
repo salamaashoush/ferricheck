@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum_extra::TypedHeader;
@@ -41,6 +41,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_sessions))
     .routes(routes!(revoke_session))
     .routes(routes!(accept_invitation))
+    .routes(routes!(look_up_invitation))
     .routes(routes!(whoami))
 }
 
@@ -917,6 +918,71 @@ async fn revoke_session(
   }
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
+}
+
+/// What an invitation link shows before anyone signs in: only what the
+/// token itself proves.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitationPreview {
+  pub organization: String,
+  /// The person who sent it, unless their account has gone since.
+  pub inviter: Option<String>,
+  pub role: String,
+  pub expires_at: DateTime<Utc>,
+  /// `pending`, `expired` or `accepted`.
+  pub state: &'static str,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct InvitationToken {
+  pub token: String,
+}
+
+/// Looks an invitation up by the token its link carries, without signing
+/// in. A token that names no invitation (mistyped, revoked, or of a
+/// deleted organization) is a 404 that says nothing more. The token rides
+/// in the query, which the request log leaves out, and lookups count
+/// against the caller's address like sign-in attempts.
+#[utoipa::path(get, path = "/api/v1/invitations/lookup", tag = "organizations", params(InvitationToken),
+  responses((status = 200, body = InvitationPreview), (status = 404, description = "No such invitation")))]
+async fn look_up_invitation(
+  State(state): State<AppState>,
+  client: Client,
+  Query(query): Query<InvitationToken>,
+) -> ApiResult<Json<InvitationPreview>> {
+  attempt(
+    &state,
+    &format!("invitation:{:?}", client.ip),
+    "too many attempts, try again later",
+  )
+  .await?;
+  let row = sqlx::query!(
+    r#"SELECT o.name AS organization, u.name AS "inviter?", i.role, i.expires_at,
+              i.accepted_at IS NOT NULL AS "accepted!", i.expires_at <= now() AS "expired!"
+       FROM invitations i
+       JOIN organizations o ON o.id = i.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN users u ON u.id = i.invited_by
+       WHERE i.token_hash = $1"#,
+    hash_token(query.token.trim()),
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("invitation"))?;
+  let state = if row.accepted {
+    "accepted"
+  } else if row.expired {
+    "expired"
+  } else {
+    "pending"
+  };
+  Ok(Json(InvitationPreview {
+    organization: row.organization,
+    inviter: row.inviter,
+    role: row.role,
+    expires_at: row.expires_at,
+    state,
+  }))
 }
 
 /// For a signed-in user joining another organization.

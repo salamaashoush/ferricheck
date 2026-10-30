@@ -14,4 +14,9 @@ headless = true
 # What ferridriver.config.ts and the specs read: where the stack listens,
 # and the database a control plane started for it uses.
 [scripting]
-allowEnv = ["FERRICHECK_E2E_API_PORT", "FERRICHECK_E2E_WEB_PORT", "FERRICHECK_E2E_DATABASE_URL"]
+allowEnv = [
+  "FERRICHECK_E2E_API_PORT",
+  "FERRICHECK_E2E_WEB_PORT",
+  "FERRICHECK_E2E_MAIL_PORT",
+  "FERRICHECK_E2E_DATABASE_URL",
+]

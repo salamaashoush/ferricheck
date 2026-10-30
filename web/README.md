@@ -31,6 +31,11 @@ are reused; otherwise `ferridriver.config.ts` starts them.
   (default 3000) say where the control plane and the web app listen, so
   stacks running side by side do not collide. Specs read every address from
   these, through `e2e/stack.ts`.
+- `FERRICHECK_E2E_MAIL_PORT` (default 2525) is where `scripts/mail-sink.ts`
+  takes the control plane's email over SMTP; it lists what it got as JSON
+  on the next port, so a spec can follow a link that only an email carries.
+  A control plane that was already running sends its email elsewhere, so
+  specs that read mail need the stack the config starts.
 - `FERRICHECK_E2E_DATABASE_URL` names the database a control plane started
   for the run uses. Specs sign up accounts and run checks, so without it,
   and with no control plane already answering, the run stops before writing

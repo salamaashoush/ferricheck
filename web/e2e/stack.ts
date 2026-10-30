@@ -3,9 +3,13 @@
 // `just serve` and `just web` use.
 export const apiPort = process.env.FERRICHECK_E2E_API_PORT || "8080";
 export const webPort = process.env.FERRICHECK_E2E_WEB_PORT || "3000";
+/** The mail sink takes SMTP here and lists what it got on the next port. */
+export const mailPort = process.env.FERRICHECK_E2E_MAIL_PORT || "2525";
 
 /** The control plane, as the runner and the specs reach it directly. */
 export const apiUrl = `http://127.0.0.1:${apiPort}`;
+/** What the mail sink received, as JSON (`scripts/mail-sink.ts`). */
+export const mailUrl = `http://127.0.0.1:${Number(mailPort) + 1}`;
 /** The web app, the origin every spec drives and every cookie belongs to. */
 export const webUrl = `http://localhost:${webPort}`;
 
