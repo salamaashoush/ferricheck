@@ -109,7 +109,9 @@ test("a name another record holds is refused under the name field", async ({ pag
   await expect(name).not.toHaveAttribute("aria-invalid", "true");
   await dialog.getByRole("button", { name: "Create project" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("table", { name: "Projects" }).getByRole("link", { name: "Storefront EU" })).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Projects" }).getByRole("link", { name: "Storefront EU" }),
+  ).toBeVisible();
 });
 
 test("a settings card saves only once changed, and shows a refused save inside it", async ({ page }) => {
