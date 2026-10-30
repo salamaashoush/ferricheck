@@ -392,6 +392,7 @@ async fn step(state: &AppState, draft_id: Uuid, job_id: Uuid) -> anyhow::Result<
       audit: None,
       env: Vec::new(),
       tunnel: None,
+      labels: Vec::new(),
     },
   )
   .await

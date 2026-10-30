@@ -12555,6 +12555,7 @@
               "recoveryThreshold",
               "severity",
               "tags",
+              "runnerLabels",
               "locations",
               "status",
               "states",
@@ -12639,6 +12640,13 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "runnerLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels a runner must carry, every one of them, to run the check."
               },
               "mutedUntil": {
                 "type": [
@@ -12999,6 +13007,13 @@
                   "type": "string"
                 }
               },
+              "runnerLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels a runner must carry, every one of them, to run the check, as\nit advertises them (`--labels`, or its location key's). Runners at a\nlocation without them never take its runs."
+              },
               "locations": {
                 "type": "array",
                 "items": {
@@ -13201,6 +13216,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "runnerLabels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the labels a runner must carry to run the check."
           },
           "locations": {
             "type": [
@@ -14224,6 +14249,13 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "runnerLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels a runner must carry, every one of them, to run the check."
               },
               "locations": {
                 "type": "array",
@@ -16604,6 +16636,9 @@
           "inFlight",
           "versions",
           "outdatedRunners",
+          "unsupportedRunners",
+          "runnerLabels",
+          "running",
           "checks",
           "exclusiveChecks",
           "tls",
@@ -16685,6 +16720,41 @@
             "type": "integer",
             "format": "int64",
             "description": "Online runners older than the control plane."
+          },
+          "unsupportedRunners": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runners older than the control plane's minimum\n(`FERRICHECK_MIN_RUNNER_VERSION`), which are refused work."
+          },
+          "minRunnerVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The oldest runner version the control plane accepts, when its\noperator set one."
+          },
+          "runnerLabels": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "The labels each runner here carries, one set per distinct\ncombination, so a check requiring labels can tell whether any runner\nhere would take it."
+          },
+          "maxRunning": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most jobs the location's runners hold at once; absent for no cap.\nConcurrent claims may pass it by one claim's batch."
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jobs offered to or running on the location's runners now (at a\nshared location, this organization's)."
           },
           "checks": {
             "type": "integer",
@@ -16989,6 +17059,14 @@
               "null"
             ],
             "description": "Pausing skips the location's scheduled checks without alerting,\ncalls off the work queued there, and refuses on-demand work with\n`409 location_paused`. Its runners stay connected and finish what\nthey hold."
+          },
+          "maxRunning": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most jobs the location's runners hold at once, 1 to 100000;\n`null` removes the cap. Work past it waits in the queue. Concurrent\nclaims may pass it by one claim's batch."
           }
         }
       },
@@ -19824,7 +19902,8 @@
           "isolation",
           "priority",
           "queued",
-          "satisfiable"
+          "satisfiable",
+          "capped"
         ],
         "properties": {
           "kind": {
@@ -19880,6 +19959,10 @@
           "satisfiable": {
             "type": "boolean",
             "description": "Whether any runner here has said it can run this work, or one of the\nfirst protocol, which takes anything, is online. Work no runner can\nrun is settled as unrunnable shortly after it falls due."
+          },
+          "capped": {
+            "type": "boolean",
+            "description": "Held back by the location's cap: its runners hold as many jobs as\n`maxRunning` allows, so this waits for one to finish."
           }
         }
       },
@@ -21807,6 +21890,7 @@
           "status",
           "registered",
           "outdated",
+          "versionStatus",
           "browsers",
           "capacity",
           "slots",
@@ -21864,6 +21948,10 @@
           "outdated": {
             "type": "boolean",
             "description": "Older than the control plane."
+          },
+          "versionStatus": {
+            "$ref": "#/components/schemas/VersionStatus",
+            "description": "How its version stands: `current`, `outdated` (older than the\ncontrol plane) or `unsupported` (older than the minimum the operator\nset with `FERRICHECK_MIN_RUNNER_VERSION`, so it is refused work until\nupgraded)."
           },
           "ferridriverVersion": {
             "type": [
@@ -24187,6 +24275,13 @@
                 ],
                 "format": "uuid",
                 "description": "One of the project's tunnels for the test's connections to leave\nthrough, as a saved check's would."
+              },
+              "runnerLabels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels a runner must carry to run the test, as a saved check's."
               }
             }
           }
@@ -25352,6 +25447,15 @@
             "description": "What the page showed instead: its first heading when the step failed."
           }
         }
+      },
+      "VersionStatus": {
+        "type": "string",
+        "description": "How a runner's version stands against the control plane.",
+        "enum": [
+          "current",
+          "outdated",
+          "unsupported"
+        ]
       },
       "Viewport": {
         "type": "object",

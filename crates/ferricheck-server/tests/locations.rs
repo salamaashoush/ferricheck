@@ -1195,3 +1195,286 @@ async fn keys_and_registrations_reach_the_web_app_as_events(_: PgPoolOptions, co
   assert_eq!(next().await, event("location.updated", "key_revoked"));
   assert_eq!(p.claim_as(&session).await.status, StatusCode::GONE);
 }
+
+impl Place {
+  async fn queued_trials(&self, n: usize) -> Vec<Uuid> {
+    let mut jobs = Vec::with_capacity(n);
+    for _ in 0..n {
+      jobs.push(self.trial().await);
+    }
+    jobs
+  }
+
+  async fn held(&self) -> i64 {
+    sqlx::query_scalar!(
+      r#"SELECT count(*) AS "n!" FROM jobs WHERE location_id = $1 AND status IN ('offered', 'leased')"#,
+      self.location
+    )
+    .fetch_one(&self.app.state.db)
+    .await
+    .unwrap()
+  }
+
+  async fn cap(&self, cap: Value) -> common::Response {
+    self
+      .send(
+        Method::PATCH,
+        &format!("locations/{}", self.location),
+        Some(json!({ "maxRunning": cap })),
+      )
+      .await
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn checks_require_runner_labels_and_their_jobs_carry_them(pool: PgPool) {
+  let p = place(pool).await;
+  let refused = p
+    .send(
+      Method::POST,
+      "checks",
+      Some(
+        json!({ "projectId": p.project, "name": "API", "kind": "http", "intervalSeconds": 60,
+                   "config": { "url": "https://example.com/health" }, "locations": [p.location],
+                   "runnerLabels": ["GPU"] }),
+      ),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(refused.body["error"]["field"], "runnerLabels");
+
+  let created = p
+    .send(
+      Method::POST,
+      "checks",
+      Some(
+        json!({ "projectId": p.project, "name": "API", "kind": "http", "intervalSeconds": 60,
+                   "config": { "url": "https://example.com/health" }, "locations": [p.location],
+                   "runnerLabels": [" region:eu ", "gpu", "gpu", ""] }),
+      ),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  assert_eq!(created.body["runnerLabels"], json!(["gpu", "region:eu"]));
+  let check = created.body["id"].as_str().unwrap().to_owned();
+
+  // The scheduled run it queues carries its labels.
+  schedule_due(&p.app.state).await.unwrap();
+  let labels = sqlx::query_scalar!(
+    "SELECT labels FROM jobs WHERE check_id = $1 AND status = 'queued'",
+    check.parse::<Uuid>().unwrap()
+  )
+  .fetch_all(&p.app.state.db)
+  .await
+  .unwrap();
+  assert!(!labels.is_empty(), "the check queued no run");
+  assert!(labels.iter().all(|l| *l == ["gpu", "region:eu"]), "{labels:?}");
+
+  let patched = p
+    .send(
+      Method::PATCH,
+      &format!("checks/{check}"),
+      Some(json!({ "runnerLabels": ["gpu"] })),
+    )
+    .await;
+  assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+  assert_eq!(patched.body["runnerLabels"], json!(["gpu"]));
+  let labels = sqlx::query_scalar!(
+    "SELECT labels FROM jobs WHERE check_id = $1 AND status = 'queued'",
+    check.parse::<Uuid>().unwrap()
+  )
+  .fetch_all(&p.app.state.db)
+  .await
+  .unwrap();
+  assert!(
+    labels.iter().all(|l| *l == ["gpu"]),
+    "waiting work takes the new labels: {labels:?}"
+  );
+
+  let ran = p
+    .send(Method::POST, &format!("checks/{check}/run"), Some(json!({})))
+    .await;
+  assert!(ran.status.is_success(), "{}", ran.body);
+  let job: Uuid = ran.body["jobs"][0].as_str().unwrap().parse().unwrap();
+  let labels = sqlx::query_scalar!("SELECT labels FROM jobs WHERE id = $1", job)
+    .fetch_one(&p.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(labels, ["gpu"], "a run asked for now needs them too");
+
+  let versions = p.get(&format!("checks/{check}/versions")).await;
+  assert_eq!(versions.body[0]["definition"]["runnerLabels"], json!(["gpu"]));
+
+  // A test of an unsaved definition asks for its labels too.
+  let tested = p
+    .send(
+      Method::POST,
+      "checks/test",
+      Some(
+        json!({ "kind": "http", "config": { "url": "https://example.com/health" },
+                   "locationId": p.location, "projectId": p.project, "runnerLabels": ["gpu"] }),
+      ),
+    )
+    .await;
+  assert_eq!(tested.status, StatusCode::ACCEPTED, "{}", tested.body);
+  let trial: Uuid = tested.body["id"].as_str().unwrap().parse().unwrap();
+  let labels = sqlx::query_scalar!("SELECT labels FROM jobs WHERE id = $1", trial)
+    .fetch_one(&p.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(labels, ["gpu"]);
+
+  // The location says which labels its runners carry, so the check form
+  // can tell a location with no runner for the check.
+  p.claim(&p.runner).await;
+  let (_, token) = p.key("gpu", &["gpu"]).await;
+  p.joined(&token, Uuid::now_v7(), "gpu-1").await;
+  let location = p.location().await;
+  let mut sets: Vec<Value> = location["runnerLabels"].as_array().unwrap().clone();
+  sets.sort_by_key(ToString::to_string);
+  assert_eq!(sets, vec![json!(["gpu"]), json!([])]);
+
+  let heartbeat = p
+    .send(
+      Method::POST,
+      "checks",
+      Some(
+        json!({ "projectId": p.project, "name": "Cron", "kind": "heartbeat", "intervalSeconds": 60,
+                   "config": { "periodSeconds": 300, "graceSeconds": 60 }, "runnerLabels": ["gpu"] }),
+      ),
+    )
+    .await;
+  assert_eq!(heartbeat.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", heartbeat.body);
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_cap_holds_exactly_with_serial_claims(pool: PgPool) {
+  let p = place(pool).await;
+  let refused = p.cap(json!(0)).await;
+  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(refused.body["error"]["field"], "maxRunning");
+  let capped = p.cap(json!(2)).await;
+  assert_eq!(capped.status, StatusCode::OK, "{}", capped.body);
+  assert_eq!(capped.body["maxRunning"], 2);
+  p.queued_trials(5).await;
+
+  let first = p.claim(&p.runner).await;
+  assert_eq!(first.len(), 2, "four free slots, two left under the cap");
+  assert!(p.claim(&p.runner).await.is_empty(), "nothing past the cap");
+  assert_eq!(p.held().await, 2);
+  let location = p.location().await;
+  assert_eq!(location["running"], 2);
+  assert_eq!(location["queued"], 3);
+  let queue = p.get(&format!("locations/{}/queue", p.location)).await;
+  assert_eq!(queue.status, StatusCode::OK, "{}", queue.body);
+  assert_eq!(queue.body[0]["capped"], true, "{}", queue.body);
+  assert_eq!(queue.body[0]["queued"], 3);
+
+  // One offer handed back frees one place, and only one.
+  let (job, token) = (first[0]["id"].as_str().unwrap(), first[0]["token"].as_str().unwrap());
+  let released = p
+    .app
+    .post(&format!("/runner/v1/jobs/{job}/release"), token, json!({}))
+    .await;
+  assert!(released.status.is_success(), "{}", released.body);
+  assert_eq!(p.claim(&p.runner).await.len(), 1);
+  assert!(
+    p.claim(&p.runner).await.is_empty(),
+    "the place the release freed is taken"
+  );
+  assert_eq!(p.held().await, 2);
+
+  let removed = p.cap(Value::Null).await;
+  assert!(removed.body["maxRunning"].is_null());
+  assert_eq!(p.claim(&p.runner).await.len(), 3, "without a cap the rest are offered");
+  let queue = p.get(&format!("locations/{}/queue", p.location)).await;
+  assert_eq!(queue.body, json!([]));
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_cap_holds_within_one_batch_under_concurrent_claims(pool: PgPool) {
+  let p = place(pool).await;
+  let (_, key) = p.key("pool", &[]).await;
+  let (_, a) = p.joined(&key, Uuid::now_v7(), "pool-1").await;
+  let (_, b) = p.joined(&key, Uuid::now_v7(), "pool-2").await;
+  p.cap(json!(3)).await;
+  p.queued_trials(20).await;
+
+  for _ in 0..5 {
+    let (first, second) = tokio::join!(p.claim_as(&a), p.claim_as(&b));
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
+  }
+  let held = p.held().await;
+  // Each claim reads what the location holds without locking it, so two
+  // at once may each take what the cap leaves: one claim's batch, at most
+  // the cap, over it.
+  assert!((3..=6).contains(&held), "{held} held under a cap of 3");
+  for token in [&a, &b] {
+    let claimed = p.claim_as(token).await;
+    assert_eq!(claimed.status, StatusCode::OK);
+    assert!(
+      offered(claimed.body["offers"].as_array().map_or(&[], Vec::as_slice)).is_empty(),
+      "{}",
+      claimed.body
+    );
+  }
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn runners_older_than_the_minimum_are_refused_with_426(pool: PgPool) {
+  let p = place(pool).await;
+  let (_, key) = p.key("default", &[]).await;
+  let old = |instance: Uuid| {
+    json!({ "instance": instance, "hostname": "office-old", "version": "0.0.9", "protocol": 3,
+            "capabilities": capabilities() })
+  };
+  let claim = json!({ "capacity": 4, "waitMs": 0, "version": "0.0.9", "protocol": 3,
+                      "capabilities": capabilities() });
+
+  // Unset, nothing is refused: an older runner only reads outdated.
+  let registered = p.app.post("/runner/v1/register", &key, old(Uuid::now_v7())).await;
+  assert_eq!(registered.status, StatusCode::OK, "{}", registered.body);
+  let runner = registered.body["runnerId"].as_str().unwrap().to_owned();
+  let session = registered.body["sessionToken"].as_str().unwrap().to_owned();
+  assert_eq!(
+    p.app.post("/runner/v1/claim", &session, claim.clone()).await.status,
+    StatusCode::OK
+  );
+  let read = p.runner(&runner).await.body;
+  assert_eq!(read["versionStatus"], "outdated");
+  assert_eq!(read["outdated"], true);
+  let location = p.location().await;
+  assert!(location["minRunnerVersion"].is_null());
+  assert_eq!(location["unsupportedRunners"], 0);
+
+  let strict = TestApp::with(p.app.state.db.clone(), |config| {
+    config.min_runner_version = Some("0.1.0".to_owned());
+  });
+  let refused = strict.post("/runner/v1/register", &key, old(Uuid::now_v7())).await;
+  assert_eq!(refused.status, StatusCode::UPGRADE_REQUIRED, "{}", refused.body);
+  assert_eq!(refused.body["error"]["code"], "upgrade_required");
+  let message = refused.body["error"]["message"].as_str().unwrap();
+  assert!(message.contains("0.1.0") && message.contains("0.0.9"), "{message}");
+  assert!(message.contains("Upgrade it"), "{message}");
+  let claimed = strict.post("/runner/v1/claim", &session, claim).await;
+  assert_eq!(claimed.status, StatusCode::UPGRADE_REQUIRED, "{}", claimed.body);
+  let current = strict
+    .post(
+      "/runner/v1/register",
+      &key,
+      json!({ "instance": Uuid::now_v7(), "hostname": "office-new", "version": "0.1.0", "protocol": 3,
+              "capabilities": capabilities() }),
+    )
+    .await;
+  assert_eq!(current.status, StatusCode::OK, "the minimum itself is accepted");
+
+  let read = strict.get(&p.path(&format!("runners/{runner}")), &p.cookie).await.body;
+  assert_eq!(read["versionStatus"], "unsupported");
+  let location = strict
+    .get(&p.path(&format!("locations/{}", p.location)), &p.cookie)
+    .await
+    .body;
+  assert_eq!(location["minRunnerVersion"], "0.1.0");
+  assert_eq!(location["unsupportedRunners"], 1);
+}

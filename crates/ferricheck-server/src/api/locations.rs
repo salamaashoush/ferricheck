@@ -26,7 +26,7 @@ use crate::api::runner::LOCATION_KEY_PREFIX;
 use crate::api::types::{required, slugify};
 use crate::auth::{Actor, OrgAccess};
 use crate::crypto::{hash_token, new_token};
-use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, call_off};
+use crate::engine::locations::{CONTROL_PLANE_VERSION, CalledOff, call_off, unsupported};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{nudge_runners, publish, wake_location};
@@ -122,6 +122,22 @@ pub struct Location {
   pub versions: Vec<String>,
   /// Online runners older than the control plane.
   pub outdated_runners: i64,
+  /// Runners older than the control plane's minimum
+  /// (`FERRICHECK_MIN_RUNNER_VERSION`), which are refused work.
+  pub unsupported_runners: i64,
+  /// The oldest runner version the control plane accepts, when its
+  /// operator set one.
+  pub min_runner_version: Option<String>,
+  /// The labels each runner here carries, one set per distinct
+  /// combination, so a check requiring labels can tell whether any runner
+  /// here would take it.
+  pub runner_labels: Vec<Vec<String>>,
+  /// The most jobs the location's runners hold at once; absent for no cap.
+  /// Concurrent claims may pass it by one claim's batch.
+  pub max_running: Option<i32>,
+  /// Jobs offered to or running on the location's runners now (at a
+  /// shared location, this organization's).
+  pub running: i64,
   /// This organization's checks that run here.
   pub checks: i64,
   /// Of those, the ones with no other location; deleting the location is
@@ -242,6 +258,10 @@ struct LocationRow {
   in_flight: i64,
   last_seen_at: Option<DateTime<Utc>>,
   online_versions: Vec<String>,
+  versions: Vec<String>,
+  runner_labels: serde_json::Value,
+  max_running: Option<i32>,
+  running: i64,
   tls: serde_json::Value,
   offline_alert_minutes: Option<i32>,
   offline_alerted_at: Option<DateTime<Utc>>,
@@ -306,6 +326,11 @@ impl From<LocationRow> for Location {
       last_seen_at: row.last_seen_at,
       versions,
       outdated_runners: i64::try_from(outdated).unwrap_or(i64::MAX),
+      unsupported_runners: 0,
+      min_runner_version: None,
+      runner_labels: serde_json::from_value(row.runner_labels).unwrap_or_default(),
+      max_running: row.max_running,
+      running: row.running,
       checks: row.checks,
       exclusive_checks: row.exclusive_checks,
       tls: serde_json::from_value(row.tls).unwrap_or_default(),
@@ -333,7 +358,11 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
               (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'
                  AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "queued!",
               coalesce(h.slots, 0) AS "slots!", coalesce(h.in_flight, 0) AS "in_flight!", h.last_seen_at,
-              coalesce(h.versions, '{}') AS "online_versions!", l.tls, l.offline_alert_minutes, l.offline_alerted_at,
+              coalesce(h.versions, '{}') AS "online_versions!", coalesce(h.all_versions, '{}') AS "versions!",
+              coalesce(h.labels, '[]') AS "runner_labels!", l.max_running,
+              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status IN ('offered', 'leased')
+                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "running!",
+              l.tls, l.offline_alert_minutes, l.offline_alerted_at,
               l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS "desired_minimum!",
               l.isolation, l.paused_at, l.deleted_at, l.created_at,
               EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)
@@ -347,7 +376,10 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
                 sum(r.slots) FILTER (WHERE r.online)::bigint AS slots,
                 sum(r.in_flight) FILTER (WHERE r.online)::bigint AS in_flight,
                 max(r.last_seen_at) AS last_seen_at,
-                array_agg(r.version) FILTER (WHERE r.online AND r.version IS NOT NULL) AS versions
+                array_agg(r.version) FILTER (WHERE r.online AND r.version IS NOT NULL) AS versions,
+                array_agg(r.version) FILTER (WHERE r.version IS NOT NULL) AS all_versions,
+                (SELECT jsonb_agg(DISTINCT coalesce(s.capabilities->'labels', '[]')) FROM runners s
+                 WHERE s.location_id = l.id AND s.revoked_at IS NULL AND s.capabilities IS NOT NULL) AS labels
          FROM (SELECT r.*, r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL AS online
                FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL) r
        ) h ON true
@@ -368,7 +400,24 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(rows.into_iter().map(Location::from).collect())
+  let minimum = state.config.min_runner_version.as_deref();
+  Ok(
+    rows
+      .into_iter()
+      .map(|row| {
+        let unsupported = row
+          .versions
+          .iter()
+          .filter(|version| unsupported(version, minimum).is_some())
+          .count();
+        Location {
+          unsupported_runners: i64::try_from(unsupported).unwrap_or(i64::MAX),
+          min_runner_version: minimum.map(str::to_owned),
+          ..Location::from(row)
+        }
+      })
+      .collect(),
+  )
 }
 
 async fn one(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Location> {
@@ -546,6 +595,12 @@ pub struct LocationPatch {
   /// `409 location_paused`. Its runners stay connected and finish what
   /// they hold.
   pub paused: Option<bool>,
+  /// The most jobs the location's runners hold at once, 1 to 100000;
+  /// `null` removes the cap. Work past it waits in the queue. Concurrent
+  /// claims may pass it by one claim's batch.
+  #[serde(default)]
+  #[schema(value_type = Option<i32>)]
+  pub max_running: Patch<i32>,
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
@@ -565,16 +620,7 @@ async fn update(
     .map(|name| required("name", name, 60))
     .transpose()?;
   let region = changes.region.as_deref().map(str::trim);
-  if !private && (changes.tls.is_some() || changes.offline_alert_minutes != Patch::Keep) {
-    return Err(ApiError::Unprocessable(
-      "TLS defaults and offline alerts belong to private locations".to_owned(),
-    ));
-  }
-  if let Patch::Set(minutes) = changes.offline_alert_minutes
-    && !(2..=1440).contains(&minutes)
-  {
-    return Err(ApiError::invalid("offlineAlertMinutes", "between 2 and 1440 minutes"));
-  }
+  valid_limits(&changes, private)?;
   if let Some(schedule) = &changes.minimum_schedule {
     valid_schedule(&state, schedule).await?;
   }
@@ -606,7 +652,8 @@ async fn update(
     "UPDATE locations SET name = coalesce($2, name), region = coalesce($3, region), tls = coalesce($4, tls),
                           offline_alert_minutes = CASE WHEN $5 THEN $6 ELSE offline_alert_minutes END,
                           minimum_schedule = coalesce($7, minimum_schedule), isolation = coalesce($8, isolation),
-                          paused_at = CASE WHEN $9 THEN now() WHEN $10 THEN NULL ELSE paused_at END
+                          paused_at = CASE WHEN $9 THEN now() WHEN $10 THEN NULL ELSE paused_at END,
+                          max_running = CASE WHEN $11 THEN $12 ELSE max_running END
      WHERE id = $1",
     id,
     name,
@@ -618,9 +665,15 @@ async fn update(
     isolation.map(Isolation::as_str),
     pausing,
     resuming,
+    changes.max_running != Patch::Keep,
+    changes.max_running.value(),
   )
   .execute(&mut *tx)
   .await?;
+  // A cap raised or removed lets parked runners take what waited behind it.
+  if changes.max_running != Patch::Keep {
+    wake_location(&mut *tx, id).await?;
+  }
   if let Some(isolation) = isolation {
     retarget_queued(&mut tx, id, isolation).await?;
   }
@@ -637,6 +690,8 @@ async fn update(
       "offlineAlertMinutes": changes.offline_alert_minutes.value(),
       "minimumSchedule": changes.minimum_schedule,
       "isolation": isolation,
+      "maxRunning": changes.max_running.value(),
+      "capRemoved": changes.max_running == Patch::Clear,
     }),
   )
   .await?;
@@ -650,6 +705,27 @@ async fn update(
   tx.commit().await?;
   called_off.settle(&state).await?;
   Ok(Json(one(&state, access.org_id, id).await?))
+}
+
+/// The patch's offline alert and cap, each in range, and the settings
+/// only a private location has asked of no other.
+fn valid_limits(changes: &LocationPatch, private: bool) -> ApiResult<()> {
+  if !private && (changes.tls.is_some() || changes.offline_alert_minutes != Patch::Keep) {
+    return Err(ApiError::Unprocessable(
+      "TLS defaults and offline alerts belong to private locations".to_owned(),
+    ));
+  }
+  if let Patch::Set(minutes) = changes.offline_alert_minutes
+    && !(2..=1440).contains(&minutes)
+  {
+    return Err(ApiError::invalid("offlineAlertMinutes", "between 2 and 1440 minutes"));
+  }
+  if let Patch::Set(cap) = changes.max_running
+    && !(1..=100_000).contains(&cap)
+  {
+    return Err(ApiError::invalid("maxRunning", "between 1 and 100000 jobs"));
+  }
+  Ok(())
 }
 
 /// Work already waiting takes the pool's new isolation rule, so the sweep
@@ -936,6 +1012,17 @@ async fn install(
   }))
 }
 
+/// How a runner's version stands against the control plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionStatus {
+  Current,
+  /// Older than the control plane: it works, and should be upgraded.
+  Outdated,
+  /// Older than the minimum the operator set: refused work until upgraded.
+  Unsupported,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Runner {
@@ -955,6 +1042,11 @@ pub struct Runner {
   pub version: Option<String>,
   /// Older than the control plane.
   pub outdated: bool,
+  /// How its version stands: `current`, `outdated` (older than the
+  /// control plane) or `unsupported` (older than the minimum the operator
+  /// set with `FERRICHECK_MIN_RUNNER_VERSION`, so it is refused work until
+  /// upgraded).
+  pub version_status: VersionStatus,
   /// What `ferridriver --version` printed on the runner.
   pub ferridriver_version: Option<String>,
   /// The browsers ferridriver can launch there, with their versions.
@@ -1030,6 +1122,7 @@ impl From<RunnerRow> for Runner {
         .version
         .as_deref()
         .is_some_and(|version| is_outdated(version, CONTROL_PLANE_VERSION)),
+      version_status: VersionStatus::Current,
       id: row.id,
       location_id: row.location_id,
       name: row.name,
@@ -1054,6 +1147,26 @@ impl From<RunnerRow> for Runner {
       capabilities: row.capabilities.and_then(|value| serde_json::from_value(value).ok()),
       protocol: row.protocol,
     }
+  }
+}
+
+fn to_runner(state: &AppState, row: RunnerRow) -> Runner {
+  let refused = row
+    .version
+    .as_deref()
+    .and_then(|version| unsupported(version, state.config.min_runner_version.as_deref()))
+    .is_some();
+  let runner = Runner::from(row);
+  let version_status = if refused {
+    VersionStatus::Unsupported
+  } else if runner.outdated {
+    VersionStatus::Outdated
+  } else {
+    VersionStatus::Current
+  };
+  Runner {
+    version_status,
+    ..runner
   }
 }
 
@@ -1097,7 +1210,7 @@ async fn list_runners(
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(runners.into_iter().map(Runner::from).collect()))
+  Ok(Json(runners.into_iter().map(|row| to_runner(&state, row)).collect()))
 }
 
 /// One runner, of a location the caller manages.
@@ -1120,7 +1233,7 @@ async fn runner(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Run
   .await?
   .ok_or(ApiError::NotFound("runner"))?;
   owned_location(state, access, row.location_id).await?;
-  Ok(Runner::from(row))
+  Ok(to_runner(state, row))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/runners/{id}", tag = "locations",
@@ -1724,6 +1837,9 @@ pub struct QueueDepth {
   /// first protocol, which takes anything, is online. Work no runner can
   /// run is settled as unrunnable shortly after it falls due.
   pub satisfiable: bool,
+  /// Held back by the location's cap: its runners hold as many jobs as
+  /// `maxRunning` allows, so this waits for one to finish.
+  pub capped: bool,
 }
 
 pub struct QueueRow {
@@ -1738,6 +1854,7 @@ pub struct QueueRow {
   pub queued: i64,
   pub oldest_due_at: Option<DateTime<Utc>>,
   pub satisfiable: bool,
+  pub capped: bool,
 }
 
 impl QueueRow {
@@ -1767,6 +1884,7 @@ impl TryFrom<QueueRow> for QueueDepth {
       queued: row.queued,
       oldest_due_at: row.oldest_due_at,
       satisfiable: row.satisfiable,
+      capped: row.capped,
     })
   }
 }
@@ -1784,7 +1902,8 @@ pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<
                   AND CASE WHEN r.capabilities IS NULL THEN r.last_seen_at > now() - interval '2 minutes'
                            ELSE job_fits(r.capabilities, j.kind, j.resource, j.browser, j.browsers, j.labels,
                                          j.isolation, true) END
-              ) AS "satisfiable!"
+              ) AS "satisfiable!",
+              location_room(j.location_id, 1) = 0 AS "capped!"
        FROM jobs j
        WHERE j.status = 'queued' AND j.scheduled_at <= now()
          AND ($1::uuid IS NULL OR j.location_id = $1) AND ($2::uuid IS NULL OR j.org_id = $2)

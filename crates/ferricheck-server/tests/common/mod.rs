@@ -55,6 +55,7 @@ pub fn config(database_url: String) -> ServerConfig {
     role: Role::All,
     runner_image: None,
     runner_prune_days: 7,
+    min_runner_version: None,
     sandbox_image: None,
   }
 }

@@ -44,6 +44,10 @@ pub enum Refused {
   /// must stop rather than retry.
   #[error("{0}")]
   Gone(String),
+  /// The runner is older than the control plane accepts. It must stop
+  /// taking work until it is upgraded.
+  #[error("{0}")]
+  Unsupported(String),
   /// The token is unknown or has expired; a registered runner registers
   /// again.
   #[error("the control plane rejected the runner's token")]
@@ -532,6 +536,7 @@ async fn refused(response: reqwest::Response) -> anyhow::Result<reqwest::Respons
   match response.status() {
     reqwest::StatusCode::UNAUTHORIZED => Err(Refused::Unauthorized.into()),
     reqwest::StatusCode::GONE => Err(Refused::Gone(refusal(response).await).into()),
+    reqwest::StatusCode::UPGRADE_REQUIRED => Err(Refused::Unsupported(refusal(response).await).into()),
     status if !status.is_success() => bail!("{status}: {}", refusal(response).await),
     _ => Ok(response),
   }

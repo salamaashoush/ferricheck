@@ -33,7 +33,7 @@ use crate::api::checks::{EnvOverride, TRIAL_ENV};
 use crate::api::types::required;
 use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, RUNNER_LEASE, RUNNER_SESSION_TTL};
 use crate::crypto::{hash_token, new_token};
-use crate::engine::locations::connected;
+use crate::engine::locations::{connected, unsupported};
 use crate::engine::record::{RunInput, record_run};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -387,11 +387,21 @@ async fn advertise(
   Ok(before.labels)
 }
 
+/// Refuses a runner older than the operator's minimum with `426`, saying
+/// how to upgrade, so it stops rather than retrying.
+fn supported(state: &AppState, version: &str) -> ApiResult<()> {
+  match unsupported(version, state.config.min_runner_version.as_deref()) {
+    Some(reason) => Err(ApiError::UpgradeRequired(reason)),
+    None => Ok(()),
+  }
+}
+
 async fn claim(
   State(state): State<AppState>,
   runner: RunnerAuth,
   Json(request): Json<ClaimRequest>,
 ) -> ApiResult<Json<ClaimResponse>> {
+  supported(&state, &request.version)?;
   match &request.capabilities {
     Some(advertised) if request.protocol >= 2 => {
       validate(advertised)?;
@@ -624,6 +634,10 @@ struct Taken {
 /// against the pool as it stands as well as against the requirement the
 /// job took from it when queued.
 ///
+/// A location's cap on the jobs its runners hold (`location_room`) is read
+/// without locking the location, so concurrent claims may pass it by one
+/// claim's batch rather than queue behind each other.
+///
 /// Ranking reads every due job at the location the runner fits, so a
 /// claim costs a sort over the location's due queue. Locking then walks a
 /// window of the ranking a few times larger than the room and skips rows
@@ -677,19 +691,19 @@ async fn take(
        browser_jobs AS (
          SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id
          WHERE r.resource = 'browser' AND r.nth <= $14 AND j.status = 'queued'
-         ORDER BY r.place LIMIT $6
+         ORDER BY r.place LIMIT least($6, location_room($1, $5))
          FOR UPDATE OF j SKIP LOCKED
        ),
        cpu_jobs AS (
          SELECT j.id, r.place FROM ranked r JOIN jobs j ON j.id = r.id
          WHERE r.resource = 'cpu' AND r.nth <= $14 AND j.status = 'queued'
-         ORDER BY r.place LIMIT $5
+         ORDER BY r.place LIMIT location_room($1, $5)
          FOR UPDATE OF j SKIP LOCKED
        ),
        picked AS (
          SELECT id, row_number() OVER (ORDER BY place) AS n
          FROM (SELECT * FROM browser_jobs UNION ALL SELECT * FROM cpu_jobs) c
-         ORDER BY place LIMIT $5
+         ORDER BY place LIMIT location_room($1, $5)
        )
        UPDATE jobs j SET status = $7, runner_id = $3, lease_until = now() + make_interval(secs => $8),
                          leased_at = CASE WHEN $7 = 'leased' THEN now() END,
@@ -820,6 +834,19 @@ async fn renew_session(state: &AppState, runner: Uuid) -> ApiResult<Option<Sessi
   }))
 }
 
+/// Why a location key no longer lets runners register.
+const fn unusable_key(location_deleted: bool, revoked: bool, expired: bool) -> Option<&'static str> {
+  if location_deleted {
+    Some("the key's location was deleted")
+  } else if revoked {
+    Some("the location key was revoked")
+  } else if expired {
+    Some("the location key has expired")
+  } else {
+    None
+  }
+}
+
 /// A location key's holder joining its location: the same `instance` is
 /// the same runner, a new one is a new runner named after its host. The
 /// answer is a session token for claims and heartbeats.
@@ -865,15 +892,10 @@ async fn register(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::Unauthenticated)?;
-  if key.location_deleted {
-    return Err(ApiError::Gone("the key's location was deleted".to_owned()));
+  if let Some(reason) = unusable_key(key.location_deleted, key.revoked, key.expired) {
+    return Err(ApiError::Gone(reason.to_owned()));
   }
-  if key.revoked {
-    return Err(ApiError::Gone("the location key was revoked".to_owned()));
-  }
-  if key.expired {
-    return Err(ApiError::Gone("the location key has expired".to_owned()));
-  }
+  supported(&state, &request.version)?;
   let session = new_token(SESSION_TOKEN_PREFIX);
   let registered = sqlx::query!(
     r#"INSERT INTO runners (location_id, name, key_id, instance, hostname, session_hash, session_expires_at)

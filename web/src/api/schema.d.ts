@@ -4285,6 +4285,8 @@ export interface components {
             /** @description The severity of the incidents this check opens. */
             severity: components["schemas"]["Severity"];
             tags: string[];
+            /** @description Labels a runner must carry, every one of them, to run the check. */
+            runnerLabels: string[];
             /** Format: date-time */
             mutedUntil?: string | null;
             /** @description Who muted the check, by name, while it is muted. */
@@ -4397,6 +4399,12 @@ export interface components {
             recoveryThreshold?: number | null;
             severity?: components["schemas"]["Severity"];
             tags?: string[];
+            /**
+             * @description Labels a runner must carry, every one of them, to run the check, as
+             *     it advertises them (`--labels`, or its location key's). Runners at a
+             *     location without them never take its runs.
+             */
+            runnerLabels?: string[];
             /** @description Where it runs; ignored for heartbeats. */
             locations?: string[];
             /**
@@ -4459,6 +4467,8 @@ export interface components {
             runStrategy?: components["schemas"]["RunStrategy"] | null;
             severity?: components["schemas"]["Severity"] | null;
             tags?: string[] | null;
+            /** @description Replaces the labels a runner must carry to run the check. */
+            runnerLabels?: string[] | null;
             locations?: string[] | null;
             /**
              * Format: int32
@@ -4804,6 +4814,8 @@ export interface components {
             recoveryThreshold?: number | null;
             severity?: components["schemas"]["Severity"];
             tags?: string[];
+            /** @description Labels a runner must carry, every one of them, to run the check. */
+            runnerLabels?: string[];
             /** @description Location slugs, so a declaration reads the same in every organization. */
             locations?: string[];
             /**
@@ -5725,6 +5737,35 @@ export interface components {
             outdatedRunners: number;
             /**
              * Format: int64
+             * @description Runners older than the control plane's minimum
+             *     (`FERRICHECK_MIN_RUNNER_VERSION`), which are refused work.
+             */
+            unsupportedRunners: number;
+            /**
+             * @description The oldest runner version the control plane accepts, when its
+             *     operator set one.
+             */
+            minRunnerVersion?: string | null;
+            /**
+             * @description The labels each runner here carries, one set per distinct
+             *     combination, so a check requiring labels can tell whether any runner
+             *     here would take it.
+             */
+            runnerLabels: string[][];
+            /**
+             * Format: int32
+             * @description The most jobs the location's runners hold at once; absent for no cap.
+             *     Concurrent claims may pass it by one claim's batch.
+             */
+            maxRunning?: number | null;
+            /**
+             * Format: int64
+             * @description Jobs offered to or running on the location's runners now (at a
+             *     shared location, this organization's).
+             */
+            running: number;
+            /**
+             * Format: int64
              * @description This organization's checks that run here.
              */
             checks: number;
@@ -5867,6 +5908,13 @@ export interface components {
              *     they hold.
              */
             paused?: boolean | null;
+            /**
+             * Format: int32
+             * @description The most jobs the location's runners hold at once, 1 to 100000;
+             *     `null` removes the cap. Work past it waits in the queue. Concurrent
+             *     claims may pass it by one claim's batch.
+             */
+            maxRunning?: number | null;
         };
         LocationStats: components["schemas"]["Aggregate"] & {
             /** Format: uuid */
@@ -6879,6 +6927,11 @@ export interface components {
              *     run is settled as unrunnable shortly after it falls due.
              */
             satisfiable: boolean;
+            /**
+             * @description Held back by the location's cap: its runners hold as many jobs as
+             *     `maxRunning` allows, so this waits for one to finish.
+             */
+            capped: boolean;
         };
         Queued: {
             jobs: string[];
@@ -7514,6 +7567,13 @@ export interface components {
             version?: string | null;
             /** @description Older than the control plane. */
             outdated: boolean;
+            /**
+             * @description How its version stands: `current`, `outdated` (older than the
+             *     control plane) or `unsupported` (older than the minimum the operator
+             *     set with `FERRICHECK_MIN_RUNNER_VERSION`, so it is refused work until
+             *     upgraded).
+             */
+            versionStatus: components["schemas"]["VersionStatus"];
             /** @description What `ferridriver --version` printed on the runner. */
             ferridriverVersion?: string | null;
             /** @description The browsers ferridriver can launch there, with their versions. */
@@ -8394,6 +8454,8 @@ export interface components {
              *     through, as a saved check's would.
              */
             tunnelId?: string | null;
+            /** @description Labels a runner must carry to run the test, as a saved check's. */
+            runnerLabels?: string[];
         };
         /**
          * @description How a test went in one run: a suite run, or a browser check's retry
@@ -8820,6 +8882,11 @@ export interface components {
             /** @description What the page showed instead: its first heading when the step failed. */
             observed?: string | null;
         };
+        /**
+         * @description How a runner's version stands against the control plane.
+         * @enum {string}
+         */
+        VersionStatus: "current" | "outdated" | "unsupported";
         Viewport: {
             /** Format: int32 */
             width: number;

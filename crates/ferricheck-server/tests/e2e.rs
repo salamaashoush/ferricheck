@@ -5130,6 +5130,18 @@ fn key_runner(
   work_dir: &std::path::Path,
   shutdown: CancellationToken,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+  labelled_runner(plane, key, name, &[], work_dir, shutdown)
+}
+
+/// A runner that joins with a location key carrying `labels` of its own.
+fn labelled_runner(
+  plane: SocketAddr,
+  key: &str,
+  name: Option<&str>,
+  labels: &[&str],
+  work_dir: &std::path::Path,
+  shutdown: CancellationToken,
+) -> tokio::task::JoinHandle<anyhow::Result<()>> {
   tokio::spawn(ferricheck_runner::run(
     RunnerConfig {
       url: format!("http://{plane}").parse().unwrap(),
@@ -5143,7 +5155,7 @@ fn key_runner(
       allow_private_targets: true,
       ca_file: None,
       listen: None,
-      labels: Vec::new(),
+      labels: labels.iter().map(|label| (*label).to_owned()).collect(),
       egress_proxy: false,
       sandbox: ferricheck_runner::sandbox::SandboxConfig::default(),
     },
@@ -5373,6 +5385,111 @@ async fn a_drained_runner_finishes_its_job_and_stops(_: PgPoolOptions, connect: 
       .await;
     assert_eq!(left.body["status"], "disconnected", "{}", left.body);
     drop(shutdown);
+    let _ = std::fs::remove_dir_all(&dir);
+  })
+  .await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_check_requiring_a_label_runs_only_on_the_runner_carrying_it(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::new(pool.clone());
+    ferricheck_server::engine::spawn_hub(&app.state);
+    ferricheck_server::engine::spawn_all(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
+    let (location, _) = app.location(&cookie, &org).await;
+    let (_, token) = location_key(&app, &org, &location, &cookie).await;
+    let (dir_a, dir_b) = (scratch_dir("subnet-a"), scratch_dir("subnet-b"));
+    let shutdown = CancellationToken::new();
+    let reaching = labelled_runner(plane, &token, Some("subnet-a"), &["subnet:a"], &dir_a, shutdown.clone());
+    let other = labelled_runner(plane, &token, Some("subnet-b"), &[], &dir_b, shutdown.clone());
+    let both = eventually("two runners online", || async {
+      let found = registered(&app, &org, &location, &cookie).await;
+      (found.len() == 2 && found.iter().all(|runner| runner["status"] == "online")).then(|| json!(found))
+    })
+    .await;
+    let labelled = both[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(both[0]["capabilities"]["labels"], json!(["subnet:a"]));
+
+    let site = target(Arc::new(AtomicBool::new(true))).await;
+    let check = app
+      .post(
+        &format!("/api/v1/orgs/{org}/checks"),
+        &cookie,
+        json!({ "projectId": project, "name": "Inside subnet a", "kind": "http",
+                "config": { "url": format!("http://{site}/health") }, "intervalSeconds": 3600,
+                "locations": [location], "runnerLabels": ["subnet:a"] }),
+      )
+      .await;
+    assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
+    let id = check.body["id"].as_str().unwrap();
+    for _ in 0..5 {
+      let ran = app
+        .post(&format!("/api/v1/orgs/{org}/checks/{id}/run"), &cookie, json!({}))
+        .await;
+      assert!(ran.status.is_success(), "{}", ran.body);
+    }
+    // The scheduled run is skipped when it falls due while those wait, so
+    // only the five asked for are certain.
+    let runs = eventually("the five runs asked for", || async {
+      let runs = app.get(&format!("/api/v1/orgs/{org}/checks/{id}/runs"), &cookie).await;
+      runs.body["items"]
+        .as_array()
+        .filter(|items| items.iter().filter(|run| run["trigger"] == "manual").count() >= 5)
+        .map(|items| json!(items))
+    })
+    .await;
+    for run in runs.as_array().unwrap() {
+      assert_eq!(run["status"], "passed", "{run}");
+      let detail = app
+        .get(
+          &format!("/api/v1/orgs/{org}/runs/{}", run["id"].as_str().unwrap()),
+          &cookie,
+        )
+        .await;
+      assert_eq!(
+        detail.body["provenance"]["runnerId"],
+        labelled.as_str(),
+        "only the labelled runner runs it: {}",
+        detail.body
+      );
+    }
+
+    shutdown.cancel();
+    reaching.await.unwrap().unwrap();
+    other.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+  })
+  .await;
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_runner_older_than_the_minimum_stops_instead_of_retrying(_: PgPoolOptions, connect: PgConnectOptions) {
+  common::system(connect, |pool| async move {
+    let app = TestApp::with(pool.clone(), |config| {
+      config.min_runner_version = Some("9.0.0".to_owned());
+    });
+    ferricheck_server::engine::spawn_hub(&app.state);
+    let plane = serve(app.router.clone()).await;
+    let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let (location, _) = app.location(&cookie, &org).await;
+    let (_, token) = location_key(&app, &org, &location, &cookie).await;
+    let dir = scratch_dir("old-runner");
+    let runner = key_runner(plane, &token, Some("old"), &dir, CancellationToken::new());
+    let ended = tokio::time::timeout(Duration::from_secs(10), runner)
+      .await
+      .expect("the runner stopped rather than retrying")
+      .unwrap();
+    let error = ended.expect_err("a refused runner stops with the reason").to_string();
+    assert!(error.contains("accepts runners from ferricheck 9.0.0"), "{error}");
+    assert!(error.contains("Upgrade it to"), "{error}");
+    assert!(
+      registered(&app, &org, &location, &cookie).await.is_empty(),
+      "no runner was made"
+    );
     let _ = std::fs::remove_dir_all(&dir);
   })
   .await;

@@ -321,17 +321,22 @@ async fn passed_in(state: &AppState, run: Uuid) -> ApiResult<BTreeSet<String>> {
   Ok(passed.into_iter().collect())
 }
 
-fn labels_of(mut labels: Vec<String>) -> ApiResult<Vec<String>> {
+/// Runner labels work requires, trimmed, sorted and unique.
+pub(crate) fn labels_of(field: &str, mut labels: Vec<String>) -> ApiResult<Vec<String>> {
   for label in &mut labels {
     *label = label.trim().to_owned();
   }
+  labels.retain(|label| !label.is_empty());
   labels.sort();
   labels.dedup();
   if labels.len() > MAX_LABELS {
-    return Err(ApiError::invalid("labels", format!("at most {MAX_LABELS} labels")));
+    return Err(ApiError::invalid(field, format!("at most {MAX_LABELS} labels")));
   }
   if let Some(bad) = labels.iter().find(|label| !valid_label(label)) {
-    return Err(ApiError::invalid("labels", format!("`{bad}` is not a valid label")));
+    return Err(ApiError::invalid(
+      field,
+      format!("`{bad}` is not a valid label: use lowercase letters, digits and `:._-/`"),
+    ));
   }
   Ok(labels)
 }
@@ -412,11 +417,14 @@ async fn settings(
       "config must be a relative path inside workdir",
     ));
   }
-  let labels = labels_of(if request.labels.is_empty() {
-    previous.as_ref().map(|p| p.labels.clone()).unwrap_or_default()
-  } else {
-    request.labels
-  })?;
+  let labels = labels_of(
+    "labels",
+    if request.labels.is_empty() {
+      previous.as_ref().map(|p| p.labels.clone()).unwrap_or_default()
+    } else {
+      request.labels
+    },
+  )?;
   let browser = match (request.browser, &previous) {
     (Some(browser), _) => browser,
     (None, Some(previous)) => previous.browser.parse().map_err(anyhow::Error::from)?,

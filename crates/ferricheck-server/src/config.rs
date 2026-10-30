@@ -138,10 +138,26 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_RUNNER_PRUNE_DAYS", default_value_t = 7)]
   pub runner_prune_days: u32,
 
+  /// The oldest runner version, `major.minor.patch`, allowed to register
+  /// and claim work. Older runners are refused with `426` and stop. Unset,
+  /// none is refused: runners older than the control plane are only marked
+  /// outdated.
+  #[arg(long, env = "FERRICHECK_MIN_RUNNER_VERSION", value_parser = runner_version)]
+  pub min_runner_version: Option<String>,
+
   /// The job image sandboxed runners use, filled into the same commands.
   /// `serve` sets it from its own `FERRICHECK_SANDBOX_IMAGE`.
   #[arg(skip)]
   pub sandbox_image: Option<String>,
+}
+
+fn runner_version(text: &str) -> Result<String, String> {
+  let version = text.trim();
+  if ferricheck_core::protocol::version_parts(version).is_some() {
+    Ok(version.to_owned())
+  } else {
+    Err(format!("`{text}` is not a version such as 0.9.0"))
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

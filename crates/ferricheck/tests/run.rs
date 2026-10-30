@@ -53,6 +53,7 @@ fn config(storage: &Path) -> ServerConfig {
     role: Role::All,
     runner_image: None,
     runner_prune_days: 7,
+    min_runner_version: None,
     sandbox_image: None,
   }
 }

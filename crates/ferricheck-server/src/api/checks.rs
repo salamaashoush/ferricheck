@@ -72,6 +72,8 @@ pub struct Check {
   /// The severity of the incidents this check opens.
   pub severity: Severity,
   pub tags: Vec<String>,
+  /// Labels a runner must carry, every one of them, to run the check.
+  pub runner_labels: Vec<String>,
   pub muted_until: Option<DateTime<Utc>>,
   /// Who muted the check, by name, while it is muted.
   pub muted_by: Option<String>,
@@ -133,6 +135,7 @@ struct CheckRow {
   run_strategy: String,
   severity: String,
   tags: Vec<String>,
+  runner_labels: Vec<String>,
   muted_until: Option<DateTime<Utc>>,
   muted_by: Option<String>,
   mute_reason: Option<String>,
@@ -161,7 +164,7 @@ pub(crate) async fn fetch(
     r#"SELECT c.id, c.project_id, c.environment_id, c.tunnel_id, c.name, c.kind, c.config, c.variables, c.enabled,
               c.interval_seconds, c.timeout_ms, c.retries,
               c.degraded_ms, c.failure_threshold, c.recovery_threshold, c.retry_delay_seconds, c.retry_backoff,
-              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.muted_until,
+              c.retry_elsewhere, c.location_quorum, c.run_strategy, c.severity, c.tags, c.runner_labels, c.muted_until,
               CASE WHEN c.muted_until > now() THEN coalesce(mu.name, mk.name) END AS muted_by,
               CASE WHEN c.muted_until > now() THEN c.mute_reason END AS mute_reason, c.ping_token, c.version,
               c.key, c.created_at, c.updated_at,
@@ -252,6 +255,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
     },
     severity: row.severity.parse()?,
     tags: row.tags,
+    runner_labels: row.runner_labels,
     muted_until: row.muted_until,
     muted_by: row.muted_by,
     mute_reason: row.mute_reason,
@@ -353,6 +357,11 @@ pub struct CheckInput {
   pub severity: Severity,
   #[serde(default)]
   pub tags: Vec<String>,
+  /// Labels a runner must carry, every one of them, to run the check, as
+  /// it advertises them (`--labels`, or its location key's). Runners at a
+  /// location without them never take its runs.
+  #[serde(default)]
+  pub runner_labels: Vec<String>,
   /// Where it runs; ignored for heartbeats.
   #[serde(default)]
   pub locations: Vec<Uuid>,
@@ -385,6 +394,7 @@ pub(crate) struct Validated {
   policy: RunPolicy,
   severity: Severity,
   tags: Vec<String>,
+  runner_labels: Vec<String>,
   locations: Vec<Uuid>,
   version: Option<i32>,
 }
@@ -478,6 +488,46 @@ pub(crate) async fn validate_with(
     return Err(ApiError::invalid("config.capture", refusal));
   }
 
+  within_plan(state, org, existing, kind, &limits).await?;
+
+  let locations = valid_locations(state, org, kind, input.locations, &limits).await?;
+  validate_policy(input.policy, kind, locations.len())?;
+  let tags = normalize_tags(&input.tags)?;
+  let runner_labels = crate::api::suites::labels_of("runnerLabels", input.runner_labels)?;
+  if kind == CheckKind::Heartbeat && !runner_labels.is_empty() {
+    return Err(ApiError::invalid("runnerLabels", "a heartbeat runs on no runner"));
+  }
+  Ok(Validated {
+    project: input.project_id,
+    environment: input.environment_id,
+    tunnel: input.tunnel_id,
+    variables: input.variables,
+    enabled: input.enabled,
+    retries: i16::from(input.retries),
+    failure_threshold: i16::from(input.failure_threshold.unwrap_or(1).clamp(1, 10)),
+    recovery_threshold: i16::from(input.recovery_threshold.unwrap_or(1).clamp(1, 10)),
+    name,
+    config,
+    interval: i32::try_from(input.interval_seconds.max(10)).unwrap_or(i32::MAX),
+    timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
+    degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+    policy: input.policy,
+    severity: input.severity,
+    tags,
+    runner_labels,
+    locations,
+    version: input.version,
+  })
+}
+
+/// Refuses a check past the plan's count of checks, or of browser checks.
+async fn within_plan(
+  state: &AppState,
+  org: Uuid,
+  existing: Option<Uuid>,
+  kind: CheckKind,
+  limits: &plans::Limits,
+) -> ApiResult<()> {
   let counts = sqlx::query!(
     r#"SELECT count(*) AS "all!", count(*) FILTER (WHERE kind IN ('browser', 'performance')) AS "browser!"
        FROM checks WHERE org_id = $1 AND ($2::uuid IS NULL OR id <> $2)"#,
@@ -498,30 +548,7 @@ pub(crate) async fn validate_with(
       limits.max_browser_checks
     )));
   }
-
-  let locations = valid_locations(state, org, kind, input.locations, &limits).await?;
-  validate_policy(input.policy, kind, locations.len())?;
-  let tags = normalize_tags(&input.tags)?;
-  Ok(Validated {
-    project: input.project_id,
-    environment: input.environment_id,
-    tunnel: input.tunnel_id,
-    variables: input.variables,
-    enabled: input.enabled,
-    retries: i16::from(input.retries),
-    failure_threshold: i16::from(input.failure_threshold.unwrap_or(1).clamp(1, 10)),
-    recovery_threshold: i16::from(input.recovery_threshold.unwrap_or(1).clamp(1, 10)),
-    name,
-    config,
-    interval: i32::try_from(input.interval_seconds.max(10)).unwrap_or(i32::MAX),
-    timeout: i32::try_from(timeout).unwrap_or(i32::MAX),
-    degraded: input.degraded_ms.map(|ms| i32::try_from(ms).unwrap_or(i32::MAX)),
-    policy: input.policy,
-    severity: input.severity,
-    tags,
-    locations,
-    version: input.version,
-  })
+  Ok(())
 }
 
 fn validate_policy(policy: RunPolicy, kind: CheckKind, locations: usize) -> ApiResult<()> {
@@ -920,9 +947,9 @@ async fn insert(
     r#"INSERT INTO checks (org_id, project_id, name, kind, config, enabled, interval_seconds, timeout_ms, retries,
                            degraded_ms, failure_threshold, recovery_threshold, tags, ping_token, key,
                            retry_delay_seconds, retry_backoff, location_quorum, run_strategy, severity, retry_elsewhere,
-                           environment_id, variables, tunnel_id)
+                           environment_id, variables, tunnel_id, runner_labels)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-               $24)
+               $24, $25)
        RETURNING id"#,
     org,
     valid.project,
@@ -948,6 +975,7 @@ async fn insert(
     valid.environment,
     json!(valid.variables),
     valid.tunnel,
+    &valid.runner_labels,
   )
   .fetch_one(&mut **tx)
   .await?;
@@ -969,13 +997,13 @@ async fn update_fields(
          retries = $9, degraded_ms = $10, failure_threshold = $11, recovery_threshold = $12, tags = $13,
          key = coalesce($14, key), retry_delay_seconds = $15, retry_backoff = $16, location_quorum = $17,
          run_strategy = $18, severity = $19, retry_elsewhere = $20, environment_id = $21, variables = $22,
-         tunnel_id = $23, version = version + 1, updated_at = now()
+         tunnel_id = $23, runner_labels = $24, version = version + 1, updated_at = now()
        WHERE id = $1 AND org_id = $2
          AND (project_id, name, config, enabled, interval_seconds, timeout_ms, retries, degraded_ms,
               failure_threshold, recovery_threshold, tags, retry_delay_seconds, retry_backoff, location_quorum,
-              run_strategy, severity, retry_elsewhere, environment_id, variables, tunnel_id)
+              run_strategy, severity, retry_elsewhere, environment_id, variables, tunnel_id, runner_labels)
              IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, $17, $18, $19, $20, $21, $22,
-                               $23)
+                               $23, $24)
        RETURNING id"#,
     id,
     org,
@@ -1000,6 +1028,7 @@ async fn update_fields(
     valid.environment,
     json!(valid.variables),
     valid.tunnel,
+    &valid.runner_labels,
   )
   .fetch_optional(&mut **tx)
   .await?
@@ -1075,6 +1104,19 @@ pub(crate) async fn store(
     .await?;
   }
   set_locations(tx, id, &valid.locations).await?;
+  // Work already waiting needs what the check now asks for, so a label
+  // dropped because no runner carried it lets that work run.
+  let retargeted = sqlx::query_scalar!(
+    "UPDATE jobs SET labels = $2 WHERE check_id = $1 AND status = 'queued' AND labels IS DISTINCT FROM $2
+     RETURNING location_id",
+    id,
+    &valid.runner_labels,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  for location in retargeted.into_iter().collect::<std::collections::BTreeSet<_>>() {
+    wake_location(&mut **tx, location).await?;
+  }
   if previous.run_strategy != valid.policy.run_strategy.as_str() {
     stagger(tx, id).await?;
   }
@@ -1368,6 +1410,9 @@ pub struct TestRequest {
   /// through, as a saved check's would.
   #[serde(default)]
   pub tunnel_id: Option<Uuid>,
+  /// Labels a runner must carry to run the test, as a saved check's.
+  #[serde(default)]
+  pub runner_labels: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
@@ -1453,6 +1498,7 @@ async fn test_config(
     declared: &std::collections::BTreeSet::new(),
   };
   check_references(&state, access.org_id, &body.config, &scope).await?;
+  let labels = crate::api::suites::labels_of("runnerLabels", std::mem::take(&mut body.runner_labels))?;
   if body.config.kind() == CheckKind::Heartbeat {
     return Err(ApiError::Unprocessable(
       "heartbeat checks cannot be tested this way; ping their URL".to_owned(),
@@ -1473,6 +1519,7 @@ async fn test_config(
       env: body.env,
       audit: Some(&access),
       tunnel: body.tunnel_id,
+      labels,
     },
   )
   .await?;
@@ -1493,6 +1540,8 @@ pub struct Trial<'a> {
   pub audit: Option<&'a OrgAccess>,
   /// The tunnel its connections leave through, checked by the caller.
   pub tunnel: Option<Uuid>,
+  /// Labels the runner that takes it must carry, checked by the caller.
+  pub labels: Vec<String>,
 }
 
 /// The key of a trial job's payload holding its sealed `env` overrides,
@@ -1522,6 +1571,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
     env,
     audit,
     tunnel,
+    labels,
   } = trial;
   let usable = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND (org_id IS NULL OR org_id = $2)
@@ -1551,14 +1601,15 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   }
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
-    r#"INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by)
-       VALUES ($1, $2, 'trial', $3, $4, $5, $6) RETURNING id"#,
+    r#"INSERT INTO jobs (org_id, location_id, kind, trigger, payload, draft_id, created_by, labels)
+       VALUES ($1, $2, 'trial', $3, $4, $5, $6, $7) RETURNING id"#,
     org,
     location,
     if draft.is_some() { "draft" } else { "manual" },
     payload,
     draft,
     user,
+    &labels,
   )
   .fetch_one(&mut *tx)
   .await?;

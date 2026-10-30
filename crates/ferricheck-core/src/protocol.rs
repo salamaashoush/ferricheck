@@ -107,13 +107,17 @@ pub fn valid_label(label: &str) -> bool {
 /// read is never called outdated.
 #[must_use]
 pub fn is_outdated(runner: &str, current: &str) -> bool {
-  fn parts(version: &str) -> Option<(u64, u64, u64)> {
-    let core = version.trim().trim_start_matches('v');
-    let core = core.split(['-', '+', ' ']).next()?;
-    let mut numbers = core.split('.').map(str::parse::<u64>);
-    Some((numbers.next()?.ok()?, numbers.next()?.ok()?, numbers.next()?.ok()?))
-  }
-  matches!((parts(runner), parts(current)), (Some(runner), Some(current)) if runner < current)
+  matches!((version_parts(runner), version_parts(current)), (Some(runner), Some(current)) if runner < current)
+}
+
+/// `major.minor.patch` of a version such as `0.9.0`, `v0.9.0` or
+/// `0.9.0-rc.1`; `None` when it cannot be read.
+#[must_use]
+pub fn version_parts(version: &str) -> Option<(u64, u64, u64)> {
+  let core = version.trim().trim_start_matches('v');
+  let core = core.split(['-', '+', ' ']).next()?;
+  let mut numbers = core.split('.').map(str::parse::<u64>);
+  Some((numbers.next()?.ok()?, numbers.next()?.ok()?, numbers.next()?.ok()?))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

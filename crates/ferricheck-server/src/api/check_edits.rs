@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, Role, RunStrategy, Severity};
+use ferricheck_core::{CheckConfig, CheckKind, RetryBackoff, Role, RunPolicy, RunStrategy, Severity};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -81,6 +81,7 @@ fn input_of(check: Check) -> CheckInput {
     policy: check.policy,
     severity: check.severity,
     tags: check.tags,
+    runner_labels: check.runner_labels,
     locations: check.locations,
     version: Some(check.version),
   }
@@ -142,9 +143,29 @@ pub struct CheckPatch {
   pub run_strategy: Option<RunStrategy>,
   pub severity: Option<Severity>,
   pub tags: Option<Vec<String>>,
+  /// Replaces the labels a runner must carry to run the check.
+  pub runner_labels: Option<Vec<String>>,
   pub locations: Option<Vec<Uuid>>,
   /// As on `PUT`: the version the change started from.
   pub version: Option<i32>,
+}
+
+fn patch_policy(policy: &mut RunPolicy, change: &CheckPatch) {
+  if let Some(seconds) = change.retry_delay_seconds {
+    policy.retry_delay_seconds = seconds;
+  }
+  if let Some(backoff) = change.retry_backoff {
+    policy.retry_backoff = backoff;
+  }
+  if let Some(elsewhere) = change.retry_elsewhere {
+    policy.retry_elsewhere = elsewhere;
+  }
+  if let Some(quorum) = change.location_quorum {
+    policy.location_quorum = quorum;
+  }
+  if let Some(strategy) = change.run_strategy {
+    policy.run_strategy = strategy;
+  }
 }
 
 /// Changes some of a check's fields, validated as a full update would be.
@@ -178,6 +199,7 @@ async fn patch(
     Patch::Clear => input.tunnel_id = None,
     Patch::Set(tunnel) => input.tunnel_id = Some(tunnel),
   }
+  patch_policy(&mut input.policy, &change);
   if let Some(name) = change.name {
     input.name = name;
   }
@@ -210,26 +232,14 @@ async fn patch(
   if let Some(n) = change.recovery_threshold {
     input.recovery_threshold = Some(n);
   }
-  if let Some(seconds) = change.retry_delay_seconds {
-    input.policy.retry_delay_seconds = seconds;
-  }
-  if let Some(backoff) = change.retry_backoff {
-    input.policy.retry_backoff = backoff;
-  }
-  if let Some(elsewhere) = change.retry_elsewhere {
-    input.policy.retry_elsewhere = elsewhere;
-  }
-  if let Some(quorum) = change.location_quorum {
-    input.policy.location_quorum = quorum;
-  }
-  if let Some(strategy) = change.run_strategy {
-    input.policy.run_strategy = strategy;
-  }
   if let Some(severity) = change.severity {
     input.severity = severity;
   }
   if let Some(tags) = change.tags {
     input.tags = tags;
+  }
+  if let Some(labels) = change.runner_labels {
+    input.runner_labels = labels;
   }
   if let Some(locations) = change.locations {
     input.locations = locations;

@@ -190,6 +190,9 @@ struct Control {
   draining: AtomicBool,
   /// Why the control plane turned the runner away for good.
   gone: Mutex<Option<String>>,
+  /// Why the control plane refuses this runner's version: it finishes what
+  /// it holds, then stops.
+  unsupported: Mutex<Option<String>>,
   /// Any of the above changed. Only the claim loop waits on it.
   changed: Notify,
 }
@@ -224,6 +227,22 @@ impl Control {
       *gone = Some(reason.to_owned());
       self.changed.notify_one();
     }
+  }
+
+  fn refuse_version(&self, reason: &str) {
+    let mut unsupported = self.unsupported.lock();
+    if unsupported.is_none() {
+      tracing::error!(
+        "the control plane no longer accepts this runner's version; finishing its jobs, then stopping: {reason}"
+      );
+      *unsupported = Some(reason.to_owned());
+      self.draining.store(true, Ordering::SeqCst);
+      self.changed.notify_one();
+    }
+  }
+
+  fn unsupported(&self) -> Option<String> {
+    self.unsupported.lock().clone()
   }
 
   fn paused(&self) -> bool {
@@ -500,7 +519,7 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
     async move { runner.suites.sweep().await }
   });
   if runner.registration.is_some() && !register_at_start(&runner, &shutdown).await {
-    return match runner.control.gone() {
+    return match runner.control.gone().or_else(|| runner.control.unsupported()) {
       Some(reason) => Err(anyhow::anyhow!("{reason}")),
       None => Ok(()),
     };
@@ -533,6 +552,9 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
   let _ = heartbeat.await;
   if let Err(error) = runner.plane.goodbye().await {
     tracing::warn!(error = %format!("{error:#}"), "could not say goodbye to the control plane");
+  }
+  if let Some(reason) = runner.control.unsupported() {
+    return Err(anyhow::anyhow!("{reason}"));
   }
   tracing::info!("stopped");
   Ok(())
@@ -605,7 +627,7 @@ async fn claims(runner: &Arc<Runner>, shutdown: &CancellationToken) {
         if turned_away(runner, &error, &credential).await {
           continue;
         }
-        if runner.control.gone().is_some() {
+        if runner.control.gone().is_some() || runner.control.unsupported().is_some() {
           break;
         }
         runner.health.claim_failed();
@@ -656,9 +678,16 @@ async fn register_at_start(runner: &Runner, shutdown: &CancellationToken) -> boo
         return true;
       },
       Err(error) => {
-        if let Some(Refused::Gone(reason)) = error.downcast_ref::<Refused>() {
-          runner.control.stop(reason);
-          return false;
+        match error.downcast_ref::<Refused>() {
+          Some(Refused::Gone(reason)) => {
+            runner.control.stop(reason);
+            return false;
+          },
+          Some(Refused::Unsupported(reason)) => {
+            runner.control.refuse_version(reason);
+            return false;
+          },
+          _ => {},
         }
         tracing::warn!(error = %format!("{error:#}"), retry_in = ?backoff, "registering failed");
         tokio::select! {
@@ -681,6 +710,10 @@ async fn turned_away(runner: &Runner, error: &anyhow::Error, credential: &str) -
       runner.control.stop(reason);
       false
     },
+    Some(Refused::Unsupported(reason)) => {
+      runner.control.refuse_version(reason);
+      false
+    },
     Some(Refused::Unauthorized) => {
       let Some(registration) = &runner.registration else {
         return false;
@@ -696,8 +729,10 @@ async fn turned_away(runner: &Runner, error: &anyhow::Error, credential: &str) -
           true
         },
         Err(error) => {
-          if let Some(Refused::Gone(reason)) = error.downcast_ref::<Refused>() {
-            runner.control.stop(reason);
+          match error.downcast_ref::<Refused>() {
+            Some(Refused::Gone(reason)) => runner.control.stop(reason),
+            Some(Refused::Unsupported(reason)) => runner.control.refuse_version(reason),
+            _ => {},
           }
           false
         },

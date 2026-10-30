@@ -19,6 +19,23 @@ use crate::state::AppState;
 
 pub const CONTROL_PLANE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// How to bring a runner up to date, wherever it runs.
+pub const UPGRADE: &str = concat!(
+  "Upgrade it to ",
+  env!("CARGO_PKG_VERSION"),
+  ": pull the new image or install the new binary, and start it again with the same work directory."
+);
+
+/// Why a runner reporting `version` is refused, when the operator set a
+/// minimum (`FERRICHECK_MIN_RUNNER_VERSION`) it is older than.
+#[must_use]
+pub fn unsupported(version: &str, minimum: Option<&str>) -> Option<String> {
+  let minimum = minimum.filter(|minimum| is_outdated(version, minimum))?;
+  Some(format!(
+    "this control plane accepts runners from ferricheck {minimum}, and this one runs {version}. {UPGRADE}"
+  ))
+}
+
 /// After the control plane itself was down, every runner's last call is
 /// old until it reconnects, which its backoff caps at 30 seconds; the first
 /// pass waits longer than that so an outage of ours is not reported as one
@@ -41,7 +58,9 @@ pub async fn check_locations(state: &AppState) -> anyhow::Result<usize> {
   let mut tx = state.db.begin().await?;
   disconnected(&mut tx).await?;
   prune(&mut tx, state.config.runner_prune_days).await?;
-  let queued = offline(&mut tx).await? + recovered(&mut tx).await? + outdated(&mut tx).await?;
+  let queued = offline(&mut tx).await?
+    + recovered(&mut tx).await?
+    + outdated(&mut tx, state.config.min_runner_version.as_deref()).await?;
   tx.commit().await?;
   Ok(queued)
 }
@@ -275,7 +294,7 @@ async fn recovered(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
   Ok(queued)
 }
 
-async fn outdated(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
+async fn outdated(tx: &mut Tx<'_>, minimum: Option<&str>) -> anyhow::Result<usize> {
   let mut queued = 0;
   let runners = sqlx::query!(
     r#"SELECT r.id, r.name, r.version AS "version!", l.id AS location_id, l.org_id AS "org_id!",
@@ -303,10 +322,16 @@ async fn outdated(tx: &mut Tx<'_>) -> anyhow::Result<usize> {
     let alert = PlatformAlert {
       location_id: runner.location_id,
       location: runner.location.clone(),
-      title: format!(
-        "Runner {} at {} runs ferricheck {}, older than the control plane's {CONTROL_PLANE_VERSION}. Upgrade it so its checks run the way the rest do.",
-        runner.name, runner.location, runner.version
-      ),
+      title: match minimum.filter(|minimum| is_outdated(&runner.version, minimum)) {
+        Some(minimum) => format!(
+          "Runner {} at {} runs ferricheck {}, older than the {minimum} this control plane accepts, so it takes no work. {UPGRADE}",
+          runner.name, runner.location, runner.version
+        ),
+        None => format!(
+          "Runner {} at {} runs ferricheck {}, older than the control plane's {CONTROL_PLANE_VERSION}. Upgrade it so its checks run the way the rest do.",
+          runner.name, runner.location, runner.version
+        ),
+      },
       severity: "minor".to_owned(),
       dedup_key: format!("runner-{}-{}", runner.id, runner.version),
     };

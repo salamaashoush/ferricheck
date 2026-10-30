@@ -37,6 +37,9 @@ pub enum ApiError {
   Invalid { field: String, message: String },
   #[error("{0}")]
   Gone(String),
+  /// A runner older than the control plane accepts.
+  #[error("{0}")]
+  UpgradeRequired(String),
   #[error("{0}")]
   TooLarge(String),
   #[error("{0}")]
@@ -119,6 +122,7 @@ impl ApiError {
       Self::LocationPaused(_) => (StatusCode::CONFLICT, "location_paused"),
       Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
+      Self::UpgradeRequired(_) => (StatusCode::UPGRADE_REQUIRED, "upgrade_required"),
       Self::TooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
       Self::TooMany(_) | Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
       Self::Busy { code, .. } => (StatusCode::TOO_MANY_REQUESTS, code),

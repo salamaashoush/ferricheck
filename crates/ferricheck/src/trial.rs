@@ -242,6 +242,7 @@ async fn queue(
           "variables": variables,
           "timeoutMs": check["timeoutMs"],
           "env": env,
+          "runnerLabels": check.get("runnerLabels").cloned().unwrap_or_else(|| json!([])),
         });
         let key = format!("{invocation}:{}:{}", test.key, test.location);
         match args.remote.send_keyed(Method::POST, "checks/test", &body, &key).await {

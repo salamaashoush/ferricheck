@@ -65,6 +65,9 @@ pub struct DeployCheck {
   pub severity: Severity,
   #[serde(default)]
   pub tags: Vec<String>,
+  /// Labels a runner must carry, every one of them, to run the check.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub runner_labels: Vec<String>,
   /// Location slugs, so a declaration reads the same in every organization.
   #[serde(default)]
   pub locations: Vec<String>,
@@ -402,6 +405,7 @@ async fn prepare(
       policy: check.policy,
       severity: check.severity,
       tags: check.tags,
+      runner_labels: check.runner_labels,
       locations: check
         .locations
         .iter()
@@ -776,6 +780,7 @@ async fn declarations(
         policy: check.policy,
         severity: check.severity,
         tags: check.tags,
+        runner_labels: check.runner_labels,
         locations: check.locations.iter().filter_map(|id| slugs.get(id).cloned()).collect(),
         tunnel: check.tunnel_id.and_then(|id| tunnels.get(&id).cloned()),
       })
