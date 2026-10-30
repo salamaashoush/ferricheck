@@ -193,7 +193,7 @@ the gauge to autoscale a pool on, beside `ferricheck_offers_expired_total`
 ### Autoscaling a pool
 
 `GET /api/v1/orgs/{org}/locations/{id}/signals` is what an autoscaler
-polls for one pool:
+polls for one pool, named by its ID or its slug:
 
 ```json
 {
@@ -262,7 +262,7 @@ spec:
   triggers:
     - type: metrics-api
       metadata:
-        url: "https://ferricheck.example.com/api/v1/orgs/acme/locations/<pool id>/signals"
+        url: "https://ferricheck.example.com/api/v1/orgs/acme/locations/eu-pool/signals"
         valueLocation: "desiredWorkers"
         targetValue: "1"
         authMode: "bearer"

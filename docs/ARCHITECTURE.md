@@ -430,7 +430,7 @@ runner is a worker in the pool its location stands for.
   `ferricheck_queue_depth` gauge count due jobs per location and
   requirement, read from the database at each scrape.
 - **Autoscaling signals.** `GET /api/v1/orgs/{org}/locations/{id}/signals`
-  (`api/signals.rs`) groups a pool's queued, offered and running jobs by
+  (`api/signals.rs`, the location by ID or slug) groups a pool's queued, offered and running jobs by
   requirement through the `jobs_active` partial index, then matches each
   group, not each job, against the workers that called in within two
   minutes: how many can run it, their free slots of its resource, and the

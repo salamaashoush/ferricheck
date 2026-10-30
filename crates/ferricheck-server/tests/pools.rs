@@ -164,6 +164,20 @@ async fn a_pools_signal_counts_work_by_requirement_and_what_no_worker_can_run(po
     .iter()
     .find(|r| r["browser"] == "chromium")
     .unwrap();
+  let by_slug = place
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/locations/office/signals", place.slug),
+      &place.cookie,
+    )
+    .await;
+  assert_eq!(by_slug.status, StatusCode::OK, "{}", by_slug.body);
+  assert_eq!(
+    by_slug.body["poolId"],
+    place.location.to_string(),
+    "the slug names the same pool"
+  );
+  assert_eq!(by_slug.body["queued"], body["queued"]);
   assert_eq!(chromium["freeSlots"], 1);
   assert_eq!(chromium["queued"], 3);
   assert_eq!(chromium["offered"], 1);
@@ -275,6 +289,33 @@ async fn a_public_pools_signal_is_for_the_platforms_staff(pool: PgPool) {
     )
     .await;
   assert_eq!(private.status, StatusCode::NOT_FOUND, "another organization's pool");
+  let private = place
+    .app
+    .get(&format!("/api/v1/orgs/{other_slug}/locations/office/signals"), &other)
+    .await;
+  assert_eq!(
+    private.status,
+    StatusCode::NOT_FOUND,
+    "another organization's pool, by slug"
+  );
+  let refused = place
+    .app
+    .get(&format!("/api/v1/orgs/{other_slug}/locations/eu-west/signals"), &other)
+    .await;
+  assert_eq!(
+    refused.status,
+    StatusCode::FORBIDDEN,
+    "a public pool, by slug: {}",
+    refused.body
+  );
+  let staff = place
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/locations/eu-west/signals", place.slug),
+      &place.cookie,
+    )
+    .await;
+  assert_eq!(staff.status, StatusCode::OK, "{}", staff.body);
 }
 
 async fn usage(place: &Place) -> Vec<(String, bool, i64, i64, i64)> {
