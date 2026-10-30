@@ -1,4 +1,5 @@
 import { ArrowUpRight, Check, ChevronRight, X } from "lucide-react";
+import { Disclosure } from "#/components/app/disclosure";
 import { useState } from "react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
@@ -256,11 +257,10 @@ export function AccessibilityEvidence({
             </p>
           )}
           {review.length > 0 && (
-            <details>
-              <summary className="cursor-pointer text-muted-foreground">
-                {review.length} {review.length === 1 ? "rule needs" : "rules need"} a person to decide
-              </summary>
-              <ul className="mt-2 flex flex-col gap-1.5">
+            <Disclosure
+              label={`${review.length} ${review.length === 1 ? "rule needs" : "rules need"} a person to decide`}
+            >
+              <ul className="flex flex-col gap-1.5">
                 {review.map((rule) => (
                   <li key={rule.id} className="flex flex-wrap items-baseline gap-x-2">
                     <a href={rule.helpUrl} target="_blank" rel="noreferrer" className="text-link hover:underline">
@@ -272,7 +272,7 @@ export function AccessibilityEvidence({
                   </li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
         </div>
       </Section>

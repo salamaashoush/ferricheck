@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { jobNetworkQuery } from "#/api/queries";
 import type { Job } from "#/api/queries";
 import type { Assertion } from "#/components/app/check-form/values";
+import { Disclosure } from "#/components/app/disclosure";
 import { Panel } from "#/components/app/page";
 import { FailureText, Insights, Tests, Timings, VitalsStrip } from "#/components/app/run-result";
 import { ConsoleList, FramePlayer, NetworkWaterfall, Recorded, StepList, stepAt } from "#/components/app/run/browser";
@@ -109,14 +110,9 @@ function HttpResult({
           <div className="flex flex-col gap-2">
             <p className="font-mono type-meta font-medium">{detail.response.status}</p>
             <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
-            <details>
-              <summary className="cursor-pointer text-muted-foreground">
-                {detail.response.headers.length} headers
-              </summary>
-              <div className="mt-2">
-                <Headers headers={detail.response.headers} />
-              </div>
-            </details>
+            <Disclosure label={`${detail.response.headers.length} headers`}>
+              <Headers headers={detail.response.headers} />
+            </Disclosure>
           </div>
         )
       )}
@@ -195,22 +191,14 @@ function BrowserResult({ org, job, report, script }: { org: string; job: string;
         </>
       )}
       {(consoleEntries.length > 0 || (report.detail.pageErrors?.length ?? 0) > 0) && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">
-            Console, {consoleEntries.length} {consoleEntries.length === 1 ? "line" : "lines"}
-          </summary>
-          <div className="mt-2">
-            <ConsoleList console={consoleEntries} pageErrors={report.detail.pageErrors ?? []} />
-          </div>
-        </details>
+        <Disclosure label={`Console, ${consoleEntries.length} ${consoleEntries.length === 1 ? "line" : "lines"}`}>
+          <ConsoleList console={consoleEntries} pageErrors={report.detail.pageErrors ?? []} />
+        </Disclosure>
       )}
       {entries.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">Network, {entries.length} requests</summary>
-          <div className="mt-2">
-            <NetworkWaterfall entries={entries} filter="all" />
-          </div>
-        </details>
+        <Disclosure label={`Network, ${entries.length} ${entries.length === 1 ? "request" : "requests"}`}>
+          <NetworkWaterfall entries={entries} filter="all" />
+        </Disclosure>
       )}
       {video && (
         <VideoPlayer

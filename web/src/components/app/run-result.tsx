@@ -1,4 +1,5 @@
 import { Check, X } from "lucide-react";
+import { Disclosure } from "#/components/app/disclosure";
 import type { Schemas } from "#/api/client";
 import { CodeBlock } from "#/components/app/code-block";
 import { Body, contentTypeOf } from "#/components/app/run/http";
@@ -128,12 +129,9 @@ export function RunResult({
       {detail?.assertions && detail.assertions.length > 0 && <Assertions assertions={detail.assertions} />}
       {detail?.tests && detail.tests.length > 0 && <Tests tests={detail.tests} />}
       {detail?.response && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">Response {detail.response.status}</summary>
-          <div className="mt-2">
-            <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
-          </div>
-        </details>
+        <Disclosure label={`Response ${detail.response.status}`}>
+          <Body body={detail.response.bodyPreview} contentType={contentTypeOf(detail.response.headers)} />
+        </Disclosure>
       )}
     </div>
   );
@@ -210,14 +208,13 @@ export function Insights({ insights }: { insights: Schemas["InsightSummary"][] }
         </ul>
       )}
       {notes.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">{notes.length} more to look at</summary>
-          <ul className="mt-3 flex flex-col gap-3">
+        <Disclosure label={`${notes.length} more to look at`}>
+          <ul className="mt-1 flex flex-col gap-3">
             {notes.map((insight) => (
               <InsightItem key={insight.key} insight={insight} />
             ))}
           </ul>
-        </details>
+        </Disclosure>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 import { ArrowRight, Check, X } from "lucide-react";
+import { Disclosure } from "#/components/app/disclosure";
 import { cn } from "cn";
 import { DataTable } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
@@ -185,12 +186,9 @@ export function Exchange({
               {response && (
                 <Body body={response.bodyPreview} contentType={contentTypeOf(headers)} highlight={asserted} />
               )}
-              <details className="group">
-                <summary className="cursor-pointer text-muted-foreground">{headers.length} headers</summary>
-                <div className="mt-2">
-                  <Headers headers={headers} />
-                </div>
-              </details>
+              <Disclosure label={`${headers.length} headers`}>
+                <Headers headers={headers} />
+              </Disclosure>
             </>
           )}
         </Panel>

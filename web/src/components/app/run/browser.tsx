@@ -1,4 +1,5 @@
 import { Check, ChevronDown, ChevronRight, CircleDashed, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { Disclosure } from "#/components/app/disclosure";
 import { useEffect, useMemo, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { cn } from "cn";
@@ -258,7 +259,9 @@ export function StepList({
 }) {
   const longest = Math.max(...steps.map((s) => s.durationMs), 1);
   return (
-    <Panel>
+    // Sized by its container, not the viewport: the same list fills the run
+    // page's main column and the check form's narrow results column.
+    <Panel className="@container">
       <ol className="divide-y">
         {steps.map((step, index) => {
           const open = step.id === selected;
@@ -288,7 +291,7 @@ export function StepList({
                     src={frameUrl(thumb)}
                     alt=""
                     loading="lazy"
-                    className="hidden h-9 w-16 shrink-0 rounded-sm border object-cover object-top sm:block"
+                    className="hidden h-9 w-16 shrink-0 rounded-sm border object-cover object-top @md:block"
                   />
                 )}
                 <span className="flex min-w-0 flex-1 flex-col">
@@ -296,7 +299,7 @@ export function StepList({
                     <span className="mr-1.5 text-faint tabular-nums">{index + 1}</span>
                     <Redacted text={step.title} />
                   </span>
-                  <span className="type-meta text-faint">
+                  <span className="truncate type-meta text-faint">
                     {step.children?.length || step.line == null
                       ? `${step.children?.length ?? 0} actions`
                       : `line ${step.line}`}
@@ -304,7 +307,7 @@ export function StepList({
                     {failedRequests > 0 && <span className="text-bad-foreground">, {failedRequests} failed</span>}
                   </span>
                 </span>
-                <span aria-hidden className="hidden h-1.5 w-28 shrink-0 rounded-full bg-muted md:block">
+                <span aria-hidden className="hidden h-1.5 w-28 shrink-0 rounded-full bg-muted @lg:block">
                   <span
                     className={cn("block h-1.5 rounded-full", failed ? "bg-bad" : "bg-border-strong")}
                     style={{ width: `${Math.max((step.durationMs / longest) * 100, 2)}%` }}
@@ -423,12 +426,11 @@ function Failure({ step, script, frameUrl }: { step: Step; script: string | unde
         </div>
       )}
       {step.error?.pageSnapshot && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">What the page showed</summary>
-          <pre className="mt-2 max-h-80 overflow-auto rounded-md border bg-sunken px-3 py-2 font-mono type-meta leading-5">
+        <Disclosure label="What the page showed">
+          <pre className="max-h-80 overflow-auto rounded-md border bg-sunken px-3 py-2 font-mono type-meta leading-5">
             {step.error.pageSnapshot}
           </pre>
-        </details>
+        </Disclosure>
       )}
     </div>
   );

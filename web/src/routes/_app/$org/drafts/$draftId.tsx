@@ -4,6 +4,7 @@ import { CircleCheck, CircleX, Compass, PenLine, Play, RotateCcw, Save } from "l
 import { api, sentence, unwrap } from "#/api/client";
 import { draftQuery, keys } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
+import { Disclosure } from "#/components/app/disclosure";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
@@ -41,9 +42,11 @@ type Step = { step: string; at: string; error?: string; durationMs?: number };
 /**
  * A failure as a sentence. The runner passes its own errors through as
  * JSON ("could not open the page: {"kind":"runtime","message":...}");
- * the message inside is what a person can act on.
+ * the message inside is what a person can act on. A failed script's error
+ * is the test's whole report, whose first line names the failing step.
  */
-function readable(error: string): string {
+function readable(raw: string): string {
+  const error = raw.trim().split("\n")[0] ?? raw;
   const start = error.indexOf("{");
   if (start >= 0) {
     try {
@@ -152,9 +155,12 @@ function DraftDetail() {
                   </>
                 ),
                 body: step.error ? (
-                  <p className="max-h-32 overflow-auto font-mono type-meta break-words whitespace-pre-wrap text-bad-foreground">
-                    {step.error}
-                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    <p className="type-prose break-words">{readable(step.error)}</p>
+                    <Disclosure label="Raw error">
+                      <CodeBlock code={step.error} wrap label="Copy error" />
+                    </Disclosure>
+                  </div>
                 ) : undefined,
               };
             })}
