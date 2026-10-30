@@ -193,7 +193,8 @@ the gauge to autoscale a pool on, beside `ferricheck_offers_expired_total`
 ### Autoscaling a pool
 
 `GET /api/v1/orgs/{org}/locations/{id}/signals` is what an autoscaler
-polls for one pool, named by its ID or its slug:
+polls for one pool, named by its ID or its slug as every location route
+is:
 
 ```json
 {

@@ -440,7 +440,7 @@ runner is a worker in the pool its location stands for.
   `ferricheck_queue_depth` gauge count due jobs per location and
   requirement, read from the database at each scrape.
 - **Autoscaling signals.** `GET /api/v1/orgs/{org}/locations/{id}/signals`
-  (`api/signals.rs`, the location by ID or slug) groups a pool's queued, offered and running jobs by
+  (`api/signals.rs`) groups a pool's queued, offered and running jobs by
   requirement through the `jobs_active` partial index, then matches each
   group, not each job, against the workers that called in within two
   minutes: how many can run it, their free slots of its resource, and the
@@ -1082,6 +1082,14 @@ day. The control plane's own traces go out over OTLP when the binary is
 built with the `otel` feature and `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ## Private locations
+
+Every location route (`/api/v1/orgs/{org}/locations/{id}/...`) takes the
+location's ID or its slug, resolved in one place (`location_id` in
+`api/locations.rs`): a slug names the organization's own location first,
+then a public one, and never another organization's, so an autoscaler or
+a script can be written against `office-network` rather than a UUID. A
+deleted location frees its slug for a new one while its ID stays its own,
+which is why the web app's links, which outlive both, keep the ID.
 
 A private location can hold TLS defaults: a CA bundle and a client
 certificate and key, each usually a secret reference. When a runner takes a

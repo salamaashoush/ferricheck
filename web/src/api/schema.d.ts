@@ -1909,10 +1909,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One pool's signal, by the location's ID or its slug. A private pool's
-         *     is its organization's to read; a public pool serves every
-         *     organization, so only the platform's staff read its signal here (its
-         *     operators can also scrape `/metrics`).
+         * One pool's signal. A private pool's is its organization's to read; a
+         *     public pool serves every organization, so only the platform's staff
+         *     read its signal here (its operators can also scrape `/metrics`).
          */
         get: operations["locations_signal"];
         put?: never;
@@ -12296,6 +12295,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12318,6 +12318,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12344,6 +12345,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12370,6 +12372,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12392,6 +12395,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12414,6 +12418,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12436,6 +12441,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12469,6 +12475,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
                 key: string;
             };
@@ -12490,6 +12497,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12515,6 +12523,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;
@@ -12537,6 +12546,7 @@ export interface operations {
             header?: never;
             path: {
                 org: string;
+                /** @description The location's ID or slug */
                 id: string;
             };
             cookie?: never;

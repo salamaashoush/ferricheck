@@ -1478,3 +1478,75 @@ async fn runners_older_than_the_minimum_are_refused_with_426(pool: PgPool) {
   assert_eq!(location["minRunnerVersion"], "0.1.0");
   assert_eq!(location["unsupportedRunners"], 1);
 }
+
+/// Every location route takes the slug wherever it takes the ID, and a slug
+/// names only the caller's own locations and the public ones.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn every_location_route_takes_the_slug_as_well_as_the_id(pool: PgPool) {
+  let p = place(pool).await;
+  let id = p.location.to_string();
+  let by_id = p.get(&format!("locations/{id}")).await;
+  let by_slug = p.get("locations/office").await;
+  assert_eq!(by_slug.status, StatusCode::OK, "{}", by_slug.body);
+  assert_eq!(by_slug.body["id"], by_id.body["id"]);
+
+  for rest in ["checks", "install", "runners", "keys", "queue", "signals"] {
+    let answer = p.get(&format!("locations/office/{rest}")).await;
+    assert_eq!(answer.status, StatusCode::OK, "{rest}: {}", answer.body);
+  }
+  let renamed = p
+    .send(Method::PATCH, "locations/office", Some(json!({ "name": "Office HQ" })))
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  assert_eq!(renamed.body["id"], id.as_str());
+  let key = p
+    .send(
+      Method::POST,
+      "locations/office/keys",
+      Some(json!({ "name": "by slug" })),
+    )
+    .await;
+  assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+  let revoked = p
+    .send(
+      Method::DELETE,
+      &format!("locations/office/keys/{}", key.body["key"]["id"].as_str().unwrap()),
+      None,
+    )
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+
+  let made = p
+    .send(
+      Method::POST,
+      "locations",
+      Some(json!({ "name": "EU West", "public": true })),
+    )
+    .await;
+  assert_eq!(
+    made.status,
+    StatusCode::CREATED,
+    "the first account is staff: {}",
+    made.body
+  );
+  let public = p.get("locations/eu-west").await;
+  assert_eq!(
+    public.status,
+    StatusCode::OK,
+    "a public location by its slug: {}",
+    public.body
+  );
+  assert_eq!(public.body["private"], false);
+  assert_eq!(p.get("locations/nowhere").await.status, StatusCode::NOT_FOUND);
+
+  let (other, other_org) = p.app.signup("bob@example.com", "Globex").await;
+  let foreign = p
+    .app
+    .get(&format!("/api/v1/orgs/{other_org}/locations/office"), &other)
+    .await;
+  assert_eq!(foreign.status, StatusCode::NOT_FOUND, "another organization's slug");
+
+  let deleted = p.send(Method::DELETE, "locations/office", None).await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  assert_eq!(p.get("locations/office").await.status, StatusCode::NOT_FOUND);
+}

@@ -4848,10 +4848,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -4885,10 +4885,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -4914,10 +4914,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -4963,10 +4963,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -5004,10 +5004,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -5042,10 +5042,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -5081,10 +5081,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -5130,10 +5130,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -5179,10 +5179,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -5220,10 +5220,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           },
           {
@@ -5269,10 +5269,10 @@
           {
             "name": "id",
             "in": "path",
+            "description": "The location's ID or slug",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             }
           }
         ],
@@ -5305,7 +5305,7 @@
         "tags": [
           "locations"
         ],
-        "summary": "One pool's signal, by the location's ID or its slug. A private pool's\nis its organization's to read; a public pool serves every\norganization, so only the platform's staff read its signal here (its\noperators can also scrape `/metrics`).",
+        "summary": "One pool's signal. A private pool's is its organization's to read; a\npublic pool serves every organization, so only the platform's staff\nread its signal here (its operators can also scrape `/metrics`).",
         "operationId": "locations_signal",
         "parameters": [
           {

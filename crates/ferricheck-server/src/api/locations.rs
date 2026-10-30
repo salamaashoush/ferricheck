@@ -446,14 +446,34 @@ async fn list(
   Ok(Json(locations(&state, access.org_id, None, query.deleted).await?))
 }
 
+/// The location a path names by its ID or by its slug. A slug is unique per
+/// owner, so the organization's own location wins over a public one with
+/// the same slug. An ID is returned as given; each route checks it.
+pub(crate) async fn location_id(db: &sqlx::PgPool, org: Uuid, key: &str) -> ApiResult<Uuid> {
+  if let Ok(id) = Uuid::parse_str(key) {
+    return Ok(id);
+  }
+  sqlx::query_scalar!(
+    "SELECT id FROM locations
+     WHERE slug = $1 AND (org_id = $2 OR org_id IS NULL) AND deleted_at IS NULL
+     ORDER BY org_id IS NULL LIMIT 1",
+    key,
+    org
+  )
+  .fetch_optional(db)
+  .await?
+  .ok_or(ApiError::NotFound("location"))
+}
+
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Location)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Location)))]
 async fn get(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
 ) -> ApiResult<Json<Location>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   Ok(Json(one(&state, access.org_id, id).await?))
 }
 
@@ -604,14 +624,15 @@ pub struct LocationPatch {
 }
 
 #[utoipa::path(patch, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = LocationPatch, responses((status = 200, body = Location)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), request_body = LocationPatch, responses((status = 200, body = Location)))]
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
   Json(changes): Json<LocationPatch>,
 ) -> ApiResult<Json<Location>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(Role::Admin)?;
   let private = owned_location(&state, &access, id).await?;
   let name = changes
@@ -868,13 +889,14 @@ const NAMED_IN_REFUSAL: usize = 5;
 /// off, while reports, suite runs and sessions keep naming it. Refused
 /// with `409` while a check runs only here, naming those checks.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/locations/{id}", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 204), (status = 409)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 204), (status = 409)))]
 async fn delete(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
@@ -956,13 +978,14 @@ pub struct LocationCheck {
 /// This organization's checks that run at the location, the ones with no
 /// other location first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/checks", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<LocationCheck>)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<LocationCheck>)))]
 async fn location_checks(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
 ) -> ApiResult<Json<Vec<LocationCheck>>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   one(&state, access.org_id, id).await?;
   let checks = sqlx::query_as!(
     LocationCheck,
@@ -996,13 +1019,14 @@ pub struct RunnerInstall {
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/install", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = RunnerInstall)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = RunnerInstall)))]
 async fn install(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
 ) -> ApiResult<Json<RunnerInstall>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   Ok(Json(RunnerInstall {
@@ -1180,14 +1204,15 @@ pub struct RunnerQuery {
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path), RunnerQuery), responses((status = 200, body = Vec<Runner>)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), RunnerQuery), responses((status = 200, body = Vec<Runner>)))]
 async fn list_runners(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
   Query(query): Query<RunnerQuery>,
 ) -> ApiResult<Json<Vec<Runner>>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   let runners = sqlx::query_as!(
@@ -1266,14 +1291,15 @@ pub struct RunnerCreated {
 /// A runner added here has a token of its own that every process started
 /// with it shares.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/locations/{id}/runners", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = RunnerInput, responses((status = 201, body = RunnerCreated)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), request_body = RunnerInput, responses((status = 201, body = RunnerCreated)))]
 async fn create_runner(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
   Json(input): Json<RunnerInput>,
 ) -> ApiResult<(StatusCode, Json<RunnerCreated>)> {
   let (_, location) = path;
+  let location = location_id(&state.db, access.org_id, &location).await?;
   access.require(Role::Admin)?;
   owned_location(&state, &access, location).await?;
   let name = required("name", &input.name, 60)?;
@@ -1620,13 +1646,14 @@ pub struct LocationKey {
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<LocationKey>)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<LocationKey>)))]
 async fn list_keys(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
 ) -> ApiResult<Json<Vec<LocationKey>>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(Role::Admin)?;
   owned_location(&state, &access, id).await?;
   Ok(Json(keys(&state, id, None).await?))
@@ -1670,15 +1697,16 @@ pub struct LocationKeyCreated {
 }
 
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/locations/{id}/keys", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = LocationKeyInput,
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), request_body = LocationKeyInput,
   responses((status = 201, body = LocationKeyCreated)))]
 async fn create_key(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
   Json(input): Json<LocationKeyInput>,
 ) -> ApiResult<(StatusCode, Json<LocationKeyCreated>)> {
   let (_, location) = path;
+  let location = location_id(&state.db, access.org_id, &location).await?;
   access.require(Role::Admin)?;
   if !owned_location(&state, &access, location).await? {
     return Err(ApiError::Forbidden("public locations take runners from the platform"));
@@ -1756,15 +1784,16 @@ pub struct RevokeKeyQuery {
 /// Revokes the key: no runner can register with it again. With
 /// `disconnect`, the runners that joined with it are removed too.
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/locations/{id}/keys/{key}", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("key" = Uuid, Path), RevokeKeyQuery),
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug"), ("key" = Uuid, Path), RevokeKeyQuery),
   responses((status = 204)))]
 async fn revoke_key(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid, Uuid)>,
+  Path(path): Path<(String, String, Uuid)>,
   Query(query): Query<RevokeKeyQuery>,
 ) -> ApiResult<StatusCode> {
   let (_, location, key) = path;
+  let location = location_id(&state.db, access.org_id, &location).await?;
   access.require(Role::Admin)?;
   owned_location(&state, &access, location).await?;
   let mut tx = state.db.begin().await?;
@@ -1919,13 +1948,14 @@ pub async fn queue_depth(db: &sqlx::PgPool, location: Option<Uuid>, org: Option<
 /// What is waiting at a location for a runner, by requirement. At a public
 /// location, only this organization's work.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/queue", tag = "locations",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<QueueDepth>)))]
+  params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")), responses((status = 200, body = Vec<QueueDepth>)))]
 async fn queue(
   State(state): State<AppState>,
   access: OrgAccess,
-  Path(path): Path<(String, Uuid)>,
+  Path(path): Path<(String, String)>,
 ) -> ApiResult<Json<Vec<QueueDepth>>> {
   let (_, id) = path;
+  let id = location_id(&state.db, access.org_id, &id).await?;
   access.require(Role::Admin)?;
   let visible = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND deleted_at IS NULL

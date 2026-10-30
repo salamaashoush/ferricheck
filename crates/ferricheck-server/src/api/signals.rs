@@ -287,10 +287,9 @@ fn assemble<'a>(
   })
 }
 
-/// One pool's signal, by the location's ID or its slug. A private pool's
-/// is its organization's to read; a public pool serves every
-/// organization, so only the platform's staff read its signal here (its
-/// operators can also scrape `/metrics`).
+/// One pool's signal. A private pool's is its organization's to read; a
+/// public pool serves every organization, so only the platform's staff
+/// read its signal here (its operators can also scrape `/metrics`).
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/locations/{id}/signals", tag = "locations",
   params(("org" = String, Path), ("id" = String, Path, description = "The location's ID or slug")),
   responses((status = 200, body = PoolSignal)))]
@@ -300,29 +299,14 @@ async fn signal(
   Path(path): Path<(String, String)>,
 ) -> ApiResult<Json<PoolSignal>> {
   let (_, key) = path;
-  // A slug is unique per owner, so the organization's own location wins
-  // over a public one of the same slug.
-  let (id, owner) = match Uuid::parse_str(&key) {
-    Ok(id) => sqlx::query!(
-      "SELECT id, org_id FROM locations WHERE id = $1 AND id <> $2 AND deleted_at IS NULL",
-      id,
-      CONTROL_PLANE_LOCATION
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .map(|row| (row.id, row.org_id)),
-    Err(_) => sqlx::query!(
-      "SELECT id, org_id FROM locations
-       WHERE slug = $1 AND (org_id = $2 OR org_id IS NULL) AND id <> $3 AND deleted_at IS NULL
-       ORDER BY org_id IS NULL LIMIT 1",
-      key,
-      access.org_id,
-      CONTROL_PLANE_LOCATION
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .map(|row| (row.id, row.org_id)),
-  }
+  let id = crate::api::locations::location_id(&state.db, access.org_id, &key).await?;
+  let owner = sqlx::query_scalar!(
+    "SELECT org_id FROM locations WHERE id = $1 AND id <> $2 AND deleted_at IS NULL",
+    id,
+    CONTROL_PLANE_LOCATION
+  )
+  .fetch_optional(&state.db)
+  .await?
   .ok_or(ApiError::NotFound("location"))?;
   match owner {
     Some(org) if org == access.org_id => {},
