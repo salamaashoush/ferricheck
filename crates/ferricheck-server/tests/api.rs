@@ -2736,3 +2736,186 @@ async fn the_editor_knows_the_globals_of_each_script_style(pool: PgPool) {
       .contains("declare const check: FerricheckCheck;")
   );
 }
+
+/// A value another record already holds is refused naming the field the
+/// request sent it in, so a form shows the refusal under that field.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn refusals_name_the_field_at_fault(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let project = app.project(&cookie, &org).await;
+  let refused = |response: &common::Response, status: StatusCode, field: &str| {
+    assert_eq!(response.status, status, "{}", response.body);
+    assert_eq!(response.body["error"]["field"], field, "{}", response.body);
+  };
+  let twice = |path: String, body: serde_json::Value| {
+    let app = &app;
+    let cookie = &cookie;
+    async move {
+      let first = app.post(&path, cookie, body.clone()).await;
+      assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+      app.post(&path, cookie, body).await
+    }
+  };
+
+  let email = app
+    .request(
+      Method::POST,
+      "/api/v1/auth/signup",
+      None,
+      Some(json!({ "name": "x", "email": "salama@example.com", "password": "correct horse battery" })),
+    )
+    .await;
+  refused(&email, StatusCode::CONFLICT, "email");
+  let org_slug = app
+    .post("/api/v1/orgs", &cookie, json!({ "name": "Other", "slug": org }))
+    .await;
+  refused(&org_slug, StatusCode::CONFLICT, "slug");
+
+  // Projects and status pages take their slug from the name or title the
+  // dialog sends, so that is the field at fault.
+  let projects = format!("{base}/projects");
+  refused(
+    &twice(projects.clone(), json!({ "name": "Storefront" })).await,
+    StatusCode::CONFLICT,
+    "name",
+  );
+  refused(
+    &app
+      .post(&projects, &cookie, json!({ "name": "Another", "slug": "storefront" }))
+      .await,
+    StatusCode::CONFLICT,
+    "slug",
+  );
+  refused(
+    &app.post(&projects, &cookie, json!({ "name": "!!" })).await,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "name",
+  );
+  let pages = format!("{base}/status-pages");
+  let page = twice(pages.clone(), json!({ "title": "Acme status" })).await;
+  refused(&page, StatusCode::CONFLICT, "title");
+  assert!(
+    page.body["error"]["message"]
+      .as_str()
+      .unwrap()
+      .contains("/status/acme-status"),
+    "{}",
+    page.body
+  );
+  refused(
+    &app.post(&pages, &cookie, json!({ "title": "!" })).await,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "title",
+  );
+  let other = app.post(&pages, &cookie, json!({ "title": "Other status" })).await;
+  assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+  let moved = app
+    .request(
+      Method::PUT,
+      &format!("{pages}/{}", other.body["id"].as_str().unwrap()),
+      Some(&cookie),
+      Some(json!({ "title": "Other status", "slug": "acme-status" })),
+    )
+    .await;
+  refused(&moved, StatusCode::CONFLICT, "slug");
+
+  let secrets = format!("{base}/secrets");
+  refused(
+    &twice(secrets.clone(), json!({ "name": "API_TOKEN", "value": "one" })).await,
+    StatusCode::CONFLICT,
+    "name",
+  );
+  let large = "x".repeat(16 * 1024 + 1);
+  refused(
+    &app
+      .post(&secrets, &cookie, json!({ "name": "LARGE", "value": large }))
+      .await,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "value",
+  );
+  let listed = app.get(&secrets, &cookie).await;
+  let secret = listed.body[0]["id"].as_str().unwrap().to_owned();
+  let replaced = app
+    .request(
+      Method::PUT,
+      &format!("{secrets}/{secret}"),
+      Some(&cookie),
+      Some(json!({ "value": large })),
+    )
+    .await;
+  refused(&replaced, StatusCode::UNPROCESSABLE_ENTITY, "value");
+
+  let variables = format!("{base}/variables");
+  refused(
+    &twice(
+      variables.clone(),
+      json!({ "name": "BASE_URL", "value": "https://example.com" }),
+    )
+    .await,
+    StatusCode::CONFLICT,
+    "name",
+  );
+  refused(
+    &app
+      .post(&variables, &cookie, json!({ "name": "API_TOKEN", "value": "plain" }))
+      .await,
+    StatusCode::CONFLICT,
+    "name",
+  );
+
+  let environments = format!("{base}/environments");
+  refused(
+    &twice(environments.clone(), json!({ "projectId": project, "name": "staging" })).await,
+    StatusCode::CONFLICT,
+    "name",
+  );
+  let production = app
+    .post(
+      &environments,
+      &cookie,
+      json!({ "projectId": project, "name": "production" }),
+    )
+    .await;
+  assert_eq!(production.status, StatusCode::CREATED, "{}", production.body);
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("{environments}/{}", production.body["id"].as_str().unwrap()),
+      Some(&cookie),
+      Some(json!({ "name": "staging" })),
+    )
+    .await;
+  refused(&renamed, StatusCode::CONFLICT, "name");
+
+  refused(
+    &twice(
+      format!("{base}/browser-files"),
+      json!({ "projectId": project, "kind": "storage_state", "name": "signed-in",
+              "content": r#"{"cookies":[],"origins":[]}"# }),
+    )
+    .await,
+    StatusCode::CONFLICT,
+    "name",
+  );
+  refused(
+    &twice(format!("{base}/domains"), json!({ "domain": "example.com" })).await,
+    StatusCode::CONFLICT,
+    "domain",
+  );
+  refused(
+    &twice(
+      format!("{base}/group-roles"),
+      json!({ "groupName": "platform", "role": "admin" }),
+    )
+    .await,
+    StatusCode::CONFLICT,
+    "groupName",
+  );
+  refused(
+    &twice(format!("{base}/locations"), json!({ "name": "Office network" })).await,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "slug",
+  );
+}

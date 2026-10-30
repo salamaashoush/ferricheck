@@ -929,7 +929,12 @@ modal.
   this through `placeError`; a dialog on plain state wraps each control
   in `DialogField name="email"`, which gives the control `aria-invalid`
   and shows the message under it. A server error that names a field must
-  name it (`ApiError::invalid`), never only in its message.
+  name it (`ApiError::invalid`), never only in its message. A value
+  another record already holds is a 409 naming the field the request sent
+  it in: a unique violation finds it through the constraint map beside
+  `ApiError`'s `From<sqlx::Error>` (`taken` in `error.rs`), and a handler
+  that derived the value (a project's slug from its name, a status page's
+  from its title) moves the refusal onto that field with `derived`.
 - Success closes the dialog, confirms in a toast from the action, and the
   list behind it refreshes. To show something once (a new key or token),
   return `KEEP_OPEN` and pass `result`; the dialog then shows it with a

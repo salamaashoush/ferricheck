@@ -366,7 +366,6 @@ async fn add_domain(
   .await
   .map_err(|error| match ApiError::from(error) {
     ApiError::Unprocessable(_) => ApiError::invalid("domain", "a domain like example.com"),
-    ApiError::Conflict(_) => ApiError::Conflict("that domain is already listed".to_owned()),
     other => other,
   })?;
   audit::record(&mut *tx, &access, "domain.added", &domain, json!({})).await?;
@@ -416,11 +415,7 @@ async fn verify_domain(
     id
   )
   .fetch_one(&mut *tx)
-  .await
-  .map_err(|error| match ApiError::from(error) {
-    ApiError::Conflict(_) => ApiError::Conflict("another organization has already verified this domain".to_owned()),
-    other => other,
-  })?;
+  .await?;
   audit::record(&mut *tx, &access, "domain.verified", &row.domain, json!({})).await?;
   tx.commit().await?;
   Ok(Json(row.into()))
@@ -578,7 +573,6 @@ async fn add_group_role(
   .await
   .map_err(|error| match ApiError::from(error) {
     ApiError::BadRequest(_) => ApiError::invalid("projectId", "unknown project"),
-    ApiError::Conflict(_) => ApiError::Conflict("that group already has a role there".to_owned()),
     other => other,
   })?;
   audit::record(

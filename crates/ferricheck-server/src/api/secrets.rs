@@ -93,7 +93,7 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Secret>)> {
   let scope = scope(&state, &access, input.project_id, input.environment_id).await?;
   if input.value.len() > 16 * 1024 {
-    return Err(ApiError::Unprocessable("a secret is at most 16 KiB".to_owned()));
+    return Err(ApiError::invalid("value", "a secret is at most 16 KiB"));
   }
   let name = input.name.trim().to_owned();
   let sealed = state.crypto.seal(input.value.as_bytes())?;
@@ -140,7 +140,7 @@ async fn update(
   let (_, id) = path;
   let scope = secret_scope(&state, &access, id).await?;
   if input.value.len() > 16 * 1024 {
-    return Err(ApiError::Unprocessable("a secret is at most 16 KiB".to_owned()));
+    return Err(ApiError::invalid("value", "a secret is at most 16 KiB"));
   }
   let sealed = state.crypto.seal(input.value.as_bytes())?;
   let mut tx = state.db.begin().await?;

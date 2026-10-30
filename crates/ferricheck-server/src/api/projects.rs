@@ -67,7 +67,10 @@ async fn create(
   let name = non_empty("name", &body.name, 80)?;
   let slug = slugify(body.slug.as_deref().unwrap_or(&name));
   if slug.is_empty() {
-    return Err(ApiError::Unprocessable("the slug needs a letter or digit".to_owned()));
+    return Err(match body.slug {
+      Some(_) => ApiError::invalid("slug", "the slug needs a letter or digit"),
+      None => ApiError::invalid("name", "the name needs a letter or digit"),
+    });
   }
   let mut tx = state.db.begin().await?;
   let row = sqlx::query!(
@@ -77,7 +80,13 @@ async fn create(
     name
   )
   .fetch_one(&mut *tx)
-  .await?;
+  .await
+  .map_err(|error| match body.slug {
+    Some(_) => ApiError::from(error),
+    None => ApiError::from(error).derived("slug", "name", || {
+      format!("another project's name already makes the slug `{slug}`; choose another name")
+    }),
+  })?;
   audit::record(&mut *tx, &access, "project.created", &slug, json!({ "name": name })).await?;
   tx.commit().await?;
   Ok((

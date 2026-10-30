@@ -362,7 +362,7 @@ function MapGroupDialog({
     >
       <Field>
         <FieldLabel htmlFor="group-name">Group name</FieldLabel>
-        <DialogField name="group">
+        <DialogField name="groupName">
           {(error) => (
             <Input
               id="group-name"

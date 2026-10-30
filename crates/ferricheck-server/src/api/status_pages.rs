@@ -163,7 +163,12 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<StatusPage>)> {
   access.require(Role::Admin)?;
   let title = required("title", &input.title, 100)?;
-  let slug = page_slug(input.slug.as_deref().unwrap_or(&title))?;
+  let slug = match input.slug.as_deref() {
+    Some(slug) => page_slug(slug)?,
+    None => {
+      page_slug(&title).map_err(|_| ApiError::invalid("title", "the title needs at least two letters or digits"))?
+    },
+  };
   let domain = custom_domain(&state, None, input.custom_domain.as_deref()).await?;
   let mut tx = state.db.begin().await?;
   let page = sqlx::query_as!(
@@ -178,7 +183,13 @@ async fn create(
     input.published,
   )
   .fetch_one(&mut *tx)
-  .await?;
+  .await
+  .map_err(|error| match input.slug {
+    Some(_) => ApiError::from(error),
+    None => ApiError::from(error).derived("slug", "title", || {
+      format!("another status page already has the address /status/{slug}; choose another title")
+    }),
+  })?;
   audit::record(
     &mut *tx,
     &access,

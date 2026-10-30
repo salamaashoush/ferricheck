@@ -66,7 +66,7 @@ pub async fn create_org(
       break;
     }
     if slug.is_some() {
-      return Err(ApiError::Conflict("that organization slug is taken".to_owned()));
+      return Err(ApiError::conflict_on("slug", "that organization slug is taken"));
     }
     candidate = format!("{base}-{}", attempt + 1);
   }

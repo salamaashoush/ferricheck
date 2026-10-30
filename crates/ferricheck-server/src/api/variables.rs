@@ -204,9 +204,10 @@ pub(crate) async fn claim_name(
     } else {
       ("variable", "secret")
     };
-    return Err(ApiError::Conflict(format!(
-      "`{name}` is already a {other} here; make it a {this} at another scope or delete the {other} first"
-    )));
+    return Err(ApiError::conflict_on(
+      "name",
+      format!("`{name}` is already a {other} here; make it a {this} at another scope or delete the {other} first"),
+    ));
   }
   Ok(())
 }

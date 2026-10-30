@@ -87,6 +87,31 @@ test("a dialog keeps a refused submit open with the reason, and closes on succes
   await expect(page.getByRole("table", { name: "Pending invitations" }).getByText(email)).toBeVisible();
 });
 
+test("a name another record holds is refused under the name field", async ({ page }) => {
+  const org = await signUp(page, "Duplicates");
+  await open(page, `/${org}/settings`);
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  for (const attempt of [1, 2]) {
+    await page.getByRole("button", { name: "New project" }).click();
+    await dialog.getByLabel("Name").fill("Storefront");
+    await dialog.getByRole("button", { name: "Create project" }).click();
+    if (attempt === 1) await expect(dialog).toBeHidden();
+  }
+  const name = dialog.getByLabel("Name");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Another project's name already makes the slug `storefront`; choose another name.",
+  );
+  await expect(dialog.getByText("Project not created")).toHaveCount(0);
+
+  await name.fill("Storefront EU");
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("table", { name: "Projects" }).getByRole("link", { name: "Storefront EU" })).toBeVisible();
+});
+
 test("a settings card saves only once changed, and shows a refused save inside it", async ({ page }) => {
   const org = await signUp(page, "Cards");
   await open(page, `/${org}/settings`);

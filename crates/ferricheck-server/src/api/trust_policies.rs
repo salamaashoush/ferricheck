@@ -413,11 +413,7 @@ async fn create_trust_policy(
     access.actor.user_id(),
   )
   .fetch_one(&mut *tx)
-  .await
-  .map_err(|error| match ApiError::from(error) {
-    ApiError::Conflict(_) => ApiError::invalid("name", "the project already has a trust policy with that name"),
-    other => other,
-  })?;
+  .await?;
   let mut data = described(&input, &valid);
   data["projectId"] = json!(project);
   audit::record(&mut *tx, &access, "trust_policy.created", &valid.name, data).await?;
@@ -473,11 +469,7 @@ async fn update_trust_policy(
     input.enabled,
   )
   .execute(&mut *tx)
-  .await
-  .map_err(|error| match ApiError::from(error) {
-    ApiError::Conflict(_) => ApiError::invalid("name", "the project already has a trust policy with that name"),
-    other => other,
-  })?;
+  .await?;
   let previous = json!({
     "name": before.name,
     "provider": before.provider,

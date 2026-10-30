@@ -27,6 +27,9 @@ pub enum ApiError {
   NotFound(&'static str),
   #[error("{0}")]
   Conflict(String),
+  /// Conflict, over a value one input field holds: another record has it.
+  #[error("{message}")]
+  ConflictOn { field: String, message: String },
   /// Work asked for at a paused location.
   #[error("{0}")]
   LocationPaused(String),
@@ -108,6 +111,23 @@ impl ApiError {
     }
   }
 
+  pub fn conflict_on(field: impl Into<String>, message: impl Into<String>) -> Self {
+    Self::ConflictOn {
+      field: field.into(),
+      message: message.into(),
+    }
+  }
+
+  /// Moves a conflict over `field` onto `source`, with `message`, for a
+  /// request that derived `field` from `source` rather than sending it.
+  #[must_use]
+  pub fn derived(self, field: &str, source: &str, message: impl FnOnce() -> String) -> Self {
+    match self {
+      Self::ConflictOn { field: taken, .. } if taken == field => Self::conflict_on(source, message()),
+      other => other,
+    }
+  }
+
   const fn parts(&self) -> (StatusCode, &'static str) {
     match self {
       Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
@@ -118,7 +138,7 @@ impl ApiError {
       Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
       Self::SsoRequired => (StatusCode::FORBIDDEN, "sso_required"),
       Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
-      Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+      Self::Conflict(_) | Self::ConflictOn { .. } => (StatusCode::CONFLICT, "conflict"),
       Self::LocationPaused(_) => (StatusCode::CONFLICT, "location_paused"),
       Self::Unprocessable(_) | Self::Invalid { .. } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
       Self::Gone(_) => (StatusCode::GONE, "gone"),
@@ -151,7 +171,7 @@ impl IntoResponse for ApiError {
       _ => None,
     };
     let (field, confirmation) = match self {
-      Self::Invalid { field, .. } => (Some(field), None),
+      Self::Invalid { field, .. } | Self::ConflictOn { field, .. } => (Some(field), None),
       Self::ConfirmationRequired { confirmation, .. } => (None, Some(confirmation)),
       _ => (None, None),
     };
@@ -180,7 +200,10 @@ impl From<sqlx::Error> for ApiError {
   fn from(error: sqlx::Error) -> Self {
     if let sqlx::Error::Database(db) = &error {
       if db.is_unique_violation() {
-        return Self::Conflict(conflict_message(db.constraint()));
+        return match taken(db.constraint()) {
+          (Some(field), message) => Self::conflict_on(field, message),
+          (None, message) => Self::Conflict(message),
+        };
       }
       if db.is_foreign_key_violation() {
         return Self::BadRequest("a referenced record does not exist".to_owned());
@@ -193,24 +216,40 @@ impl From<sqlx::Error> for ApiError {
   }
 }
 
-fn conflict_message(constraint: Option<&str>) -> String {
-  match constraint {
-    Some("users_email_key") => "an account with that email already exists".to_owned(),
-    Some("organizations_slug_key") => "that organization slug is taken".to_owned(),
-    Some("projects_org_id_slug_key") => "a project with that slug already exists".to_owned(),
-    Some("status_pages_slug_key") => "that status page slug is taken".to_owned(),
-    Some("status_pages_custom_domain_key") => "another status page already uses that domain".to_owned(),
-    Some("secrets_name") => "a secret with that name already exists".to_owned(),
-    Some("variables_name") => "a variable with that name already exists".to_owned(),
-    Some("environments_project_id_name_key") => "the project already has an environment with that name".to_owned(),
-    Some("checks_key") => "another check in that project and environment has that deploy key".to_owned(),
-    Some("locations_slug") => "a location with that slug already exists".to_owned(),
-    Some("browser_files_project_id_kind_name_key") => {
-      "the project already has a file of that kind with that name".to_owned()
+/// The input field a unique constraint guards, named as requests send it,
+/// and what to say when another record already holds the value. A handler
+/// that derives the value from another field moves the conflict there
+/// with `ApiError::derived`.
+fn taken(constraint: Option<&str>) -> (Option<&'static str>, String) {
+  let (field, message) = match constraint {
+    Some("users_email_key") => (Some("email"), "an account with that email already exists"),
+    Some("organizations_slug_key") => (Some("slug"), "that organization slug is taken"),
+    Some("projects_org_id_slug_key") => (Some("slug"), "a project with that slug already exists"),
+    Some("status_pages_slug_key") => (Some("slug"), "that status page address is taken"),
+    Some("status_pages_custom_domain_key") => (Some("customDomain"), "another status page already uses that domain"),
+    Some("secrets_name") => (Some("name"), "a secret with that name already exists"),
+    Some("variables_name") => (Some("name"), "a variable with that name already exists"),
+    Some("environments_project_id_name_key") => (Some("name"), "the project already has an environment with that name"),
+    Some("checks_key") => (
+      Some("key"),
+      "another check in that project and environment has that deploy key",
+    ),
+    Some("locations_slug") => (Some("slug"), "a location with that slug already exists"),
+    Some("browser_files_project_id_kind_name_key") => (
+      Some("name"),
+      "the project already has a file of that kind with that name",
+    ),
+    Some("org_domains_org_id_domain_key") => (Some("domain"), "that domain is already listed"),
+    Some("org_domains_verified") => (None, "another organization has already verified this domain"),
+    Some("group_roles_unique") => (Some("groupName"), "that group already has a role there"),
+    Some("trust_policies_project_id_name_key") => {
+      (Some("name"), "the project already has a trust policy with that name")
     },
-    Some(other) => format!("already exists ({other})"),
-    None => "already exists".to_owned(),
-  }
+    Some("tunnels_name") => (Some("name"), "the project already has an open tunnel with that name"),
+    Some(other) => return (None, format!("already exists ({other})")),
+    None => (None, "already exists"),
+  };
+  (field, message.to_owned())
 }
 
 impl From<ferricheck_core::ConfigError> for ApiError {
