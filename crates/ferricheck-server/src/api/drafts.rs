@@ -17,6 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::checks::{Trial, enqueue_trial};
 use crate::api::types::{Cursor, Page, non_empty};
@@ -118,7 +119,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<DraftInput>,
 ) -> ApiResult<(StatusCode, Json<Draft>)> {
-  access.write_in(input.project_id, "project")?;
+  access.allow(input.project_id, ProjectAction::ChecksEdit, "project")?;
   if state.ai.is_none() {
     return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
   }
@@ -201,7 +202,7 @@ async fn retry(
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("draft"))?;
-  access.write_in(row.project_id, "draft")?;
+  access.allow(row.project_id, ProjectAction::ChecksEdit, "draft")?;
   if state.ai.is_none() {
     return Err(ApiError::Unavailable("AI is not configured on this server".to_owned()));
   }

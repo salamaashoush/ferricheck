@@ -8,6 +8,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::checks::normalize_tags;
 use crate::api::types::required;
@@ -172,7 +173,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<WindowInput>,
 ) -> ApiResult<(StatusCode, Json<Window>)> {
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let valid = check_window(&state, access.org_id, &input).await?;
   let mut tx = state.db.begin().await?;
   let window = sqlx::query_as!(
@@ -213,7 +214,7 @@ async fn update(
   Json(input): Json<WindowInput>,
 ) -> ApiResult<Json<Window>> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let valid = check_window(&state, access.org_id, &input).await?;
   let mut tx = state.db.begin().await?;
   let window = sqlx::query_as!(
@@ -256,7 +257,7 @@ async fn delete(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let mut tx = state.db.begin().await?;
   let deleted = sqlx::query!(
     "DELETE FROM maintenance_windows WHERE id = $1 AND org_id = $2",

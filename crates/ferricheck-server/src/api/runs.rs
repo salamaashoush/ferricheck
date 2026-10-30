@@ -10,11 +10,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use ferricheck_core::Role;
 use ferricheck_core::compare::RunDiff;
 use ferricheck_core::detail::{NETWORK_LOG, NetworkLog};
 use ferricheck_core::protocol::{Artifact, ArtifactKind, RunDetail};
 
+use crate::access::ProjectAction;
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::audit;
 use crate::api::checks::check_project;
@@ -700,7 +700,7 @@ async fn diagnose(
 ) -> ApiResult<Json<Diagnosis>> {
   let (_, id) = path;
   let run = load_run(&state, &access, id).await?;
-  check_project(&state, &access, run.summary.check_id, Role::Member).await?;
+  check_project(&state, &access, run.summary.check_id, ProjectAction::IncidentsRespond).await?;
   if let Some(diagnosis) = run.diagnosis {
     return Ok(Json(diagnosis));
   }

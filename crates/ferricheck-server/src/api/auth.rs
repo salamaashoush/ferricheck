@@ -55,8 +55,9 @@ pub struct WhoAmI {
   pub role: Option<String>,
   /// For an API key or agent: every scope it holds.
   pub scopes: Option<Vec<crate::scopes::Scope>>,
-  /// For an API key or agent limited to some projects: their ids.
-  pub project_ids: Option<Vec<Uuid>>,
+  /// For an API key or agent: the projects it reaches and its role in
+  /// each; `null` when it reaches every one as an admin.
+  pub projects: Option<Vec<crate::api::projects::ProjectGrant>>,
 }
 
 /// Who the credentials belong to; lets a tool holding only an API key or an
@@ -77,38 +78,51 @@ async fn whoami(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Who
       org: None,
       role: None,
       scopes: None,
-      project_ids: None,
+      projects: None,
     },
     crate::auth::Actor::ApiKey {
       org_id,
       role,
       scopes,
-      projects,
+      reach,
       ..
     } => WhoAmI {
       kind: "api_key",
       org: Some(slug(org_id).await?),
       role: Some(role.as_str().to_owned()),
       scopes: Some(scopes.list()),
-      project_ids: projects,
+      projects: grants(&reach),
     },
     crate::auth::Actor::Agent {
       org_id,
       role,
       scopes,
-      projects,
+      reach,
       ..
     } => WhoAmI {
       kind: "agent",
       org: Some(slug(org_id).await?),
       role: Some(role.as_str().to_owned()),
       scopes: Some(scopes.list()),
-      project_ids: match projects {
-        crate::auth::Projects::All => None,
-        crate::auth::Projects::Only { ids, .. } => Some(ids),
-      },
+      projects: grants(&reach),
     },
   }))
+}
+
+fn grants(reach: &crate::access::Reach) -> Option<Vec<crate::api::projects::ProjectGrant>> {
+  match reach {
+    crate::access::Reach::Every(_) => None,
+    crate::access::Reach::Only { ids, roles } => Some(
+      ids
+        .iter()
+        .zip(roles)
+        .map(|(project_id, role)| crate::api::projects::ProjectGrant {
+          project_id: *project_id,
+          role: *role,
+        })
+        .collect(),
+    ),
+  }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -335,13 +349,13 @@ async fn signup(
   .fetch_one(&mut *tx)
   .await?;
   if let Some(invitation) = &invitation {
-    sqlx::query!(
-      "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    crate::api::orgs::join(
+      &mut tx,
       invitation.org_id,
       user_id,
-      invitation.role,
+      &invitation.role,
+      Some(invitation.id),
     )
-    .execute(&mut *tx)
     .await?;
     sqlx::query!(
       "UPDATE invitations SET accepted_at = now() WHERE id = $1",
@@ -998,19 +1012,19 @@ async fn accept_invitation(
   let mut tx = state.db.begin().await?;
   let invitation = sqlx::query!(
     "UPDATE invitations SET accepted_at = now()
-     WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING org_id, role",
+     WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING id, org_id, role",
     hash_token(&body.token),
   )
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::BadRequest("that invitation is invalid or expired".to_owned()))?;
-  sqlx::query!(
-    "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+  crate::api::orgs::join(
+    &mut tx,
     invitation.org_id,
     user_id,
-    invitation.role,
+    &invitation.role,
+    Some(invitation.id),
   )
-  .execute(&mut *tx)
   .await?;
   let org = sqlx::query_as!(
     OrgSummary,

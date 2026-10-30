@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.user_id AS \"user_id!\", g AS \"name!\" FROM sso_identities i, unnest(i.groups) g\n       WHERE i.org_id = $1 AND g = ANY($2)\n       UNION\n       SELECT gm.user_id, sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id\n       WHERE sg.org_id = $1 AND sg.display_name = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "6be18dadca5437c628dc549171ee55c1f139a7fd384c994416167ceb50734869"
+}

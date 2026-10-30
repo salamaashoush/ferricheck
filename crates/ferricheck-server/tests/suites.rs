@@ -471,7 +471,8 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
     &place.app,
     &place.cookie,
     &place.slug,
-    json!({ "name": "mobile", "scopes": ["suites:run"], "projectIds": [other_id] }),
+    json!({ "name": "mobile", "role": "guest", "scopes": ["suites:run"],
+            "projects": [{ "projectId": other_id, "role": "member" }] }),
   )
   .await;
   let hidden = place

@@ -5,11 +5,14 @@ use chrono::{DateTime, Utc};
 use ferricheck_core::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::{Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::{self, OrgAction};
 use crate::api::audit;
+use crate::api::projects::{Principal, ProjectGrant};
 use crate::api::types::required;
 use crate::auth::{API_KEY_PREFIX, OrgAccess};
 use crate::crypto::{hash_token, new_token};
@@ -30,16 +33,17 @@ pub struct ApiKey {
   pub name: String,
   /// The first characters, to tell keys apart.
   pub prefix: String,
-  /// The role handlers check: the one the key was made with, or what its
+  /// The key's organization role: the one it was made with, or what its
   /// scopes amount to.
-  pub role: String,
+  pub role: Role,
   /// Every scope the key holds, those its role or other scopes imply
-  /// included.
+  /// included. A key made with a role holds those of the most it does in
+  /// any project.
   pub scopes: Vec<Scope>,
   /// The key was made with explicit scopes rather than a role.
   pub scoped: bool,
-  /// The projects the key reaches; `null` for every project.
-  pub project_ids: Option<Vec<Uuid>>,
+  /// The projects the key is a member of, beyond what its role reaches.
+  pub projects: Vec<ProjectGrant>,
   pub created_at: DateTime<Utc>,
   pub last_used_at: Option<DateTime<Utc>>,
   pub expires_at: Option<DateTime<Utc>>,
@@ -51,66 +55,96 @@ struct KeyRow {
   prefix: String,
   role: String,
   scopes: Option<Vec<String>>,
-  project_ids: Option<Vec<Uuid>>,
+  project_ids: Vec<Uuid>,
+  project_roles: Vec<String>,
   created_at: DateTime<Utc>,
   last_used_at: Option<DateTime<Utc>>,
   expires_at: Option<DateTime<Utc>>,
 }
 
-impl TryFrom<KeyRow> for ApiKey {
-  type Error = ApiError;
-
-  fn try_from(row: KeyRow) -> Result<Self, Self::Error> {
-    let role: Role = row.role.parse()?;
-    let held = match &row.scopes {
-      Some(names) => Scopes::of(
-        &names
+impl KeyRow {
+  async fn view(self, db: &sqlx::PgPool, org: Uuid) -> ApiResult<ApiKey> {
+    let role: Role = self.role.parse()?;
+    let projects = self
+      .project_ids
+      .iter()
+      .zip(&self.project_roles)
+      .map(|(project_id, role)| {
+        Ok(ProjectGrant {
+          project_id: *project_id,
+          role: role.parse()?,
+        })
+      })
+      .collect::<Result<Vec<_>, ApiError>>()?;
+    let explicit = self
+      .scopes
+      .as_ref()
+      .map(|names| {
+        names
           .iter()
           .map(|name| name.parse::<Scope>())
-          .collect::<Result<Vec<_>, _>>()?,
-      ),
-      None => Scopes::for_role(role),
-    };
-    Ok(Self {
-      id: row.id,
-      name: row.name,
-      prefix: row.prefix,
-      role: row.role,
-      scopes: held.list(),
-      scoped: row.scopes.is_some(),
-      project_ids: row.project_ids,
-      created_at: row.created_at,
-      last_used_at: row.last_used_at,
-      expires_at: row.expires_at,
+          .collect::<Result<Vec<_>, _>>()
+      })
+      .transpose()?;
+    let reach = access::key_reach(db, org, self.id, role).await?;
+    Ok(ApiKey {
+      id: self.id,
+      name: self.name,
+      prefix: self.prefix,
+      role,
+      scopes: access::key_scopes(role, &reach, explicit.as_deref()).list(),
+      scoped: explicit.is_some(),
+      projects,
+      created_at: self.created_at,
+      last_used_at: self.last_used_at,
+      expires_at: self.expires_at,
     })
   }
+}
+
+pub(crate) async fn load(db: &sqlx::PgPool, org: Uuid, only: Option<Uuid>) -> ApiResult<Vec<ApiKey>> {
+  let keys = sqlx::query_as!(
+    KeyRow,
+    r#"SELECT k.id, k.name, k.prefix, k.role, k.scopes, k.created_at, k.last_used_at, k.expires_at,
+              coalesce(array_agg(pm.project_id ORDER BY pm.project_id) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "project_ids!",
+              coalesce(array_agg(pm.role ORDER BY pm.project_id) FILTER (WHERE pm.id IS NOT NULL), '{}') AS "project_roles!"
+       FROM api_keys k LEFT JOIN project_members pm ON pm.key_id = k.id
+       WHERE k.org_id = $1 AND k.revoked_at IS NULL AND k.oidc_claims IS NULL AND ($2::uuid IS NULL OR k.id = $2)
+       GROUP BY k.id ORDER BY k.id DESC"#,
+    org,
+    only,
+  )
+  .fetch_all(db)
+  .await?;
+  let mut listed = Vec::with_capacity(keys.len());
+  for key in keys {
+    listed.push(key.view(db, org).await?);
+  }
+  Ok(listed)
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/api-keys", tag = "api-keys", params(("org" = String, Path)),
   responses((status = 200, body = Vec<ApiKey>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ApiKey>>> {
-  access.require(Role::Admin)?;
-  let keys = sqlx::query_as!(
-    KeyRow,
-    "SELECT id, name, prefix, role, scopes, project_ids, created_at, last_used_at, expires_at FROM api_keys
-     WHERE org_id = $1 AND revoked_at IS NULL AND oidc_claims IS NULL ORDER BY id DESC",
-    access.org_id
-  )
-  .fetch_all(&state.db)
-  .await?;
-  Ok(Json(keys.into_iter().map(ApiKey::try_from).collect::<Result<_, _>>()?))
+  access.require(OrgAction::KeysManage)?;
+  Ok(Json(load(&state.db, access.org_id, None).await?))
 }
 
-/// A key holds either a role (and every scope it implies) or explicit
-/// scopes; with scopes, its role is what they amount to.
+/// A key has an organization role and, like a person, any number of
+/// project memberships; a guest key reaches only those. Explicit scopes
+/// limit what it may do further; without them it holds every scope its
+/// role and memberships imply, and without a role it takes the one its
+/// scopes amount to.
+// A field this does not know is refused rather than dropped: a key asked for
+// with a limit it misspelled would otherwise reach more than meant.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KeyInput {
   pub name: String,
   pub role: Option<Role>,
   pub scopes: Option<Vec<Scope>>,
-  /// Limits the key to these projects; omit for every project.
-  pub project_ids: Option<Vec<Uuid>>,
+  #[serde(default)]
+  pub projects: Vec<ProjectGrant>,
   pub expires_at: Option<DateTime<Utc>>,
 }
 
@@ -128,17 +162,15 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<KeyInput>,
 ) -> ApiResult<(StatusCode, Json<KeyCreated>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::KeysManage)?;
   let (role, scopes) = match (input.role, &input.scopes) {
-    (Some(_), Some(_)) => {
-      return Err(ApiError::invalid("scopes", "give a role or scopes, not both"));
-    },
     (None, None) => return Err(ApiError::invalid("scopes", "pick at least one scope")),
-    (Some(role), None) => (role, None),
-    (None, Some(scopes)) if scopes.is_empty() => {
+    (_, Some(scopes)) if scopes.is_empty() => {
       return Err(ApiError::invalid("scopes", "pick at least one scope"));
     },
+    (Some(role), None) => (role, None),
     (None, Some(scopes)) => (Scopes::of(scopes).role(), Some(scopes.clone())),
+    (Some(role), Some(scopes)) => (role, Some(scopes.clone())),
   };
   if role == Role::Owner {
     return Err(ApiError::Unprocessable("keys can be admin at most".to_owned()));
@@ -148,68 +180,78 @@ async fn create(
   if !access.role.at_least(role) || !Scopes::for_role(access.role).contains(held) {
     return Err(ApiError::Forbidden("a key cannot outrank its creator"));
   }
-  if input.expires_at.is_some_and(|at| at <= Utc::now()) {
+  let mut tx = state.db.begin().await?;
+  let projects = crate::api::projects::valid_grants(&mut tx, access.org_id, &input.projects).await?;
+  let (id, token) = insert(
+    &mut tx,
+    &access,
+    NewKey {
+      name: &input.name,
+      role,
+      scopes: scopes.as_deref(),
+      projects: &projects,
+      expires_at: input.expires_at,
+    },
+  )
+  .await?;
+  for grant in &projects {
+    crate::api::projects::grant(&mut tx, access.org_id, grant.project_id, Principal::Key(id), grant.role).await?;
+  }
+  tx.commit().await?;
+  let key = load(&state.db, access.org_id, Some(id))
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound("API key"))?;
+  Ok((StatusCode::CREATED, Json(KeyCreated { key, token })))
+}
+
+pub(crate) struct NewKey<'a> {
+  pub name: &'a str,
+  pub role: Role,
+  pub scopes: Option<&'a [Scope]>,
+  /// The memberships it is made with, for the audit log.
+  pub projects: &'a [ProjectGrant],
+  pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Makes a key inside `tx` and audits it, answering its id and its token.
+pub(crate) async fn insert(
+  tx: &mut Transaction<'_, Postgres>,
+  access: &OrgAccess,
+  key: NewKey<'_>,
+) -> ApiResult<(Uuid, String)> {
+  if key.expires_at.is_some_and(|at| at <= Utc::now()) {
     return Err(ApiError::invalid("expiresAt", "the expiry is in the past"));
   }
-  let projects = match input.project_ids {
-    Some(mut ids) => {
-      ids.sort_unstable();
-      ids.dedup();
-      if ids.is_empty() {
-        return Err(ApiError::invalid(
-          "projectIds",
-          "name at least one project, or leave it out",
-        ));
-      }
-      let found = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM projects WHERE org_id = $1 AND id = ANY($2)"#,
-        access.org_id,
-        &ids
-      )
-      .fetch_one(&state.db)
-      .await?;
-      if usize::try_from(found).unwrap_or(0) != ids.len() {
-        return Err(ApiError::invalid("projectIds", "unknown project"));
-      }
-      Some(ids)
-    },
-    None => None,
-  };
-  let name = required("name", &input.name, 80)?;
+  let name = required("name", key.name, 80)?;
   let token = new_token(API_KEY_PREFIX);
   let prefix: String = token.chars().take(10).collect();
-  let scope_names: Option<Vec<String>> = scopes
-    .as_ref()
+  let scope_names: Option<Vec<String>> = key
+    .scopes
     .map(|scopes| scopes.iter().map(|scope| scope.as_str().to_owned()).collect());
-  let mut tx = state.db.begin().await?;
-  let row = sqlx::query_as!(
-    KeyRow,
-    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, created_by, expires_at, scopes, project_ids)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, name, prefix, role, scopes, project_ids, created_at, last_used_at, expires_at",
+  let id = sqlx::query_scalar!(
+    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, created_by, expires_at, scopes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     access.org_id,
     name,
     prefix,
     hash_token(&token),
-    role.as_str(),
+    key.role.as_str(),
     access.actor.user_id(),
-    input.expires_at,
+    key.expires_at,
     scope_names.as_deref(),
-    projects.as_deref(),
   )
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
-  let key = ApiKey::try_from(row)?;
   audit::record(
-    &mut *tx,
-    &access,
+    &mut **tx,
+    access,
     "api_key.created",
-    key.id,
-    json!({ "name": key.name, "role": key.role, "scopes": scope_names, "projectIds": key.project_ids }),
+    id,
+    json!({ "name": name, "role": key.role, "scopes": scope_names, "projects": key.projects }),
   )
   .await?;
-  tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(KeyCreated { key, token })))
+  Ok((id, token))
 }
 
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/api-keys/{id}", tag = "api-keys",
@@ -220,7 +262,7 @@ async fn revoke(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::KeysManage)?;
   let mut tx = state.db.begin().await?;
   let revoked = sqlx::query!(
     "UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",

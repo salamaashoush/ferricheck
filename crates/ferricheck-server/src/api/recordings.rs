@@ -64,6 +64,9 @@ pub struct Recording {
   pub created_at: DateTime<Utc>,
   pub started_at: Option<DateTime<Utc>>,
   pub ended_at: Option<DateTime<Utc>>,
+  /// The caller may stop or cancel it: whoever started it, or an admin of
+  /// its project, holding the right to edit checks there.
+  pub drivable: bool,
 }
 
 struct Row {
@@ -82,9 +85,20 @@ struct Row {
   max_seconds: i32,
   idle_seconds: i32,
   stop_requested_at: Option<DateTime<Utc>>,
+  created_by: Option<Uuid>,
+  api_key_id: Option<Uuid>,
   created_at: DateTime<Utc>,
   started_at: Option<DateTime<Utc>>,
   ended_at: Option<DateTime<Utc>>,
+}
+
+impl Row {
+  fn for_caller(self, access: &OrgAccess) -> Recording {
+    Recording {
+      drivable: sessions::may_drive_one(access, self.project_id, true, self.created_by, self.api_key_id),
+      ..Recording::from(self)
+    }
+  }
 }
 
 impl From<Row> for Recording {
@@ -117,6 +131,7 @@ impl From<Row> for Recording {
       created_at: row.created_at,
       started_at: row.started_at,
       ended_at: row.ended_at,
+      drivable: false,
     }
   }
 }
@@ -125,7 +140,7 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Recor
   let row = sqlx::query_as!(
     Row,
     "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, script_style, actions,
-            max_seconds, idle_seconds, stop_requested_at, created_at, started_at, ended_at
+            max_seconds, idle_seconds, stop_requested_at, created_by, api_key_id, created_at, started_at, ended_at
      FROM browser_sessions
      WHERE id = $1 AND org_id = $2 AND recorder AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
     id,
@@ -135,7 +150,7 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Recor
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("recording"))?;
-  Ok(row.into())
+  Ok(row.for_caller(access))
 }
 
 /// Recent recordings, newest first.
@@ -150,7 +165,7 @@ async fn list(
   let rows = sqlx::query_as!(
     Row,
     "SELECT id, project_id, location_id, url, device, viewport, status, ended_reason, error, spec, script_style, actions,
-            max_seconds, idle_seconds, stop_requested_at, created_at, started_at, ended_at
+            max_seconds, idle_seconds, stop_requested_at, created_by, api_key_id, created_at, started_at, ended_at
      FROM browser_sessions
      WHERE org_id = $1 AND recorder AND id < $2 AND ($4::uuid[] IS NULL OR project_id = ANY($4))
      ORDER BY id DESC LIMIT $3",
@@ -161,7 +176,7 @@ async fn list(
   )
   .fetch_all(&state.db)
   .await?;
-  let rows: Vec<Recording> = rows.into_iter().map(Recording::from).collect();
+  let rows: Vec<Recording> = rows.into_iter().map(|row| row.for_caller(&access)).collect();
   Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 

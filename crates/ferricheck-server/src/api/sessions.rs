@@ -33,7 +33,7 @@ use ferricheck_core::session::{
   Binary, MAX_STREAM_MESSAGE, MCP_REQUEST_HEADERS, MCP_RESPONSE_HEADERS, SessionEnd, SessionOutcome, SessionTask,
   decode_binary,
 };
-use ferricheck_core::{Role, ScriptStyle, SessionKind, Viewport};
+use ferricheck_core::{ProjectRole, ScriptStyle, SessionKind, Viewport};
 use futures::{SinkExt as _, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,6 +43,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::runner::Caller;
 use crate::api::types::Page;
@@ -190,6 +191,16 @@ pub struct BrowserSession {
   /// is created.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub connect: Option<ConnectUrl>,
+  /// The caller may drive and end it: whoever started it, or an admin of
+  /// its project, holding the right to run sessions there.
+  pub drivable: bool,
+}
+
+impl BrowserSession {
+  fn for_caller(mut self, access: &OrgAccess) -> Self {
+    self.drivable = access.may(self.project_id, action(self.recorder)) && may_drive(access, &self);
+    self
+  }
 }
 
 struct Row {
@@ -253,6 +264,7 @@ impl From<Row> for BrowserSession {
       ended_at: row.ended_at,
       touched_at: row.touched_at,
       connect: None,
+      drivable: false,
     }
   }
 }
@@ -274,7 +286,7 @@ pub(crate) async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiR
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("session"))?;
-  Ok(row.into())
+  Ok(BrowserSession::from(row).for_caller(access))
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -321,7 +333,10 @@ async fn list(
   )
   .fetch_all(&state.db)
   .await?;
-  let rows: Vec<BrowserSession> = rows.into_iter().map(BrowserSession::from).collect();
+  let rows: Vec<BrowserSession> = rows
+    .into_iter()
+    .map(|row| BrowserSession::from(row).for_caller(&access))
+    .collect();
   Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
 }
 
@@ -572,7 +587,7 @@ async fn admit(state: &AppState, org: Uuid, location: Uuid, max_sessions: i64) -
 /// Opens a session: checks it, refuses it when the plan's quota is reached
 /// or no runner can take it soon, and queues its job. Returns its id.
 pub(crate) async fn open(state: &AppState, access: &OrgAccess, new: NewSession) -> ApiResult<Uuid> {
-  access.write_in(new.project_id, "project")?;
+  access.allow(new.project_id, action(new.recorder), "project")?;
   let (url, device) = validate_page(new.url.as_deref(), new.device.as_deref(), new.viewport, new.recorder)?;
   let name = new
     .name
@@ -710,21 +725,43 @@ async fn create(
 /// Who may drive a session: whoever started it (the person, an agent of
 /// theirs, or the same API key) and the project's admins.
 fn may_drive(access: &OrgAccess, session: &BrowserSession) -> bool {
-  let same_person = access
-    .actor
-    .user_id()
-    .is_some_and(|user| session.started_by.user_id == Some(user));
-  let same_key = access
-    .actor
-    .key_id()
-    .is_some_and(|key| session.started_by.api_key_id == Some(key));
-  same_person || same_key || access.require_in(session.project_id, Role::Admin, "session").is_ok()
+  started_by_caller(access, session.started_by.user_id, session.started_by.api_key_id)
+    || access.role_in(session.project_id) == Some(ProjectRole::Admin)
+}
+
+fn started_by_caller(access: &OrgAccess, user: Option<Uuid>, key: Option<Uuid>) -> bool {
+  let same_person = access.actor.user_id().is_some_and(|id| user == Some(id));
+  let same_key = access.actor.key_id().is_some_and(|id| key == Some(id));
+  same_person || same_key
+}
+
+/// Whether the caller may drive and end a session of `project` that `user`
+/// or `key` started, as [`drivable`] decides it.
+pub(crate) fn may_drive_one(
+  access: &OrgAccess,
+  project: Uuid,
+  recorder: bool,
+  user: Option<Uuid>,
+  key: Option<Uuid>,
+) -> bool {
+  access.may(project, action(recorder))
+    && (started_by_caller(access, user, key) || access.role_in(project) == Some(ProjectRole::Admin))
+}
+
+/// What opening or driving a session takes: a recording is how a check is
+/// written, any other session is run.
+const fn action(recorder: bool) -> ProjectAction {
+  if recorder {
+    ProjectAction::ChecksEdit
+  } else {
+    ProjectAction::SessionsRun
+  }
 }
 
 /// The session, for a caller about to drive or end it.
 pub(crate) async fn drivable(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<BrowserSession> {
   let session = load(state, access, id).await?;
-  access.write_in(session.project_id, "session")?;
+  access.allow(session.project_id, action(session.recorder), "session")?;
   if !may_drive(access, &session) {
     return Err(ApiError::Forbidden(
       "only whoever started this session, or a project admin, can drive or end it",
@@ -1433,7 +1470,7 @@ pub(crate) async fn live_view(
 ) -> ApiResult<Response> {
   same_origin(&state, &access, headers)?;
   let session = load(&state, &access, id).await?;
-  access.write_in(session.project_id, "session")?;
+  access.allow(session.project_id, action(session.recorder), "session")?;
   let rights = Rights {
     drive: may_drive(&access, &session),
     record: session.recorder,

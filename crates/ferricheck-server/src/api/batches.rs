@@ -14,6 +14,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::deploy::location_ids;
 use crate::api::wait::{self, Wait};
@@ -108,12 +109,10 @@ async fn create_batch(
   access: OrgAccess,
   Json(request): Json<BatchRequest>,
 ) -> ApiResult<(StatusCode, Json<Batch>)> {
-  // A caller limited to some projects runs what they may change there and
-  // nothing else, whatever the tags match.
-  let writable = access.writable();
-  if writable.is_none() {
-    access.write()?;
-  }
+  // A caller runs the checks of the projects it may run checks in and no
+  // others, whatever the tags match.
+  access.allow_somewhere(ProjectAction::ChecksRun)?;
+  let writable = access.allowed_in(ProjectAction::ChecksRun);
   let tags = normalized_tags(&request.tags);
   if tags.is_empty() && request.checks.is_empty() && request.project.is_none() {
     return Err(ApiError::Unprocessable(
@@ -130,7 +129,7 @@ async fn create_batch(
       )
       .fetch_optional(&state.db)
       .await?
-      .ok_or_else(|| ApiError::invalid("project", format!("no project `{slug}`")))?,
+      .ok_or_else(|| ApiError::invalid("project", format!("no project with the slug {slug}")))?,
     ),
     None => None,
   };

@@ -7,13 +7,13 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::variables::{Scope, changed};
 use crate::auth::OrgAccess;
@@ -129,7 +129,7 @@ async fn environment_project(state: &AppState, access: &OrgAccess, id: Uuid) -> 
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("environment"))?;
-  access.require_in(project, Role::Admin, "environment")?;
+  access.allow(project, ProjectAction::ValuesEdit, "environment")?;
   Ok(project)
 }
 

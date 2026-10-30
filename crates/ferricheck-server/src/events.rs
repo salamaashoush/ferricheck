@@ -42,7 +42,9 @@ pub struct Event {
   /// variables, environments and trust policies), `agent.updated`,
   /// `suite.updated` (a suite run started, recorded results, or got its
   /// verdict), `visual.updated` (screenshot comparisons were approved or
-  /// rejected, or a branch's baselines merged).
+  /// rejected, or a branch's baselines merged), `project.updated` (a
+  /// project was created, changed or deleted), `access.updated` (who
+  /// reaches a project, or a member's role, changed).
   #[serde(rename = "type")]
   pub kind: String,
   pub data: serde_json::Value,

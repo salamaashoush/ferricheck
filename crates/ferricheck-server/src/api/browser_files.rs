@@ -8,14 +8,15 @@ use axum::Json;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use ferricheck_core::CheckConfig;
 use ferricheck_core::browser::{BrowserFileKind, BrowserFileSummary, JobFile, valid_file_name};
-use ferricheck_core::{CheckConfig, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -176,7 +177,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<BrowserFileInput>,
 ) -> ApiResult<(StatusCode, Json<BrowserFile>)> {
-  access.require_in(input.project_id, Role::Admin, "project")?;
+  access.allow(input.project_id, ProjectAction::ValuesEdit, "project")?;
   let name = input.name.trim().to_owned();
   if !valid_file_name(&name) {
     return Err(ApiError::invalid(
@@ -233,7 +234,7 @@ async fn owned(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<(Uui
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("file"))?;
-  access.require_in(row.project_id, Role::Admin, "file")?;
+  access.allow(row.project_id, ProjectAction::ValuesEdit, "file")?;
   Ok((row.project_id, row.kind.parse()?, row.name))
 }
 

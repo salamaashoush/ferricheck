@@ -14,6 +14,7 @@ use sha2::{Digest as _, Sha256};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt as _};
 use utoipa_axum::routes;
 
+use crate::access::ProjectAction;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -30,14 +31,10 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(put_manifest).layer(DefaultBodyLimit::max(MAX_MANIFEST_BYTES)))
 }
 
-/// Shipping code for a suite run: a member of the organization, or of any
-/// project for a caller limited to some.
+/// Shipping code for a suite run, which names its project only once the
+/// files are there: anyone who may run suites in some project.
 pub(crate) fn may_ship(access: &OrgAccess) -> ApiResult<()> {
-  match access.writable() {
-    None => access.write(),
-    Some(projects) if !projects.is_empty() => Ok(()),
-    Some(_) => Err(ApiError::Forbidden("viewers cannot make changes")),
-  }
+  access.allow_somewhere(ProjectAction::SuitesRun)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

@@ -26,7 +26,7 @@ pub fn router() -> Router<AppState> {
 
 async fn stream(
   State(state): State<AppState>,
-  access: OrgAccess,
+  mut access: OrgAccess,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
   let mut events = state.hub.subscribe();
   let org = access.org_id;
@@ -51,10 +51,21 @@ async fn stream(
       };
       match next {
         Ok(event) if event.org_id == org => {
-          if let Some(visible) = access.visible()
-            && !projects.of(&state, &event.data).await.is_some_and(|project| visible.contains(&project))
+          // Who reaches what may have changed; the event itself is for
+          // those who reach its project afterwards.
+          if (event.kind == "access.updated" || event.kind == "project.updated")
+            && let Err(error) = access.refresh(&state).await
           {
-            continue;
+            tracing::debug!(%error, "refreshing a stream's access failed");
+          }
+          if let Some(visible) = access.visible() {
+            let shown = match projects.of(&state, &event.data).await {
+              Some(project) => visible.binary_search(&project).is_ok(),
+              None => access.org_wide(),
+            };
+            if !shown {
+              continue;
+            }
           }
           let data = serde_json::to_string(&event.data).unwrap_or_else(|_| "{}".to_owned());
           yield Ok(Event::default().event(event.kind.as_str()).data(data));

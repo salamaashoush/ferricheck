@@ -193,7 +193,7 @@ impl Scopes {
         Scope::SecretsWrite,
         Scope::VisualApprove,
       ]),
-      Role::Viewer => Self::of(&[
+      Role::Viewer | Role::Guest => Self::of(&[
         Scope::ChecksRead,
         Scope::IncidentsRead,
         Scope::AlertingRead,

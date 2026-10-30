@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (payload->>'projectId')::uuid AS \"project\" FROM jobs\n       WHERE id = $1 AND org_id = $2 AND kind = 'trial' AND draft_id IS NULL FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a430b3c4672ab1be53f23966fe01d5dc20cf65d9429b1a9e4d9c861a0df34f01"
+}

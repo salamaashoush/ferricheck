@@ -26,6 +26,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::orgs::{ensure_another_owner, leave};
 use crate::api::sso::apply_group_roles;
@@ -75,7 +76,7 @@ pub struct ScimTokenCreated {
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/scim-tokens", tag = "scim", params(("org" = String, Path)),
   responses((status = 200, body = Vec<ScimToken>)))]
 async fn list_tokens(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ScimToken>>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let tokens = sqlx::query_as!(
     ScimToken,
     "SELECT id, name, prefix, created_at, last_used_at FROM scim_tokens
@@ -99,7 +100,7 @@ async fn create_token(
   access: OrgAccess,
   Json(input): Json<ScimTokenInput>,
 ) -> ApiResult<(StatusCode, Json<ScimTokenCreated>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let name = required("name", &input.name, 80)?;
   let secret = new_token(SCIM_TOKEN_PREFIX);
   let prefix: String = secret.chars().take(12).collect();
@@ -143,7 +144,7 @@ async fn revoke_token(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let mut tx = state.db.begin().await?;
   let revoked = sqlx::query!(
     "UPDATE scim_tokens SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL",

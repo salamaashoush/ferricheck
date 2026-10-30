@@ -33,10 +33,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::auth::{session_cookie, start_session};
 use crate::api::oauth::safe_redirect;
-use crate::api::orgs::{ProjectRole, set_projects};
 use crate::api::types::required;
 use crate::auth::{Client, ClientIp, OrgAccess, SessionMethod};
 use crate::crypto::hash_token;
@@ -97,7 +97,7 @@ pub struct SsoSettings {
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/sso", tag = "sso", params(("org" = String, Path)),
   responses((status = 200, body = SsoSettings)))]
 async fn get_connection(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<SsoSettings>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   Ok(Json(SsoSettings {
     connection: load_connection(&state, access.org_id).await?,
     callback_url: callback_url(&state),
@@ -153,7 +153,7 @@ async fn put_connection(
   access: OrgAccess,
   Json(input): Json<ConnectionInput>,
 ) -> ApiResult<Json<SsoSettings>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let issuer = valid_issuer(&state, &input.issuer)?;
   let client_id = required("clientId", &input.client_id, 256)?;
   if input.default_role == Role::Owner {
@@ -271,7 +271,7 @@ async fn can_require(state: &AppState, org: Uuid, enabled: bool) -> ApiResult<()
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/sso", tag = "sso", params(("org" = String, Path)),
   responses((status = 204)))]
 async fn delete_connection(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let mut tx = state.db.begin().await?;
   sqlx::query!("DELETE FROM sso_connections WHERE org_id = $1", access.org_id)
     .execute(&mut *tx)
@@ -317,7 +317,7 @@ impl From<DomainRow> for DomainClaim {
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/domains", tag = "sso", params(("org" = String, Path)),
   responses((status = 200, body = Vec<DomainClaim>)))]
 async fn list_domains(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<DomainClaim>>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let rows = sqlx::query_as!(
     DomainRow,
     r#"SELECT id, domain::text AS "domain!", token, verified_at, created_at FROM org_domains
@@ -343,7 +343,7 @@ async fn add_domain(
   access: OrgAccess,
   Json(input): Json<DomainInput>,
 ) -> ApiResult<(StatusCode, Json<DomainClaim>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let domain = input.domain.trim().trim_end_matches('.').to_lowercase();
   let domain = domain.strip_prefix('@').unwrap_or(&domain).to_owned();
   if domain.len() > 253 || !domain.contains('.') {
@@ -383,7 +383,7 @@ async fn verify_domain(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<DomainClaim>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let row = sqlx::query_as!(
     DomainRow,
     r#"SELECT id, domain::text AS "domain!", token, verified_at, created_at FROM org_domains
@@ -481,7 +481,7 @@ async fn remove_domain(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let mut tx = state.db.begin().await?;
   let domain = sqlx::query_scalar!(
     r#"DELETE FROM org_domains WHERE id = $1 AND org_id = $2 RETURNING domain::text AS "domain!""#,
@@ -513,18 +513,18 @@ async fn remove_domain(
 pub struct GroupRole {
   pub id: Uuid,
   pub group_name: String,
+  /// The organization role the group's members get. A group's role in a
+  /// project is a project membership.
   pub role: String,
-  /// Set: the role in this project only. Unset: the organization role.
-  pub project_id: Option<Uuid>,
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/group-roles", tag = "sso", params(("org" = String, Path)),
   responses((status = 200, body = Vec<GroupRole>)))]
 async fn list_group_roles(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<GroupRole>>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let rows = sqlx::query_as!(
     GroupRole,
-    "SELECT id, group_name, role, project_id FROM group_roles WHERE org_id = $1 ORDER BY group_name, project_id NULLS FIRST",
+    "SELECT id, group_name, role FROM group_roles WHERE org_id = $1 ORDER BY group_name",
     access.org_id
   )
   .fetch_all(&state.db)
@@ -539,7 +539,6 @@ pub struct GroupRoleInput {
   /// group's display name.
   pub group_name: String,
   pub role: Role,
-  pub project_id: Option<Uuid>,
 }
 
 /// Maps an identity-provider group to a role. Members' access follows at
@@ -551,7 +550,7 @@ async fn add_group_role(
   access: OrgAccess,
   Json(input): Json<GroupRoleInput>,
 ) -> ApiResult<(StatusCode, Json<GroupRole>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let group = required("groupName", &input.group_name, 256)?;
   if input.role == Role::Owner {
     return Err(ApiError::invalid(
@@ -562,25 +561,20 @@ async fn add_group_role(
   let mut tx = state.db.begin().await?;
   let row = sqlx::query_as!(
     GroupRole,
-    "INSERT INTO group_roles (org_id, group_name, role, project_id) VALUES ($1, $2, $3, $4)
-     RETURNING id, group_name, role, project_id",
+    "INSERT INTO group_roles (org_id, group_name, role) VALUES ($1, $2, $3)
+     RETURNING id, group_name, role",
     access.org_id,
     group,
     input.role.as_str(),
-    input.project_id,
   )
   .fetch_one(&mut *tx)
-  .await
-  .map_err(|error| match ApiError::from(error) {
-    ApiError::BadRequest(_) => ApiError::invalid("projectId", "unknown project"),
-    other => other,
-  })?;
+  .await?;
   audit::record(
     &mut *tx,
     &access,
     "group_role.added",
     &group,
-    json!({ "role": input.role, "projectId": input.project_id }),
+    json!({ "role": input.role }),
   )
   .await?;
   tx.commit().await?;
@@ -595,7 +589,7 @@ async fn remove_group_role(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::SsoManage)?;
   let mut tx = state.db.begin().await?;
   let group = sqlx::query_scalar!(
     "DELETE FROM group_roles WHERE id = $1 AND org_id = $2 RETURNING group_name",
@@ -989,16 +983,17 @@ async fn join(
       Ok(())
     };
   }
-  let invited = sqlx::query_scalar!(
+  let invited = sqlx::query!(
     "UPDATE invitations SET accepted_at = now()
-     WHERE org_id = $1 AND email = $2 AND accepted_at IS NULL AND expires_at > now() RETURNING role",
+     WHERE org_id = $1 AND email = $2 AND accepted_at IS NULL AND expires_at > now() RETURNING id, role",
     org,
     identity.email
   )
   .fetch_optional(&mut **tx)
   .await?;
+  let invitation = invited.as_ref().map(|invited| invited.id);
   let role = match invited {
-    Some(role) => role,
+    Some(invited) => invited.role,
     None if jit.enabled => jit.role.as_str().to_owned(),
     None => {
       return Err(ApiError::Forbidden(
@@ -1006,14 +1001,7 @@ async fn join(
       ));
     },
   };
-  sqlx::query!(
-    "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)",
-    org,
-    user,
-    role
-  )
-  .execute(&mut **tx)
-  .await?;
+  crate::api::orgs::join(tx, org, user, &role, invitation).await?;
   audit::write(
     &mut **tx,
     audit::Scope::Org(org),
@@ -1031,25 +1019,30 @@ async fn join(
   Ok(())
 }
 
-/// Brings a member's role in line with the groups the organization maps:
-/// the highest organization role any of their groups grants; failing that,
-/// the projects their groups grant roles in, and nothing else; failing
-/// that, the default role. Owners are left alone, and with no mappings at
-/// all nothing changes. `claimed` replaces the groups the last sign-in
-/// reported; groups SCIM provisioned count alongside them.
+/// Brings a member's organization role in line with the groups the
+/// organization maps: the highest role any of their groups grants; failing
+/// that, guest if any of their groups is a member of a project, so they
+/// reach those projects and nothing else; failing that, the default role.
+/// Owners are left alone, and with no mappings nor group memberships at all
+/// nothing changes. `claimed` replaces the groups the last sign-in
+/// reported; groups SCIM provisioned count alongside them. What the groups
+/// hold in projects applies on every request, not here.
 pub(crate) async fn apply_group_roles(
   tx: &mut Transaction<'_, Postgres>,
   org: Uuid,
   user: Uuid,
   claimed: Option<&[String]>,
 ) -> ApiResult<()> {
-  let mappings = sqlx::query!(
-    "SELECT group_name, role, project_id FROM group_roles WHERE org_id = $1",
+  let mappings = sqlx::query!("SELECT group_name, role FROM group_roles WHERE org_id = $1", org)
+    .fetch_all(&mut **tx)
+    .await?;
+  let in_projects = sqlx::query_scalar!(
+    "SELECT DISTINCT group_name AS \"group_name!\" FROM project_members WHERE org_id = $1 AND group_name IS NOT NULL",
     org
   )
   .fetch_all(&mut **tx)
   .await?;
-  if mappings.is_empty() {
+  if mappings.is_empty() && in_projects.is_empty() {
     return Ok(());
   }
   let Some(current) = sqlx::query_scalar!(
@@ -1088,37 +1081,21 @@ pub(crate) async fn apply_group_roles(
     .fetch_all(&mut **tx)
     .await?,
   );
-  let mut org_role: Option<Role> = None;
-  let mut project_roles: Vec<ProjectRole> = Vec::new();
+  let mut granted: Option<Role> = None;
   for mapping in mappings.iter().filter(|m| groups.contains(&m.group_name)) {
     let role: Role = mapping.role.parse()?;
-    match mapping.project_id {
-      None => org_role = Some(org_role.map_or(role, |held| if held.at_least(role) { held } else { role })),
-      Some(project) => match project_roles.iter_mut().find(|p| p.project_id == project) {
-        Some(held) if !held.role.at_least(role) => held.role = role,
-        Some(_) => {},
-        None => project_roles.push(ProjectRole {
-          project_id: project,
-          role,
-        }),
-      },
-    }
+    granted = Some(granted.map_or(role, |held| if held.at_least(role) { held } else { role }));
   }
-  let (role, projects) = match org_role {
-    Some(role) => (role, None),
-    None if !project_roles.is_empty() => (Role::Viewer, Some(project_roles)),
+  let role = match granted {
+    Some(role) => role,
+    None if in_projects.iter().any(|group| groups.contains(group)) => Role::Guest,
     None => {
       let default = sqlx::query_scalar!("SELECT default_role FROM sso_connections WHERE org_id = $1", org)
         .fetch_optional(&mut **tx)
         .await?;
-      (default.as_deref().unwrap_or("member").parse()?, None)
+      default.as_deref().unwrap_or("member").parse()?
     },
   };
-  // The restriction goes first: a restricted membership cannot hold a
-  // role above member, and lifting it must not wait for the new role.
-  if projects.is_none() {
-    set_projects(tx, org, user, role, None).await?;
-  }
   sqlx::query!(
     "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
     org,
@@ -1127,9 +1104,6 @@ pub(crate) async fn apply_group_roles(
   )
   .execute(&mut **tx)
   .await?;
-  if let Some(projects) = &projects {
-    set_projects(tx, org, user, role, Some(projects)).await?;
-  }
   Ok(())
 }
 

@@ -426,7 +426,10 @@ async fn a_paused_location_skips_scheduled_runs_and_refuses_work_asked_for_there
     .send(
       Method::POST,
       "checks/test",
-      Some(json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": p.location })),
+      Some(
+        json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": p.location,
+                   "projectId": p.project }),
+      ),
     )
     .await;
   assert_eq!(test.body["error"]["code"], "location_paused", "{}", test.body);

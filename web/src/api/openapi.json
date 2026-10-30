@@ -5643,7 +5643,7 @@
         "tags": [
           "organizations"
         ],
-        "summary": "Owners manage owners; admins manage everyone else. An organization\nalways keeps at least one owner.",
+        "summary": "Owners manage owners; admins manage everyone else. An organization\nalways keeps at least one owner. A member's project memberships stay\nwhatever their role becomes.",
         "operationId": "organizations_update_member",
         "parameters": [
           {
@@ -5669,47 +5669,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UpdateMember"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {}
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/members/{user}/projects": {
-      "put": {
-        "tags": [
-          "organizations"
-        ],
-        "summary": "Limits a member or viewer to some projects, or lifts the limit. Admins\nand owners always reach every project.",
-        "operationId": "organizations_set_member_projects",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "user",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemberProjects"
               }
             }
           },
@@ -6003,6 +5962,7 @@
         "tags": [
           "projects"
         ],
+        "summary": "The projects the caller reaches, each with the caller's role and rights.",
         "operationId": "projects_list",
         "parameters": [
           {
@@ -6033,6 +5993,7 @@
         "tags": [
           "projects"
         ],
+        "summary": "Creates a project. A person who creates one becomes its admin.",
         "operationId": "projects_create",
         "parameters": [
           {
@@ -6068,6 +6029,42 @@
       }
     },
     "/api/v1/orgs/{org}/projects/{id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_get_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "projects"
@@ -6125,12 +6122,186 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProjectInput"
+                "$ref": "#/components/schemas/ProjectPatch"
               }
             }
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{id}/api-keys": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Makes an API key for this project alone: a guest of the organization\nholding `role` here. Its token is shown once.",
+        "operationId": "projects_create_key",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{id}/members": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_list_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAccess"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Gives a person, group or key of the organization a role in the project,\nreplacing the one they held here. Inviting someone new to the\norganization is its admins' work.",
+        "operationId": "projects_put_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{id}/members/{member}": {
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "projects_remove_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "description": "The membership's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "204": {}
         }
@@ -9933,6 +10104,79 @@
   },
   "components": {
     "schemas": {
+      "AccessSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An organization owner or admin is admin in every project.",
+            "required": [
+              "role",
+              "kind"
+            ],
+            "properties": {
+              "role": {
+                "$ref": "#/components/schemas/Role"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organization"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A membership held directly.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "membership"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A membership an identity-provider group holds.",
+            "required": [
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "group"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The project's default access, capped by the organization role.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "defaultAccess"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Where a principal's role in a project comes from, most decisive first."
+      },
       "AccessibilityAudit": {
         "type": "object",
         "description": "What an accessibility run found.",
@@ -10329,6 +10573,7 @@
           "role",
           "scopes",
           "scoped",
+          "projects",
           "createdAt"
         ],
         "properties": {
@@ -10344,30 +10589,26 @@
             "description": "The first characters, to tell keys apart."
           },
           "role": {
-            "type": "string",
-            "description": "The role handlers check: the one the key was made with, or what its\nscopes amount to."
+            "$ref": "#/components/schemas/Role",
+            "description": "The key's organization role: the one it was made with, or what its\nscopes amount to."
           },
           "scopes": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "description": "Every scope the key holds, those its role or other scopes imply\nincluded."
+            "description": "Every scope the key holds, those its role or other scopes imply\nincluded. A key made with a role holds those of the most it does in\nany project."
           },
           "scoped": {
             "type": "boolean",
             "description": "The key was made with explicit scopes rather than a role."
           },
-          "projectIds": {
-            "type": [
-              "array",
-              "null"
-            ],
+          "projects": {
+            "type": "array",
             "items": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/ProjectGrant"
             },
-            "description": "The projects the key reaches; `null` for every project."
+            "description": "The projects the key is a member of, beyond what its role reaches."
           },
           "createdAt": {
             "type": "string",
@@ -11363,7 +11604,8 @@
           "idleSeconds",
           "stopRequested",
           "startedBy",
-          "createdAt"
+          "createdAt",
+          "drivable"
         ],
         "properties": {
           "id": {
@@ -11493,6 +11735,10 @@
                 "type": "null"
               }
             ]
+          },
+          "drivable": {
+            "type": "boolean",
+            "description": "The caller may drive and end it: whoever started it, or an admin of\nits project, holding the right to run sessions there."
           }
         }
       },
@@ -14098,6 +14344,16 @@
           }
         }
       },
+      "DefaultAccess": {
+        "type": "string",
+        "description": "What everyone in the organization gets in a project unless given more.",
+        "enum": [
+          "none",
+          "viewer",
+          "member",
+          "admin"
+        ]
+      },
       "Delivery": {
         "type": "object",
         "required": [
@@ -15362,6 +15618,28 @@
           }
         }
       },
+      "GroupAccess": {
+        "type": "object",
+        "required": [
+          "name",
+          "membership",
+          "people"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "As the identity provider names it."
+          },
+          "membership": {
+            "$ref": "#/components/schemas/Membership"
+          },
+          "people": {
+            "type": "integer",
+            "description": "How many people in the organization are in the group now.",
+            "minimum": 0
+          }
+        }
+      },
       "GroupRole": {
         "type": "object",
         "required": [
@@ -15378,15 +15656,8 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Set: the role in this project only. Unset: the organization role."
+            "type": "string",
+            "description": "The organization role the group's members get. A group's role in a\nproject is a project membership."
           }
         }
       },
@@ -15403,13 +15674,6 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
-          },
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
           }
         }
       },
@@ -16176,6 +16440,7 @@
           "id",
           "email",
           "role",
+          "projects",
           "expiresAt",
           "createdAt"
         ],
@@ -16188,7 +16453,14 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
+            "$ref": "#/components/schemas/Role"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectGrant"
+            },
+            "description": "The memberships the invitee holds once they accept."
           },
           "expiresAt": {
             "type": "string",
@@ -16245,6 +16517,13 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectGrant"
+            },
+            "description": "Memberships the invitee holds once they accept; a guest reaches\nnothing else."
           }
         }
       },
@@ -16334,6 +16613,67 @@
           }
         }
       },
+      "KeyAccess": {
+        "type": "object",
+        "required": [
+          "keyId",
+          "name",
+          "prefix",
+          "orgRole"
+        ],
+        "properties": {
+          "keyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "membership": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Membership"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "KeyCreated": {
         "type": "object",
         "required": [
@@ -16352,7 +16692,7 @@
       },
       "KeyInput": {
         "type": "object",
-        "description": "A key holds either a role (and every scope it implies) or explicit\nscopes; with scopes, its role is what they amount to.",
+        "description": "A key has an organization role and, like a person, any number of\nproject memberships; a guest key reaches only those. Explicit scopes\nlimit what it may do further; without them it holds every scope its\nrole and memberships imply, and without a role it takes the one its\nscopes amount to.",
         "required": [
           "name"
         ],
@@ -16379,16 +16719,11 @@
               "$ref": "#/components/schemas/Scope"
             }
           },
-          "projectIds": {
-            "type": [
-              "array",
-              "null"
-            ],
+          "projects": {
+            "type": "array",
             "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "Limits the key to these projects; omit for every project."
+              "$ref": "#/components/schemas/ProjectGrant"
+            }
           },
           "expiresAt": {
             "type": [
@@ -16397,7 +16732,8 @@
             ],
             "format": "date-time"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "KindUsage": {
         "type": "object",
@@ -17276,7 +17612,6 @@
           "name",
           "email",
           "role",
-          "restricted",
           "projects",
           "suspended",
           "mfaEnabled",
@@ -17294,17 +17629,14 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
-          },
-          "restricted": {
-            "type": "boolean",
-            "description": "Reaches only the projects listed in `projects`."
+            "$ref": "#/components/schemas/Role"
           },
           "projects": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ProjectRole"
-            }
+              "$ref": "#/components/schemas/ProjectGrant"
+            },
+            "description": "Their own memberships, in the projects the caller reaches."
           },
           "suspended": {
             "type": "boolean",
@@ -17320,18 +17652,54 @@
           }
         }
       },
-      "MemberProjects": {
+      "MemberInput": {
         "type": "object",
+        "description": "Exactly one of `userId`, `groupName` and `keyId`.",
+        "required": [
+          "role"
+        ],
         "properties": {
-          "projects": {
+          "userId": {
             "type": [
-              "array",
+              "string",
               "null"
             ],
-            "items": {
-              "$ref": "#/components/schemas/ProjectRole"
-            },
-            "description": "The projects the member reaches and their role in each; `null` lifts\nthe restriction, so the member reaches every project with their\norganization role."
+            "format": "uuid",
+            "description": "A member of the organization."
+          },
+          "groupName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An identity-provider group, as the provider names it."
+          },
+          "keyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "One of the organization's API keys."
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
+          }
+        }
+      },
+      "Membership": {
+        "type": "object",
+        "required": [
+          "id",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
           }
         }
       },
@@ -18144,6 +18512,28 @@
           }
         }
       },
+      "OrgAction": {
+        "type": "string",
+        "description": "Something a caller may do across the organization.",
+        "enum": [
+          "projects.create",
+          "organization.edit",
+          "organization.delete",
+          "members.manage",
+          "owners.manage",
+          "keys.manage",
+          "sso.manage",
+          "billing.manage",
+          "locations.manage",
+          "values.edit",
+          "channels.edit",
+          "alerts.edit",
+          "status_pages.edit",
+          "notices.post",
+          "incidents.open",
+          "audit.read"
+        ]
+      },
       "OrgRow": {
         "type": "object",
         "required": [
@@ -18230,8 +18620,9 @@
           "name",
           "plan",
           "role",
-          "restricted",
+          "can",
           "requireMfa",
+          "membersCreateProjects",
           "createdAt"
         ],
         "properties": {
@@ -18249,15 +18640,23 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
+            "$ref": "#/components/schemas/Role",
+            "description": "The caller's role here."
           },
-          "restricted": {
-            "type": "boolean",
-            "description": "The caller reaches only some projects."
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            },
+            "description": "What the caller may do across the organization."
           },
           "requireMfa": {
             "type": "boolean",
             "description": "Members without a second factor are refused, except in sessions from\nthe organization's own identity provider."
+          },
+          "membersCreateProjects": {
+            "type": "boolean",
+            "description": "Members may create projects; admins always may."
           },
           "createdAt": {
             "type": "string",
@@ -18662,7 +19061,8 @@
                 "idleSeconds",
                 "stopRequested",
                 "startedBy",
-                "createdAt"
+                "createdAt",
+                "drivable"
               ],
               "properties": {
                 "id": {
@@ -18792,6 +19192,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "drivable": {
+                  "type": "boolean",
+                  "description": "The caller may drive and end it: whoever started it, or an admin of\nits project, holding the right to run sessions there."
                 }
               }
             }
@@ -19161,7 +19565,8 @@
                 "maxSeconds",
                 "idleSeconds",
                 "stopRequested",
-                "createdAt"
+                "createdAt",
+                "drivable"
               ],
               "properties": {
                 "id": {
@@ -19259,6 +19664,10 @@
                     "null"
                   ],
                   "format": "date-time"
+                },
+                "drivable": {
+                  "type": "boolean",
+                  "description": "The caller may stop or cancel it: whoever started it, or an admin of\nits project, holding the right to edit checks there."
                 }
               }
             }
@@ -19522,6 +19931,68 @@
           "screen-wake-lock"
         ]
       },
+      "PersonAccess": {
+        "type": "object",
+        "required": [
+          "userId",
+          "name",
+          "email",
+          "orgRole",
+          "suspended"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole",
+                "description": "Their role here; `null` when they do not reach the project."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessSource",
+                "description": "Why they hold it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "membership": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Membership",
+                "description": "Their own membership here, which the project's admins change."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suspended": {
+            "type": "boolean",
+            "description": "Deactivated by the identity provider: no access anywhere."
+          }
+        }
+      },
       "Ping": {
         "type": "object",
         "description": "Who sent a heartbeat ping.",
@@ -19736,6 +20207,9 @@
           "id",
           "slug",
           "name",
+          "defaultAccess",
+          "role",
+          "can",
           "checks",
           "failing",
           "createdAt"
@@ -19751,17 +20225,112 @@
           "name": {
             "type": "string"
           },
+          "defaultAccess": {
+            "$ref": "#/components/schemas/DefaultAccess"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "The caller's role here."
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectAction"
+            },
+            "description": "What the caller may do here."
+          },
           "checks": {
             "type": "integer",
             "format": "int64"
           },
           "failing": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Open incidents on the project's checks."
           },
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ProjectAccess": {
+        "type": "object",
+        "description": "Who reaches a project, in what role, and why. Its admins also see the\npeople of the organization it does not reach, to add them, every API\nkey, and group names the identity provider has reported.",
+        "required": [
+          "projectId",
+          "defaultAccess",
+          "people",
+          "groups",
+          "keys",
+          "knownGroups"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "defaultAccess": {
+            "$ref": "#/components/schemas/DefaultAccess"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonAccess"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupAccess"
+            }
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyAccess"
+            }
+          },
+          "knownGroups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Groups with no membership here yet, as suggestions."
+          }
+        }
+      },
+      "ProjectAction": {
+        "type": "string",
+        "description": "Something a caller may do inside one project.",
+        "enum": [
+          "checks.edit",
+          "checks.run",
+          "incidents.respond",
+          "suites.run",
+          "sessions.run",
+          "visual.review",
+          "values.edit",
+          "tunnels.edit",
+          "project.edit",
+          "access.edit",
+          "project.delete"
+        ]
+      },
+      "ProjectGrant": {
+        "type": "object",
+        "description": "A role in one project.",
+        "required": [
+          "projectId",
+          "role"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
           }
         }
       },
@@ -19779,24 +20348,71 @@
               "string",
               "null"
             ]
+          },
+          "defaultAccess": {
+            "$ref": "#/components/schemas/DefaultAccess",
+            "description": "What everyone in the organization gets here; members by default."
+          }
+        }
+      },
+      "ProjectKeyInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "The key's role in this project, the only one it reaches."
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ProjectPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaultAccess": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DefaultAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
       "ProjectRole": {
-        "type": "object",
-        "required": [
-          "projectId",
-          "role"
-        ],
-        "properties": {
-          "projectId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          }
-        }
+        "type": "string",
+        "description": "A role in one project, ordered from most to least privileged.",
+        "enum": [
+          "admin",
+          "member",
+          "viewer"
+        ]
       },
       "Provider": {
         "type": "string",
@@ -20454,7 +21070,8 @@
           "maxSeconds",
           "idleSeconds",
           "stopRequested",
-          "createdAt"
+          "createdAt",
+          "drivable"
         ],
         "properties": {
           "id": {
@@ -20552,6 +21169,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "drivable": {
+            "type": "boolean",
+            "description": "The caller may stop or cancel it: whoever started it, or an admin of\nits project, holding the right to edit checks there."
           }
         }
       },
@@ -21030,12 +21651,13 @@
       },
       "Role": {
         "type": "string",
-        "description": "Ordered from most to least privileged.",
+        "description": "A role in an organization, ordered from most to least privileged. A\nguest reaches no project by default, only those it is a member of.",
         "enum": [
           "owner",
           "admin",
           "member",
-          "viewer"
+          "viewer",
+          "guest"
         ]
       },
       "RotatedSecret": {
@@ -24286,7 +24908,8 @@
           {
             "type": "object",
             "required": [
-              "locationId"
+              "locationId",
+              "projectId"
             ],
             "properties": {
               "locationId": {
@@ -24302,12 +24925,9 @@
                 "minimum": 0
               },
               "projectId": {
-                "type": [
-                  "string",
-                  "null"
-                ],
+                "type": "string",
                 "format": "uuid",
-                "description": "Resolves secrets and variables as this project's checks would."
+                "description": "Resolves secrets and variables as this project's checks would, and\nbelongs to it like they do."
               },
               "environmentId": {
                 "type": [
@@ -25206,6 +25826,12 @@
             ]
           },
           "requireMfa": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "membersCreateProjects": {
             "type": [
               "boolean",
               "null"
@@ -26155,16 +26781,15 @@
             },
             "description": "For an API key or agent: every scope it holds."
           },
-          "projectIds": {
+          "projects": {
             "type": [
               "array",
               "null"
             ],
             "items": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/ProjectGrant"
             },
-            "description": "For an API key or agent limited to some projects: their ids."
+            "description": "For an API key or agent: the projects it reaches and its role in\neach; `null` when it reaches every one as an admin."
           }
         }
       },

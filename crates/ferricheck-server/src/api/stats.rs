@@ -505,14 +505,6 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
     paused: counts.paused,
     pending: counts.pending,
   };
-  let open_incidents = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM incidents i WHERE i.org_id = $1 AND i.status <> 'resolved'
-         AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2)))"#,
-    access.org_id,
-    access.visible(),
-  )
-  .fetch_one(&state.db)
-  .await?;
   let rows = sqlx::query!(
     r#"SELECT h.hour, sum(h.runs)::int AS "runs!", sum(h.failures)::int AS "failures!", sum(h.degraded)::int AS "degraded!",
               sum(h.flaky)::int AS "flaky!", sum(h.duration_sum)::bigint AS "duration_sum!",
@@ -549,17 +541,7 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
       }
     }
   }
-  let recent_incidents = sqlx::query_as!(
-    IncidentBrief,
-    "SELECT i.id, i.check_id, i.title, i.status, i.opened_at, i.resolved_at FROM incidents i
-     WHERE i.org_id = $1
-       AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2)))
-     ORDER BY i.id DESC LIMIT 8",
-    access.org_id,
-    access.visible(),
-  )
-  .fetch_all(&state.db)
-  .await?;
+  let (open_incidents, recent_incidents) = incidents_of(&state, &access).await?;
   Ok(Json(Overview {
     checks,
     open_incidents,
@@ -574,6 +556,34 @@ async fn overview(State(state): State<AppState>, access: OrgAccess) -> ApiResult
       })
       .collect(),
   }))
+}
+
+/// Open incidents the caller reaches, and the latest eight of any status.
+async fn incidents_of(state: &AppState, access: &OrgAccess) -> ApiResult<(i64, Vec<IncidentBrief>)> {
+  let open_incidents = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM incidents i WHERE i.org_id = $1 AND i.status <> 'resolved'
+         AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2))
+              OR (i.check_id IS NULL AND $3))"#,
+    access.org_id,
+    access.visible(),
+    access.org_wide(),
+  )
+  .fetch_one(&state.db)
+  .await?;
+  let recent_incidents = sqlx::query_as!(
+    IncidentBrief,
+    "SELECT i.id, i.check_id, i.title, i.status, i.opened_at, i.resolved_at FROM incidents i
+     WHERE i.org_id = $1
+       AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM checks c WHERE c.id = i.check_id AND c.project_id = ANY($2))
+            OR (i.check_id IS NULL AND $3))
+     ORDER BY i.id DESC LIMIT 8",
+    access.org_id,
+    access.visible(),
+    access.org_wide(),
+  )
+  .fetch_all(&state.db)
+  .await?;
+  Ok((open_incidents, recent_incidents))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

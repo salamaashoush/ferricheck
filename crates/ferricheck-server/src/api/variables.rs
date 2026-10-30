@@ -10,7 +10,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
 use ferricheck_core::protocol::reserved_env_name;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -19,6 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::{OrgAction, ProjectAction};
 use crate::api::audit;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -63,8 +63,8 @@ pub struct Scope {
 /// to manage; shared ones are the organization's.
 pub(crate) fn manage(access: &OrgAccess, project: Option<Uuid>, missing: &'static str) -> ApiResult<()> {
   match project {
-    Some(project) => access.require_in(project, Role::Admin, missing),
-    None => access.require(Role::Admin),
+    Some(project) => access.allow(project, ProjectAction::ValuesEdit, missing),
+    None => access.require(OrgAction::ValuesEdit),
   }
 }
 

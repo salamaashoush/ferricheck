@@ -8,13 +8,13 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
@@ -153,7 +153,7 @@ async fn load(state: &AppState, org: Uuid) -> ApiResult<ObservabilitySettings> {
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/observability", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = ObservabilitySettings)))]
 async fn get_settings(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<ObservabilitySettings>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::OrganizationEdit)?;
   Ok(Json(load(&state, access.org_id).await?))
 }
 
@@ -214,7 +214,7 @@ async fn put_settings(
   access: OrgAccess,
   Json(input): Json<ObservabilityInput>,
 ) -> ApiResult<Json<ObservabilitySettings>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::OrganizationEdit)?;
   let trace_state = blank_to_none(input.trace_state);
   if let Some(value) = &trace_state {
     ferricheck_core::trace::valid_state(value).map_err(|e| ApiError::invalid("traceState", e))?;

@@ -2,13 +2,14 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{Role, Severity};
+use ferricheck_core::Severity;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::checks::normalize_tags;
 use crate::api::types::{Cursor, Page, required};
@@ -87,7 +88,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<ChannelInput>,
 ) -> ApiResult<(StatusCode, Json<Channel>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let name = required("name", &input.name, 80)?;
   let mut config = input.config;
   if let ChannelConfig::Webhook {
@@ -174,7 +175,7 @@ async fn get_channel(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<ChannelDetail>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let row = sqlx::query!(
     "SELECT id, kind, name, summary, enabled, events, disabled_reason, created_at, config
      FROM alert_channels WHERE id = $1 AND org_id = $2",
@@ -221,7 +222,7 @@ async fn update(
   Json(input): Json<ChannelUpdate>,
 ) -> ApiResult<Json<Channel>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let name = input
     .name
     .as_deref()
@@ -297,7 +298,7 @@ async fn delete(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let mut tx = state.db.begin().await?;
   let deleted = sqlx::query!(
     "DELETE FROM alert_channels WHERE id = $1 AND org_id = $2",
@@ -332,7 +333,7 @@ async fn test(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (slug, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let row = sqlx::query!(
     "SELECT c.config, o.name AS org_name FROM alert_channels c JOIN organizations o ON o.id = c.org_id
      WHERE c.id = $1 AND c.org_id = $2",
@@ -434,7 +435,7 @@ async fn rotate_secret(
   body: Option<Json<Rotation>>,
 ) -> ApiResult<Json<RotatedSecret>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let overlap = body.and_then(|Json(body)| body.overlap_minutes).unwrap_or(24 * 60);
   if overlap > 7 * 24 * 60 {
     return Err(ApiError::invalid("overlapMinutes", "at most a week"));
@@ -623,7 +624,7 @@ async fn create_route(
   access: OrgAccess,
   Json(input): Json<RouteInput>,
 ) -> ApiResult<(StatusCode, Json<Route>)> {
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let valid = check_route(&state, access.org_id, &input).await?;
   let mut tx = state.db.begin().await?;
   let route = sqlx::query_as!(
@@ -658,7 +659,7 @@ async fn update_route(
   Json(input): Json<RouteInput>,
 ) -> ApiResult<Json<Route>> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let valid = check_route(&state, access.org_id, &input).await?;
   let mut tx = state.db.begin().await?;
   let route = sqlx::query_as!(
@@ -693,7 +694,7 @@ async fn delete_route(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let mut tx = state.db.begin().await?;
   let deleted = sqlx::query!(
     "DELETE FROM alert_routes WHERE id = $1 AND org_id = $2",
@@ -763,9 +764,9 @@ async fn deliveries(
      FROM notifications n JOIN alert_channels c ON c.id = n.channel_id
      WHERE n.org_id = $1 AND n.id < $2 AND ($4::uuid IS NULL OR n.channel_id = $4)
        AND ($5::text IS NULL OR n.status = $5)
-       AND ($6::uuid[] IS NULL OR EXISTS (
-         SELECT 1 FROM incidents i JOIN checks ch ON ch.id = i.check_id
-         WHERE i.id = n.incident_id AND ch.project_id = ANY($6)))
+       AND ($6::uuid[] IS NULL OR (n.incident_id IS NULL AND $7) OR EXISTS (
+         SELECT 1 FROM incidents i LEFT JOIN checks ch ON ch.id = i.check_id
+         WHERE i.id = n.incident_id AND (ch.project_id = ANY($6) OR (i.check_id IS NULL AND $7))))
      ORDER BY n.id DESC LIMIT $3"#,
     access.org_id,
     cursor.before(),
@@ -773,6 +774,7 @@ async fn deliveries(
     filter.channel,
     filter.status,
     access.visible(),
+    access.org_wide(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -789,7 +791,7 @@ async fn replay(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<(StatusCode, Json<Delivery>)> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::ChannelsEdit)?;
   let mut tx = state.db.begin().await?;
   let original = sqlx::query!(
     "SELECT n.channel_id, n.event, c.enabled FROM notifications n JOIN alert_channels c ON c.id = n.channel_id

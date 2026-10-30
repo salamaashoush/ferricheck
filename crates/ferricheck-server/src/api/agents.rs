@@ -20,6 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit::{self, Scope as AuditScope};
 use crate::auth::{Actor, Auth, Client, OrgAccess, SessionMethod};
 use crate::crypto::{hash_token, new_token};
@@ -142,15 +143,13 @@ fn document_host(client_id: &str) -> Option<String> {
 }
 
 /// The highest role a membership holds anywhere, its projects included.
-fn highest(role: &str, project_roles: &[String]) -> ApiResult<Role> {
-  let mut held: Role = role.parse()?;
-  for role in project_roles {
-    let role: Role = role.parse()?;
-    if role.at_least(held) {
-      held = role;
-    }
-  }
-  Ok(held)
+/// The most a person holds anywhere in the organization, which bounds what
+/// they may grant an agent: a guest made admin of one project grants an
+/// admin's scopes, which reach no further than that project.
+async fn highest(state: &AppState, org: Uuid, user: Uuid, role: &str) -> ApiResult<Role> {
+  let role: Role = role.parse()?;
+  let reach = crate::access::person_reach(&state.db, org, user, role).await?;
+  Ok(crate::access::highest(role, &reach))
 }
 
 /// `uri` with `params` added to its query, as an authorization response
@@ -185,9 +184,7 @@ async fn request(
   .await?
   .ok_or_else(|| ApiError::Gone(EXPIRED.to_owned()))?;
   let memberships = sqlx::query!(
-    r#"SELECT o.slug, o.name, m.role,
-              coalesce((SELECT array_agg(mp.role) FROM member_projects mp
-                        WHERE mp.org_id = o.id AND mp.user_id = m.user_id), '{}') AS "project_roles!"
+    r#"SELECT o.id, o.slug, o.name, m.role
        FROM memberships m JOIN organizations o ON o.id = m.org_id AND o.deletion_requested_at IS NULL
        WHERE m.user_id = $1 AND m.suspended_at IS NULL ORDER BY o.name"#,
     user
@@ -196,7 +193,7 @@ async fn request(
   .await?;
   let mut organizations = Vec::with_capacity(memberships.len());
   for membership in memberships {
-    let allowed = Scopes::for_role(highest(&membership.role, &membership.project_roles)?).list();
+    let allowed = Scopes::for_role(highest(&state, membership.id, user, &membership.role).await?).list();
     organizations.push(ConsentOrganization {
       slug: membership.slug,
       name: membership.name,
@@ -251,9 +248,7 @@ async fn consenting(state: &AppState, actor: &Actor, body: &Approval) -> ApiResu
     return Err(ApiError::Forbidden("only a signed-in person can authorize an agent"));
   };
   let membership = sqlx::query!(
-    r#"SELECT o.id, o.require_mfa, m.role, u.email::text AS "email!",
-              coalesce((SELECT array_agg(mp.role) FROM member_projects mp
-                        WHERE mp.org_id = o.id AND mp.user_id = m.user_id), '{}') AS "project_roles!"
+    r#"SELECT o.id, o.require_mfa, m.role, u.email::text AS "email!"
        FROM organizations o
        JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 AND m.suspended_at IS NULL
        JOIN users u ON u.id = m.user_id
@@ -274,7 +269,7 @@ async fn consenting(state: &AppState, actor: &Actor, body: &Approval) -> ApiResu
   if body.scopes.is_empty() {
     return Err(ApiError::invalid("scopes", "pick at least one scope"));
   }
-  let ceiling = Scopes::for_role(highest(&membership.role, &membership.project_roles)?);
+  let ceiling = Scopes::for_role(highest(state, membership.id, *user_id, &membership.role).await?);
   if !ceiling.contains(Scopes::of(&body.scopes)) {
     return Err(ApiError::Forbidden(
       "an agent cannot be granted more than your role allows",
@@ -396,7 +391,7 @@ async fn deny(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -
   responses((status = 200, body = Vec<ConnectedAgent>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<ConnectedAgent>>> {
   let me = access.actor.user_id();
-  let everyone = access.require(Role::Admin).is_ok();
+  let everyone = access.require(OrgAction::KeysManage).is_ok();
   let rows = sqlx::query!(
     r#"SELECT g.id, g.client_id, g.client_name, g.redirect_uri, g.scopes, g.created_at, g.last_used_at,
               u.id AS user_id, u.name AS user_name, u.email::text AS "user_email!"
@@ -451,7 +446,7 @@ async fn revoke(
   .await?
   .ok_or(ApiError::NotFound("connected agent"))?;
   if access.actor.user_id() != Some(owner) {
-    access.require(Role::Admin)?;
+    access.require(OrgAction::KeysManage)?;
   }
   let mut tx = state.db.begin().await?;
   if !revoke_grant(&mut tx, id, audit::Actor::from(&access), "revoked").await? {

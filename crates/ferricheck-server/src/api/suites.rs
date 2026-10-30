@@ -24,6 +24,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::blobs::may_ship;
 use crate::api::types::{Cursor, Page};
@@ -229,7 +230,7 @@ async fn project_by(state: &AppState, access: &OrgAccess, project: &str) -> ApiR
   )
   .fetch_optional(&state.db)
   .await?
-  .ok_or_else(|| ApiError::invalid("project", format!("no project `{project}`")))?;
+  .ok_or_else(|| ApiError::invalid("project", format!("no project with the slug or ID {project}")))?;
   Ok((row.id, row.slug))
 }
 
@@ -806,7 +807,7 @@ async fn create_suite_run(
 ) -> ApiResult<(StatusCode, Json<SuiteRun>)> {
   may_ship(&access)?;
   let (project, _) = project_by(&state, &access, &request.project).await?;
-  access.write_in(project, "project")?;
+  access.allow(project, ProjectAction::SuitesRun, "project")?;
   let ci = verified_ci(&access.actor, ci_of(std::mem::take(&mut request.ci))?);
   let attempt = ci.attempt.unwrap_or(1);
   if let Some(build) = &ci.build_id
@@ -1102,7 +1103,7 @@ async fn cancel_suite_run(
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("suite run"))?;
-  access.write_in(run.project_id, "suite run")?;
+  access.allow(run.project_id, ProjectAction::SuitesRun, "suite run")?;
   if run.status == "running" {
     let who = match &access.actor {
       Actor::ApiKey { .. } => "an API key".to_owned(),

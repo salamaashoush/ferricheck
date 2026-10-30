@@ -8,7 +8,6 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::Utc;
-use ferricheck_core::Role;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::auth::OrgAccess;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -74,7 +74,7 @@ async fn post(state: &AppState, path: &str, form: &[(&str, String)]) -> ApiResul
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/checkout", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Redirect)))]
 async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Redirect>> {
-  access.require(Role::Owner)?;
+  access.require(OrgAction::BillingManage)?;
   let price = state
     .config
     .stripe_team_price
@@ -133,7 +133,7 @@ async fn checkout(State(state): State<AppState>, access: OrgAccess) -> ApiResult
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/billing/portal", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, body = Redirect)))]
 async fn portal(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Redirect>> {
-  access.require(Role::Owner)?;
+  access.require(OrgAction::BillingManage)?;
   let org = sqlx::query!(
     "SELECT slug, stripe_customer_id FROM organizations WHERE id = $1",
     access.org_id

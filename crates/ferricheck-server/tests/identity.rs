@@ -1,18 +1,22 @@
 #![cfg(test)]
-//! Identity and access: project-scoped members and keys, scoped API keys,
-//! two-factor sign-in, single sign-on against a stand-in identity provider,
-//! and SCIM provisioning. Every check here has its refusal tested beside
+//! Identity and access: the rule that decides a principal's role in each
+//! project (organization role, default access, memberships held directly,
+//! through a group or by a key), `can` against every project route, scoped
+//! API keys, two-factor sign-in, single sign-on against a stand-in identity
+//! provider, and SCIM provisioning. Every check here has its refusal tested beside
 //! what it allows.
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use common::{ORIGIN, TestApp};
+use ferricheck_core::Role;
+use ferricheck_server::access;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -152,26 +156,208 @@ fn ids(value: &Value) -> Vec<String> {
     .collect()
 }
 
-/// The access a project-restricted member has, and has not, across every
-/// endpoint that lists or touches checks, runs, incidents, jobs, drafts,
-/// secrets, reports and status pages.
+/// A project with this default access, made by `cookie`.
+async fn new_project(app: &TestApp, cookie: &str, org: &str, name: &str, default: &str) -> String {
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects"),
+      cookie,
+      json!({ "name": name, "defaultAccess": default }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+  created.body["id"].as_str().unwrap().to_owned()
+}
+
+/// Gives a person, group or key (named in `principal`) `role` in `project`.
+async fn grant(app: &TestApp, cookie: &str, org: &str, project: &str, principal: Value, role: &str) {
+  let mut body = principal;
+  body["role"] = json!(role);
+  let granted = app
+    .request(
+      Method::PUT,
+      &format!("/api/v1/orgs/{org}/projects/{project}/members"),
+      Some(cookie),
+      Some(body),
+    )
+    .await;
+  assert_eq!(granted.status, StatusCode::NO_CONTENT, "{}", granted.body);
+}
+
+/// Each project the caller reaches, by id, with its role there.
+async fn reached(app: &TestApp, cookie: &str, org: &str) -> BTreeMap<String, String> {
+  let projects = app.get(&format!("/api/v1/orgs/{org}/projects"), cookie).await;
+  assert_eq!(projects.status, StatusCode::OK, "{}", projects.body);
+  projects
+    .body
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|p| {
+      (
+        p["id"].as_str().unwrap().to_owned(),
+        p["role"].as_str().unwrap().to_owned(),
+      )
+    })
+    .collect()
+}
+
+const MEMBER_ACTIONS: [&str; 6] = [
+  "checks.edit",
+  "checks.run",
+  "incidents.respond",
+  "suites.run",
+  "sessions.run",
+  "visual.review",
+];
+const ADMIN_ACTIONS: [&str; 5] = [
+  "values.edit",
+  "tunnels.edit",
+  "project.edit",
+  "access.edit",
+  "project.delete",
+];
+
+fn can_of(role: &str) -> Vec<&'static str> {
+  match role {
+    "admin" => MEMBER_ACTIONS.iter().chain(&ADMIN_ACTIONS).copied().collect(),
+    "member" => MEMBER_ACTIONS.to_vec(),
+    _ => Vec::new(),
+  }
+}
+
+/// An organization's owners and admins are admins of every project, a
+/// private one included, whatever memberships say.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn project_restricted_members_see_and_change_only_their_projects(pool: PgPool) {
+async fn owners_and_admins_are_admins_of_every_project(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let private = new_project(&app, &owner, &org, "Vault", "none").await;
+  let (admin, admin_id) = join(&app, &org, "ada@example.com", "admin").await;
+  let (member, _) = join(&app, &org, "ben@example.com", "member").await;
+  grant(&app, &owner, &org, &private, json!({ "userId": admin_id }), "viewer").await;
+  for cookie in [&owner, &admin] {
+    let roles = reached(&app, cookie, &org).await;
+    assert_eq!(roles.len(), 2, "{roles:?}");
+    assert!(roles.values().all(|role| role == "admin"), "{roles:?}");
+    let project = app.get(&format!("/api/v1/orgs/{org}/projects/{private}"), cookie).await;
+    assert_eq!(project.body["can"], json!(can_of("admin")), "{}", project.body);
+    let renamed = app
+      .request(
+        Method::PATCH,
+        &format!("/api/v1/orgs/{org}/projects/{private}"),
+        Some(cookie),
+        Some(json!({ "name": "Vault" })),
+      )
+      .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  }
+  let access = app
+    .get(&format!("/api/v1/orgs/{org}/projects/{private}/members"), &owner)
+    .await;
+  let ada = access.body["people"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|p| p["userId"] == json!(admin_id))
+    .unwrap()
+    .clone();
+  assert_eq!(ada["role"], "admin");
+  assert_eq!(ada["source"], json!({ "kind": "organization", "role": "admin" }));
+  assert_eq!(ada["membership"]["role"], "viewer", "the membership stays, outranked");
+  assert!(!reached(&app, &member, &org).await.contains_key(&private));
+  assert_eq!(
+    app
+      .get(&format!("/api/v1/orgs/{org}/projects/{private}"), &member)
+      .await
+      .status,
+    StatusCode::NOT_FOUND
+  );
+}
+
+/// Default access reaches everyone in the organization, capped by their
+/// role: a member gets it all, a viewer views, a guest gets nothing.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn default_access_is_capped_by_the_organization_role(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let mut projects = BTreeMap::new();
+  for default in ["none", "viewer", "member", "admin"] {
+    projects.insert(
+      default,
+      new_project(&app, &owner, &org, &format!("By {default}"), default).await,
+    );
+  }
+  let expected: [(&str, [Option<&str>; 4]); 3] = [
+    ("member", [None, Some("viewer"), Some("member"), Some("admin")]),
+    ("viewer", [None, Some("viewer"), Some("viewer"), Some("viewer")]),
+    ("guest", [None, None, None, None]),
+  ];
+  for (role, wanted) in expected {
+    let (cookie, _) = join(&app, &org, &format!("{role}@example.com"), role).await;
+    let roles = reached(&app, &cookie, &org).await;
+    for (default, want) in ["none", "viewer", "member", "admin"].iter().zip(wanted) {
+      assert_eq!(
+        roles.get(&projects[default]).map(String::as_str),
+        want,
+        "a {role} in a project whose default is {default}"
+      );
+      let project = app
+        .get(&format!("/api/v1/orgs/{org}/projects/{}", projects[default]), &cookie)
+        .await;
+      match want {
+        Some(held) => assert_eq!(project.body["can"], json!(can_of(held)), "{role} in {default}"),
+        None => assert_eq!(project.status, StatusCode::NOT_FOUND, "{role} in {default}"),
+      }
+    }
+    // The handlers agree: a viewer cannot rename what default admin gives a
+    // member, and a member can.
+    let renamed = app
+      .request(
+        Method::PATCH,
+        &format!("/api/v1/orgs/{org}/projects/{}", projects["admin"]),
+        Some(&cookie),
+        Some(json!({ "name": "By admin" })),
+      )
+      .await;
+    let status = match role {
+      "member" => StatusCode::OK,
+      "viewer" => StatusCode::FORBIDDEN,
+      _ => StatusCode::NOT_FOUND,
+    };
+    assert_eq!(renamed.status, status, "{role}: {}", renamed.body);
+  }
+  // Changing the default changes who reaches the project at once.
+  let (viewer, _) = join(&app, &org, "vic@example.com", "viewer").await;
+  assert!(!reached(&app, &viewer, &org).await.contains_key(&projects["none"]));
+  let opened = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/projects/{}", projects["none"]),
+      Some(&owner),
+      Some(json!({ "defaultAccess": "member" })),
+    )
+    .await;
+  assert_eq!(opened.body["defaultAccess"], "member", "{}", opened.body);
+  assert_eq!(
+    reached(&app, &viewer, &org)
+      .await
+      .get(&projects["none"])
+      .map(String::as_str),
+    Some("viewer")
+  );
+}
+
+/// The access a guest has, and has not, across every endpoint that lists
+/// or touches checks, runs, incidents, jobs, drafts, secrets, reports and
+/// status pages: only what its memberships give.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn guests_reach_only_their_memberships(pool: PgPool) {
   let app = TestApp::new(pool);
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
   let acme = org_id(&app, &org).await;
   let alpha = app.project(&owner, &org).await;
-  let beta = app
-    .post(
-      &format!("/api/v1/orgs/{org}/projects"),
-      &owner,
-      json!({ "name": "Beta" }),
-    )
-    .await
-    .body["id"]
-    .as_str()
-    .unwrap()
-    .to_owned();
+  let beta = new_project(&app, &owner, &org, "Beta", "member").await;
   let mine = heartbeat(&app, &owner, &org, &alpha, "Alpha backups").await;
   let theirs = heartbeat(&app, &owner, &org, &beta, "Beta backups").await;
   let (my_run, my_incident) = failure(&app, acme, &mine).await;
@@ -229,21 +415,18 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
     pages.push(page_id);
   }
 
-  let (pat, pat_id) = join(&app, &org, "pat@example.com", "member").await;
-  let restrict = app
-    .request(
-      Method::PUT,
-      &format!("/api/v1/orgs/{org}/members/{pat_id}/projects"),
-      Some(&owner),
-      Some(json!({ "projects": [{ "projectId": alpha, "role": "member" }] })),
-    )
-    .await;
-  assert_eq!(restrict.status, StatusCode::NO_CONTENT, "{}", restrict.body);
+  let (pat, pat_id) = join(&app, &org, "pat@example.com", "guest").await;
+  assert_eq!(
+    app.get(&format!("/api/v1/orgs/{org}/checks"), &pat).await.body,
+    json!([])
+  );
+  grant(&app, &owner, &org, &alpha, json!({ "userId": pat_id }), "member").await;
   let base = format!("/api/v1/orgs/{org}");
 
-  // Lists hold only the member's project.
+  // Lists hold only the guest's project.
   let projects = app.get(&format!("{base}/projects"), &pat).await;
   assert_eq!(ids(&projects.body), vec![alpha.clone()]);
+  assert_eq!(projects.body[0]["role"], "member");
   assert_eq!(
     ids(&app.get(&format!("{base}/checks"), &pat).await.body),
     vec![mine.clone()]
@@ -285,9 +468,18 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
   assert_eq!(ids(&status_pages.body), vec![pages[0].clone()]);
   let notices = app.get(&format!("{base}/notifications"), &pat).await;
   assert_eq!(notices.status, StatusCode::OK);
+  let members = app.get(&format!("{base}/members"), &pat).await;
+  assert_eq!(members.status, StatusCode::OK);
+  assert!(
+    !members.body.to_string().contains(&beta),
+    "memberships in projects the guest does not reach stay unknown: {}",
+    members.body
+  );
 
   // Details of anything in the other project are not found.
   for path in [
+    format!("{base}/projects/{beta}"),
+    format!("{base}/projects/{beta}/members"),
     format!("{base}/checks/{theirs}"),
     format!("{base}/checks/{theirs}/stats"),
     format!("{base}/checks/{theirs}/versions"),
@@ -308,8 +500,9 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
     app.get(&format!("{base}/checks/{theirs}/vitals"), &pat).await.body,
     json!([])
   );
-  // The same details in the member's own project answer.
+  // The same details in the guest's own project answer.
   for path in [
+    format!("{base}/projects/{alpha}"),
     format!("{base}/checks/{mine}"),
     format!("{base}/runs/{my_run}"),
     format!("{base}/incidents/{my_incident}"),
@@ -319,6 +512,7 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
   }
 
   // Changes to the other project are refused as if it were not there.
+  let (location, _) = app.location(&owner, &org).await;
   let input = json!({ "projectId": beta, "name": "Sneaky", "kind": "heartbeat", "config": { "periodSeconds": 60 }, "intervalSeconds": 60 });
   for (method, path, body) in [
     (Method::POST, format!("{base}/checks"), Some(input.clone())),
@@ -347,6 +541,13 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
       Some(json!({ "until": null })),
     ),
     (Method::POST, format!("{base}/checks/{theirs}/duplicate"), None),
+    (
+      Method::POST,
+      format!("{base}/checks/test"),
+      Some(
+        json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": location, "projectId": beta }),
+      ),
+    ),
     (Method::POST, format!("{base}/runs/{their_run}/diagnose"), None),
     (
       Method::POST,
@@ -368,6 +569,12 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
       format!("{base}/projects/{beta}"),
       Some(json!({ "name": "Mine" })),
     ),
+    (
+      Method::PUT,
+      format!("{base}/projects/{beta}/members"),
+      Some(json!({ "userId": pat_id, "role": "admin" })),
+    ),
+    (Method::POST, format!("{base}/jobs/{their_job}/cancel"), None),
     (Method::POST, format!("{base}/drafts/{their_draft}/retry"), None),
   ] {
     let response = app.request(method.clone(), &path, Some(&pat), body).await;
@@ -409,7 +616,7 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
       response.body
     );
   }
-  // A batch by tag runs only the member's own checks.
+  // A batch by tag runs only the guest's own checks.
   let batch = app
     .post(&format!("{base}/batches"), &pat, json!({ "tags": ["smoke"] }))
     .await;
@@ -418,7 +625,7 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
     StatusCode::UNPROCESSABLE_ENTITY,
     "heartbeats only: nothing to run"
   );
-  // Organization-wide settings are read-only to them.
+  // What belongs to the organization and no project, a guest changes none of.
   for (path, body) in [
     (format!("{base}/incidents"), json!({ "title": "Org-wide" })),
     (
@@ -429,17 +636,14 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
       format!("{base}/escalation-policies"),
       json!({ "name": "p", "steps": [] }),
     ),
-    (
-      format!("{base}/checks/test"),
-      json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": Uuid::nil() }),
-    ),
+    (format!("{base}/projects"), json!({ "name": "Gamma" })),
   ] {
     let response = app.post(&path, &pat, body).await;
     assert_eq!(response.status, StatusCode::FORBIDDEN, "POST {path}: {}", response.body);
   }
-  assert_eq!(app.get(&format!("{base}/members"), &pat).await.status, StatusCode::OK);
   let org_view = app.get(&base, &pat).await;
-  assert_eq!(org_view.body["restricted"], true);
+  assert_eq!(org_view.body["role"], "guest");
+  assert_eq!(org_view.body["can"], json!([]));
 
   // Within their project they work as a member.
   let renamed = app
@@ -462,14 +666,7 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
   assert_eq!(acked.status, StatusCode::OK, "{}", acked.body);
 
   // As a viewer in the project they can look and not touch.
-  app
-    .request(
-      Method::PUT,
-      &format!("{base}/members/{pat_id}/projects"),
-      Some(&owner),
-      Some(json!({ "projects": [{ "projectId": alpha, "role": "viewer" }] })),
-    )
-    .await;
+  grant(&app, &owner, &org, &alpha, json!({ "userId": pat_id }), "viewer").await;
   assert_eq!(
     app.get(&format!("{base}/checks/{mine}"), &pat).await.status,
     StatusCode::OK
@@ -484,35 +681,24 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
     .await;
   assert_eq!(refused.status, StatusCode::FORBIDDEN);
 
-  // Deleting their last project leaves them with nothing, not everything.
-  sqlx::query("DELETE FROM member_projects WHERE user_id = $1")
+  // Losing their last membership leaves them with nothing, not everything.
+  sqlx::query("DELETE FROM project_members WHERE user_id = $1")
     .bind(pat_id)
     .execute(&app.state.db)
     .await
     .unwrap();
   assert_eq!(app.get(&format!("{base}/checks"), &pat).await.body, json!([]));
 
-  // Admins cannot be restricted; lifting the restriction restores the org role.
-  let members = app.get(&format!("{base}/members"), &owner).await;
-  let owner_id = members.body[0]["userId"].as_str().unwrap().to_owned();
-  let admins = app
+  // Made a member of the organization, they get what default access gives.
+  let promoted = app
     .request(
-      Method::PUT,
-      &format!("{base}/members/{owner_id}/projects"),
+      Method::PATCH,
+      &format!("{base}/members/{pat_id}"),
       Some(&owner),
-      Some(json!({ "projects": [{ "projectId": alpha, "role": "member" }] })),
+      Some(json!({ "role": "member" })),
     )
     .await;
-  assert_eq!(admins.status, StatusCode::UNPROCESSABLE_ENTITY);
-  let lifted = app
-    .request(
-      Method::PUT,
-      &format!("{base}/members/{pat_id}/projects"),
-      Some(&owner),
-      Some(json!({ "projects": null })),
-    )
-    .await;
-  assert_eq!(lifted.status, StatusCode::NO_CONTENT);
+  assert_eq!(promoted.status, StatusCode::NO_CONTENT, "{}", promoted.body);
   assert_eq!(
     app
       .get(&format!("{base}/checks"), &pat)
@@ -523,47 +709,280 @@ async fn project_restricted_members_see_and_change_only_their_projects(pool: PgP
       .len(),
     2
   );
-  // Only admins restrict anyone.
+  // Only a project's admins say who reaches it.
   let by_member = app
     .request(
       Method::PUT,
-      &format!("{base}/members/{pat_id}/projects"),
+      &format!("{base}/projects/{alpha}/members"),
       Some(&pat),
-      Some(json!({ "projects": null })),
+      Some(json!({ "userId": pat_id, "role": "admin" })),
     )
     .await;
-  assert_eq!(by_member.status, StatusCode::FORBIDDEN);
+  assert_eq!(by_member.status, StatusCode::FORBIDDEN, "{}", by_member.body);
 }
 
-/// The live event stream carries only events about the member's projects.
+/// Memberships held through an identity-provider group, and API keys as
+/// principals, made at organization level or from a project.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn groups_and_keys_hold_memberships(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let acme = org_id(&app, &org).await;
+  let base = format!("/api/v1/orgs/{org}");
+  let alpha = new_project(&app, &owner, &org, "Alpha", "none").await;
+  let beta = new_project(&app, &owner, &org, "Beta", "none").await;
+  let mine = heartbeat(&app, &owner, &org, &alpha, "Alpha backups").await;
+  let theirs = heartbeat(&app, &owner, &org, &beta, "Beta backups").await;
+
+  // A group's membership reaches whoever the provider last said is in it,
+  // by the groups claim or by SCIM.
+  let (dana, dana_id) = join(&app, &org, "dana@example.com", "guest").await;
+  let (eli, eli_id) = join(&app, &org, "eli@example.com", "guest").await;
+  sqlx::query(
+    "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, 'idp-dana', $2, 'dana@example.com', '{storefront-devs}')",
+  )
+  .bind(acme)
+  .bind(dana_id)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  let qa: Uuid = sqlx::query_scalar("INSERT INTO scim_groups (org_id, display_name) VALUES ($1, 'qa') RETURNING id")
+    .bind(acme)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  sqlx::query("INSERT INTO scim_group_members (group_id, user_id) VALUES ($1, $2)")
+    .bind(qa)
+    .bind(eli_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert!(reached(&app, &dana, &org).await.is_empty());
+  grant(
+    &app,
+    &owner,
+    &org,
+    &alpha,
+    json!({ "groupName": "storefront-devs" }),
+    "member",
+  )
+  .await;
+  grant(&app, &owner, &org, &alpha, json!({ "groupName": "qa" }), "viewer").await;
+  assert_eq!(
+    reached(&app, &dana, &org).await,
+    BTreeMap::from([(alpha.clone(), "member".to_owned())])
+  );
+  assert_eq!(
+    reached(&app, &eli, &org).await,
+    BTreeMap::from([(alpha.clone(), "viewer".to_owned())])
+  );
+  let edit = |cookie: &str, check: &str| {
+    let (app, path, cookie) = (&app, format!("{base}/checks/{check}"), cookie.to_owned());
+    async move {
+      app
+        .request(Method::PATCH, &path, Some(&cookie), Some(json!({ "name": "Renamed" })))
+        .await
+    }
+  };
+  assert_eq!(edit(&dana, &mine).await.status, StatusCode::OK);
+  assert_eq!(edit(&eli, &mine).await.status, StatusCode::FORBIDDEN);
+  assert_eq!(edit(&dana, &theirs).await.status, StatusCode::NOT_FOUND);
+  let access = app.get(&format!("{base}/projects/{alpha}/members"), &owner).await;
+  let groups: Vec<(String, String, u64)> = access.body["groups"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|g| {
+      (
+        g["name"].as_str().unwrap().to_owned(),
+        g["membership"]["role"].as_str().unwrap().to_owned(),
+        g["people"].as_u64().unwrap(),
+      )
+    })
+    .collect();
+  assert_eq!(
+    groups,
+    vec![
+      ("qa".to_owned(), "viewer".to_owned(), 1),
+      ("storefront-devs".to_owned(), "member".to_owned(), 1)
+    ]
+  );
+  let dana_here = access.body["people"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|p| p["userId"] == json!(dana_id))
+    .unwrap()
+    .clone();
+  assert_eq!(
+    dana_here["source"],
+    json!({ "kind": "group", "name": "storefront-devs" })
+  );
+  assert_eq!(dana_here["membership"], Value::Null);
+  // Leaving the group takes the access with it, on the next request.
+  sqlx::query("DELETE FROM scim_group_members WHERE user_id = $1")
+    .bind(eli_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert!(reached(&app, &eli, &org).await.is_empty());
+
+  // A guest key made at organization level holds what its memberships give.
+  let made = app
+    .post(
+      &format!("{base}/api-keys"),
+      &owner,
+      json!({ "name": "ci-alpha", "role": "guest", "projects": [{ "projectId": alpha, "role": "member" }] }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  assert_eq!(made.body["key"]["role"], "guest");
+  assert_eq!(
+    made.body["key"]["projects"],
+    json!([{ "projectId": alpha, "role": "member" }])
+  );
+  let ci = made.body["token"].as_str().unwrap().to_owned();
+  assert_eq!(
+    ids(&app.get(&format!("{base}/checks"), &ci).await.body),
+    vec![mine.clone()]
+  );
+  assert_eq!(edit(&ci, &mine).await.status, StatusCode::OK);
+  assert_eq!(edit(&ci, &theirs).await.status, StatusCode::NOT_FOUND);
+  let who = app.get("/api/v1/whoami", &ci).await;
+  assert_eq!(who.body["projects"], json!([{ "projectId": alpha, "role": "member" }]));
+  assert!(
+    who.body["scopes"].as_array().unwrap().contains(&json!("checks:write")),
+    "a member's scopes, from its membership: {}",
+    who.body
+  );
+
+  // A key made from a project is a guest holding that project alone, and
+  // only the project's admins make one.
+  let (pat, pat_id) = join(&app, &org, "pat@example.com", "guest").await;
+  grant(&app, &owner, &org, &beta, json!({ "userId": pat_id }), "member").await;
+  let refused = app
+    .post(
+      &format!("{base}/projects/{beta}/api-keys"),
+      &pat,
+      json!({ "name": "beta-reader", "role": "viewer" }),
+    )
+    .await;
+  assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+  grant(&app, &owner, &org, &beta, json!({ "userId": pat_id }), "admin").await;
+  let made = app
+    .post(
+      &format!("{base}/projects/{beta}/api-keys"),
+      &pat,
+      json!({ "name": "beta-reader", "role": "viewer" }),
+    )
+    .await;
+  assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+  assert_eq!(made.body["key"]["role"], "guest");
+  let reader = made.body["token"].as_str().unwrap().to_owned();
+  let key_id = made.body["key"]["id"].as_str().unwrap().to_owned();
+  assert_eq!(
+    ids(&app.get(&format!("{base}/checks"), &reader).await.body),
+    vec![theirs.clone()]
+  );
+  assert_eq!(edit(&reader, &theirs).await.status, StatusCode::FORBIDDEN);
+  let keys = app.get(&format!("{base}/projects/{beta}/members"), &pat).await;
+  let listed = keys.body["keys"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|k| k["keyId"] == json!(key_id))
+    .unwrap()
+    .clone();
+  assert_eq!(listed["role"], "viewer");
+  assert_eq!(listed["source"], json!({ "kind": "membership" }));
+  // A project admin can raise an existing key's role there.
+  grant(&app, &pat, &org, &beta, json!({ "keyId": key_id }), "member").await;
+  assert_eq!(edit(&reader, &theirs).await.status, StatusCode::OK);
+  // Revoking the key takes its memberships with it.
+  let revoked = app
+    .request(Method::DELETE, &format!("{base}/api-keys/{key_id}"), Some(&owner), None)
+    .await;
+  assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+  assert_eq!(
+    app.get(&format!("{base}/checks"), &reader).await.status,
+    StatusCode::UNAUTHORIZED
+  );
+}
+
+/// A principal's role in a project is its highest grant.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn the_highest_grant_wins(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let acme = org_id(&app, &org).await;
+  let open = new_project(&app, &owner, &org, "Open", "member").await;
+  let wide = new_project(&app, &owner, &org, "Wide", "admin").await;
+  let closed = new_project(&app, &owner, &org, "Closed", "none").await;
+
+  // A viewer made a member of a project is a member there, uncapped.
+  let (vic, vic_id) = join(&app, &org, "vic@example.com", "viewer").await;
+  grant(&app, &owner, &org, &open, json!({ "userId": vic_id }), "member").await;
+  // A member's own viewer membership does not lower what the default gives.
+  let (meg, meg_id) = join(&app, &org, "meg@example.com", "member").await;
+  grant(&app, &owner, &org, &wide, json!({ "userId": meg_id }), "viewer").await;
+  // A guest's own viewer membership and its group's admin one: admin.
+  let (gus, gus_id) = join(&app, &org, "gus@example.com", "guest").await;
+  sqlx::query(
+    "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, 'idp-gus', $2, 'gus@example.com', '{ops}')",
+  )
+  .bind(acme)
+  .bind(gus_id)
+  .execute(&app.state.db)
+  .await
+  .unwrap();
+  grant(&app, &owner, &org, &closed, json!({ "userId": gus_id }), "viewer").await;
+  grant(&app, &owner, &org, &closed, json!({ "groupName": "ops" }), "admin").await;
+
+  assert_eq!(reached(&app, &vic, &org).await[&open], "member");
+  assert_eq!(reached(&app, &vic, &org).await[&wide], "viewer");
+  assert_eq!(reached(&app, &meg, &org).await[&wide], "admin");
+  assert_eq!(
+    reached(&app, &gus, &org).await,
+    BTreeMap::from([(closed.clone(), "admin".to_owned())])
+  );
+  let access = app
+    .get(&format!("/api/v1/orgs/{org}/projects/{wide}/members"), &owner)
+    .await;
+  let meg_here = access.body["people"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|p| p["userId"] == json!(meg_id))
+    .unwrap()
+    .clone();
+  assert_eq!(meg_here["role"], "admin");
+  assert_eq!(meg_here["source"], json!({ "kind": "defaultAccess" }));
+  // And the handlers follow the same answer.
+  let renamed = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/orgs/{org}/projects/{closed}"),
+      Some(&gus),
+      Some(json!({ "name": "Closed" })),
+    )
+    .await;
+  assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+  heartbeat(&app, &vic, &org, &open, "By a viewer").await;
+}
+
+/// The live event stream carries only events about the projects the
+/// subscriber reaches, and follows its access as it changes.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn live_events_reach_only_the_projects_a_member_sees(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   tokio::spawn(app.state.hub.clone().run(pool));
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
   let alpha = app.project(&owner, &org).await;
-  let beta = app
-    .post(
-      &format!("/api/v1/orgs/{org}/projects"),
-      &owner,
-      json!({ "name": "Beta" }),
-    )
-    .await
-    .body["id"]
-    .as_str()
-    .unwrap()
-    .to_owned();
+  let beta = new_project(&app, &owner, &org, "Beta", "member").await;
   let mine = heartbeat(&app, &owner, &org, &alpha, "Alpha").await;
   let theirs = heartbeat(&app, &owner, &org, &beta, "Beta").await;
-  let (pat, pat_id) = join(&app, &org, "pat@example.com", "member").await;
-  app
-    .request(
-      Method::PUT,
-      &format!("/api/v1/orgs/{org}/members/{pat_id}/projects"),
-      Some(&owner),
-      Some(json!({ "projects": [{ "projectId": alpha, "role": "viewer" }] })),
-    )
-    .await;
+  let (pat, pat_id) = join(&app, &org, "pat@example.com", "guest").await;
+  grant(&app, &owner, &org, &alpha, json!({ "userId": pat_id }), "viewer").await;
   let request = Request::builder()
     .uri(format!("/api/v1/orgs/{org}/events"))
     .header(header::COOKIE, &pat)
@@ -574,19 +993,43 @@ async fn live_events_reach_only_the_projects_a_member_sees(pool: PgPool) {
   let mut body = response.into_body();
   // The listener connects in the background; give it a moment.
   tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-  for check in [&theirs, &mine] {
-    let muted = app
-      .post(
-        &format!("/api/v1/orgs/{org}/checks/{check}/mute"),
-        &owner,
-        json!({ "until": "2030-01-01T00:00:00Z" }),
-      )
-      .await;
-    assert_eq!(muted.status, StatusCode::NO_CONTENT);
-  }
+  let mute = |check: String, until: &'static str| {
+    let (app, org, owner) = (&app, &org, &owner);
+    async move {
+      let muted = app
+        .post(
+          &format!("/api/v1/orgs/{org}/checks/{check}/mute"),
+          owner,
+          json!({ "until": until }),
+        )
+        .await;
+      assert_eq!(muted.status, StatusCode::NO_CONTENT);
+    }
+  };
+  mute(theirs.clone(), "2030-01-01T00:00:00Z").await;
+  mute(mine.clone(), "2030-01-01T00:00:00Z").await;
   let mut seen = String::new();
-  let read = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-    while !seen.contains(&mine) {
+  assert!(
+    read_until(&mut body, &mut seen, &mine).await,
+    "no event for the guest's own check arrived: {seen}"
+  );
+  assert!(!seen.contains(&theirs), "an event about another project leaked: {seen}");
+
+  // Given the other project while listening, the stream carries it from then on.
+  grant(&app, &owner, &org, &beta, json!({ "userId": pat_id }), "viewer").await;
+  mute(theirs.clone(), "2031-01-01T00:00:00Z").await;
+  let mut more = String::new();
+  assert!(
+    read_until(&mut body, &mut more, &theirs).await,
+    "the new project's event did not arrive: {more}"
+  );
+  assert!(more.contains("access.updated"), "{more}");
+}
+
+/// Reads the event stream until `wanted` shows, for up to ten seconds.
+async fn read_until(body: &mut Body, seen: &mut String, wanted: &str) -> bool {
+  tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    while !seen.contains(wanted) {
       let Some(Ok(frame)) = body.frame().await else {
         break;
       };
@@ -595,32 +1038,21 @@ async fn live_events_reach_only_the_projects_a_member_sees(pool: PgPool) {
       }
     }
   })
-  .await;
-  assert!(read.is_ok(), "no event for the member's own check arrived: {seen}");
-  assert!(seen.contains(&mine));
-  assert!(!seen.contains(&theirs), "an event about another project leaked: {seen}");
+  .await
+  .is_ok()
+    && seen.contains(wanted)
 }
 
-/// Scopes decide what a key reaches, route by route, and a project list
-/// narrows it further. Keys made with a role keep working with the scopes
-/// that role implies.
+/// Scopes decide what a key reaches, route by route, and its role and
+/// memberships narrow it further, as for anyone. Keys made with a role
+/// keep working with the scopes that role implies.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPool) {
   let app = TestApp::new(pool);
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
   let acme = org_id(&app, &org).await;
   let alpha = app.project(&owner, &org).await;
-  let beta = app
-    .post(
-      &format!("/api/v1/orgs/{org}/projects"),
-      &owner,
-      json!({ "name": "Beta" }),
-    )
-    .await
-    .body["id"]
-    .as_str()
-    .unwrap()
-    .to_owned();
+  let beta = new_project(&app, &owner, &org, "Beta", "member").await;
   let mine = heartbeat(&app, &owner, &org, &alpha, "Alpha").await;
   let theirs = heartbeat(&app, &owner, &org, &beta, "Beta").await;
   let (_, incident) = failure(&app, acme, &mine).await;
@@ -722,9 +1154,15 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
     .await;
   assert_eq!(bulk_pause.status, StatusCode::OK, "{}", bulk_pause.body);
 
-  // Limited to a project, a key sees and changes nothing outside it.
-  let alpha_only = key(json!({ "name": "alpha", "scopes": ["checks:write"], "projectIds": [alpha] })).await;
-  assert_eq!(alpha_only["key"]["projectIds"], json!([alpha]));
+  // A guest key, scoped and a member of one project, sees and changes
+  // nothing outside it.
+  let alpha_only = key(json!({ "name": "alpha", "role": "guest", "scopes": ["checks:write"],
+                               "projects": [{ "projectId": alpha, "role": "member" }] }))
+  .await;
+  assert_eq!(
+    alpha_only["key"]["projects"],
+    json!([{ "projectId": alpha, "role": "member" }])
+  );
   let alpha_only = alpha_only["token"].as_str().unwrap().to_owned();
   assert_eq!(
     ids(&app.get(&format!("{base}/checks"), &alpha_only).await.body),
@@ -744,11 +1182,16 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
     .await;
   assert_eq!(moved.status, StatusCode::NOT_FOUND);
   let who = app.get("/api/v1/whoami", &alpha_only).await;
-  assert_eq!(who.body["projectIds"], json!([alpha]));
+  assert_eq!(who.body["projects"], json!([{ "projectId": alpha, "role": "member" }]));
   assert!(
     who.body["scopes"].as_array().unwrap().contains(&json!("checks:read")),
     "implied"
   );
+  // Its scopes still bound it inside its project.
+  let refused = app
+    .post(&format!("{base}/checks/{mine}/run"), &alpha_only, json!({}))
+    .await;
+  assert_eq!(refused.body["error"]["code"], "insufficient_scope", "{}", refused.body);
 
   // Keys made with a role hold that role's scopes.
   let legacy = key(json!({ "name": "old", "role": "viewer" })).await;
@@ -766,12 +1209,14 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
 
   // Malformed requests for keys.
   for body in [
-    json!({ "name": "both", "role": "viewer", "scopes": ["checks:read"] }),
+    json!({ "name": "twice", "role": "guest", "projects": [{ "projectId": alpha, "role": "member" },
+                                                           { "projectId": alpha, "role": "viewer" }] }),
     json!({ "name": "none", "scopes": [] }),
     json!({ "name": "neither" }),
-    json!({ "name": "elsewhere", "scopes": ["checks:read"], "projectIds": [Uuid::now_v7()] }),
+    json!({ "name": "elsewhere", "role": "guest", "projects": [{ "projectId": Uuid::now_v7(), "role": "viewer" }] }),
     json!({ "name": "owner", "role": "owner" }),
     json!({ "name": "unknown", "scopes": ["checks:delete"] }),
+    json!({ "name": "misspelt", "scopes": ["checks:read"], "projectIds": [alpha] }),
   ] {
     let refused = app.post(&format!("{base}/api-keys"), &owner, body.clone()).await;
     assert_eq!(
@@ -797,7 +1242,7 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
     .post(
       &format!("{base}/api-keys"),
       &owner,
-      json!({ "name": "cross", "scopes": ["checks:read"], "projectIds": [globex_project] }),
+      json!({ "name": "cross", "role": "guest", "projects": [{ "projectId": globex_project, "role": "viewer" }] }),
     )
     .await;
   assert_eq!(cross.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -808,6 +1253,1220 @@ async fn scoped_keys_reach_only_what_their_scopes_and_projects_allow(pool: PgPoo
       .status,
     StatusCode::NOT_FOUND,
     "a key never reaches another organization"
+  );
+}
+
+/// An invitation carrying memberships lands the invitee in those projects,
+/// a guest reaching nothing else.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn invitations_carry_project_memberships(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, org) = app.signup("salama@example.com", "Acme").await;
+  let base = format!("/api/v1/orgs/{org}");
+  let alpha = new_project(&app, &owner, &org, "Alpha", "member").await;
+  let beta = new_project(&app, &owner, &org, "Beta", "member").await;
+  for body in [
+    json!({ "email": "x@example.com", "role": "guest", "projects": [{ "projectId": Uuid::now_v7(), "role": "member" }] }),
+    json!({ "email": "x@example.com", "role": "guest", "projects": [{ "projectId": alpha, "role": "member" },
+                                                                    { "projectId": alpha, "role": "admin" }] }),
+  ] {
+    let refused = app.post(&format!("{base}/invitations"), &owner, body).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+  }
+  let invited = app
+    .post(
+      &format!("{base}/invitations"),
+      &owner,
+      json!({ "email": "cy@example.com", "role": "guest", "projects": [{ "projectId": alpha, "role": "admin" }] }),
+    )
+    .await;
+  assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.body);
+  assert_eq!(
+    invited.body["projects"],
+    json!([{ "projectId": alpha, "role": "admin" }])
+  );
+  let listed = app.get(&format!("{base}/invitations"), &owner).await;
+  assert_eq!(listed.body[0]["projects"], invited.body["projects"]);
+  let (cookie, _) = app.signup("cy@example.com", "Cy's own").await;
+  let token: String = {
+    let id: Uuid = invited.body["id"].as_str().unwrap().parse().unwrap();
+    let raw = format!("fci_test_{id}");
+    sqlx::query("UPDATE invitations SET token_hash = sha256(convert_to($1, 'UTF8')) WHERE id = $2")
+      .bind(&raw)
+      .bind(id)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
+    raw
+  };
+  let accepted = app
+    .post("/api/v1/invitations/accept", &cookie, json!({ "token": token }))
+    .await;
+  assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+  assert_eq!(accepted.body["role"], "guest");
+  assert_eq!(
+    reached(&app, &cookie, &org).await,
+    BTreeMap::from([(alpha.clone(), "admin".to_owned())])
+  );
+  assert!(!reached(&app, &cookie, &org).await.contains_key(&beta));
+}
+
+/// Everything in one project a subject may act on, made by its owner.
+struct Fixture {
+  org: String,
+  project: String,
+  location: String,
+  check: String,
+  doomed: String,
+  run: Uuid,
+  incident: Uuid,
+  draft: Uuid,
+  environment: String,
+  doomed_environment: String,
+  variable: String,
+  secret: String,
+  file: String,
+  tunnel: String,
+  doomed_tunnel: String,
+  ephemeral: String,
+  policy: String,
+  job: String,
+  session: String,
+  recording: String,
+  suite_run: Uuid,
+  comparison: Uuid,
+  outsider: Uuid,
+  membership: Uuid,
+  visual: Value,
+}
+
+async fn created_id(app: &TestApp, cookie: &str, path: &str, body: Value) -> Value {
+  let created = app.post(path, cookie, body).await;
+  assert!(created.status.is_success(), "POST {path}: {}", created.body);
+  created.body
+}
+
+async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
+  let (owner, org) = app
+    .signup(&format!("owner-{label}@example.com"), &format!("Acme {label}"))
+    .await;
+  let acme = org_id(app, &org).await;
+  let base = format!("/api/v1/orgs/{org}");
+  let project = new_project(app, &owner, &org, "Storefront", "none").await;
+  let (location, runner) = app.location(&owner, &org).await;
+  let advertised = app
+    .post(
+      "/runner/v1/heartbeat",
+      &runner,
+      json!({ "running": [], "waitMs": 0, "version": "test", "capabilities": {
+        "kinds": ["session", "recording"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+        "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process",
+        "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 8, "free": 8 } } } }),
+    )
+    .await;
+  assert!(advertised.status.is_success(), "{}", advertised.body);
+  let check = heartbeat(app, &owner, &org, &project, "Checkout").await;
+  let doomed = heartbeat(app, &owner, &org, &project, "Doomed").await;
+  let (run, incident) = failure(app, acme, &check).await;
+  let draft: Uuid = sqlx::query_scalar(
+    "INSERT INTO check_drafts (org_id, project_id, goal, url, status) VALUES ($1, $2, 'log in', 'https://example.com', 'ready') RETURNING id",
+  )
+  .bind(acme)
+  .bind(project.parse::<Uuid>().unwrap())
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let (environment, doomed_environment, variable, secret, file) = values(app, &owner, &base, &project).await;
+  let opened = opened_by_owner(app, &owner, &base, &project, &location).await;
+  let Opened {
+    session,
+    recording,
+    ephemeral,
+  } = opened;
+  let (tunnel, doomed_tunnel, policy, job) = tunnels_and_work(app, &owner, &base, &project, &location).await;
+  let suite_run: Uuid = sqlx::query_scalar(
+    "INSERT INTO suite_runs (org_id, project_id, location_id, mode, manifest, listing, source, total)
+     VALUES ($1, $2, $3, 'test', 'm', 'l', 'cli', 0) RETURNING id",
+  )
+  .bind(acme)
+  .bind(project.parse::<Uuid>().unwrap())
+  .bind(location.parse::<Uuid>().unwrap())
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap();
+  let comparison = comparison(app, acme, &project, suite_run).await;
+  let (_, outsider) = join(app, &org, &format!("outsider-{label}@example.com"), "member").await;
+  grant(app, &owner, &org, &project, json!({ "userId": outsider }), "viewer").await;
+  let membership: Uuid = sqlx::query_scalar("SELECT id FROM project_members WHERE user_id = $1")
+    .bind(outsider)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let visual = app.get(&format!("{base}/projects/{project}/visual"), &owner).await.body;
+  (
+    owner,
+    Fixture {
+      org,
+      project,
+      location,
+      check,
+      doomed,
+      run,
+      incident,
+      draft,
+      environment,
+      doomed_environment,
+      variable,
+      secret,
+      file,
+      tunnel,
+      doomed_tunnel,
+      ephemeral,
+      policy,
+      job,
+      session,
+      recording,
+      suite_run,
+      comparison,
+      outsider,
+      membership,
+      visual,
+    },
+  )
+}
+
+/// A project's environments, values and browser file: two environments, a
+/// variable, a secret and a file.
+async fn values(app: &TestApp, owner: &str, base: &str, project: &str) -> (String, String, String, String, String) {
+  let id = |value: &Value| value["id"].as_str().unwrap().to_owned();
+  let environment = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/environments"),
+      json!({ "projectId": project, "name": "staging" }),
+    )
+    .await,
+  );
+  let doomed_environment = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/environments"),
+      json!({ "projectId": project, "name": "preview" }),
+    )
+    .await,
+  );
+  let variable = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/variables"),
+      json!({ "name": "BASE_URL", "value": "https://example.com", "projectId": project }),
+    )
+    .await,
+  );
+  let secret = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/secrets"),
+      json!({ "name": "API_TOKEN", "value": "hunter2", "projectId": project }),
+    )
+    .await,
+  );
+  let file = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/browser-files"),
+      json!({ "projectId": project, "kind": "storage_state", "name": "signed-in", "content": STORAGE_STATE }),
+    )
+    .await,
+  );
+  (environment, doomed_environment, variable, secret, file)
+}
+
+/// The owner's tunnels, trust policy and test job.
+async fn tunnels_and_work(
+  app: &TestApp,
+  owner: &str,
+  base: &str,
+  project: &str,
+  location: &str,
+) -> (String, String, String, String) {
+  let id = |value: &Value| value["id"].as_str().unwrap().to_owned();
+  let tunnel = created_id(
+    app,
+    owner,
+    &format!("{base}/tunnels"),
+    json!({ "projectId": project, "name": "office", "allowlist": ["localhost:3000"] }),
+  )
+  .await["tunnel"]["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let doomed_tunnel = created_id(
+    app,
+    owner,
+    &format!("{base}/tunnels"),
+    json!({ "projectId": project, "name": "lab", "allowlist": ["localhost:3000"] }),
+  )
+  .await["tunnel"]["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let policy = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/projects/{project}/trust-policies"),
+      trust_policy(),
+    )
+    .await,
+  );
+  let job = id(&created_id(app, owner, &format!("{base}/checks/test"),
+    json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": location, "projectId": project })).await);
+  (tunnel, doomed_tunnel, policy, job)
+}
+
+/// A session, a recording and an ephemeral tunnel the owner opened.
+async fn opened_by_owner(app: &TestApp, owner: &str, base: &str, project: &str, location: &str) -> Opened {
+  let id = |value: &Value| value["id"].as_str().unwrap().to_owned();
+  let ephemeral = created_id(
+    app,
+    owner,
+    &format!("{base}/tunnels/ephemeral"),
+    json!({ "projectId": project, "allowlist": ["localhost:3000"] }),
+  )
+  .await["tunnel"]["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let session = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/sessions"),
+      json!({ "projectId": project, "locationId": location, "kind": "cdp" }),
+    )
+    .await,
+  );
+  let recording = id(
+    &created_id(
+      app,
+      owner,
+      &format!("{base}/recordings"),
+      json!({ "projectId": project, "locationId": location, "url": "https://example.com" }),
+    )
+    .await,
+  );
+  Opened {
+    session,
+    recording,
+    ephemeral,
+  }
+}
+
+/// A changed screenshot of a suite run, waiting for review.
+async fn comparison(app: &TestApp, org: Uuid, project: &str, suite_run: Uuid) -> Uuid {
+  sqlx::query_scalar(
+    "WITH t AS (INSERT INTO tests (org_id, project_id, source, stable_id, title_path, file)
+                VALUES ($1, $2, 'cli', 'home', '{home}', 'home.test.ts') RETURNING id),
+          r AS (INSERT INTO test_results (org_id, test_id, suite_run_id, seq, attempt, final, status, duration_ms)
+                SELECT $1, t.id, $3, 1, 1, true, 'passed', 1 FROM t RETURNING id, test_id)
+     INSERT INTO visual_comparisons (org_id, project_id, test_id, test_result_id, suite_run_id, name, browser, platform,
+                                     branch, managed, status, review)
+     SELECT $1, $2, r.test_id, r.id, $3, 'home.png', 'chromium', 'linux', 'main', false, 'changed', 'unreviewed' FROM r
+     RETURNING id",
+  )
+  .bind(org)
+  .bind(project.parse::<Uuid>().unwrap())
+  .bind(suite_run)
+  .fetch_one(&app.state.db)
+  .await
+  .unwrap()
+}
+
+const STORAGE_STATE: &str =
+  r#"{"cookies":[{"name":"session","value":"s3cret","domain":".shop.example.com","path":"/"}],"origins":[]}"#;
+
+fn trust_policy() -> Value {
+  json!({ "name": "gh", "provider": "github", "audience": "https://ferricheck.example.com", "scopes": ["checks:read"],
+          "conditions": [{ "claim": "repository_owner", "value": "acme" }] })
+}
+
+/// One request a subject makes: the action it takes (none for reading),
+/// the method, the route as the API documents it, and the path and body
+/// with `{name}` standing for the fixture's ids.
+type Row = (
+  Option<&'static str>,
+  &'static str,
+  &'static str,
+  &'static str,
+  Option<&'static str>,
+);
+
+const CHECK: &str = r#"{"projectId": "{project}", "name": "Checkout", "kind": "heartbeat", "config": {"periodSeconds": 3600}, "intervalSeconds": 60}"#;
+
+/// Every project route, in an order that leaves each later one something
+/// to act on: reads, changes, then deletes, then the project itself.
+const ROWS: &[Row] = &[
+  (None, "GET", "/projects/{id}", "/projects/{project}", None),
+  (
+    None,
+    "GET",
+    "/projects/{id}/members",
+    "/projects/{project}/members",
+    None,
+  ),
+  (
+    None,
+    "GET",
+    "/projects/{id}/trust-policies",
+    "/projects/{project}/trust-policies",
+    None,
+  ),
+  (None, "GET", "/projects/{id}/visual", "/projects/{project}/visual", None),
+  (None, "GET", "/checks/{id}", "/checks/{check}", None),
+  (None, "GET", "/checks/{id}/runs", "/checks/{check}/runs", None),
+  (None, "GET", "/runs/{id}", "/runs/{run}", None),
+  (None, "GET", "/incidents/{id}", "/incidents/{incident}", None),
+  (None, "GET", "/drafts/{id}", "/drafts/{draft}", None),
+  (None, "GET", "/tunnels/{id}", "/tunnels/{tunnel}", None),
+  (None, "GET", "/suite-runs/{id}", "/suite-runs/{suite_run}", None),
+  (None, "GET", "/sessions/{id}", "/sessions/{session}", None),
+  (None, "GET", "/jobs/{id}", "/jobs/{job}", None),
+  (Some("checks.edit"), "POST", "/checks", "/checks", Some(CHECK)),
+  (
+    Some("checks.edit"),
+    "PUT",
+    "/checks/{id}",
+    "/checks/{check}",
+    Some(CHECK),
+  ),
+  (
+    Some("checks.edit"),
+    "PATCH",
+    "/checks/{id}",
+    "/checks/{check}",
+    Some(r#"{"name": "Checkout"}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/checks/{id}/duplicate",
+    "/checks/{check}/duplicate",
+    None,
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/checks/{id}/mute",
+    "/checks/{check}/mute",
+    Some(r#"{"until": null}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/checks/bulk",
+    "/checks/bulk",
+    Some(r#"{"ids": ["{check}"], "action": "add_tags", "tags": ["smoke"]}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/checks/test",
+    "/checks/test",
+    Some(
+      r#"{"kind": "http", "config": {"url": "https://example.com"}, "locationId": "{location}", "projectId": "{project}"}"#,
+    ),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/deploy",
+    "/deploy",
+    Some(r#"{"project": "storefront", "checks": []}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/export",
+    "/export",
+    Some(r#"{"project": "storefront"}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/drafts",
+    "/drafts",
+    Some(r#"{"projectId": "{project}", "goal": "log in", "url": "https://example.com", "locationId": "{location}"}"#),
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/drafts/{id}/retry",
+    "/drafts/{draft}/retry",
+    None,
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/recordings/{id}/stop",
+    "/recordings/{recording}/stop",
+    None,
+  ),
+  (
+    Some("checks.edit"),
+    "POST",
+    "/recordings/{id}/cancel",
+    "/recordings/{recording}/cancel",
+    None,
+  ),
+  (
+    Some("checks.run"),
+    "POST",
+    "/checks/{id}/run",
+    "/checks/{check}/run",
+    Some("{}"),
+  ),
+  (
+    Some("checks.run"),
+    "POST",
+    "/checks/bulk",
+    "/checks/bulk",
+    Some(r#"{"ids": ["{check}"], "action": "run"}"#),
+  ),
+  (
+    Some("checks.run"),
+    "POST",
+    "/batches",
+    "/batches",
+    Some(r#"{"checks": ["{check}"]}"#),
+  ),
+  (
+    Some("checks.run"),
+    "POST",
+    "/jobs/{id}/cancel",
+    "/jobs/{job}/cancel",
+    None,
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/incidents",
+    "/incidents",
+    Some(r#"{"title": "Down", "checkId": "{check}"}"#),
+  ),
+  (
+    Some("incidents.respond"),
+    "PATCH",
+    "/incidents/{id}",
+    "/incidents/{incident}",
+    Some(r#"{"severity": "minor"}"#),
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/incidents/{id}/acknowledge",
+    "/incidents/{incident}/acknowledge",
+    None,
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/incidents/{id}/comments",
+    "/incidents/{incident}/comments",
+    Some(r#"{"body": "on it"}"#),
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/incidents/{id}/resolve",
+    "/incidents/{incident}/resolve",
+    Some("{}"),
+  ),
+  (
+    Some("incidents.respond"),
+    "POST",
+    "/runs/{id}/diagnose",
+    "/runs/{run}/diagnose",
+    None,
+  ),
+  (
+    Some("suites.run"),
+    "POST",
+    "/blobs/missing",
+    "/blobs/missing",
+    Some(r#"{"digests": []}"#),
+  ),
+  (
+    Some("suites.run"),
+    "PUT",
+    "/manifests/{digest}",
+    "/manifests/{digest}",
+    Some(r#"{"files": []}"#),
+  ),
+  (
+    Some("suites.run"),
+    "POST",
+    "/suite-runs",
+    "/suite-runs",
+    Some(r#"{"project": "storefront", "manifest": "{digest}", "listing": "{digest}", "location": "office"}"#),
+  ),
+  (
+    Some("suites.run"),
+    "POST",
+    "/suite-runs/{id}/cancel",
+    "/suite-runs/{suite_run}/cancel",
+    None,
+  ),
+  (
+    Some("suites.run"),
+    "DELETE",
+    "/tunnels/ephemeral/{id}",
+    "/tunnels/ephemeral/{ephemeral}",
+    None,
+  ),
+  // Ended first: an MCP request to a session still starting waits for it.
+  (
+    Some("sessions.run"),
+    "POST",
+    "/sessions/{id}/end",
+    "/sessions/{session}/end",
+    None,
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/sessions/{id}/keepalive",
+    "/sessions/{session}/keepalive",
+    None,
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/sessions/{id}/connect",
+    "/sessions/{session}/connect",
+    Some("{}"),
+  ),
+  (
+    Some("sessions.run"),
+    "POST",
+    "/sessions/{id}/mcp",
+    "/sessions/{session}/mcp",
+    Some("{}"),
+  ),
+  (
+    Some("sessions.run"),
+    "DELETE",
+    "/sessions/{id}/mcp",
+    "/sessions/{session}/mcp",
+    None,
+  ),
+  (
+    Some("visual.review"),
+    "POST",
+    "/visual/review",
+    "/visual/review",
+    Some(r#"{"comparisons": ["{comparison}"], "decision": "approve"}"#),
+  ),
+  (
+    Some("visual.review"),
+    "POST",
+    "/visual/baselines/merge",
+    "/visual/baselines/merge",
+    Some(r#"{"project": "storefront", "branch": "feature", "dryRun": true}"#),
+  ),
+  (
+    Some("values.edit"),
+    "POST",
+    "/environments",
+    "/environments",
+    Some(r#"{"projectId": "{project}", "name": "qa"}"#),
+  ),
+  (
+    Some("values.edit"),
+    "PATCH",
+    "/environments/{id}",
+    "/environments/{environment}",
+    Some(r#"{"name": "staging"}"#),
+  ),
+  (
+    Some("values.edit"),
+    "POST",
+    "/variables",
+    "/variables",
+    Some(r#"{"name": "TEAM", "value": "web", "projectId": "{project}"}"#),
+  ),
+  (
+    Some("values.edit"),
+    "PUT",
+    "/variables/{id}",
+    "/variables/{variable}",
+    Some(r#"{"value": "https://shop.example.com"}"#),
+  ),
+  (
+    Some("values.edit"),
+    "POST",
+    "/secrets",
+    "/secrets",
+    Some(r#"{"name": "PASSWORD", "value": "x", "projectId": "{project}"}"#),
+  ),
+  (
+    Some("values.edit"),
+    "PUT",
+    "/secrets/{id}",
+    "/secrets/{secret}",
+    Some(r#"{"value": "hunter3"}"#),
+  ),
+  (
+    Some("values.edit"),
+    "POST",
+    "/browser-files",
+    "/browser-files",
+    Some(r#"{"projectId": "{project}", "kind": "storage_state", "name": "other", "content": {storage}}"#),
+  ),
+  (
+    Some("values.edit"),
+    "PUT",
+    "/browser-files/{id}",
+    "/browser-files/{file}",
+    Some(r#"{"content": {storage}}"#),
+  ),
+  (
+    Some("tunnels.edit"),
+    "POST",
+    "/tunnels",
+    "/tunnels",
+    Some(r#"{"projectId": "{project}", "name": "branch", "allowlist": ["localhost:3000"]}"#),
+  ),
+  (
+    Some("tunnels.edit"),
+    "PATCH",
+    "/tunnels/{id}",
+    "/tunnels/{tunnel}",
+    Some(r#"{"allowlist": ["localhost:4000"]}"#),
+  ),
+  (
+    Some("tunnels.edit"),
+    "POST",
+    "/tunnels/{id}/token",
+    "/tunnels/{tunnel}/token",
+    None,
+  ),
+  (
+    Some("project.edit"),
+    "PATCH",
+    "/projects/{id}",
+    "/projects/{project}",
+    Some(r#"{"name": "Storefront"}"#),
+  ),
+  (
+    Some("project.edit"),
+    "PUT",
+    "/projects/{id}/visual",
+    "/projects/{project}/visual",
+    Some("{visual}"),
+  ),
+  (
+    Some("project.edit"),
+    "POST",
+    "/projects/{id}/trust-policies",
+    "/projects/{project}/trust-policies",
+    Some(
+      r#"{"name": "gl", "provider": "gitlab", "audience": "https://ferricheck.example.com", "scopes": ["checks:read"],
+             "conditions": [{"claim": "namespace_path", "value": "acme"}]}"#,
+    ),
+  ),
+  (
+    Some("project.edit"),
+    "PUT",
+    "/projects/{id}/trust-policies/{policy}",
+    "/projects/{project}/trust-policies/{policy}",
+    Some("{trust}"),
+  ),
+  (
+    Some("access.edit"),
+    "PUT",
+    "/projects/{id}/members",
+    "/projects/{project}/members",
+    Some(r#"{"userId": "{outsider}", "role": "viewer"}"#),
+  ),
+  (
+    Some("access.edit"),
+    "POST",
+    "/projects/{id}/api-keys",
+    "/projects/{project}/api-keys",
+    Some(r#"{"name": "storefront-ci", "role": "member"}"#),
+  ),
+  // Deletes, once nothing later needs what they remove.
+  (Some("checks.edit"), "DELETE", "/checks/{id}", "/checks/{doomed}", None),
+  (
+    Some("values.edit"),
+    "DELETE",
+    "/environments/{id}",
+    "/environments/{doomed_environment}",
+    None,
+  ),
+  (
+    Some("values.edit"),
+    "DELETE",
+    "/variables/{id}",
+    "/variables/{variable}",
+    None,
+  ),
+  (
+    Some("values.edit"),
+    "DELETE",
+    "/secrets/{id}",
+    "/secrets/{secret}",
+    None,
+  ),
+  (
+    Some("values.edit"),
+    "DELETE",
+    "/browser-files/{id}",
+    "/browser-files/{file}",
+    None,
+  ),
+  (
+    Some("tunnels.edit"),
+    "DELETE",
+    "/tunnels/{id}",
+    "/tunnels/{doomed_tunnel}",
+    None,
+  ),
+  (
+    Some("project.edit"),
+    "DELETE",
+    "/projects/{id}/trust-policies/{policy}",
+    "/projects/{project}/trust-policies/{policy}",
+    None,
+  ),
+  (
+    Some("access.edit"),
+    "DELETE",
+    "/projects/{id}/members/{member}",
+    "/projects/{project}/members/{membership}",
+    None,
+  ),
+  (
+    Some("project.delete"),
+    "DELETE",
+    "/projects/{id}",
+    "/projects/{project}",
+    None,
+  ),
+];
+
+/// `text` with every `{name}` standing for one of the fixture's ids, or
+/// for what the subject opened itself, put in.
+fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
+  let ids = [
+    ("project", fx.project.clone()),
+    ("location", fx.location.clone()),
+    ("check", fx.check.clone()),
+    ("doomed", fx.doomed.clone()),
+    ("run", fx.run.to_string()),
+    ("incident", fx.incident.to_string()),
+    ("draft", fx.draft.to_string()),
+    ("environment", fx.environment.clone()),
+    ("doomed_environment", fx.doomed_environment.clone()),
+    ("variable", fx.variable.clone()),
+    ("secret", fx.secret.clone()),
+    ("file", fx.file.clone()),
+    ("tunnel", fx.tunnel.clone()),
+    ("doomed_tunnel", fx.doomed_tunnel.clone()),
+    ("policy", fx.policy.clone()),
+    ("job", fx.job.clone()),
+    ("suite_run", fx.suite_run.to_string()),
+    ("comparison", fx.comparison.to_string()),
+    ("outsider", fx.outsider.to_string()),
+    ("membership", fx.membership.to_string()),
+    ("session", opened.session.clone()),
+    ("recording", opened.recording.clone()),
+    ("ephemeral", opened.ephemeral.clone()),
+    ("digest", "0".repeat(64)),
+    ("storage", serde_json::to_string(STORAGE_STATE).unwrap()),
+    ("visual", fx.visual.to_string()),
+    ("trust", trust_policy().to_string()),
+  ];
+  ids.iter().fold(text.to_owned(), |text, (name, value)| {
+    text.replace(&format!("{{{name}}}"), value)
+  })
+}
+
+/// Routes no row above takes, and the row that shows the same check: they
+/// differ only in a body this test cannot send as JSON or in creating the
+/// session or recording the rows then act on.
+const ALSO: [(&str, &str, &str); 4] = [
+  ("POST", "/blobs", "/blobs/missing"),
+  ("POST", "/sessions", "/sessions/{id}/end"),
+  ("POST", "/recordings", "/recordings/{id}/stop"),
+  ("POST", "/tunnels/ephemeral", "/tunnels/ephemeral/{id}"),
+];
+
+/// What the subject opened itself, or the owner's when it may not: a
+/// session, a recording and an ephemeral tunnel are driven and closed by
+/// whoever opened them.
+struct Opened {
+  session: String,
+  recording: String,
+  ephemeral: String,
+}
+
+/// `can` on a project names exactly what its handlers let the caller do,
+/// for every project role over every project route, and a guest who does
+/// not reach the project is refused them all.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn can_matches_what_every_project_route_allows(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let mut covered: BTreeSet<(String, String)> = BTreeSet::new();
+  for role in ["viewer", "member", "admin"] {
+    let (_, fx) = fixture(&app, role).await;
+    let base = format!("/api/v1/orgs/{}", fx.org);
+    let (outside, _) = join(&app, &fx.org, &format!("outside-{role}@example.com"), "guest").await;
+    let (subject, subject_id) = join(&app, &fx.org, &format!("{role}@example.com"), "guest").await;
+    sqlx::query("INSERT INTO project_members (org_id, project_id, user_id, role) SELECT org_id, id, $2, $3 FROM projects WHERE id = $1")
+      .bind(fx.project.parse::<Uuid>().unwrap())
+      .bind(subject_id)
+      .bind(role)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
+    let project = app.get(&format!("{base}/projects/{}", fx.project), &subject).await;
+    assert_eq!(project.body["role"], role, "{}", project.body);
+    let can: Vec<String> = serde_json::from_value(project.body["can"].clone()).unwrap();
+    assert_eq!(can, can_of(role), "{role}");
+
+    let opened = open(&app, &fx, &subject, &can).await;
+    for (action, method, template, path, body) in ROWS {
+      covered.insert(((*method).to_owned(), (*template).to_owned()));
+      let method: Method = method.parse().unwrap();
+      let path = format!("{base}{}", fill(path, &fx, &opened));
+      let body: Option<Value> = body.map(|body| serde_json::from_str(&fill(body, &fx, &opened)).unwrap());
+      // Reading a list inside a project it does not reach, a guest gets an
+      // empty one; anything else is refused.
+      let unreached = app.request(method.clone(), &path, Some(&outside), body.clone()).await;
+      assert!(
+        matches!(
+          unreached.status,
+          StatusCode::NOT_FOUND | StatusCode::FORBIDDEN | StatusCode::UNPROCESSABLE_ENTITY
+        ) || (action.is_none() && ids(&unreached.body).is_empty() && unreached.status == StatusCode::OK),
+        "a guest outside the project: {method} {template}: {} {}",
+        unreached.status,
+        unreached.body
+      );
+      let response = app.request(method.clone(), &path, Some(&subject), body).await;
+      let allowed = action.is_none_or(|action| can.iter().any(|a| a == action));
+      if allowed {
+        assert!(
+          !matches!(response.status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+          "{role} may {action:?} but {method} {template} answered {} {}",
+          response.status,
+          response.body
+        );
+      } else {
+        assert_eq!(
+          response.status,
+          StatusCode::FORBIDDEN,
+          "{role} may not {action:?}, yet {method} {template} answered {}",
+          response.body
+        );
+      }
+    }
+  }
+  covers_every_project_route(covered);
+}
+
+/// Opens a session, a recording and an ephemeral tunnel as `subject`,
+/// which succeeds exactly when `can` says it may.
+async fn open(app: &TestApp, fx: &Fixture, subject: &str, can: &[String]) -> Opened {
+  let base = format!("/api/v1/orgs/{}", fx.org);
+  let may = |action: &str| can.iter().any(|a| a == action);
+  let mut opened = Opened {
+    session: fx.session.clone(),
+    recording: fx.recording.clone(),
+    ephemeral: fx.ephemeral.clone(),
+  };
+  for (path, body, action, slot) in [
+    (
+      "/sessions",
+      json!({ "projectId": fx.project, "locationId": fx.location, "kind": "mcp" }),
+      "sessions.run",
+      &mut opened.session,
+    ),
+    (
+      "/recordings",
+      json!({ "projectId": fx.project, "locationId": fx.location, "url": "https://example.com" }),
+      "checks.edit",
+      &mut opened.recording,
+    ),
+    (
+      "/tunnels/ephemeral",
+      json!({ "projectId": fx.project, "allowlist": ["localhost:3000"] }),
+      "suites.run",
+      &mut opened.ephemeral,
+    ),
+  ] {
+    let response = app.post(&format!("{base}{path}"), subject, body).await;
+    if may(action) {
+      assert!(response.status.is_success(), "POST {path}: {}", response.body);
+      let id = response.body["id"]
+        .as_str()
+        .or_else(|| response.body["tunnel"]["id"].as_str())
+        .unwrap();
+      *slot = id.to_owned();
+    } else {
+      assert_eq!(response.status, StatusCode::FORBIDDEN, "POST {path}: {}", response.body);
+    }
+  }
+  opened
+}
+
+/// Every route acting inside a project, as the API documents it, is in the
+/// table or shown by a row that makes the same check.
+fn covers_every_project_route(mut covered: BTreeSet<(String, String)>) {
+  for (method, template, shown_by) in ALSO {
+    assert!(covered.iter().any(|(_, t)| t == shown_by), "{shown_by}");
+    covered.insert((method.to_owned(), template.to_owned()));
+  }
+  let doc = serde_json::to_value(ferricheck_server::api::openapi()).unwrap();
+  let project_segments = [
+    "checks",
+    "drafts",
+    "recordings",
+    "sessions",
+    "suite-runs",
+    "tunnels",
+    "environments",
+    "variables",
+    "secrets",
+    "browser-files",
+    "visual",
+    "projects",
+    "incidents",
+    "runs",
+    "jobs",
+    "batches",
+    "blobs",
+    "manifests",
+    "deploy",
+    "export",
+  ];
+  for (path, item) in doc["paths"].as_object().unwrap() {
+    let Some(rest) = path.strip_prefix("/api/v1/orgs/{org}") else {
+      continue;
+    };
+    let segment = rest.split('/').nth(1).unwrap_or_default();
+    if !project_segments.contains(&segment) {
+      continue;
+    }
+    for method in item.as_object().unwrap().keys() {
+      let method = method.to_uppercase();
+      if method == "GET" || (rest == "/projects" && method == "POST") {
+        continue;
+      }
+      assert!(
+        covered.contains(&(method.clone(), rest.to_owned())),
+        "{method} {rest} is a project route the table does not cover"
+      );
+    }
+  }
+}
+
+/// A database at the migration before the access model, holding a
+/// restricted member, keys limited to projects and a group's project role,
+/// migrates into memberships that give each the access it had.
+#[sqlx::test(migrations = false)]
+async fn restrictions_migrate_into_memberships(pool: PgPool) {
+  ferricheck_server::MIGRATOR.run_to(37, &pool).await.unwrap();
+  let one = |sql: &'static str| sqlx::query_scalar::<_, Uuid>(sql);
+  let org = one("INSERT INTO organizations (slug, name) VALUES ('acme', 'Acme') RETURNING id")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let project = |slug: &'static str| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, Uuid>("INSERT INTO projects (org_id, slug, name) VALUES ($1, $2, $2) RETURNING id")
+        .bind(org)
+        .bind(slug)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+  };
+  let alpha = project("alpha").await;
+  let beta = project("beta").await;
+  let gone = project("gone").await;
+  let person = |email: &'static str, role: &'static str, restricted: bool| {
+    let pool = &pool;
+    async move {
+      let user = sqlx::query_scalar::<_, Uuid>("INSERT INTO users (email, name) VALUES ($1, $1) RETURNING id")
+        .bind(email)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+      sqlx::query("INSERT INTO memberships (org_id, user_id, role, restricted) VALUES ($1, $2, $3, $4)")
+        .bind(org)
+        .bind(user)
+        .bind(role)
+        .bind(restricted)
+        .execute(pool)
+        .await
+        .unwrap();
+      user
+    }
+  };
+  let pat = person("pat@example.com", "member", true).await;
+  let vic = person("vic@example.com", "viewer", false).await;
+  let restrict = |user: Uuid, project: Uuid, role: &'static str| {
+    let pool = &pool;
+    async move {
+      sqlx::query("INSERT INTO member_projects (org_id, user_id, project_id, role) VALUES ($1, $2, $3, $4)")
+        .bind(org)
+        .bind(user)
+        .bind(project)
+        .bind(role)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+  };
+  restrict(pat, alpha, "admin").await;
+  let key = |name: &'static str, role: &'static str, projects: Option<Vec<Uuid>>| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, project_ids)
+         VALUES ($1, $2, $2, sha256(convert_to($2, 'UTF8')), $3, $4) RETURNING id",
+      )
+      .bind(org)
+      .bind(name)
+      .bind(role)
+      .bind(projects)
+      .fetch_one(pool)
+      .await
+      .unwrap()
+    }
+  };
+  let limited = key("limited", "member", Some(vec![beta, gone])).await;
+  let everywhere = key("everywhere", "viewer", None).await;
+  sqlx::query("DELETE FROM projects WHERE id = $1")
+    .bind(gone)
+    .execute(&pool)
+    .await
+    .unwrap();
+  for (group, role, project) in [("platform", "admin", None), ("ops", "viewer", Some(beta))] {
+    sqlx::query("INSERT INTO group_roles (org_id, group_name, role, project_id) VALUES ($1, $2, $3, $4)")
+      .bind(org)
+      .bind(group)
+      .bind(role)
+      .bind(project)
+      .execute(&pool)
+      .await
+      .unwrap();
+  }
+  // What signing in through the provider made of the group's project role.
+  let ops = person("ops@example.com", "viewer", true).await;
+  restrict(ops, beta, "viewer").await;
+  sqlx::query(
+    "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, 'idp-ops', $2, 'ops@example.com', '{ops}')",
+  )
+  .bind(org)
+  .bind(ops)
+  .execute(&pool)
+  .await
+  .unwrap();
+
+  ferricheck_server::MIGRATOR.run(&pool).await.unwrap();
+
+  let role_of = |user: Uuid| {
+    let pool = &pool;
+    async move {
+      sqlx::query_scalar::<_, String>("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(user)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+  };
+  let reach = |reach: access::Reach| match reach {
+    access::Reach::Every(role) => vec![(Uuid::nil(), role.to_string())],
+    access::Reach::Only { ids, roles } => ids
+      .into_iter()
+      .zip(roles.into_iter().map(|role| role.to_string()))
+      .collect(),
+  };
+  // The restricted member is a guest with the membership it had.
+  assert_eq!(role_of(pat).await, "guest");
+  assert_eq!(
+    reach(access::person_reach(&pool, org, pat, Role::Guest).await.unwrap()),
+    vec![(alpha, "admin".to_owned())]
+  );
+  // An unrestricted viewer views every project, as it did.
+  assert_eq!(role_of(vic).await, "viewer");
+  let mut both = vec![(alpha, "viewer".to_owned()), (beta, "viewer".to_owned())];
+  both.sort();
+  assert_eq!(
+    reach(access::person_reach(&pool, org, vic, Role::Viewer).await.unwrap()),
+    both
+  );
+  // The limited key is a guest key holding its role where it was limited
+  // to, the deleted project dropped; the other key keeps its role.
+  let roles: Vec<(String, String)> = sqlx::query_as("SELECT name, role FROM api_keys WHERE org_id = $1 ORDER BY name")
+    .bind(org)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert_eq!(
+    roles,
+    vec![
+      ("everywhere".to_owned(), "viewer".to_owned()),
+      ("limited".to_owned(), "guest".to_owned())
+    ]
+  );
+  assert_eq!(
+    reach(access::key_reach(&pool, org, limited, Role::Guest).await.unwrap()),
+    vec![(beta, "member".to_owned())]
+  );
+  assert_eq!(
+    reach(access::key_reach(&pool, org, everywhere, Role::Viewer).await.unwrap()).len(),
+    2
+  );
+  // The group's project role is the group's membership, reaching whoever is
+  // in it; the organization-wide mapping stays a mapping.
+  let groups: Vec<(String, String)> = sqlx::query_as("SELECT group_name, role FROM group_roles WHERE org_id = $1")
+    .bind(org)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert_eq!(groups, vec![("platform".to_owned(), "admin".to_owned())]);
+  let membership: (String, String) =
+    sqlx::query_as("SELECT group_name, role FROM project_members WHERE project_id = $1 AND group_name IS NOT NULL")
+      .bind(beta)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  assert_eq!(membership, ("ops".to_owned(), "viewer".to_owned()));
+  assert_eq!(role_of(ops).await, "guest");
+  assert_eq!(
+    reach(access::person_reach(&pool, org, ops, Role::Guest).await.unwrap()),
+    vec![(beta, "viewer".to_owned())]
+  );
+  let defaults: Vec<String> = sqlx::query_scalar("SELECT default_access FROM projects WHERE org_id = $1")
+    .bind(org)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+  assert_eq!(
+    defaults,
+    vec!["member", "member"],
+    "every member keeps reaching every project"
   );
 }
 
@@ -1706,15 +3365,26 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
     .unwrap();
   assert_eq!(eve, 0, "no account for an address outside the verified domains");
 
-  // Groups map to roles: an organization role, or roles in projects only.
+  // Groups map to an organization role, or hold memberships in projects,
+  // which leave a member in no other group a guest.
   let alpha = app.project(&owner, &org).await;
-  for body in [
-    json!({ "groupName": "platform", "role": "admin" }),
-    json!({ "groupName": "ops", "role": "member", "projectId": alpha }),
-  ] {
-    let mapped = app.post(&format!("{base}/group-roles"), &owner, body).await;
-    assert_eq!(mapped.status, StatusCode::CREATED, "{}", mapped.body);
-  }
+  let mapped = app
+    .post(
+      &format!("{base}/group-roles"),
+      &owner,
+      json!({ "groupName": "platform", "role": "admin" }),
+    )
+    .await;
+  assert_eq!(mapped.status, StatusCode::CREATED, "{}", mapped.body);
+  let ops = app
+    .request(
+      Method::PUT,
+      &format!("{base}/projects/{alpha}/members"),
+      Some(&owner),
+      Some(json!({ "groupName": "ops", "role": "member" })),
+    )
+    .await;
+  assert_eq!(ops.status, StatusCode::NO_CONTENT, "{}", ops.body);
   let cross = app
     .post(
       &format!("{base}/group-roles"),
@@ -1747,17 +3417,13 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
   );
   let dana = sign_in("idp-dana", "dana@acme.example", vec!["ops"]).await;
   let org_view = app.get(&base, &dana).await;
-  assert_eq!(org_view.body["restricted"], true, "{}", org_view.body);
-  assert_eq!(
-    ids(&app.get(&format!("{base}/projects"), &dana).await.body),
-    vec![alpha.clone()]
-  );
+  assert_eq!(org_view.body["role"], "guest", "{}", org_view.body);
+  let projects = app.get(&format!("{base}/projects"), &dana).await;
+  assert_eq!(ids(&projects.body), vec![alpha.clone()]);
+  assert_eq!(projects.body[0]["role"], "member", "through the group");
   let dana = sign_in("idp-dana", "dana@acme.example", vec![]).await;
   let org_view = app.get(&base, &dana).await;
-  assert_eq!(
-    (org_view.body["role"].clone(), org_view.body["restricted"].clone()),
-    (json!("viewer"), json!(false))
-  );
+  assert_eq!(org_view.body["role"], "viewer", "the default role, with no groups");
 
   // An account with no password sets up TOTP only from a fresh sign-in.
   let setup = app.post("/api/v1/me/mfa/totp", &dana, json!({})).await;

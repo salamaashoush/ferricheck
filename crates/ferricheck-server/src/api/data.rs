@@ -6,7 +6,6 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use chrono::Utc;
-use ferricheck_core::Role;
 use futures::TryStreamExt;
 use serde::Serialize;
 use serde_json::json;
@@ -14,6 +13,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::types::json_lines;
 use crate::auth::OrgAccess;
@@ -104,7 +104,7 @@ async fn set_controls(
   access: OrgAccess,
   Json(controls): Json<DataControls>,
 ) -> ApiResult<Json<DataSettings>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::OrganizationEdit)?;
   let mut tx = state.db.begin().await?;
   let (plan, before) = load(&mut *tx, access.org_id).await?;
   let limits = plans::limits(&plan);
@@ -181,7 +181,7 @@ async fn bring_forward(
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/data-export", tag = "organizations", params(("org" = String, Path)),
   responses((status = 200, content_type = "application/x-ndjson", body = String)))]
 async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Response> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::OrganizationEdit)?;
   audit::record(&state.db, &access, "organization.exported", &access.slug, json!({})).await?;
   let db = state.db.clone();
   let org = access.org_id;

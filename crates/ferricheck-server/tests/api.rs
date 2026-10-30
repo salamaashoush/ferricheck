@@ -333,7 +333,9 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
-  let trial = |url: &str| json!({ "kind": "http", "config": { "url": url }, "locationId": location });
+  let project = app.project(&cookie, &org).await;
+  let trial =
+    |url: &str| json!({ "kind": "http", "config": { "url": url }, "locationId": location, "projectId": project });
 
   let first = app
     .post(
@@ -402,8 +404,9 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
     )
     .await;
   assert!(created.status.is_success(), "{}", created.body);
+  let project = app.project(&cookie, &org).await;
   let trial = |env: serde_json::Value| {
-    json!({ "kind": "http", "locationId": location, "env": env,
+    json!({ "kind": "http", "locationId": location, "projectId": project, "env": env,
       "config": { "url": "https://example.com/{{STAGING_HOST}}", "headers": [{ "name": "Authorization", "value": "Bearer {{API_TOKEN}}" }] } })
   };
 
@@ -1345,7 +1348,8 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let trial = agent
     .call(
       "test_check",
-      json!({ "definition": { "kind": "http", "config": { "url": "https://example.com/" } }, "location_id": location }),
+      json!({ "definition": { "kind": "http", "config": { "url": "https://example.com/" } }, "location_id": location,
+              "project_id": project }),
     )
     .await
     .unwrap();
@@ -2320,7 +2324,8 @@ async fn waits_answer_when_work_settles(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{org}/checks/test"),
       &token,
-      json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": location }),
+      json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": location,
+              "projectId": project }),
     )
     .await;
   let job = trial.body["id"].as_str().unwrap().to_owned();
@@ -2492,7 +2497,8 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     .post(
       &format!("/api/v1/orgs/{org}/api-keys"),
       &cookie,
-      json!({ "name": "elsewhere", "scopes": ["checks:write"], "projectIds": [other.body["id"]] }),
+      json!({ "name": "elsewhere", "role": "guest", "scopes": ["checks:write"],
+              "projects": [{ "projectId": other.body["id"], "role": "member" }] }),
     )
     .await;
   let elsewhere = elsewhere.body["token"].as_str().unwrap().to_owned();

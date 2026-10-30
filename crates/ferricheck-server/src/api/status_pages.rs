@@ -9,7 +9,6 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate, Utc};
-use ferricheck_core::Role;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -18,6 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::types::{non_empty, required, slugify};
 use crate::auth::OrgAccess;
@@ -72,12 +72,13 @@ async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Jso
   let pages = sqlx::query_as!(
     StatusPage,
     "SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at FROM status_pages p
-     WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR EXISTS (
+     WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR $3 OR EXISTS (
        SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
        WHERE pc.page_id = p.id AND c.project_id = ANY($2)))
      ORDER BY p.title",
     access.org_id,
     access.visible(),
+    access.org_wide(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -161,7 +162,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<PageInput>,
 ) -> ApiResult<(StatusCode, Json<StatusPage>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::StatusPagesEdit)?;
   let title = required("title", &input.title, 100)?;
   let slug = match input.slug.as_deref() {
     Some(slug) => page_slug(slug)?,
@@ -202,17 +203,19 @@ async fn create(
   Ok((StatusCode::CREATED, Json(page)))
 }
 
-/// A caller limited to some projects sees a page that shows at least one of
-/// their checks, and only those components on it.
+/// A page is the organization's, so every member sees it, a guest only one
+/// that shows at least one of its projects' checks. Either sees only the
+/// components in the projects they reach.
 async fn visible_page(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<()> {
   let visible = sqlx::query_scalar!(
     r#"SELECT EXISTS (
-         SELECT 1 FROM status_pages p WHERE p.id = $1 AND p.org_id = $2 AND ($3::uuid[] IS NULL OR EXISTS (
+         SELECT 1 FROM status_pages p WHERE p.id = $1 AND p.org_id = $2 AND ($3::uuid[] IS NULL OR $4 OR EXISTS (
            SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
            WHERE pc.page_id = p.id AND c.project_id = ANY($3)))) AS "e!""#,
     id,
     access.org_id,
     access.visible(),
+    access.org_wide(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -269,7 +272,7 @@ async fn update(
   Json(input): Json<PageInput>,
 ) -> ApiResult<Json<StatusPage>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::StatusPagesEdit)?;
   let title = required("title", &input.title, 100)?;
   let slug = input.slug.as_deref().map(page_slug).transpose()?;
   let domain = custom_domain(&state, Some(id), input.custom_domain.as_deref()).await?;
@@ -313,7 +316,7 @@ async fn delete(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::StatusPagesEdit)?;
   let mut tx = state.db.begin().await?;
   let slug = sqlx::query_scalar!(
     "DELETE FROM status_pages WHERE id = $1 AND org_id = $2 RETURNING slug",
@@ -339,7 +342,7 @@ async fn set_components(
   Json(components): Json<Vec<Component>>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::StatusPagesEdit)?;
   if components.len() > 100 {
     return Err(ApiError::Unprocessable("at most 100 components".to_owned()));
   }
@@ -452,7 +455,7 @@ async fn create_notice(
   Json(input): Json<NoticeInput>,
 ) -> ApiResult<(StatusCode, Json<Notice>)> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::NoticesPost)?;
   let title = non_empty("title", &input.title, 200)?;
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM status_pages WHERE id = $1 AND org_id = $2) AS "e!""#,
@@ -500,7 +503,7 @@ async fn update_notice(
   Json(input): Json<NoticeInput>,
 ) -> ApiResult<Json<Notice>> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::NoticesPost)?;
   let title = non_empty("title", &input.title, 200)?;
   let mut tx = state.db.begin().await?;
   let notice = sqlx::query_as!(
@@ -540,7 +543,7 @@ async fn delete_notice(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::NoticesPost)?;
   let mut tx = state.db.begin().await?;
   let deleted = sqlx::query!(
     "DELETE FROM status_page_notices n USING status_pages p WHERE n.id = $1 AND p.id = n.page_id AND p.org_id = $2",

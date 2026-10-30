@@ -13,13 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::State;
-use ferricheck_core::{CheckConfig, Role, RunPolicy, Severity};
+use ferricheck_core::{CheckConfig, RunPolicy, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::check_edits::record_version;
 use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch, store, validate_with};
 use crate::api::variables::{self, Scope};
@@ -176,8 +177,8 @@ async fn project_id(state: &AppState, access: &OrgAccess, slug: &str) -> ApiResu
   )
   .fetch_optional(&state.db)
   .await?
-  .ok_or_else(|| ApiError::Unprocessable(format!("no project `{slug}`")))?;
-  access.write_in(project, "project")?;
+  .ok_or_else(|| ApiError::Unprocessable(format!("no project with the slug {slug}")))?;
+  access.allow(project, ProjectAction::ChecksEdit, "project")?;
   Ok(project)
 }
 
@@ -324,10 +325,14 @@ impl Configuration {
       }
     }
     if !result.environments.is_empty() || !result.variables.is_empty() {
-      access.require_in(project, Role::Admin, "project").map_err(|_| {
-        ApiError::Forbidden("this deploy changes variables or environments, which only a project admin can")
-      })?;
-      access.require_scope(crate::scopes::Scope::SecretsWrite)?;
+      access
+        .allow(project, ProjectAction::ValuesEdit, "project")
+        .map_err(|error| match error {
+          ApiError::Forbidden(_) => {
+            ApiError::Forbidden("this deploy changes variables or environments, which only a project admin can")
+          },
+          other => other,
+        })?;
     }
     Ok(())
   }

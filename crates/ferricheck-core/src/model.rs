@@ -43,14 +43,36 @@ pub struct UnknownVariant {
 }
 
 text_enum!(
-  /// Ordered from most to least privileged.
-  Role { Owner = "owner", Admin = "admin", Member = "member", Viewer = "viewer" }
+  /// A role in an organization, ordered from most to least privileged. A
+  /// guest reaches no project by default, only those it is a member of.
+  Role { Owner = "owner", Admin = "admin", Member = "member", Viewer = "viewer", Guest = "guest" }
 );
 
 impl Role {
   const fn rank(self) -> u8 {
     match self {
-      Self::Owner => 3,
+      Self::Owner => 4,
+      Self::Admin => 3,
+      Self::Member => 2,
+      Self::Viewer => 1,
+      Self::Guest => 0,
+    }
+  }
+
+  #[must_use]
+  pub const fn at_least(self, other: Self) -> bool {
+    self.rank() >= other.rank()
+  }
+}
+
+text_enum!(
+  /// A role in one project, ordered from most to least privileged.
+  ProjectRole { Admin = "admin", Member = "member", Viewer = "viewer" }
+);
+
+impl ProjectRole {
+  const fn rank(self) -> u8 {
+    match self {
       Self::Admin => 2,
       Self::Member => 1,
       Self::Viewer => 0,
@@ -60,6 +82,46 @@ impl Role {
   #[must_use]
   pub const fn at_least(self, other: Self) -> bool {
     self.rank() >= other.rank()
+  }
+
+  /// The higher of the two.
+  #[must_use]
+  pub const fn max(self, other: Self) -> Self {
+    if self.at_least(other) { self } else { other }
+  }
+
+  /// The lower of the two.
+  #[must_use]
+  pub const fn min(self, other: Self) -> Self {
+    if self.at_least(other) { other } else { self }
+  }
+}
+
+impl From<ProjectRole> for Role {
+  fn from(role: ProjectRole) -> Self {
+    match role {
+      ProjectRole::Admin => Self::Admin,
+      ProjectRole::Member => Self::Member,
+      ProjectRole::Viewer => Self::Viewer,
+    }
+  }
+}
+
+text_enum!(
+  /// What everyone in the organization gets in a project unless given more.
+  #[derive(Default)]
+  DefaultAccess { None = "none", Viewer = "viewer", #[default] Member = "member", Admin = "admin" }
+);
+
+impl DefaultAccess {
+  #[must_use]
+  pub const fn role(self) -> Option<ProjectRole> {
+    match self {
+      Self::None => None,
+      Self::Viewer => Some(ProjectRole::Viewer),
+      Self::Member => Some(ProjectRole::Member),
+      Self::Admin => Some(ProjectRole::Admin),
+    }
   }
 }
 
@@ -202,6 +264,10 @@ mod tests {
     assert!(Role::Owner.at_least(Role::Admin));
     assert!(Role::Member.at_least(Role::Member));
     assert!(!Role::Viewer.at_least(Role::Member));
+    assert!(Role::Viewer.at_least(Role::Guest));
+    assert!(!Role::Guest.at_least(Role::Viewer));
+    assert_eq!(ProjectRole::Viewer.max(ProjectRole::Admin), ProjectRole::Admin);
+    assert_eq!(ProjectRole::Member.min(ProjectRole::Viewer), ProjectRole::Viewer);
   }
 
   #[test]

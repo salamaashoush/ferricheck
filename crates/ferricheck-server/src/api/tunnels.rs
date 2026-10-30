@@ -18,7 +18,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
 use ferricheck_core::mux::{Control, Handlers, Streams, drive, splice};
 use ferricheck_core::tunnel::{
   AgentMessage, Allowlist, Halves, JOB_STREAMS, MAX_MESSAGE, Opened, Refusal, answer, refuse_open, unless_abandoned,
@@ -32,6 +31,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::runner::JobToken;
 use crate::auth::OrgAccess;
@@ -313,7 +313,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<TunnelInput>,
 ) -> ApiResult<(StatusCode, Json<TunnelCreated>)> {
-  access.require_in(input.project_id, Role::Admin, "project")?;
+  access.allow(input.project_id, ProjectAction::TunnelsEdit, "project")?;
   let name = tunnel_name(&input.name)?;
   let list = allowlist(&input.allowlist)?;
   let (id, token) = insert(&state, &access, input.project_id, &name, &list, false).await?;
@@ -341,7 +341,7 @@ async fn create_ephemeral(
   access: OrgAccess,
   Json(input): Json<EphemeralInput>,
 ) -> ApiResult<(StatusCode, Json<TunnelCreated>)> {
-  access.write_in(input.project_id, "project")?;
+  access.allow(input.project_id, ProjectAction::SuitesRun, "project")?;
   let list = allowlist(&input.allowlist)?;
   if list.is_empty() {
     return Err(ApiError::invalid(
@@ -407,7 +407,7 @@ fn over_quota(max: i64) -> ApiError {
 /// The tunnel, for a caller about to change it: a project admin.
 async fn manageable(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Tunnel> {
   let tunnel = load(state, access, id).await?;
-  access.require_in(tunnel.project_id, Role::Admin, "tunnel")?;
+  access.allow(tunnel.project_id, ProjectAction::TunnelsEdit, "tunnel")?;
   if tunnel.closed_at.is_some() {
     return Err(ApiError::Conflict("the tunnel's run has ended".to_owned()));
   }
@@ -528,7 +528,7 @@ async fn delete(
   if tunnel.ephemeral {
     return close(&state, &access, &tunnel).await;
   }
-  access.require_in(tunnel.project_id, Role::Admin, "tunnel")?;
+  access.allow(tunnel.project_id, ProjectAction::TunnelsEdit, "tunnel")?;
   if tunnel.checks > 0 {
     return Err(ApiError::Conflict(format!(
       "{} checks send their traffic through this tunnel; move them off it first",
@@ -567,7 +567,7 @@ async fn close(state: &AppState, access: &OrgAccess, tunnel: &Tunnel) -> ApiResu
     .is_some_and(|user| opener.created_by == Some(user) && opener.api_key_id.is_none());
   let same_key = access.actor.key_id().is_some_and(|key| opener.api_key_id == Some(key));
   if !(same_person || same_key) {
-    access.require_in(tunnel.project_id, Role::Admin, "tunnel")?;
+    access.allow(tunnel.project_id, ProjectAction::TunnelsEdit, "tunnel")?;
   }
   let mut tx = state.db.begin().await?;
   let closed = sqlx::query!(

@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use ferricheck_core::{CheckConfig, CheckKind, Role, RunPolicy, Severity};
+use ferricheck_core::{CheckConfig, CheckKind, RunPolicy, Severity};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::check_edits::record_version;
 use crate::api::locations::refuse_paused;
@@ -279,7 +280,12 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
 
 /// The project of a check in the caller's organization, once the caller is
 /// known to hold `role` in it.
-pub(crate) async fn check_project(state: &AppState, access: &OrgAccess, id: Uuid, role: Role) -> ApiResult<Uuid> {
+pub(crate) async fn check_project(
+  state: &AppState,
+  access: &OrgAccess,
+  id: Uuid,
+  action: ProjectAction,
+) -> ApiResult<Uuid> {
   let project = sqlx::query_scalar!(
     "SELECT project_id FROM checks WHERE id = $1 AND org_id = $2",
     id,
@@ -288,7 +294,7 @@ pub(crate) async fn check_project(state: &AppState, access: &OrgAccess, id: Uuid
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("check"))?;
-  access.require_in(project, role, "check")?;
+  access.allow(project, action, "check")?;
   Ok(project)
 }
 
@@ -1050,7 +1056,7 @@ pub(crate) async fn store(
   first_run: FirstRun,
 ) -> ApiResult<(Uuid, bool)> {
   let org = access.org_id;
-  access.write_in(valid.project, "project")?;
+  access.allow(valid.project, ProjectAction::ChecksEdit, "project")?;
   let owned = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
     valid.project,
@@ -1076,7 +1082,7 @@ pub(crate) async fn store(
   .fetch_optional(&mut **tx)
   .await?
   .ok_or(ApiError::NotFound("check"))?;
-  access.write_in(previous.project_id, "check")?;
+  access.allow(previous.project_id, ProjectAction::ChecksEdit, "check")?;
   if let Some(expected) = valid.version
     && expected != previous.version
   {
@@ -1148,7 +1154,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Check>)> {
-  access.write_in(input.project_id, "project")?;
+  access.allow(input.project_id, ProjectAction::ChecksEdit, "project")?;
   access.release_environment(input.environment_id)?;
   let valid = validate(&state, access.org_id, input, None).await?;
   let mut tx = state.db.begin().await?;
@@ -1176,8 +1182,8 @@ async fn update(
   Json(input): Json<CheckInput>,
 ) -> ApiResult<Json<Check>> {
   let (_, id) = path;
-  check_project(&state, &access, id, Role::Member).await?;
-  access.write_in(input.project_id, "project")?;
+  check_project(&state, &access, id, ProjectAction::ChecksEdit).await?;
+  access.allow(input.project_id, ProjectAction::ChecksEdit, "project")?;
   access.release_environment(input.environment_id)?;
   let valid = validate(&state, access.org_id, input, Some(id)).await?;
   let mut tx = state.db.begin().await?;
@@ -1206,8 +1212,8 @@ async fn delete(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  check_project(&state, &access, id, Role::Member).await?;
-  let writable = access.writable();
+  check_project(&state, &access, id, ProjectAction::ChecksEdit).await?;
+  let writable = access.allowed_in(ProjectAction::ChecksEdit);
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
     "DELETE FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3)) RETURNING name",
@@ -1260,9 +1266,9 @@ async fn run_now(
   body: Option<Json<RunNow>>,
 ) -> ApiResult<(StatusCode, Json<Queued>)> {
   let (_, id) = path;
-  check_project(&state, &access, id, Role::Member).await?;
+  check_project(&state, &access, id, ProjectAction::ChecksRun).await?;
   let wanted = body.and_then(|Json(body)| body.locations);
-  let writable = access.writable();
+  let writable = access.allowed_in(ProjectAction::ChecksRun);
   let mut tx = state.db.begin().await?;
   let kind = sqlx::query_scalar!(
     "SELECT kind FROM checks WHERE id = $1 AND org_id = $2 AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
@@ -1342,8 +1348,8 @@ async fn mute(
   Json(body): Json<Mute>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  check_project(&state, &access, id, Role::Member).await?;
-  let writable = access.writable();
+  check_project(&state, &access, id, ProjectAction::ChecksEdit).await?;
+  let writable = access.allowed_in(ProjectAction::ChecksEdit);
   let mut tx = state.db.begin().await?;
   let reason = mute_reason(body.reason.as_deref())?;
   let muted = body.until.is_some();
@@ -1392,8 +1398,9 @@ pub struct TestRequest {
   pub config: CheckConfig,
   pub location_id: Uuid,
   pub timeout_ms: Option<u32>,
-  /// Resolves secrets and variables as this project's checks would.
-  pub project_id: Option<Uuid>,
+  /// Resolves secrets and variables as this project's checks would, and
+  /// belongs to it like they do.
+  pub project_id: Uuid,
   /// And as those running in this environment of the project would.
   #[serde(default)]
   pub environment_id: Option<Uuid>,
@@ -1468,30 +1475,19 @@ async fn test_config(
   access: OrgAccess,
   Json(mut body): Json<TestRequest>,
 ) -> ApiResult<(StatusCode, Json<crate::api::types::Created>)> {
-  // Without a project the test sees only organization-wide secrets, which a
-  // caller limited to some projects is not trusted with outside them.
-  match body.project_id {
-    Some(project) => access.write_in(project, "project")?,
-    None => access.write()?,
-  }
+  access.allow(body.project_id, ProjectAction::ChecksEdit, "project")?;
   body.config.validate()?;
   validate_env(&body.env)?;
   crate::api::variables::validate_values("variables", &body.variables)?;
   if let Some(environment) = body.environment_id {
-    let project = body
-      .project_id
-      .ok_or_else(|| ApiError::invalid("environmentId", "name the project the environment belongs to"))?;
-    environment_in(&state, access.org_id, project, environment).await?;
+    environment_in(&state, access.org_id, body.project_id, environment).await?;
   }
   access.release_environment(body.environment_id)?;
   if let Some(tunnel) = body.tunnel_id {
-    let project = body
-      .project_id
-      .ok_or_else(|| ApiError::invalid("tunnelId", "name the project the tunnel belongs to"))?;
-    tunnel_in(&state, access.org_id, project, tunnel, body.config.kind()).await?;
+    tunnel_in(&state, access.org_id, body.project_id, tunnel, body.config.kind()).await?;
   }
   let scope = References {
-    project: body.project_id,
+    project: Some(body.project_id),
     environment: body.environment_id,
     variables: &body.variables,
     supplied: &body.env,
@@ -1511,7 +1507,7 @@ async fn test_config(
       location: body.location_id,
       config: &body.config,
       timeout_ms: body.timeout_ms,
-      project: body.project_id,
+      project: Some(body.project_id),
       environment: body.environment_id,
       variables: body.variables,
       draft: None,

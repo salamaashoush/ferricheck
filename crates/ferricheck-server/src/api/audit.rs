@@ -9,7 +9,6 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -18,6 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::types::{Cursor, Page, json_lines};
 use crate::auth::{Client, OrgAccess};
 use crate::error::{ApiError, ApiResult};
@@ -293,7 +293,7 @@ async fn list(
   Query(cursor): Query<Cursor>,
   Query(filter): Query<AuditFilter>,
 ) -> ApiResult<Json<Page<AuditEntry>>> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::AuditRead)?;
   let f = filter.bind()?;
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
@@ -339,7 +339,7 @@ async fn export(
   access: OrgAccess,
   Query(filter): Query<AuditFilter>,
 ) -> ApiResult<Response> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::AuditRead)?;
   let described = json!({ "actor": filter.actor, "action": filter.action, "target": filter.target,
                           "from": filter.from, "to": filter.to });
   let f = filter.bind()?;

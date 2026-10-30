@@ -13,13 +13,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use ferricheck_core::protocol::{BrowserBuild, Capabilities, MAX_LABELS, is_outdated, valid_label};
-use ferricheck_core::{BrowserName, Isolation, JobKind, Resource, Role, TlsOptions};
+use ferricheck_core::{BrowserName, Isolation, JobKind, Resource, TlsOptions};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::checks::{FirstRun, sync_schedules};
 use crate::api::runner::LOCATION_KEY_PREFIX;
@@ -501,7 +502,7 @@ async fn create(
   access: OrgAccess,
   Json(input): Json<LocationInput>,
 ) -> ApiResult<(StatusCode, Json<Location>)> {
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   if input.public && !matches!(access.actor, Actor::User { is_staff: true, .. }) {
     return Err(ApiError::Forbidden("only staff can add public locations"));
   }
@@ -633,7 +634,7 @@ async fn update(
 ) -> ApiResult<Json<Location>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   let private = owned_location(&state, &access, id).await?;
   let name = changes
     .name
@@ -897,7 +898,7 @@ async fn delete(
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
@@ -1027,7 +1028,7 @@ async fn install(
 ) -> ApiResult<Json<RunnerInstall>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, id).await?;
   Ok(Json(RunnerInstall {
     image: state.config.runner_image.clone(),
@@ -1213,7 +1214,7 @@ async fn list_runners(
 ) -> ApiResult<Json<Vec<Runner>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, id).await?;
   let runners = sqlx::query_as!(
     RunnerRow,
@@ -1269,7 +1270,7 @@ async fn get_runner(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Runner>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   Ok(Json(runner(&state, &access, id).await?))
 }
 
@@ -1300,7 +1301,7 @@ async fn create_runner(
 ) -> ApiResult<(StatusCode, Json<RunnerCreated>)> {
   let (_, location) = path;
   let location = location_id(&state.db, access.org_id, &location).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, location).await?;
   let name = required("name", &input.name, 60)?;
   let token = new_token(RUNNER_TOKEN_PREFIX);
@@ -1351,7 +1352,7 @@ async fn update_runner(
   Json(changes): Json<RunnerPatch>,
 ) -> ApiResult<Json<Runner>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   let current = runner(&state, &access, id).await?;
   if current.revoked_at.is_some() {
     return Err(ApiError::Conflict(
@@ -1421,7 +1422,7 @@ async fn remove_runner(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   let current = runner(&state, &access, id).await?;
   if current.revoked_at.is_some() {
     return Ok(StatusCode::NO_CONTENT);
@@ -1520,7 +1521,7 @@ async fn drain_runner(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Runner>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   let current = runner(&state, &access, id).await?;
   if current.revoked_at.is_some() {
     return Err(ApiError::Conflict("the runner was removed".to_owned()));
@@ -1588,7 +1589,7 @@ async fn runner_connections(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<RunnerConnections>> {
   let (_, id) = path;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   let current = runner(&state, &access, id).await?;
   let items = sqlx::query_as!(
     RunnerConnection,
@@ -1654,7 +1655,7 @@ async fn list_keys(
 ) -> ApiResult<Json<Vec<LocationKey>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, id).await?;
   Ok(Json(keys(&state, id, None).await?))
 }
@@ -1707,7 +1708,7 @@ async fn create_key(
 ) -> ApiResult<(StatusCode, Json<LocationKeyCreated>)> {
   let (_, location) = path;
   let location = location_id(&state.db, access.org_id, &location).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   if !owned_location(&state, &access, location).await? {
     return Err(ApiError::Forbidden("public locations take runners from the platform"));
   }
@@ -1794,7 +1795,7 @@ async fn revoke_key(
 ) -> ApiResult<StatusCode> {
   let (_, location, key) = path;
   let location = location_id(&state.db, access.org_id, &location).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   owned_location(&state, &access, location).await?;
   let mut tx = state.db.begin().await?;
   let name = sqlx::query_scalar!(
@@ -1956,7 +1957,7 @@ async fn queue(
 ) -> ApiResult<Json<Vec<QueueDepth>>> {
   let (_, id) = path;
   let id = location_id(&state.db, access.org_id, &id).await?;
-  access.require(Role::Admin)?;
+  access.require(OrgAction::LocationsManage)?;
   let visible = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM locations WHERE id = $1 AND id <> $3 AND deleted_at IS NULL
                       AND (org_id IS NULL OR org_id = $2)) AS "e!""#,

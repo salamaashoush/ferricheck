@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::runs::{live, read_network_log, serve_artifact, serve_entry};
 use crate::api::wait::{self, Wait};
@@ -83,9 +84,7 @@ async fn get_job(
 }
 
 async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<JobView> {
-  // A job belongs to the project of its check, of the test that named one,
-  // or of its draft; a test that named none belongs to no project, and only
-  // a caller who reaches every project sees it.
+  // A job belongs to the project of its check, its test or its draft.
   let row = sqlx::query!(
     // No joins: through left joins sqlx infers nullability from the query
     // plan, which changes with the data, and so does what it prepares.
@@ -146,21 +145,24 @@ async fn cancel(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  let writable = access.writable();
-  if writable.is_none() {
-    access.write()?;
-  }
   let mut tx = state.db.begin().await?;
-  let cancelled = sqlx::query_scalar!(
-    "UPDATE jobs SET status = 'cancelled', result = $3, payload = payload - $4::text
-     WHERE id = $1 AND org_id = $2 AND status = 'queued' AND kind = 'trial' AND draft_id IS NULL
-       AND ($5::uuid[] IS NULL OR (payload->>'projectId')::uuid = ANY($5))
-     RETURNING id",
+  let project = sqlx::query_scalar!(
+    r#"SELECT (payload->>'projectId')::uuid AS "project" FROM jobs
+       WHERE id = $1 AND org_id = $2 AND kind = 'trial' AND draft_id IS NULL FOR UPDATE"#,
     id,
     access.org_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .flatten()
+  .ok_or(ApiError::NotFound("job"))?;
+  access.allow(project, ProjectAction::ChecksRun, "job")?;
+  let cancelled = sqlx::query_scalar!(
+    "UPDATE jobs SET status = 'cancelled', result = $2, payload = payload - $3::text
+     WHERE id = $1 AND status = 'queued' RETURNING id",
+    id,
     not_run("Cancelled before a runner picked it up."),
     crate::api::checks::TRIAL_ENV,
-    writable.as_deref(),
   )
   .fetch_optional(&mut *tx)
   .await?;

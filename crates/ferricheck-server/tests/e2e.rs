@@ -1981,6 +1981,7 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
     let plane = serve(app.router.clone()).await;
     let api = token_api().await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
+    let project = app.project(&cookie, &org).await;
     let (location, token) = app.location(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(ferricheck_runner::run(
@@ -2003,10 +2004,11 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
       shutdown.clone(),
     ));
     let trial = |body: Value| {
-      let (app, cookie, org, location) = (&app, &cookie, &org, &location);
+      let (app, cookie, org, location, project) = (&app, &cookie, &org, &location, &project);
       async move {
         let mut body = body;
         body["locationId"] = json!(location);
+        body["projectId"] = json!(project);
         let created = app.post(&format!("/api/v1/orgs/{org}/checks/test"), cookie, body).await;
         assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
         let job = format!("/api/v1/orgs/{org}/jobs/{}", created.body["id"].as_str().unwrap());

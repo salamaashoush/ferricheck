@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT name AS \"name!\" FROM (\n         SELECT unnest(groups) AS name FROM sso_identities WHERE org_id = $1\n         UNION SELECT display_name FROM scim_groups WHERE org_id = $1\n         UNION SELECT group_name FROM group_roles WHERE org_id = $1\n       ) known ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "de58c9e14a77176436f57e7cc02556ecd94b2f3a70385bc1f311a9996b27dcec"
+}

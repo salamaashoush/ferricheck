@@ -32,8 +32,8 @@ pub use check::{
   NetworkPreset, PerformanceConfig, RecordType, ScriptStyle, SslConfig, TcpConfig, Viewport,
 };
 pub use model::{
-  ChannelKind, CheckKind, ErrorCause, IncidentStatus, Isolation, JobKind, Resource, RetryBackoff, Role, RunStatus,
-  RunStrategy, SessionKind, Severity, SuiteMode, Trigger,
+  ChannelKind, CheckKind, DefaultAccess, ErrorCause, IncidentStatus, Isolation, JobKind, ProjectRole, Resource,
+  RetryBackoff, Role, RunStatus, RunStrategy, SessionKind, Severity, SuiteMode, Trigger,
 };
 pub use policy::RunPolicy;
 pub use tls::TlsOptions;

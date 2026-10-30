@@ -9,6 +9,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::types::required;
 use crate::auth::OrgAccess;
@@ -192,7 +193,7 @@ async fn create_policy(
   access: OrgAccess,
   Json(input): Json<EscalationPolicyInput>,
 ) -> ApiResult<(StatusCode, Json<EscalationPolicy>)> {
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let (name, steps) = validate(&state, access.org_id, input).await?;
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
@@ -227,7 +228,7 @@ async fn update_policy(
   Json(input): Json<EscalationPolicyInput>,
 ) -> ApiResult<Json<EscalationPolicy>> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let (name, steps) = validate(&state, access.org_id, input).await?;
   let mut tx = state.db.begin().await?;
   let updated = sqlx::query!(
@@ -262,7 +263,7 @@ async fn delete_policy(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, id) = path;
-  access.write()?;
+  access.require(OrgAction::AlertsEdit)?;
   let mut tx = state.db.begin().await?;
   let deleted = sqlx::query!(
     "DELETE FROM escalation_policies WHERE id = $1 AND org_id = $2",

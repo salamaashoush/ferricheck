@@ -8,13 +8,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use ferricheck_core::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::{audit, confirm};
 use crate::auth::{Actor, OrgAccess};
 use crate::engine::visual::{self as engine, Decision, MergedBaseline, ReviewOutcome, Reviewer, VisualSettings};
@@ -525,7 +525,7 @@ async fn review(
     return Err(ApiError::NotFound("comparison"));
   }
   for item in &items {
-    access.require_in(item.project_id, Role::Member, "comparison")?;
+    access.allow(item.project_id, ProjectAction::VisualReview, "comparison")?;
     if let Some(reason) = engine::refusal(item, request.decision) {
       return Err(ApiError::Unprocessable(reason));
     }
@@ -693,7 +693,7 @@ async fn merge_baselines(
   Json(request): Json<MergeRequest>,
 ) -> ApiResult<Json<MergeOutcome>> {
   let project = project_of(&state, &access, &request.project).await?;
-  access.require_in(project, Role::Member, "project")?;
+  access.allow(project, ProjectAction::VisualReview, "project")?;
   let branch = request.branch.trim().to_owned();
   if branch.is_empty() || branch.len() > 255 {
     return Err(ApiError::invalid("branch", "the branch to merge"));
@@ -796,7 +796,7 @@ async fn put_settings(
   Json(body): Json<VisualSettings>,
 ) -> ApiResult<Json<VisualSettings>> {
   let (_, id) = path;
-  access.require_in(id, Role::Admin, "project")?;
+  access.allow(id, ProjectAction::ProjectEdit, "project")?;
   let branch = body.branch.trim().to_owned();
   if branch.is_empty() || branch.len() > 255 || branch.contains(char::is_whitespace) {
     return Err(ApiError::invalid("branch", "a branch name such as main"));

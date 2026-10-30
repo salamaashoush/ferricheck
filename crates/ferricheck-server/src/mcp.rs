@@ -365,8 +365,9 @@ pub struct TestCheck {
   pub definition: CheckConfigValue,
   /// Where it runs: a location id from `list_locations`.
   pub location_id: String,
-  /// Resolves `{{NAME}}` secrets and variables as this project's checks would.
-  pub project_id: Option<String>,
+  /// The project it belongs to, from `list_projects`; resolves `{{NAME}}`
+  /// secrets and variables as that project's checks would.
+  pub project_id: String,
   /// And as its checks in this environment would; from `list_environments`.
   pub environment_id: Option<String>,
   pub timeout_ms: Option<u32>,
@@ -1389,7 +1390,7 @@ impl Mcp {
           ));
         }
         body["locationId"] = Value::from(p.location_id);
-        body["projectId"] = p.project_id.map_or(Value::Null, Value::from);
+        body["projectId"] = Value::from(p.project_id);
         body["environmentId"] = p.environment_id.map_or(Value::Null, Value::from);
         body["timeoutMs"] = p.timeout_ms.map_or(Value::Null, Value::from);
         body["env"] = p

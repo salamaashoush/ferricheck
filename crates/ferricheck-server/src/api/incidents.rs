@@ -10,6 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::{OrgAction, ProjectAction};
 use crate::api::audit;
 use crate::api::checks::check_project;
 use crate::api::types::{Cursor, Page, non_empty, required};
@@ -94,7 +95,7 @@ async fn list(
          AND ($4::uuid IS NULL OR i.check_id = $4)
          AND ($5::text IS NULL OR i.severity = $5)
          AND ($6::uuid IS NULL OR i.assignee_id = $6)
-         AND ($8::uuid[] IS NULL OR c.project_id = ANY($8))
+         AND ($8::uuid[] IS NULL OR c.project_id = ANY($8) OR (i.check_id IS NULL AND $9))
        ORDER BY i.id DESC LIMIT $7"#,
     access.org_id,
     cursor.before(),
@@ -104,6 +105,7 @@ async fn list(
     filter.assignee,
     limit + 1,
     access.visible(),
+    access.org_wide(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -132,10 +134,9 @@ pub struct IncidentDetail {
   pub events: Vec<IncidentEvent>,
 }
 
-/// Whether the caller holds `role` over the incident: in its check's
-/// project, or across the organization for one that names no check, which
-/// a caller limited to some projects does not see.
-async fn allowed(state: &AppState, access: &OrgAccess, id: Uuid, role: Role) -> ApiResult<()> {
+/// Whether the caller may respond to the incident: in its check's project,
+/// or, for one that names no check, as a member of the organization.
+async fn allowed(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<()> {
   let row = sqlx::query!(
     r#"SELECT c.project_id AS "project_id?" FROM incidents i LEFT JOIN checks c ON c.id = i.check_id
        WHERE i.id = $1 AND i.org_id = $2"#,
@@ -146,9 +147,11 @@ async fn allowed(state: &AppState, access: &OrgAccess, id: Uuid, role: Role) -> 
   .await?
   .ok_or(ApiError::NotFound("incident"))?;
   match row.project_id {
-    Some(project) => access.require_in(project, role, "incident"),
-    None if access.restricted() => Err(ApiError::NotFound("incident")),
-    None => access.require(role),
+    Some(project) => access.allow(project, ProjectAction::IncidentsRespond, "incident"),
+    // An incident no check raised belongs to no project, so a guest does
+    // not reach it.
+    None if access.role == Role::Guest => Err(ApiError::NotFound("incident")),
+    None => access.require(OrgAction::IncidentsOpen),
   }
 }
 
@@ -167,10 +170,12 @@ async fn load(state: &AppState, access: &OrgAccess, id: Uuid) -> ApiResult<Incid
        LEFT JOIN checks c ON c.id = i.check_id
        LEFT JOIN users ack ON ack.id = i.acknowledged_by
        LEFT JOIN users assignee ON assignee.id = i.assignee_id
-       WHERE i.id = $1 AND i.org_id = $2 AND ($3::uuid[] IS NULL OR c.project_id = ANY($3))"#,
+       WHERE i.id = $1 AND i.org_id = $2
+         AND ($3::uuid[] IS NULL OR c.project_id = ANY($3) OR (i.check_id IS NULL AND $4))"#,
     id,
     access.org_id,
     access.visible(),
+    access.org_wide(),
   )
   .fetch_optional(&state.db)
   .await?
@@ -234,14 +239,14 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<IncidentDetail>)> {
   match input.check_id {
     Some(check) => {
-      check_project(&state, &access, check, Role::Member)
+      check_project(&state, &access, check, ProjectAction::IncidentsRespond)
         .await
         .map_err(|error| match error {
           ApiError::NotFound(_) => ApiError::invalid("checkId", "unknown check"),
           other => other,
         })?;
     },
-    None => access.write()?,
+    None => access.require(OrgAction::IncidentsOpen)?,
   }
   let title = required("title", &input.title, 200)?;
   let note = input.note.as_deref().map(str::trim).unwrap_or_default();
@@ -359,7 +364,7 @@ async fn update(
   Json(change): Json<IncidentUpdate>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  allowed(&state, &access, id, Role::Member).await?;
+  allowed(&state, &access, id).await?;
   let title = change
     .title
     .as_deref()
@@ -441,7 +446,7 @@ async fn acknowledge(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  allowed(&state, &access, id, Role::Member).await?;
+  allowed(&state, &access, id).await?;
   let mut tx = state.db.begin().await?;
   let check = sqlx::query_scalar!(
     r#"UPDATE incidents SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $3
@@ -493,7 +498,7 @@ async fn resolve(
   body: Option<Json<ResolveRequest>>,
 ) -> ApiResult<Json<IncidentDetail>> {
   let (_, id) = path;
-  allowed(&state, &access, id, Role::Member).await?;
+  allowed(&state, &access, id).await?;
   let note = body
     .and_then(|Json(body)| body.note)
     .map(|note| note.trim().to_owned())
@@ -561,7 +566,7 @@ async fn comment(
   Json(body): Json<CommentRequest>,
 ) -> ApiResult<(StatusCode, Json<IncidentEvent>)> {
   let (_, id) = path;
-  allowed(&state, &access, id, Role::Member).await?;
+  allowed(&state, &access, id).await?;
   let text = non_empty("comment", &body.body, 5000)?;
   let mut tx = state.db.begin().await?;
   let exists = sqlx::query_scalar!(

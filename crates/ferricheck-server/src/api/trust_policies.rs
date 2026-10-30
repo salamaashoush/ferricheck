@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::types::required;
 use crate::auth::{API_KEY_PREFIX, Client, OrgAccess};
@@ -147,7 +148,8 @@ pub struct TrustPolicies {
   pub grantable_scopes: Vec<Scope>,
 }
 
-async fn project_of(state: &AppState, access: &OrgAccess, project: Uuid, role: Role) -> ApiResult<()> {
+/// The project, which the caller reaches and, to change its trust, edits.
+async fn project_of(state: &AppState, access: &OrgAccess, project: Uuid, edit: bool) -> ApiResult<()> {
   let found = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2) AS "e!""#,
     project,
@@ -158,7 +160,11 @@ async fn project_of(state: &AppState, access: &OrgAccess, project: Uuid, role: R
   if !found {
     return Err(ApiError::NotFound("project"));
   }
-  access.require_in(project, role, "project")
+  if edit {
+    access.allow(project, ProjectAction::ProjectEdit, "project")
+  } else {
+    access.read_in(project, "project").map(|_| ())
+  }
 }
 
 async fn policies(state: &AppState, project: Uuid, only: Option<Uuid>) -> ApiResult<Vec<TrustPolicy>> {
@@ -186,7 +192,7 @@ async fn list_trust_policies(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<Json<TrustPolicies>> {
   let (_, project) = path;
-  project_of(&state, &access, project, Role::Viewer).await?;
+  project_of(&state, &access, project, false).await?;
   Ok(Json(TrustPolicies {
     policies: policies(&state, project, None).await?,
     presets: CiProvider::ALL
@@ -326,7 +332,8 @@ async fn validate(state: &AppState, access: &OrgAccess, project: Uuid, input: &T
     return Err(ApiError::invalid("scopes", format!("a CI token cannot hold `{scope}`")));
   }
   let held = Scopes::of(&input.scopes);
-  if !Scopes::for_role(access.project_role(project).unwrap_or(Role::Viewer)).contains(held) {
+  let role = access.role_in(project).map_or(Role::Guest, Role::from);
+  if !Scopes::for_role(role).contains(held) {
     return Err(ApiError::Forbidden("a trust policy cannot grant more than you hold"));
   }
   let environments: Vec<Uuid> = input
@@ -393,7 +400,7 @@ async fn create_trust_policy(
   Json(input): Json<TrustPolicyInput>,
 ) -> ApiResult<(StatusCode, Json<TrustPolicy>)> {
   let (_, project) = path;
-  project_of(&state, &access, project, Role::Admin).await?;
+  project_of(&state, &access, project, true).await?;
   let valid = validate(&state, &access, project, &input).await?;
   let mut tx = state.db.begin().await?;
   let id = sqlx::query_scalar!(
@@ -442,7 +449,7 @@ async fn update_trust_policy(
   Json(input): Json<TrustPolicyInput>,
 ) -> ApiResult<Json<TrustPolicy>> {
   let (_, project, id) = path;
-  project_of(&state, &access, project, Role::Admin).await?;
+  project_of(&state, &access, project, true).await?;
   let valid = validate(&state, &access, project, &input).await?;
   let mut tx = state.db.begin().await?;
   let before = sqlx::query!(
@@ -514,7 +521,7 @@ async fn delete_trust_policy(
   Path(path): Path<(String, Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, project, id) = path;
-  project_of(&state, &access, project, Role::Admin).await?;
+  project_of(&state, &access, project, true).await?;
   let mut tx = state.db.begin().await?;
   let revoked = sqlx::query_scalar!(
     r#"WITH revoked AS (
@@ -759,18 +766,15 @@ async fn mint(
   let name: String = format!("CI {}: {label}", policy.name).chars().take(80).collect();
   let mut tx = state.db.begin().await?;
   let key = sqlx::query!(
-    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, expires_at, scopes, project_ids, trust_policy_id,
-                           oidc_claims)
-     VALUES ($1, $2, $3, $4, $5, now() + make_interval(mins => $6), $7, $8, $9, $10)
+    "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, expires_at, scopes, trust_policy_id, oidc_claims)
+     VALUES ($1, $2, $3, $4, 'guest', now() + make_interval(mins => $5), $6, $7, $8)
      RETURNING id, expires_at AS \"expires_at!\"",
     org,
     name,
     token.chars().take(10).collect::<String>(),
     hash_token(&token),
-    held.role().as_str(),
     i32::try_from(TOKEN_MINUTES).unwrap_or(60),
     &policy.scopes,
-    &[policy.project_id],
     policy.id,
     Value::Object(claims.clone()),
   )

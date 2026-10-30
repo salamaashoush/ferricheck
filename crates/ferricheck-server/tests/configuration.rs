@@ -189,11 +189,18 @@ async fn checks_read_each_name_from_the_most_specific_scope(pool: PgPool) {
       ("TEAM", "checkout", false),
     ])
   );
+  let other = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects"),
+      &cookie,
+      json!({ "name": "Other" }),
+    )
+    .await;
   let orphan = app
     .post(
       &format!("{checks}/test"),
       &cookie,
-      json!({ "kind": "http", "locationId": location, "environmentId": staging,
+      json!({ "kind": "http", "locationId": location, "projectId": other.body["id"], "environmentId": staging,
               "config": { "url": "https://example.com" } }),
     )
     .await;
@@ -522,7 +529,7 @@ async fn environments_in_use_are_kept_and_moves_leave_them_behind(pool: PgPool) 
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn restricted_members_reach_only_their_projects_values(pool: PgPool) {
+async fn guests_reach_only_their_projects_values(pool: PgPool) {
   let app = TestApp::new(pool);
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
   let alpha = app.project(&owner, &org).await;
@@ -554,14 +561,14 @@ async fn restricted_members_reach_only_their_projects_values(pool: PgPool) {
   )
   .await;
 
-  let (pat, pat_id) = join(&app, &org, "pat@example.com", "member").await;
-  let membership = format!("{base}/members/{pat_id}/projects");
+  let (pat, pat_id) = join(&app, &org, "pat@example.com", "guest").await;
+  let membership = format!("{base}/projects/{alpha}/members");
   let restrict = |role: &str| {
     app.request(
       Method::PUT,
       &membership,
       Some(&owner),
-      Some(json!({ "projects": [{ "projectId": alpha, "role": role }] })),
+      Some(json!({ "userId": pat_id, "role": role })),
     )
   };
   assert_eq!(restrict("member").await.status, StatusCode::NO_CONTENT);
@@ -580,7 +587,7 @@ async fn restricted_members_reach_only_their_projects_values(pool: PgPool) {
   assert_eq!(listed.body[0]["projectId"], json!(alpha));
 
   // A member of the project reads its values but changes none; another
-  // project is unknown; the organization's are for unrestricted admins.
+  // project is unknown; the organization's are for its admins.
   let variables_path = format!("{base}/variables");
   let write = |body: Value| app.post(&variables_path, &pat, body);
   let refused = write(json!({ "name": "X", "value": "1", "projectId": alpha })).await;
