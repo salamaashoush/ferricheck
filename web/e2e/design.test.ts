@@ -101,7 +101,7 @@ test("a name another record holds is refused under the name field", async ({ pag
   await expect(name).toHaveAttribute("aria-invalid", "true");
   await expect(name).toBeFocused();
   await expect(dialog.getByRole("alert")).toHaveText(
-    "Another project's name already makes the slug `storefront`; choose another name.",
+    'Another project\'s name already makes the slug "storefront"; choose another name.',
   );
   await expect(dialog.getByText("Project not created")).toHaveCount(0);
 

@@ -170,7 +170,7 @@ async fn create(
   .map_err(|error| match body.slug {
     Some(_) => ApiError::from(error),
     None => ApiError::from(error).derived("slug", "name", || {
-      "another project's name makes the same slug; choose another name".to_owned()
+      format!("another project's name already makes the slug \"{slug}\"; choose another name")
     }),
   })?;
   if let Some(user) = access.actor.user_id() {
