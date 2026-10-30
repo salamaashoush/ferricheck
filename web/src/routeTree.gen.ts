@@ -119,6 +119,7 @@ import { Route as AppOrgSuitesRunIdDetailSplatRouteImport } from './routes/_app/
 import { Route as AppOrgSuitesRunIdDetailUnitsRouteImport } from './routes/_app/$org/suites/$runId/_detail/units'
 import { Route as AppOrgSettingsLocationsLocationIdDetailIndexRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/index'
 import { Route as AppOrgSettingsLocationsLocationIdDetailSplatRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/$'
+import { Route as AppOrgSettingsLocationsLocationIdDetailKeysRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/keys'
 import { Route as AppOrgSettingsLocationsLocationIdDetailQueueRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/queue'
 import { Route as AppOrgSettingsLocationsLocationIdDetailRunnersRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/runners'
 import { Route as AppOrgSettingsLocationsLocationIdDetailScalingRouteImport } from './routes/_app/$org/settings/locations/$locationId/_detail/scaling'
@@ -717,6 +718,12 @@ const AppOrgSettingsLocationsLocationIdDetailSplatRoute =
     path: '/$',
     getParentRoute: () => AppOrgSettingsLocationsLocationIdDetailRouteRoute,
   } as any)
+const AppOrgSettingsLocationsLocationIdDetailKeysRoute =
+  AppOrgSettingsLocationsLocationIdDetailKeysRouteImport.update({
+    id: '/keys',
+    path: '/keys',
+    getParentRoute: () => AppOrgSettingsLocationsLocationIdDetailRouteRoute,
+  } as any)
 const AppOrgSettingsLocationsLocationIdDetailQueueRoute =
   AppOrgSettingsLocationsLocationIdDetailQueueRouteImport.update({
     id: '/queue',
@@ -904,6 +911,7 @@ export interface FileRoutesByFullPath {
   '/$org/suites/$runId/': typeof AppOrgSuitesRunIdDetailIndexRoute
   '/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   '/$org/settings/locations/$locationId/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
+  '/$org/settings/locations/$locationId/keys': typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   '/$org/settings/locations/$locationId/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   '/$org/settings/locations/$locationId/runners': typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   '/$org/settings/locations/$locationId/scaling': typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
@@ -1001,6 +1009,7 @@ export interface FileRoutesByTo {
   '/$org/settings/projects/$projectId': typeof AppOrgSettingsProjectsProjectIdIndexRoute
   '/$org/settings/tunnels/$tunnelId': typeof AppOrgSettingsTunnelsTunnelIdIndexRoute
   '/$org/settings/locations/$locationId/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
+  '/$org/settings/locations/$locationId/keys': typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   '/$org/settings/locations/$locationId/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   '/$org/settings/locations/$locationId/runners': typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   '/$org/settings/locations/$locationId/scaling': typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
@@ -1125,6 +1134,7 @@ export interface FileRoutesById {
   '/_app/$org/suites/$runId/_detail/': typeof AppOrgSuitesRunIdDetailIndexRoute
   '/_app/$org/settings/locations/$locationId/runners/$runnerId': typeof AppOrgSettingsLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   '/_app/$org/settings/locations/$locationId/_detail/$': typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
+  '/_app/$org/settings/locations/$locationId/_detail/keys': typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   '/_app/$org/settings/locations/$locationId/_detail/queue': typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   '/_app/$org/settings/locations/$locationId/_detail/runners': typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   '/_app/$org/settings/locations/$locationId/_detail/scaling': typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
@@ -1246,6 +1256,7 @@ export interface FileRouteTypes {
     | '/$org/suites/$runId/'
     | '/$org/settings/locations/$locationId/runners/$runnerId'
     | '/$org/settings/locations/$locationId/$'
+    | '/$org/settings/locations/$locationId/keys'
     | '/$org/settings/locations/$locationId/queue'
     | '/$org/settings/locations/$locationId/runners'
     | '/$org/settings/locations/$locationId/scaling'
@@ -1343,6 +1354,7 @@ export interface FileRouteTypes {
     | '/$org/settings/projects/$projectId'
     | '/$org/settings/tunnels/$tunnelId'
     | '/$org/settings/locations/$locationId/$'
+    | '/$org/settings/locations/$locationId/keys'
     | '/$org/settings/locations/$locationId/queue'
     | '/$org/settings/locations/$locationId/runners'
     | '/$org/settings/locations/$locationId/scaling'
@@ -1466,6 +1478,7 @@ export interface FileRouteTypes {
     | '/_app/$org/suites/$runId/_detail/'
     | '/_app/$org/settings/locations/$locationId/runners/$runnerId'
     | '/_app/$org/settings/locations/$locationId/_detail/$'
+    | '/_app/$org/settings/locations/$locationId/_detail/keys'
     | '/_app/$org/settings/locations/$locationId/_detail/queue'
     | '/_app/$org/settings/locations/$locationId/_detail/runners'
     | '/_app/$org/settings/locations/$locationId/_detail/scaling'
@@ -2260,6 +2273,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdDetailSplatRouteImport
       parentRoute: typeof AppOrgSettingsLocationsLocationIdDetailRouteRoute
     }
+    '/_app/$org/settings/locations/$locationId/_detail/keys': {
+      id: '/_app/$org/settings/locations/$locationId/_detail/keys'
+      path: '/keys'
+      fullPath: '/$org/settings/locations/$locationId/keys'
+      preLoaderRoute: typeof AppOrgSettingsLocationsLocationIdDetailKeysRouteImport
+      parentRoute: typeof AppOrgSettingsLocationsLocationIdDetailRouteRoute
+    }
     '/_app/$org/settings/locations/$locationId/_detail/queue': {
       id: '/_app/$org/settings/locations/$locationId/_detail/queue'
       path: '/queue'
@@ -2523,6 +2543,7 @@ const AppOrgSessionsRouteRouteWithChildren =
 
 interface AppOrgSettingsLocationsLocationIdDetailRouteRouteChildren {
   AppOrgSettingsLocationsLocationIdDetailSplatRoute: typeof AppOrgSettingsLocationsLocationIdDetailSplatRoute
+  AppOrgSettingsLocationsLocationIdDetailKeysRoute: typeof AppOrgSettingsLocationsLocationIdDetailKeysRoute
   AppOrgSettingsLocationsLocationIdDetailQueueRoute: typeof AppOrgSettingsLocationsLocationIdDetailQueueRoute
   AppOrgSettingsLocationsLocationIdDetailRunnersRoute: typeof AppOrgSettingsLocationsLocationIdDetailRunnersRoute
   AppOrgSettingsLocationsLocationIdDetailScalingRoute: typeof AppOrgSettingsLocationsLocationIdDetailScalingRoute
@@ -2534,6 +2555,8 @@ const AppOrgSettingsLocationsLocationIdDetailRouteRouteChildren: AppOrgSettingsL
   {
     AppOrgSettingsLocationsLocationIdDetailSplatRoute:
       AppOrgSettingsLocationsLocationIdDetailSplatRoute,
+    AppOrgSettingsLocationsLocationIdDetailKeysRoute:
+      AppOrgSettingsLocationsLocationIdDetailKeysRoute,
     AppOrgSettingsLocationsLocationIdDetailQueueRoute:
       AppOrgSettingsLocationsLocationIdDetailQueueRoute,
     AppOrgSettingsLocationsLocationIdDetailRunnersRoute:

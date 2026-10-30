@@ -202,6 +202,13 @@ function LocationDetail() {
             hidden: !location.private,
           },
           {
+            label: "Keys",
+            to: "/$org/settings/locations/$locationId/keys",
+            params,
+            count: location.keys,
+            hidden: !location.private || !admin,
+          },
+          {
             label: "Queue",
             to: "/$org/settings/locations/$locationId/queue",
             params,

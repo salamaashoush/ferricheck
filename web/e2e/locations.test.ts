@@ -182,14 +182,16 @@ test("a location is not deleted while a check runs only there, then is", async (
   await expect(page.getByText("No private locations yet")).toBeVisible();
 });
 
-test("keys are created and revoked from the Runners tab, their runners removed with them", async ({ page }) => {
+test("keys are created and revoked on their own tab, their runners removed with them", async ({ page }) => {
   const org = await signUp(page, "Keys");
   const location = await newLocation(page, org, "Staging VPC");
-  await open(page, `/${org}/settings/locations/${location}/runners`);
-  const keysCard = page.getByRole("region", { name: "Keys" });
-  await expect(keysCard.getByText("No keys.")).toBeVisible();
+  const base = `/${org}/settings/locations/${location}`;
+  await open(page, `${base}/keys`);
+  const tabs = page.getByRole("navigation", { name: "Location" });
+  await expect(tabs.getByRole("link", { name: /^Keys/ })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("No keys yet")).toBeVisible();
 
-  await keysCard.getByRole("button", { name: "Create key" }).click();
+  await page.getByRole("button", { name: "Create key" }).first().click();
   const dialog = page.getByRole("dialog", { name: "Create a key" });
   await dialog.getByLabel("Name").fill("k8s-prod");
   await dialog.getByLabel("Labels").fill("gpu");
@@ -198,14 +200,17 @@ test("keys are created and revoked from the Runners tab, their runners removed w
   const key = ((await reveal.locator("pre").textContent()) ?? "").trim();
   expect(key).toMatch(/^fcl_/);
   await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
-  const keyTable = keysCard.getByRole("table", { name: "Keys" });
+  const keyTable = page.getByRole("table", { name: "Keys" });
   const keyRow = keyTable.getByRole("row", { name: /k8s-prod/ });
-  await expect(keyRow.getByText(`…${key.slice(-4)}`)).toBeVisible();
+  await expect(keyRow.getByText(`fcl_…${key.slice(-4)}`)).toBeVisible();
   await expect(keyRow.getByText("gpu")).toBeVisible();
+  await expect(keyRow.getByRole("cell", { name: "Never", exact: true }).first()).toBeVisible();
+  await expect(tabs.getByRole("link", { name: /^Keys/ })).toContainText("1");
 
   // More runners for the same deployment: the page offers the key it has.
-  await open(page, `/${org}/settings/locations/${location}/runners/new`);
+  await open(page, `${base}/runners/new`);
   await expect(page.getByRole("radio", { name: /Use a key you already have/ })).toBeChecked();
+  await expect(page.locator("#key-existing")).toContainText(`k8s-prod · fcl_…${key.slice(-4)} · never used`);
   await expect(
     page.getByRole("tabpanel").getByText('FERRICHECK_LOCATION_KEY="$FERRICHECK_LOCATION_KEY"'),
   ).toBeVisible();
@@ -213,11 +218,11 @@ test("keys are created and revoked from the Runners tab, their runners removed w
   const session = await join(page, key, "pod-1");
   await expect(page.getByText("pod-1 connected")).toBeVisible();
 
-  await open(page, `/${org}/settings/locations/${location}/runners`);
-  const runners = page.getByRole("table", { name: "Runners" });
-  const runnerRow = runners.getByRole("row", { name: /pod-1/ });
+  await open(page, `${base}/runners`);
+  const runnerRow = page.getByRole("table", { name: "Runners" }).getByRole("row", { name: /pod-1/ });
   await expect(runnerRow.getByText("Online")).toBeVisible();
   await expect(runnerRow.getByText("k8s-prod")).toBeVisible();
+  await tabs.getByRole("link", { name: /^Keys/ }).click();
   await expect(keyRow.getByRole("cell", { name: "1", exact: true })).toBeVisible();
 
   // A leak: revoking removes the runners that joined with it, by default.
@@ -227,7 +232,8 @@ test("keys are created and revoked from the Runners tab, their runners removed w
   await expect(confirm.getByRole("checkbox", { name: "Also remove the 1 runner that joined with it" })).toBeChecked();
   await confirm.getByRole("button", { name: "Revoke key" }).click();
   await expect(page.getByText("Key k8s-prod revoked and its runners removed")).toBeVisible();
-  await expect(keysCard.getByText("No keys.")).toBeVisible();
+  await expect(page.getByText("No keys yet")).toBeVisible();
+  await tabs.getByRole("link", { name: /^Runners/ }).click();
   await expect(runnerRow.getByText("Removed")).toBeVisible();
 
   const refused = await page.request.post(`${apiUrl}/runner/v1/heartbeat`, {

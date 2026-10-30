@@ -69,6 +69,15 @@ export function LocationHint({ locations }: { locations: Location[] }) {
   );
 }
 
+/** A location key as it can be shown after it was made: its prefix and last four characters. */
+export function keySuffix(key: { lastFour: string }): string {
+  return `fcl_…${key.lastFour}`;
+}
+
+export function keyExpired(key: { expiresAt?: string | null }): boolean {
+  return Boolean(key.expiresAt && new Date(key.expiresAt).getTime() <= Date.now());
+}
+
 /** "2 of 16", or None when nothing is online to run anything. */
 export function load(busy: number, total: number): string {
   return total > 0 ? `${busy} of ${total}` : "None";

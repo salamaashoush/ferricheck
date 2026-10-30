@@ -109,6 +109,8 @@ pub struct Location {
   /// Runners not removed, online or not: one per process for runners that
   /// joined with a key.
   pub runners_total: i64,
+  /// Location keys runners can join with, not revoked.
+  pub keys: i64,
   /// Jobs waiting for a runner right now.
   pub queued: i64,
   /// Jobs the online runners run at once, and how many they are running.
@@ -234,6 +236,7 @@ struct LocationRow {
   private: bool,
   runners_online: i64,
   runners_total: i64,
+  keys: i64,
   queued: i64,
   slots: i64,
   in_flight: i64,
@@ -296,6 +299,7 @@ impl From<LocationRow> for Location {
       attention,
       runners_online: row.runners_online,
       runners_total: row.runners_total,
+      keys: row.keys,
       queued: row.queued,
       slots: row.slots,
       in_flight: row.in_flight,
@@ -325,6 +329,7 @@ async fn locations(state: &AppState, org: Uuid, only: Option<Uuid>, deleted: boo
     LocationRow,
     r#"SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS "private!",
               coalesce(h.online, 0) AS "runners_online!", coalesce(h.total, 0) AS "runners_total!",
+              (SELECT count(*) FROM location_keys k WHERE k.location_id = l.id AND k.revoked_at IS NULL) AS "keys!",
               (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'
                  AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS "queued!",
               coalesce(h.slots, 0) AS "slots!", coalesce(h.in_flight, 0) AS "in_flight!", h.last_seen_at,

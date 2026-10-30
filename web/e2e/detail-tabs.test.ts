@@ -120,6 +120,7 @@ test("a location's tabs are routes with the location's header kept across them",
   for (const [name, path] of [
     [/^Checks/, base],
     [/^Runners/, `${base}/runners`],
+    [/^Keys/, `${base}/keys`],
     [/^Queue/, `${base}/queue`],
     [/^Scaling/, `${base}/scaling`],
     [/^Settings/, `${base}/settings`],

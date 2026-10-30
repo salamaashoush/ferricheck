@@ -1,6 +1,7 @@
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const dateTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 const time = new Intl.DateTimeFormat("en", { timeStyle: "short" });
+const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 const compact = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const precise = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -30,6 +31,11 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 
 export function when(iso: string | null | undefined): string {
   return iso ? dateTime.format(new Date(iso)) : "—";
+}
+
+/** "Oct 29, 2026": a day, for what is decided to the day, such as an expiry. */
+export function day(iso: string): string {
+  return date.format(new Date(iso));
 }
 
 /** "Oct 29, 1:35 PM": a time in a log row, where the year is this one. */

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS \"private!\",\n              coalesce(h.online, 0) AS \"runners_online!\", coalesce(h.total, 0) AS \"runners_total!\",\n              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'\n                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS \"queued!\",\n              coalesce(h.slots, 0) AS \"slots!\", coalesce(h.in_flight, 0) AS \"in_flight!\", h.last_seen_at,\n              coalesce(h.versions, '{}') AS \"online_versions!\", l.tls, l.offline_alert_minutes, l.offline_alerted_at,\n              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS \"desired_minimum!\",\n              l.isolation, l.paused_at, l.deleted_at, l.created_at,\n              EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)\n                OR EXISTS (SELECT 1 FROM location_keys k WHERE k.location_id = l.id AND k.last_used_at IS NOT NULL)\n                AS \"ever_connected!\",\n              coalesce(c.checks, 0) AS \"checks!\", coalesce(c.exclusive, 0) AS \"exclusive_checks!\"\n       FROM locations l\n       LEFT JOIN LATERAL (\n         SELECT count(*) FILTER (WHERE r.online) AS online,\n                count(*) AS total,\n                sum(r.slots) FILTER (WHERE r.online)::bigint AS slots,\n                sum(r.in_flight) FILTER (WHERE r.online)::bigint AS in_flight,\n                max(r.last_seen_at) AS last_seen_at,\n                array_agg(r.version) FILTER (WHERE r.online AND r.version IS NOT NULL) AS versions\n         FROM (SELECT r.*, r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL AS online\n               FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL) r\n       ) h ON true\n       LEFT JOIN LATERAL (\n         SELECT count(*) AS checks,\n                count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM check_locations o\n                                                   WHERE o.check_id = cl.check_id AND o.location_id <> l.id)) AS exclusive\n         FROM check_locations cl JOIN checks ch ON ch.id = cl.check_id\n         WHERE cl.location_id = l.id AND ch.org_id = $1\n       ) c ON true\n       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)\n         AND (l.deleted_at IS NULL OR $4)\n       ORDER BY l.org_id NULLS FIRST, l.name",
+  "query": "SELECT l.id, l.slug, l.name, l.region, l.org_id IS NOT NULL AS \"private!\",\n              coalesce(h.online, 0) AS \"runners_online!\", coalesce(h.total, 0) AS \"runners_total!\",\n              (SELECT count(*) FROM location_keys k WHERE k.location_id = l.id AND k.revoked_at IS NULL) AS \"keys!\",\n              (SELECT count(*) FROM jobs j WHERE j.location_id = l.id AND j.status = 'queued'\n                 AND (l.org_id IS NOT NULL OR j.org_id = $1)) AS \"queued!\",\n              coalesce(h.slots, 0) AS \"slots!\", coalesce(h.in_flight, 0) AS \"in_flight!\", h.last_seen_at,\n              coalesce(h.versions, '{}') AS \"online_versions!\", l.tls, l.offline_alert_minutes, l.offline_alerted_at,\n              l.minimum_schedule, pool_desired_minimum(l.minimum_schedule, now()) AS \"desired_minimum!\",\n              l.isolation, l.paused_at, l.deleted_at, l.created_at,\n              EXISTS (SELECT 1 FROM runners r WHERE r.location_id = l.id AND r.last_seen_at IS NOT NULL)\n                OR EXISTS (SELECT 1 FROM location_keys k WHERE k.location_id = l.id AND k.last_used_at IS NOT NULL)\n                AS \"ever_connected!\",\n              coalesce(c.checks, 0) AS \"checks!\", coalesce(c.exclusive, 0) AS \"exclusive_checks!\"\n       FROM locations l\n       LEFT JOIN LATERAL (\n         SELECT count(*) FILTER (WHERE r.online) AS online,\n                count(*) AS total,\n                sum(r.slots) FILTER (WHERE r.online)::bigint AS slots,\n                sum(r.in_flight) FILTER (WHERE r.online)::bigint AS in_flight,\n                max(r.last_seen_at) AS last_seen_at,\n                array_agg(r.version) FILTER (WHERE r.online AND r.version IS NOT NULL) AS versions\n         FROM (SELECT r.*, r.last_seen_at > now() - interval '2 minutes' AND r.goodbye_at IS NULL AS online\n               FROM runners r WHERE r.location_id = l.id AND r.revoked_at IS NULL) r\n       ) h ON true\n       LEFT JOIN LATERAL (\n         SELECT count(*) AS checks,\n                count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM check_locations o\n                                                   WHERE o.check_id = cl.check_id AND o.location_id <> l.id)) AS exclusive\n         FROM check_locations cl JOIN checks ch ON ch.id = cl.check_id\n         WHERE cl.location_id = l.id AND ch.org_id = $1\n       ) c ON true\n       WHERE (l.org_id IS NULL OR l.org_id = $1) AND l.id <> $2 AND ($3::uuid IS NULL OR l.id = $3)\n         AND (l.deleted_at IS NULL OR $4)\n       ORDER BY l.org_id NULLS FIRST, l.name",
   "describe": {
     "columns": [
       {
@@ -67,36 +67,42 @@
       },
       {
         "ordinal": 7,
-        "name": "queued!",
+        "name": "keys!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 8,
-        "name": "slots!",
+        "name": "queued!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 9,
-        "name": "in_flight!",
+        "name": "slots!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 10,
+        "name": "in_flight!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
         "name": "last_seen_at",
         "type_info": "Timestamptz",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "online_versions!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "tls",
         "type_info": "Jsonb",
         "origin": {
@@ -107,7 +113,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "offline_alert_minutes",
         "type_info": "Int4",
         "origin": {
@@ -118,7 +124,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "offline_alerted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -129,7 +135,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "minimum_schedule",
         "type_info": "Jsonb",
         "origin": {
@@ -140,13 +146,13 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "desired_minimum!",
         "type_info": "Int4",
         "origin": "Expression"
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "isolation",
         "type_info": "Text",
         "origin": {
@@ -157,7 +163,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "paused_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -168,7 +174,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "deleted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -179,7 +185,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -190,19 +196,19 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "ever_connected!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "exclusive_checks!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -229,6 +235,7 @@
       null,
       null,
       null,
+      null,
       false,
       true,
       true,
@@ -243,5 +250,5 @@
       null
     ]
   },
-  "hash": "c55ce2172fe7aedda873cb48bf4b961f9153d82aaac48d27ba1fae2dcfffbcf4"
+  "hash": "d54b1591382fd655103a28a5bc803ef326c973ae552ac47dd30874e9c31fc34e"
 }

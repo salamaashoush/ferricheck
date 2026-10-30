@@ -51,7 +51,7 @@
 | `FERRICHECK_RECORDING_MAX_MINUTES`, `FERRICHECK_RECORDING_IDLE_SECONDS` | How long a recording may run (default 15 minutes), and how long any browser session may go unused unless it asks for another (default 300 seconds) |
 
 Runners take `FERRICHECK_URL`, `FERRICHECK_LOCATION_KEY` (from the location's
-Runners page; `FERRICHECK_RUNNER_TOKEN` for a runner added by hand before
+Keys tab; `FERRICHECK_RUNNER_TOKEN` for a runner added by hand before
 keys), `FERRICHECK_RUNNER_NAME`, `FERRICHECK_RUNNER_WORK_DIR`,
 `FERRICHECK_RUNNER_CONCURRENCY`, `FERRICHECK_RUNNER_BROWSERS`,
 `FERRICHECK_RUNNER_LABELS`, `FERRICHECK_ALLOW_PRIVATE_TARGETS`,
@@ -103,9 +103,9 @@ control plane, over HTTPS, so nothing needs to be opened inbound.
    that registered and stay offline for 7 days are removed
    (`FERRICHECK_RUNNER_PRUNE_DAYS` on the control plane).
 3. Rotate a key without stopping anything: create a second key on the
-   Runners tab, roll it out, then revoke the first. Revoking always stops
-   new registrations; "Also remove the runners that joined with it", on by
-   default, ends their sessions too, which a leaked key calls for. A
+   location's Keys tab, roll it out, then revoke the first. Revoking always
+   stops new registrations; "Also remove the runners that joined with it",
+   on by default, ends their sessions too, which a leaked key calls for. A
    removed runner is told `410 Gone` and its process exits; whatever
    restarts it registers again only with a key that still works.
 4. Stop a runner gracefully with SIGTERM: it finishes its jobs (for up to

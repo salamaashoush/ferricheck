@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import { keys, locationInstallQuery, locationKeysQuery, locationQuery, orgQuery, runnersQuery } from "#/api/queries";
 import type { Location, LocationKey, Runner } from "#/api/queries";
-import { InstallTabs, installCommands, plural } from "#/components/app/locations";
+import { InstallTabs, installCommands, keyExpired, keySuffix, plural } from "#/components/app/locations";
 import type { InstallOptions } from "#/components/app/locations";
 import { PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
@@ -21,7 +21,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
-import { ago } from "#/lib/format";
+import { ago, day } from "#/lib/format";
 
 export const Route = createFileRoute("/_app/$org/settings/locations/$locationId/runners/new")({
   loader: ({ context, params }) =>
@@ -47,7 +47,14 @@ function nextKeyName(location: Location, existing: LocationKey[]): string {
 }
 
 function keyLabel(key: LocationKey): string {
-  return `${key.name} · ends in ${key.lastFour} · ${key.lastUsedAt ? `last used ${ago(key.lastUsedAt)}` : "never used"}`;
+  return [
+    key.name,
+    keySuffix(key),
+    key.lastUsedAt ? `last used ${ago(key.lastUsedAt)}` : "never used",
+    key.expiresAt && (keyExpired(key) ? "expired" : `expires ${day(key.expiresAt)}`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**

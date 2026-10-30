@@ -142,7 +142,7 @@ plan's size; the run says which file was not kept and why.
 
 | Capability | Where it is set | API | Test |
 |---|---|---|---|
-| A runner per process, joined with a location key | Location, Runners, Keys; `FERRICHECK_LOCATION_KEY` on the runner | `POST .../locations/{id}/keys`, then `POST /runner/v1/register` | `e2e.rs` `every_runner_process_with_a_key_is_a_runner_of_its_own`, `locations.rs` `every_process_with_a_key_registers_as_a_runner_of_its_own`, `web/e2e/locations.test.ts` |
+| A runner per process, joined with a location key | Location, Keys; `FERRICHECK_LOCATION_KEY` on the runner | `POST .../locations/{id}/keys`, then `POST /runner/v1/register` | `e2e.rs` `every_runner_process_with_a_key_is_a_runner_of_its_own`, `locations.rs` `every_process_with_a_key_registers_as_a_runner_of_its_own`, `web/e2e/locations.test.ts` |
 | Labels every runner of a key carries | Keys, Create key, Labels | `labels` on the key | `locations.rs` `every_process_with_a_key_registers_as_a_runner_of_its_own` |
 | A runner that finishes its jobs and stops | Runner menu, Drain and stop | `POST .../runners/{id}/drain` | `e2e.rs` `a_drained_runner_finishes_its_job_and_stops` |
 | A runner added by hand before keys | none (the API, deprecated) | `POST .../locations/{id}/runners` | `e2e.rs` `every_runner_process_with_a_key_is_a_runner_of_its_own` |

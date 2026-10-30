@@ -136,6 +136,7 @@ Settings
   Locations                       /settings/locations
     <location>                    /settings/locations/$locationId            Checks tab
       Runners                     /settings/locations/$locationId/runners
+      Keys                        /settings/locations/$locationId/keys
       Queue                       /settings/locations/$locationId/queue
       Scaling                     /settings/locations/$locationId/scaling
       Settings                    /settings/locations/$locationId/settings
@@ -159,16 +160,18 @@ Settings
   with no runner shows one empty state in place of the numbers. Tabs:
   Checks, the default (the checks that run here, marking those that run
   nowhere else); Runners (removed ones last, each with the key it joined
-  with and a menu to rename, pause or resume, drain and stop, and remove,
-  then the Keys card: create a key in a dialog that reveals it once,
-  revoke one with "also remove the runners that joined with it" checked);
-  Queue (the waiting work by what it needs);
+  with and a menu to rename, pause or resume, drain and stop, and remove);
+  Keys (each key as `fcl_…` and its last four characters, its labels,
+  runners, last use and expiry; Create key opens a dialog that reveals the
+  new key once, and Revoke asks with "also remove the runners that joined
+  with it" checked); Queue (the waiting work by what it needs);
   Scaling (the autoscaler signal with its URL for KEDA, and the warm floor
   with its time zone and windows); Settings (name and region with the ID
   read-only, isolation, the offline alert and TLS defaults). Pause and
   delete act on the whole location, so they sit in the header's menu on
   every tab; delete shows the checks that block it instead of a confirm
-  button. Shared locations have no Runners, Scaling or Settings.
+  button. Shared locations have no Runners, Keys, Scaling or Settings,
+  and Keys and Queue are for owners and admins.
 - **A runner** is a detail page too: status, hostname, version, platform,
   the key it joined with and connection time; pause and a menu to rename,
   drain and stop, and remove; the one condition (removed, draining,
@@ -221,7 +224,7 @@ answers; `410 Gone` with the reason for a removed runner, a revoked key's
 runners and a deleted location's; and `POST /runner/v1/goodbye`.
 
 `Location` gains `status`, `attention`, `checks`, `exclusiveChecks`,
-`pausedAt`, `createdAt` and `deletedAt`; `Runner` gains `status`,
+`keys`, `pausedAt`, `createdAt` and `deletedAt`; `Runner` gains `status`,
 `locationId`, `hostname`, `registered`, `keyId`, `keyName`, `connectedAt`,
 `pausedAt`, `drainAt` and `revokedAt`. All additive. Deleting a location
 changed meaning: it is soft and refused while a check runs only there,

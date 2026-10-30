@@ -16598,6 +16598,7 @@
           "attention",
           "runnersOnline",
           "runnersTotal",
+          "keys",
           "queued",
           "slots",
           "inFlight",
@@ -16645,6 +16646,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Runners not removed, online or not: one per process for runners that\njoined with a key."
+          },
+          "keys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Location keys runners can join with, not revoked."
           },
           "queued": {
             "type": "integer",

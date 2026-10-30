@@ -46,6 +46,7 @@ const TONE: Record<string, Tone> = {
   critical: "bad",
   investigating: "bad",
   missing: "bad",
+  expired: "bad",
   rejected: "bad",
   approved: "ok",
   new: "info",

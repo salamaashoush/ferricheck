@@ -804,6 +804,7 @@ async fn every_process_with_a_key_registers_as_a_runner_of_its_own(pool: PgPool)
     "two processes and the runner added by hand"
   );
   assert_eq!(location["runnersOnline"], 2);
+  assert_eq!(location["keys"], 1);
   let keys = p.keys().await;
   assert_eq!(keys[0]["runners"], 2);
   assert!(keys[0]["lastUsedAt"].is_string());

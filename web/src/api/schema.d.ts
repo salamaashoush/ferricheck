@@ -5696,6 +5696,11 @@ export interface components {
             runnersTotal: number;
             /**
              * Format: int64
+             * @description Location keys runners can join with, not revoked.
+             */
+            keys: number;
+            /**
+             * Format: int64
              * @description Jobs waiting for a runner right now.
              */
             queued: number;
