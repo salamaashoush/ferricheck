@@ -118,6 +118,7 @@ fn capabilities() -> Capabilities {
     labels: Vec::new(),
     isolation: Isolation::default(),
     tunnels: true,
+    plain_scripts: true,
   }
 }
 

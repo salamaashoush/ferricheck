@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.kind, j.attempt, j.delivery, j.trigger,\n              j.retry_of, j.judged_location_id, j.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls,\n              j.tunnel_id, t.name AS \"tunnel_name?\",\n              coalesce((SELECT (r.capabilities->>'tunnels')::boolean FROM runners r WHERE r.id = j.runner_id), false)\n                AS \"runner_tunnels!\"\n       FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN tunnels t ON t.id = j.tunnel_id AND t.closed_at IS NULL\n       LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id\n       LEFT JOIN org_observability ob ON ob.org_id = j.org_id\n       WHERE j.id = ANY($1)\n       ORDER BY j.id",
+  "query": "SELECT j.id, j.org_id, j.check_id, j.location_id, j.runner_id, j.kind, j.attempt, j.delivery, j.trigger,\n              j.retry_of, j.judged_location_id, j.payload,\n              c.kind AS \"check_kind?\", c.config AS \"config?\", c.timeout_ms AS \"timeout_ms?\", c.degraded_ms,\n              c.project_id AS \"project_id?\", c.environment_id, c.variables AS \"variables?\",\n              cs.kept_failures AS \"kept_failures?\",\n              extract(epoch FROM now() - cs.last_kept_failure_at)::bigint AS since_kept_failure,\n              extract(epoch FROM now() - cs.last_baseline_at)::bigint AS since_baseline,\n              coalesce(ob.trace_propagation, true) AS \"trace_propagation!\", ob.trace_state AS \"trace_state?\",\n              o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls,\n              j.tunnel_id, t.name AS \"tunnel_name?\",\n              coalesce((SELECT (r.capabilities->>'tunnels')::boolean FROM runners r WHERE r.id = j.runner_id), false)\n                AS \"runner_tunnels!\",\n              coalesce((SELECT (r.capabilities->>'plainScripts')::boolean FROM runners r WHERE r.id = j.runner_id),\n                       false) AS \"runner_plain_scripts!\"\n       FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id\n       LEFT JOIN checks c ON c.id = j.check_id\n       LEFT JOIN tunnels t ON t.id = j.tunnel_id AND t.closed_at IS NULL\n       LEFT JOIN capture_state cs ON cs.check_id = j.check_id AND cs.location_id = j.location_id\n       LEFT JOIN org_observability ob ON ob.org_id = j.org_id\n       WHERE j.id = ANY($1)\n       ORDER BY j.id",
   "describe": {
     "columns": [
       {
@@ -334,6 +334,12 @@
         "name": "runner_tunnels!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 32,
+        "name": "runner_plain_scripts!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -373,8 +379,9 @@
       false,
       true,
       false,
+      null,
       null
     ]
   },
-  "hash": "f0c86021f714aec645bef72f096f5d931c1add6586b9b627dd4197d96d39fce3"
+  "hash": "0ffb148eb5aaefd603f72325c0733acd2d38c2bbb5936b32a200c4f32c91e7fe"
 }

@@ -417,3 +417,55 @@ async fn the_control_plane_ends_what_its_runner_did_not(pool: PgPool) {
   let connect = app.post(&format!("{base}/{id}/connect"), &acme.cookie, json!({})).await;
   assert_eq!(connect.status, StatusCode::CONFLICT, "{}", connect.body);
 }
+
+/// A recording asks for a plain script, unless the runner that hosts it is
+/// from before plain scripts: that one records a test file, as it always
+/// did, and the recording says so, so the check made from it runs.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_recording_is_written_in_the_style_its_runner_records(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let acme = org(&app, "salama@example.com", "Acme").await;
+  let recordings = format!("/api/v1/orgs/{}/recordings", acme.slug);
+  let mut styles = Vec::new();
+  for plain_scripts in [false, true] {
+    advertise(&app, &acme.runner, 4).await;
+    let created = app
+      .post(
+        &recordings,
+        &acme.cookie,
+        json!({ "projectId": acme.project, "locationId": acme.location, "url": "https://example.com/" }),
+      )
+      .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["style"], "script", "{}", created.body);
+    let id = created.body["id"].as_str().unwrap().to_owned();
+    let claimed = app
+      .post(
+        "/runner/v1/claim",
+        &acme.runner,
+        json!({ "capacity": 1, "waitMs": 0, "version": "test", "protocol": 2, "capabilities": {
+          "kinds": ["session"], "browsers": [{ "name": "chromium", "version": "1.0" }], "browsersProbed": true,
+          "os": "linux", "arch": "x86_64", "labels": [], "isolation": "process", "plainScripts": plain_scripts,
+          "slots": { "cpu": { "total": 8, "free": 8 }, "browser": { "total": 4, "free": 4 } } } }),
+      )
+      .await;
+    assert_eq!(claimed.status, StatusCode::OK, "{}", claimed.body);
+    let offer = &claimed.body["offers"][0];
+    let job = offer["id"].as_str().unwrap();
+    let token = offer["token"].as_str().unwrap();
+    let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), token, json!({})).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    let recording = app.get(&format!("{recordings}/{id}"), &acme.cookie).await;
+    styles.push((started.body["task"]["style"].clone(), recording.body["style"].clone()));
+    sqlx::query("UPDATE browser_sessions SET status = 'cancelled' WHERE id = $1::uuid")
+      .bind(&id)
+      .execute(&app.state.db)
+      .await
+      .unwrap();
+  }
+  assert_eq!(
+    styles,
+    [(json!("test"), json!("test")), (json!("script"), json!("script"))],
+    "{styles:?}"
+  );
+}

@@ -206,6 +206,7 @@ impl Runner {
         Isolation::Process
       },
       tunnels: true,
+      plain_scripts: true,
     }
   }
 }

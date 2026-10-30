@@ -1251,3 +1251,43 @@ async fn runners_of_the_first_protocol_keep_working(pool: PgPool) {
     .await;
   assert_eq!(reported.status, StatusCode::NO_CONTENT, "{}", reported.body);
 }
+
+/// A runner from before plain scripts would run one as a test file and
+/// fail the check for declaring no tests; it is told to upgrade instead,
+/// as a platform error, and a current runner gets the script.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn plain_scripts_go_only_to_runners_that_run_them(pool: PgPool) {
+  let p = place(pool).await;
+  let app = &p.app;
+  let plain = json!({ "kind": "browser",
+                      "config": { "script": "await page.goto('https://example.com/');", "style": "script" } });
+  let job = trial(app, p.org, p.location, plain.clone(), None).await;
+  let offers = claim(app, &p.runner, &capabilities(&["chromium"], &[], 2, 1)).await;
+  let token = token_for(&offers, job);
+  let refused = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
+  assert_ne!(refused.status, StatusCode::OK, "{}", refused.body);
+  let (state, platform, result): (String, bool, Value) =
+    sqlx::query_as("SELECT status, platform_error, result FROM jobs WHERE id = $1")
+      .bind(job)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert_eq!((state.as_str(), platform), ("cancelled", true), "{result}");
+  assert_eq!(result["cause"], "platform", "{result}");
+  assert!(
+    result["error"]
+      .as_str()
+      .unwrap()
+      .contains("too old to run one; upgrade it"),
+    "{result}"
+  );
+
+  let job = trial(app, p.org, p.location, plain, None).await;
+  let mut current = capabilities(&["chromium"], &[], 2, 1);
+  current["plainScripts"] = json!(true);
+  let offers = claim(app, &p.runner, &current).await;
+  let token = token_for(&offers, job);
+  let started = app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
+  assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+  assert_eq!(started.body["task"]["config"]["style"], "script", "{}", started.body);
+}

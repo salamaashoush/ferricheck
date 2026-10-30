@@ -18,7 +18,8 @@ use ferricheck_core::protocol::{
 use ferricheck_core::session::SessionEnd;
 use ferricheck_core::tunnel::JobTunnel;
 use ferricheck_core::{
-  BrowserName, CheckConfig, CheckKind, ErrorCause, Isolation, JobKind, Resource, TlsOptions, TraceContext, Trigger,
+  BrowserName, CheckConfig, CheckKind, ErrorCause, Isolation, JobKind, Resource, ScriptStyle, TlsOptions, TraceContext,
+  Trigger,
 };
 use futures::StreamExt as _;
 use rand::RngExt as _;
@@ -397,6 +398,7 @@ fn first_protocol_capabilities(capacity: u32) -> Capabilities {
     labels: Vec::new(),
     isolation: Isolation::Process,
     tunnels: false,
+    plain_scripts: false,
   }
 }
 
@@ -743,6 +745,7 @@ struct Claimed {
   tunnel_id: Option<Uuid>,
   tunnel_name: Option<String>,
   runner_tunnels: bool,
+  runner_plain_scripts: bool,
 }
 
 /// What a runner needs to run each of `ids`, read as the job starts. A job
@@ -764,7 +767,9 @@ async fn build_all(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Job>> {
               o.trace_capture, o.video_capture, j.browser_session_id, j.suite_unit_id, l.tls AS location_tls,
               j.tunnel_id, t.name AS "tunnel_name?",
               coalesce((SELECT (r.capabilities->>'tunnels')::boolean FROM runners r WHERE r.id = j.runner_id), false)
-                AS "runner_tunnels!"
+                AS "runner_tunnels!",
+              coalesce((SELECT (r.capabilities->>'plainScripts')::boolean FROM runners r WHERE r.id = j.runner_id),
+                       false) AS "runner_plain_scripts!"
        FROM jobs j JOIN organizations o ON o.id = j.org_id JOIN locations l ON l.id = j.location_id
        LEFT JOIN checks c ON c.id = j.check_id
        LEFT JOIN tunnels t ON t.id = j.tunnel_id AND t.closed_at IS NULL
@@ -975,10 +980,40 @@ fn tunnel_for(row: &Claimed) -> anyhow::Result<Option<JobTunnel>> {
   Ok(Some(JobTunnel { id, name }))
 }
 
+/// A plain script a runner from before plain scripts would run as a test
+/// file, and fail as one that declares no tests: such a check is not handed
+/// to it, and a recording it hosts writes a test file, as it always did.
+async fn styled_for(state: &AppState, row: &Claimed, task: &mut Task) -> anyhow::Result<()> {
+  if row.runner_plain_scripts {
+    return Ok(());
+  }
+  match task {
+    Task::Check { spec } => {
+      if let CheckConfig::Browser(config) = &spec.config
+        && config.style == ScriptStyle::Script
+      {
+        anyhow::bail!("it is a plain script, and the runner that took it is too old to run one; upgrade it");
+      }
+    },
+    Task::Session(session) if session.recorder && session.style == ScriptStyle::Script => {
+      session.style = ScriptStyle::Test;
+      sqlx::query!(
+        "UPDATE browser_sessions SET script_style = 'test' WHERE id = $1",
+        session.session_id
+      )
+      .execute(&state.db)
+      .await?;
+    },
+    _ => {},
+  }
+  Ok(())
+}
+
 async fn build_job(state: &AppState, row: &Claimed, location_tls: &TlsOptions) -> anyhow::Result<Job> {
   let kind: JobKind = row.kind.parse()?;
   let tunnel = tunnel_for(row)?;
   let (mut task, values) = task_for(state, kind, row).await?;
+  styled_for(state, row, &mut task).await?;
   // A private location's CA bundle and client certificate fill in what the
   // check leaves unset, before values are chosen, so the ones they name
   // travel with the job.

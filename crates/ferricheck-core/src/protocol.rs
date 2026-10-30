@@ -153,6 +153,11 @@ pub struct Capabilities {
   /// A runner from before tunnels is never handed a job that names one.
   #[serde(default)]
   pub tunnels: bool,
+  /// Whether it runs a browser check written as a plain script and asks
+  /// the recorder for one. A runner from before plain scripts runs every
+  /// script as a test file.
+  #[serde(default)]
+  pub plain_scripts: bool,
 }
 
 impl Capabilities {
