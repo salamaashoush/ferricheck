@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { signUp } from "./support";
 
 test("sign up, sign out and sign back in", async ({ page }) => {

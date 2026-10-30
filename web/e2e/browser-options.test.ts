@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 test("a browser check is throttled to a slow network and CPU", async ({ page }) => {

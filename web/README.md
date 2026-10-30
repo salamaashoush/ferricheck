@@ -36,6 +36,12 @@ are reused; otherwise `ferridriver.config.ts` starts them.
   and with no control plane already answering, the run stops before writing
   anything. `DATABASE_URL` is deliberately not read: a developer's `.env`
   sets it for their own server.
+- Specs take `test` and `expect` from `e2e/support.ts`, whose `test`
+  deletes every organization `signUp` made once the spec ends. Runs share
+  the database and the embedded runner's two browser slots, so a check a
+  spec left scheduled would run on every later stack, and a new control
+  plane queues all of them at once. A database that earlier runs filled
+  that way is best recreated before the next run.
 
 ```bash
 FERRICHECK_E2E_DATABASE_URL=postgres://ferricheck:ferricheck@localhost:5440/ferricheck \

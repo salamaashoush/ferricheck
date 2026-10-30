@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 const SPEC = `import { test, expect } from '@ferridriver/test';

@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { apiHost, apiUrl, open, signUp, unique } from "./support";
 
 test("a failing check opens an incident that can be acknowledged", async ({ page }) => {

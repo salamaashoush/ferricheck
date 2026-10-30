@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp, unique } from "./support";
 
 test("an alert channel is edited without its secret leaving the server", async ({ page }) => {

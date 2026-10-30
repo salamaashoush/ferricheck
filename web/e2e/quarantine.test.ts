@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { apiHost, apiUrl, signUp } from "./support";
 
 test("a muted check says who muted it and why", async ({ page }) => {

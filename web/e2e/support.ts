@@ -1,8 +1,8 @@
-import { expect } from "@ferridriver/test";
+import { test as base, expect } from "@ferridriver/test";
 import type { Page } from "@ferridriver/test";
-import { apiUrl } from "./stack";
+import { apiUrl, webUrl } from "./stack";
 
-export { apiUrl };
+export { apiUrl, expect };
 /** The control plane's host and port, which names a check made from its address. */
 export const apiHost = new URL(apiUrl).host;
 
@@ -25,6 +25,32 @@ export function unique() {
   return `${Date.now()}${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`;
 }
 
+const signedUp: string[] = [];
+
+/**
+ * Every spec runs through this `test`, which deletes the organizations it
+ * signed up once it ends, pass or fail. Every run shares one database and
+ * the embedded runner's two browser slots: a check left scheduled there
+ * runs on every later stack, and a new control plane queues them all at
+ * once, which held `local`'s browser slots for over a minute at the start
+ * of each run.
+ */
+export const test = base.extend<{ cleanUp: void }>({
+  cleanUp: [
+    async ({ page }, use) => {
+      await use(undefined);
+      for (const org of signedUp.splice(0)) {
+        // A spec that signed out or deleted the organization itself is
+        // refused here, and has nothing left running.
+        await page.request
+          .delete(`/api/v1/orgs/${org}`, { headers: { origin: new URL(webUrl).origin } })
+          .catch(() => undefined);
+      }
+    },
+    { auto: true },
+  ],
+});
+
 /** A fresh account and organization per test, so specs never share state. */
 export async function signUp(page: Page, org: string) {
   const id = unique();
@@ -37,5 +63,7 @@ export async function signUp(page: Page, org: string) {
   // The signup page's own subtitle mentions monitoring a first site, so wait
   // for something only the new organization's overview has.
   await expect(page.getByLabel("Address to monitor")).toBeVisible();
-  return new URL(page.url()).pathname.split("/")[1];
+  const slug = new URL(page.url()).pathname.split("/")[1]!;
+  signedUp.push(slug);
+  return slug;
 }

@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 test("a check reads its environment's variables over its project's", async ({ page }) => {

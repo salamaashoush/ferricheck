@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, ready, signUp } from "./support";
 
 test("a project trusts CI id tokens through a policy it can edit and delete", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { apiUrl, open, signUp } from "./support";
 
 const SCRIPT = `import { test, expect } from '@ferridriver/test';

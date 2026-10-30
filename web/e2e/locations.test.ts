@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import type { Page } from "@ferridriver/test";
 import { apiUrl, open, ready, signUp } from "./support";
 

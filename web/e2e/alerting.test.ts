@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 test("an incident opened by hand is owned, raised and resolved with a note", async ({ page }) => {

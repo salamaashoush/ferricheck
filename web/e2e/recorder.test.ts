@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 test("a recording made in the browser becomes a check that passes", async ({ page }) => {

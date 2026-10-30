@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 /** The steps alone, as someone pastes them from elsewhere: no import, no test(). */

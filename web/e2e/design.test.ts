@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { apiUrl, open, ready, signUp, unique } from "./support";
 
 test("settings replace the main navigation, and its Settings title leads back", async ({ page }) => {

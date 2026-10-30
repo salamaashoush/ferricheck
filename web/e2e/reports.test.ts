@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { apiHost, apiUrl, open, signUp } from "./support";
 
 test("the reports page shows each check's availability and exports it", async ({ page }) => {

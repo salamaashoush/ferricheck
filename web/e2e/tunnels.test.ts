@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { open, signUp } from "./support";
 
 test("a tunnel is created, edited and rotated, and a check that uses it keeps it from being deleted", async ({

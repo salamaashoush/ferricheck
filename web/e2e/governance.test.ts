@@ -1,4 +1,4 @@
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import { apiUrl, open, signUp } from "./support";
 
 test("a Jira channel is added and the audit log finds it by what changed", async ({ page }) => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { test, expect } from "@ferridriver/test";
+import { test, expect } from "./support";
 import type { Page } from "@ferridriver/test";
 import { open, signUp } from "./support";
 
