@@ -35,6 +35,9 @@ pub struct Remote {
   /// The token an id token was exchanged for, shared by clones.
   #[arg(skip)]
   exchanged: Arc<tokio::sync::Mutex<Option<String>>>,
+  /// Warnings the control plane gave, each printed once.
+  #[arg(skip)]
+  warned: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -75,6 +78,9 @@ impl std::fmt::Display for ApiFailure {
 }
 
 impl std::error::Error for ApiFailure {}
+
+/// The control plane's warnings about a request that still succeeded.
+const WARNING_HEADER: &str = "ferricheck-warning";
 
 /// Attempts at a keyed request: the key makes a retry safe.
 const ATTEMPTS: u32 = 4;
@@ -196,6 +202,7 @@ impl Remote {
       if self.reexchange(status, &mut fresh) {
         continue;
       }
+      self.warn(response.headers());
       break (status, response.text().await.context("reading the answer")?);
     };
     if !status.is_success() {
@@ -219,6 +226,22 @@ impl Remote {
       }
       tokio::time::sleep(Duration::from_secs(1 << (attempt - 1))).await;
       attempt += 1;
+    }
+  }
+
+  /// Prints what the control plane warns about, such as a project named by
+  /// a slug it had before, once per invocation, on stderr so `--output
+  /// json` stays one document.
+  fn warn(&self, headers: &reqwest::header::HeaderMap) {
+    let Ok(mut warned) = self.warned.lock() else {
+      return;
+    };
+    for value in headers.get_all(WARNING_HEADER) {
+      if let Ok(text) = value.to_str()
+        && warned.insert(text.to_owned())
+      {
+        eprintln!("Warning: {text}");
+      }
     }
   }
 
@@ -280,6 +303,7 @@ impl Remote {
       .map_err(anyhow::Error::from)
       .context("reaching the control plane")?;
     let status = response.status();
+    self.warn(response.headers());
     let text = response.text().await.context("reading the answer")?;
     // A proxy in front of the control plane may answer an error in HTML.
     let answer: Value = match serde_json::from_str(&text) {

@@ -9,7 +9,7 @@ use anyhow::Context;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::output::{Failure, Output, table};
+use crate::output::{CONFIRMATION_EXIT, Failure, Output, table};
 use crate::remote::Remote;
 
 /// The declaration a directory names its project in.
@@ -126,16 +126,75 @@ enum ProjectsCommand {
   ferricheck projects create Storefront
   ferricheck projects create 'Payments API' --slug payments --description 'Card and wallet checkout'")]
   Create(CreateArgs),
-  /// Rename a project, give it a new slug, or change its description. A
-  /// new slug changes every URL, deploy file and CI job that names it.
+  /// Rename a project, give it a new slug, or change its description. The
+  /// old slug stays the project's: URLs, deploy files and CI jobs naming it
+  /// keep working, with a warning, until an admin releases it in the web
+  /// app's project settings.
   #[command(after_help = "Examples:
   ferricheck projects rename storefront --name 'Online store'
   ferricheck projects rename storefront --slug store")]
   Rename(RenameArgs),
+  /// Archive a project: its checks pause, nothing in it runs, deploys and
+  /// its tunnels and CI trust policies are refused, and every page reads
+  /// only. Its history stays.
+  #[command(after_help = "Examples:
+  ferricheck projects archive storefront")]
+  Archive(OneProject),
+  /// Bring an archived project back, resuming the checks archiving paused.
+  #[command(after_help = "Examples:
+  ferricheck projects unarchive storefront")]
+  Unarchive(OneProject),
+  /// Delete a project. It can be restored for 30 days, then it is purged
+  /// with its runs and artifacts. Without --yes, prints what goes and
+  /// changes nothing.
+  #[command(after_help = "Examples:
+  ferricheck projects delete storefront
+  ferricheck projects delete storefront --yes")]
+  Delete(DeleteArgs),
+  /// Restore a deleted project, by its slug or id; `projects list
+  /// --deleted` lists them. One whose slug another project took since
+  /// needs --slug.
+  #[command(after_help = "Examples:
+  ferricheck projects restore storefront
+  ferricheck projects restore storefront --slug storefront-old")]
+  Restore(RestoreArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct OneProject {
+  /// The project's slug.
+  project: String,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct DeleteArgs {
+  /// The project's slug.
+  project: String,
+  /// Delete it; without this, print what deleting it takes and stop.
+  #[arg(long)]
+  yes: bool,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct RestoreArgs {
+  /// The deleted project's slug or id.
+  project: String,
+  /// The slug to come back under, when another project took its own.
+  #[arg(long)]
+  slug: Option<String>,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
 struct ListArgs {
+  /// The deleted projects these credentials may restore, instead.
+  #[arg(long)]
+  deleted: bool,
   #[command(flatten)]
   remote: Remote,
 }
@@ -181,10 +240,15 @@ struct RenameArgs {
 
 pub async fn run(args: ProjectsArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
+    ProjectsCommand::List(args) if args.deleted => list_deleted(&args.remote, out).await,
     ProjectsCommand::List(args) => list(&args.remote, out).await,
     ProjectsCommand::Show(args) => show(args, out).await,
     ProjectsCommand::Create(args) => create(args, out).await,
     ProjectsCommand::Rename(args) => rename(args, out).await,
+    ProjectsCommand::Archive(args) => archive(args, true, out).await,
+    ProjectsCommand::Unarchive(args) => archive(args, false, out).await,
+    ProjectsCommand::Delete(args) => delete(args, out).await,
+    ProjectsCommand::Restore(args) => restore(args, out).await,
   }
 }
 
@@ -203,9 +267,15 @@ async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
     .into_iter()
     .flatten()
     .map(|project| {
+      let status = if project["archivedAt"].is_string() {
+        "archived".to_owned()
+      } else {
+        text(&project["status"])
+      };
       vec![
         text(&project["slug"]),
         text(&project["name"]),
+        status,
         text(&project["role"]),
         count(project, "checks"),
         count(project, "failingChecks"),
@@ -217,7 +287,7 @@ async fn list(remote: &Remote, out: Output) -> anyhow::Result<Value> {
     out.line("These credentials reach no project.");
   } else {
     out.line(table(
-      &["SLUG", "NAME", "ROLE", "CHECKS", "FAILING", "INCIDENTS"],
+      &["SLUG", "NAME", "STATUS", "ROLE", "CHECKS", "FAILING", "INCIDENTS"],
       &rows,
     ));
   }
@@ -235,6 +305,22 @@ fn describe(project: &Value, out: Output) {
     format!("{} ({})", text(&project["name"]), text(&project["slug"])),
     text(&project["url"]),
   ];
+  if let Some(at) = project["archivedAt"].as_str() {
+    let by = project["archivedBy"]
+      .as_str()
+      .map(|by| format!(" by {by}"))
+      .unwrap_or_default();
+    lines.push(format!("Archived{by} on {at}: nothing in it runs or changes."));
+  }
+  let aliases: Vec<&str> = project["aliases"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|alias| alias["slug"].as_str())
+    .collect();
+  if !aliases.is_empty() {
+    lines.push(format!("Also answers to: {}.", aliases.join(", ")));
+  }
   if let Some(description) = project["description"].as_str().filter(|d| !d.is_empty()) {
     lines.push(description.to_owned());
   }
@@ -277,10 +363,144 @@ async fn rename(args: RenameArgs, out: Output) -> anyhow::Result<Value> {
   let slug = text(&project["slug"]);
   if slug != args.project {
     out.line(format!(
-      "{} is now {slug}. Update FERRICHECK_PROJECT, --project and {DECLARATION} files that name {}.",
+      "{} is now {slug}. {} keeps working, with a warning, until an admin releases it; update \
+       FERRICHECK_PROJECT, --project and {DECLARATION} files that name it.",
       args.project, args.project
     ));
   }
+  describe(&project, out);
+  Ok(project)
+}
+
+async fn archive(args: OneProject, archive: bool, out: Output) -> anyhow::Result<Value> {
+  let action = if archive { "archive" } else { "unarchive" };
+  let project = args
+    .remote
+    .send(Method::POST, &path(&args.project, action), Some(&json!({})))
+    .await?;
+  out.line(if archive {
+    format!(
+      "Archived {}: its checks are paused and nothing in it runs.",
+      text(&project["slug"])
+    )
+  } else {
+    format!(
+      "Brought {} back: the checks archiving paused run again.",
+      text(&project["slug"])
+    )
+  });
+  Ok(project)
+}
+
+async fn delete(args: DeleteArgs, out: Output) -> anyhow::Result<Value> {
+  if !args.yes {
+    let impact = args
+      .remote
+      .send(Method::GET, &path(&args.project, "impact"), None)
+      .await?;
+    let n = |field: &str| impact[field].as_i64().unwrap_or(0);
+    out.line(format!(
+      "Deleting {} takes {} checks with {} runs and {} incidents, {} suite runs, {} sessions and recordings, \
+       {} environments, {} values, {} tunnels, {} browser files and {} baselines.",
+      args.project,
+      n("checks"),
+      n("runs"),
+      n("incidents"),
+      n("suiteRuns"),
+      n("sessions") + n("recordings"),
+      n("environments"),
+      n("values"),
+      n("tunnels"),
+      n("browserFiles"),
+      n("baselines"),
+    ));
+    for component in impact["statusPageComponents"].as_array().into_iter().flatten() {
+      out.line(format!(
+        "- {} disappears from the status page {}",
+        text(&component["name"]),
+        text(&component["statusPage"])
+      ));
+    }
+    for person in impact["people"].as_array().into_iter().flatten() {
+      out.line(format!("- {} reaches no other project", text(&person["email"])));
+    }
+    for key in impact["keys"].as_array().into_iter().flatten() {
+      out.line(format!("- API key {} reaches no other project", text(&key["name"])));
+    }
+    out.line(format!(
+      "It can be restored for {} days. Nothing was changed.",
+      n("restoreDays")
+    ));
+    return Err(
+      Failure {
+        exit: CONFIRMATION_EXIT,
+        ..Failure::new(
+          "confirmation_required",
+          format!("run ferricheck projects delete {} --yes to delete it", args.project),
+        )
+        .with_data(json!({ "status": "confirmation_required", "plan": impact }))
+      }
+      .into(),
+    );
+  }
+  let deleted = args.remote.send(Method::DELETE, &path(&args.project, ""), None).await?;
+  out.line(format!(
+    "Deleted {}. Restore it with `ferricheck projects restore {}` until {}.",
+    text(&deleted["slug"]),
+    text(&deleted["slug"]),
+    text(&deleted["purgeAt"]),
+  ));
+  Ok(deleted)
+}
+
+async fn list_deleted(remote: &Remote, out: Output) -> anyhow::Result<Value> {
+  let deleted = remote.send(Method::GET, "deleted-projects", None).await?;
+  let rows: Vec<Vec<String>> = deleted
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|project| {
+      vec![
+        text(&project["slug"]),
+        text(&project["name"]),
+        text(&project["deletedAt"]),
+        text(&project["purgeAt"]),
+        text(&project["id"]),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("No deleted project these credentials may restore.");
+  } else {
+    out.line(table(&["SLUG", "NAME", "DELETED", "PURGED", "ID"], &rows));
+  }
+  Ok(deleted)
+}
+
+async fn restore(args: RestoreArgs, out: Output) -> anyhow::Result<Value> {
+  let deleted = args.remote.send(Method::GET, "deleted-projects", None).await?;
+  let named = args.project.trim();
+  let found = deleted
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|project| project["slug"] == named || project["id"] == named)
+    .ok_or_else(|| {
+      Failure::new(
+        "not_found",
+        format!("no deleted project {named} these credentials may restore"),
+      )
+    })?;
+  let id = text(&found["id"]);
+  let project = args
+    .remote
+    .send(
+      Method::POST,
+      &format!("deleted-projects/{id}/restore"),
+      Some(&json!({ "slug": args.slug })),
+    )
+    .await?;
+  out.line(format!("Restored {}.", text(&project["slug"])));
   describe(&project, out);
   Ok(project)
 }

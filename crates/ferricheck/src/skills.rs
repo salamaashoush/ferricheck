@@ -57,6 +57,13 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
   Every project command names it with `--project <slug>`, else `FERRICHECK_PROJECT`, else `project` in the
   working directory's `ferricheck.toml`; with none it fails and lists the projects the key reaches.
   `ferricheck projects list` shows them. A declaration (`deploy`, `test`) must name its `project`.
+- A renamed project keeps answering to its old slug, and every command naming it warns on stderr
+  (`project shop is now storefront; update ferricheck.toml`): update the file, it still works meanwhile.
+  An archived project refuses deploys and runs (`project storefront is archived`); `ferricheck projects
+  unarchive` brings it back. `ferricheck projects delete` prints what goes and needs `--yes`; a deleted
+  project is restorable for 30 days with `ferricheck projects restore`.
+- `move_checks` moves checks to another project with their history; run it with `dry_run` first and show
+  the user every warning and refusal.
 - Every MCP tool for something in a project takes `project`, a slug from `list_projects`.
 - Over HTTP, project routes are under `/api/v1/orgs/{org}/projects/{project}/...`.
 

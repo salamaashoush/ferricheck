@@ -133,10 +133,11 @@ enum Command {
   #[command(after_help = "Examples:
   ferricheck visual merge --project storefront --branch feature/checkout")]
   Visual(visual::VisualArgs),
-  /// List, show, create and rename projects.
+  /// List, show, create, rename, archive, delete and restore projects.
   #[command(after_help = "Examples:
   ferricheck projects list
-  ferricheck projects create Storefront --slug storefront")]
+  ferricheck projects create Storefront --slug storefront
+  ferricheck projects archive storefront")]
   Projects(projects::ProjectsArgs),
   /// List locations, and manage the keys runners join a private one with.
   #[command(after_help = "Examples:
