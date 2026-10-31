@@ -1123,6 +1123,15 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
       .any(|row| row["browser"] == "webkit" && row["priority"] == 30 && row["kind"] == "run")
   );
 
+  // Settled once the grace has passed since the runner said what it can
+  // do, as well as since the work fell due.
+  reap(&app.state).await.unwrap();
+  assert_eq!(status(app, firefox).await, "queued", "the runner has only just said");
+  sqlx::query("UPDATE runners SET capabilities_changed_at = now() - interval '31 seconds' WHERE location_id = $1")
+    .bind(p.location)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
   reap(&app.state).await.unwrap();
   assert_eq!(status(app, firefox).await, "cancelled");
   let reason: String = sqlx::query_scalar("SELECT result->>'error' FROM jobs WHERE id = $1")
@@ -1139,6 +1148,73 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
       .unwrap();
   assert_eq!(cause.as_deref(), Some("platform"));
   assert!(error.unwrap().contains("WebKit"));
+}
+
+/// A runner starting again, or one whose browser failed to launch once,
+/// says for a moment that it cannot run work it ran a minute before. That
+/// work waits out the grace from the change, not only from falling due.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn work_waits_out_the_grace_after_its_runner_changes_what_it_can_do(pool: PgPool) {
+  let p = place(pool).await;
+  let app = &p.app;
+  let with_chromium = capabilities(&["chromium"], &[], 4, 2);
+  let without = capabilities(&[], &[], 4, 2);
+  assert_eq!(claim(app, &p.runner, &with_chromium).await, Vec::<Value>::new());
+  let changed: Option<chrono::DateTime<chrono::Utc>> =
+    sqlx::query_scalar("SELECT capabilities_changed_at FROM runners WHERE location_id = $1")
+      .bind(p.location)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert!(changed.is_some(), "its first word is a change");
+  let back = |interval: &'static str| {
+    let db = app.state.db.clone();
+    async move {
+      sqlx::query("UPDATE runners SET capabilities_changed_at = now() - $2::interval WHERE location_id = $1")
+        .bind(p.location)
+        .bind(interval)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+  };
+  back("1 hour").await;
+  assert_eq!(claim(app, &p.runner, &with_chromium).await, Vec::<Value>::new());
+  let unchanged: Option<chrono::DateTime<chrono::Utc>> =
+    sqlx::query_scalar("SELECT capabilities_changed_at FROM runners WHERE location_id = $1")
+      .bind(p.location)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  assert!(
+    unchanged.unwrap() < chrono::Utc::now() - chrono::TimeDelta::minutes(59),
+    "free slots changing is no change"
+  );
+  let job = trial(app, p.org, p.location, browser("chromium"), None).await;
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '1 minute' WHERE id = $1")
+    .bind(job)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+  // Restarted, it has not found its browsers yet.
+  assert_eq!(claim(app, &p.runner, &without).await, Vec::<Value>::new());
+  reap(&app.state).await.unwrap();
+  assert_eq!(status(app, job).await, "queued", "settled at the runner's first word");
+  let offers = claim(app, &p.runner, &with_chromium).await;
+  assert_eq!(offered(&offers), [job], "Chromium came back and took it");
+
+  // Had it never come back, the work is settled once the grace has passed.
+  let again = trial(app, p.org, p.location, browser("chromium"), None).await;
+  sqlx::query("UPDATE jobs SET scheduled_at = now() - interval '1 minute' WHERE id = $1")
+    .bind(again)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(claim(app, &p.runner, &without).await, Vec::<Value>::new());
+  back("31 seconds").await;
+  reap(&app.state).await.unwrap();
+  assert_eq!(status(app, again).await, "cancelled");
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

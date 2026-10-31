@@ -368,7 +368,10 @@ async fn advertise(
   let before = sqlx::query!(
     r#"UPDATE runners r SET last_seen_at = now(), goodbye_at = NULL, version = $2, capacity = $3, slots = $4,
                             in_flight = $5, ferridriver_version = $6, browsers = $7,
-                            capabilities = jsonb_set($8, '{labels}', to_jsonb(m.labels)), protocol = $9
+                            capabilities = jsonb_set($8, '{labels}', to_jsonb(m.labels)), protocol = $9,
+                            capabilities_changed_at = CASE
+                              WHEN r.capabilities - 'slots' IS DISTINCT FROM jsonb_set($8, '{labels}', to_jsonb(m.labels)) - 'slots'
+                              THEN now() ELSE r.capabilities_changed_at END
        FROM (SELECT ARRAY(SELECT DISTINCT label FROM unnest($10::text[] || coalesce(
                 (SELECT k.labels FROM runners o JOIN location_keys k ON k.id = o.key_id WHERE o.id = $1),
                 '{}')) AS label ORDER BY label) AS labels) m

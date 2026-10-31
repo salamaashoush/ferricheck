@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners r SET last_seen_at = now(), goodbye_at = NULL, version = $2, capacity = $3, slots = $4,\n                            in_flight = $5, ferridriver_version = $6, browsers = $7,\n                            capabilities = jsonb_set($8, '{labels}', to_jsonb(m.labels)), protocol = $9,\n                            capabilities_changed_at = CASE\n                              WHEN r.capabilities - 'slots' IS DISTINCT FROM jsonb_set($8, '{labels}', to_jsonb(m.labels)) - 'slots'\n                              THEN now() ELSE r.capabilities_changed_at END\n       FROM (SELECT ARRAY(SELECT DISTINCT label FROM unnest($10::text[] || coalesce(\n                (SELECT k.labels FROM runners o JOIN location_keys k ON k.id = o.key_id WHERE o.id = $1),\n                '{}')) AS label ORDER BY label) AS labels) m\n       WHERE r.id = $1 AND (r.goodbye_at IS NULL OR $11::timestamptz IS NULL OR r.goodbye_at < $11)\n       RETURNING old.last_seen_at AS \"previous?\", m.labels AS \"labels!\",\n                 old.last_seen_at IS NULL OR old.last_seen_at <= now() - interval '2 minutes'\n                   OR old.goodbye_at IS NOT NULL AS \"reconnected!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "previous?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "labels!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "reconnected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Int2",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "55bbd530aced7617df9ebb31421bfe6c2685b7ab164e0cf1b20797d5fd022017"
+}
