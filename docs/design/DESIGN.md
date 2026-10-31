@@ -259,60 +259,126 @@ not zoom.
 ### App shell
 
 ```
-+-----------+-----------------------------------------------------------+
-| [A] Acme v|  [=] | Settings / API keys                * Live [Create v]|  top bar 56
-|-----------|-----------------------------------------------------------|  one line
-| [Find… ⌘K]|                                                           |
-|           |                                                           |
-| Monitor   |        page content (Page: 1184 wide, or 880 narrow)      |
-|  Overview |                                                           |
-|  Checks   |                                                           |
-|  …        |                                                           |
-| Test      |                                                           |
-| Communicate                                                           |
-|           |                                                           |
-| Settings >|                                                           |
-|-----------|                                                           |
-| (SA) Name |                                                           |
-+-----------+-----------------------------------------------------------+
++--------------+---------------------------------------------------------+
+| [S] Storefr. |  [=] | Storefront / Checks / Checkout     * Live [Create v]|  top bar 56
+|     Acme  <> |---------------------------------------------------------|  one line
+|--------------|                                                         |
+| [Find… ⌘K]   |                                                         |
+| Storefront   |      page content (Page: 1184 wide, or 880 narrow)      |
+|  Overview    |                                                         |
+|  Checks      |                                                         |
+|  Incidents 3 |                                                         |
+|  …           |                                                         |
+| Test         |                                                         |
+|  Suites      |                                                         |
+|  …           |                                                         |
+| Acme         |                                                         |
+|  All proj. 2 |                                                         |
+|  Status pages|                                                         |
+|  Reports     |                                                         |
+|              |                                                         |
+| Project set.>|                                                         |
+|--------------|                                                         |
+| (SA) Name <> |                                                         |
++--------------+---------------------------------------------------------+
 ```
 
 **Sidebar** (`AppSidebar`, shadcn `sidebar`, 240px, `collapsible="icon"`):
 
 - On `sunken` with a right border.
-- Header, 56px with a bottom line level with the top bar's: the
-  organization switcher (a 28px square with the organization's initial on
-  `primary`, the name, the plan, a chevrons icon; its menu lists
-  organizations with a check on the current one, then Organization
-  settings and New organization). Find opens the content, above the first
-  group.
-- Find opens the command menu (⌘K): checks, pages and every settings page.
-- Content: grouped navigation with a 16px icon per item and a `type-label`
-  group label: Monitor (Overview, Checks, Incidents, Runs, Reports), Test
-  (Suites, Sessions, AI drafts), Communicate (Status pages, Maintenance).
-  Settings sits at the bottom of the content with a chevron, because it
-  opens a menu of its own. The incidents count shows only when non-zero, in
-  `bad-foreground`, with "Open incidents" for screen readers.
+- Header, 56px with a bottom line level with the top bar's: the switcher
+  (below).
+- Find opens the command menu (⌘K), above the first group.
+- Content, in two states, chosen by the path (`nav.ts`):
+  - **In a project** (`/$org/$project/...`): a group labelled with the
+    project's name (Overview, Checks, Incidents, Runs, Maintenance), Test
+    (Suites, Sessions, AI drafts), then a group labelled with the
+    organization's name holding the few organization pages a project's
+    people need (All projects, Status pages, Reports), and at the bottom
+    "Project settings" with a chevron.
+  - **On an organization page** (`/$org`, `/$org/projects`,
+    `/$org/incidents`, reports, status pages, organization-wide
+    maintenance, the account): one group labelled with the organization's
+    name (Overview, All projects, Incidents, Reports, Status pages,
+    Maintenance), and at the bottom "Organization settings".
+- A count shows only when non-zero, in `bad-foreground`, with its meaning
+  for screen readers: Incidents counts the project's open incidents, All
+  projects the open incidents of the other projects, the organization's
+  Incidents all of them.
 - Footer, above a line: the user menu (avatar initials, name, email): Account
   settings, Theme (System, Light, Dark), Admin for staff, API reference,
   Sign out.
 - Items are 36px, `rounded-md`, `muted-foreground` at rest, `accent` fill
   with `foreground` and 500 weight when active.
+- Every entry fits at 1280x800 without the content scrolling, in both
+  states and both settings menus (`web/e2e/projects.test.ts` measures it).
+  A new entry must keep that or replace one.
 - Collapsed (⌘B, the top bar's toggle, or the rail) it is 48px of icons,
   each with a tooltip; the state lives in the `sidebar_state` cookie, read
   while rendering on the server so it never jumps on load. Below `md` it is
   a sheet opened by the top bar's toggle.
 
-**Settings swap.** Inside settings (`/$org/settings/*` and
-`/$org/account`) the sidebar's content is replaced by the settings menu:
-one row, an arrow and the word Settings, that leads back to the last page
-visited outside settings (or Overview), then groups Organization (General, Members, Usage, Audit
-log), Monitoring (Alerts, Locations, Tunnels, Observability, Data),
-Configuration (Variables, Secrets, Browser files), Access (API keys,
-Connected agents, Single sign-on) and You (Account). The switcher, Find
-and the user menu stay. There is never a second menu beside the sidebar.
-The same groups feed the command menu, from `SETTINGS_GROUPS` in
-`settings-nav.tsx`.
+**Switcher.** One control for both levels, in the sidebar's header: a 28px
+square with the initial on `primary`, then two lines. In a project they are
+the project's name and the organization's; on an organization page the
+organization's name and "All projects". Its menu, as wide as the sidebar
+and at least 256px:
+
+```
++------------------------------------------+
+| [Search projects                    ]    |   past eight projects
+| Recent                                   |   the last three opened
+|  * [S] Storefront                    [v] |
+|  * [P] Payments                          |
+| Projects in Acme                         |
+|  * [M] Mobile API                        |
+|  * [P] Payments                          |
+|  * [S] Storefront                    [v] |
+|  [+] New project…                        |   with projects.create
+|------------------------------------------|
+|  [A] Acme: all projects                  |   the organization overview
+|  Organization settings                   |
+|  Switch organization                  >  |
+|  New organization                        |
++------------------------------------------+
+```
+
+- Every project row carries its status dot (`projectTone`: failing `bad`,
+  degraded `warn`, anything else `neutral`, so a healthy list stays calm
+  and a failing project shows from anywhere) and says the status to screen
+  readers.
+- Recent comes from each project's `visitedAt`, which the project layout
+  records with `PUT .../visit` whenever a project is opened, so it follows
+  the person to every browser. It hides while a search is typed.
+- Switching keeps the section (`/acme/storefront/checks` to
+  `/acme/payments/checks`), a detail page lands on its section's list, and
+  a project settings page stays the same settings page (`switchedPath`).
+- New project opens the create dialog in place; it lands on the new
+  project's overview.
+
+**Settings swap.** Inside settings the sidebar's content is replaced by
+that settings menu: one row, an arrow and the word Settings, that leads
+back to the last page visited outside settings (or the organization
+overview), then the menu's groups. There are two menus, from `settings-nav.tsx`:
+
+- **Organization settings** (`/$org/settings/*` and `/$org/account`):
+  Organization (General, Members, Usage and billing, Audit log), Monitoring
+  (Locations, Alerts, Observability, Data), Configuration (Shared
+  variables, Shared secrets), Access (API keys, Connected agents, Single
+  sign-on), You (Account).
+- **Project settings** (`/$org/$project/settings/*`): Project (General,
+  Access, Audit log), Configuration (Environments, Variables and secrets,
+  Browser files), Connectivity (Tunnels, CI), Alerts (Routes).
+
+The switcher, Find and the user menu stay. There is never a second menu
+beside the sidebar. Nothing about one project lives in organization
+settings. The same groups feed the command menu (`ORG_SETTINGS`,
+`PROJECT_SETTINGS`).
+
+**Command menu.** Find (⌘K) lists the current project's checks, every
+project ("Go to Storefront", recent ones first, each with its dot), New
+project…, the current project's pages and settings, then the
+organization's pages and settings.
 
 **Top bar** (`TopBar`, 56px, sticky, `background` at 90% with a blur and a
 bottom border, 16px side padding, 12px gaps). From the start edge: the
@@ -324,6 +390,9 @@ on what the H1 names.
 
 **Breadcrumb** (`Breadcrumbs` in `top-bar.tsx`, research.md section 12):
 
+- A page in a project starts with the project's name, linking to its
+  overview ("Storefront / Checks / Checkout API"); the switcher already
+  names the organization, so organization pages start at their own name.
 - Read from the matched routes: a section route names itself with
   `staticData: { crumb }`, a detail route returns `{ crumb }` from its
   loader, so the trail renders on the server with the object's real name.
@@ -343,8 +412,9 @@ on what the H1 names.
 viewers. Items that open a page go there (Check, Maintenance window); items
 that open a modal go to their list page with `?create=true`, which the
 page's `useCreateDialog` turns into an open dialog and drops on close
-(Incident…, AI draft…, Recording…, Status page…, and for admins Invite
-member…, API key…). An item that opens a dialog ends with an ellipsis.
+(Incident…, AI draft…, Recording…, Status page…, Project… for whoever may
+create one, and for admins Invite member…, API key…). An item that opens a
+dialog ends with an ellipsis.
 
 **Skip link.** The first focusable element, "Skip to content", jumps to
 `#main`.
@@ -390,11 +460,24 @@ page title as a table title).
 
 ### Dashboard
 
-The overview: PageHeader (no actions: the top bar's Create makes things); a status summary InlineAlert (`bad` or
-`warn` naming what is wrong, or a quiet `ok` "All 7 checks passing");
-StatStrip of four; sections: Recent incidents, Checks worst first (the ten
-that most need a look), Runs chart. With no checks, the page is one
-EmptyState holding the quick start.
+The overviews: PageHeader (no actions: the top bar's Create makes things);
+a status summary InlineAlert (`bad` or `warn` naming what is wrong, or a
+quiet `ok`); a StatStrip of four; then sections.
+
+- **A project's** (`/$org/$project`): "All 7 checks passing"; Checks
+  passing, Uptime 7 days, Suite pass rate 30 days (the default branch's
+  runs), Open incidents; sections Recent incidents, Checks worst first
+  (the ten that most need a look), Runs chart, Latest suite runs. With
+  nothing to monitor, the page is one EmptyState holding the quick start,
+  New check, Record a journey and Write one with AI, then "Deploy from
+  code" with a deploy file naming the project.
+- **The organization's** (`/$org`): "2 projects failing: Storefront (2
+  checks), Payments (1 check)"; Projects failing, Open incidents, Checks
+  failing, Uptime 7 days; sections Projects (worst first, with New
+  project) and Open incidents across the projects. With no project, a
+  person who may create one gets the create fields inline as the page's one
+  action; anyone else reads "You have not been added to a project in Acme
+  yet." and the admins who can add them.
 
 ### Detail page
 
@@ -659,7 +742,7 @@ maintenance window, the identity provider, a CI trust policy.
 
 - A route of its own: `/new` to create, the object's page to edit (for
   example `/$org/maintenance/new` and `/$org/maintenance/$windowId`,
-  `/$org/settings/projects/$projectId/trust-policies/new`).
+  `/$org/$project/settings/ci/new`).
 - `FormPage` (narrow column, `PageHeader` with title and description) or,
   inside settings, the settings column with its own `PageHeader`.
 - The form is a stack of `FormSection` cards (heading, one-line description,

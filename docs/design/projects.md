@@ -4,8 +4,9 @@ How ferricheck models projects, who reaches each one and with what role,
 and what each screen shows of it. `DESIGN.md` holds the components;
 `ARCHITECTURE.md` (Tenancy and auth) holds how a request is checked. This
 document is the product design the two serve. It is built in five phases;
-the first two, the access model and the project in the path, are built,
-and the rest are described as they are meant to be.
+the first three (the access model, the project in the path, and projects
+as the navigation) are built, and the rest are described as they are meant
+to be.
 
 ## What a project is
 
@@ -145,8 +146,23 @@ channel names) and change none of them.
 
 ### Project settings
 
-The project page (Settings, General, Projects, a project) opens with its
-access, then its values:
+A project's settings are at `/$org/$project/settings/...`, a menu of their
+own that takes over the sidebar (DESIGN.md, Settings swap):
+
+- **General**: name, slug, description, visual comparison settings, and
+  deleting the project.
+- **Access**: the cards below.
+- **Audit log**: the organization's log, its entries about this project,
+  for the project's admins, with an export of its own.
+- **Environments**: each environment and its values.
+- **Variables and secrets**: the project's values, then the organization's
+  shared values read-only, "Overridden here" on a name the project sets.
+- **Browser files**, **Tunnels** and **CI** (trust policies).
+- **Routes**: the alert routes for the project or one of its checks, then
+  the organization's routes for every project, read-only and linked to
+  organization settings.
+
+Nothing about one project lives in organization settings. Access reads:
 
 ```
 Storefront                                          [Tunnels]
@@ -212,19 +228,43 @@ status pages, organization-wide maintenance windows, settings and the
 account. A slug the caller's projects do not include is not found, as is
 an object id named under a project it is not in.
 
-The sidebar's header is the project switcher: the project's name over the
-organization's, and a menu listing the projects the caller reaches, then
-switching organization, organization settings and a new organization.
-Switching keeps the section (`/acme/storefront/checks` to
-`/acme/payments/checks`) and lands a detail page on its section's list.
-Below it, the project's pages, then the organization's (All incidents,
-Reports, Status pages, Org-wide maintenance). On an organization page the
-sidebar is about the project last opened, which a cookie remembers per
-organization; `/$org` opens that project, or the first. No page filters
-by project or asks for one: the path is the scope. Project settings stay
-at `/$org/settings/projects/$projectId` in this phase, and the tunnels
-and browser files settings pages pick their project with a `project`
-search parameter until the settings split.
+The sidebar's header is the switcher for both levels (DESIGN.md,
+Switcher): the project's name over the organization's, or on an
+organization page the organization's over "All projects". Its menu has a
+search past eight projects, Recent (the last three the person opened,
+kept on the account), every project the person reaches with its status
+dot, New project, then the organization: all projects (its overview),
+organization settings, switching organization and a new organization.
+Switching keeps the section and lands a detail page on its section's list.
+The sidebar holds the project's pages and a few of the organization's in a
+project, and the organization's own on its pages. No page filters by
+project or asks for one: the path is the scope. `/$org` is always the
+organization overview, and signing in lands on the last page open (a
+cookie naming the person and the page; another person signing in on the
+same browser lands on their own first organization).
+
+### Navigation
+
+- **All projects** (`/$org/projects`, list page): status, checks, failing
+  checks, open incidents, suite health and the caller's role, worst first.
+- **Overviews**: the organization's at `/$org` lists projects worst first
+  with open incidents across them; a project's at `/$org/$project`. Both
+  are in DESIGN.md, Dashboard, with their empty states.
+- **Creating a project** is a dialog (name, slug derived and editable,
+  description, default access) opened from the switcher, All projects,
+  the organization overview, the Create menu and the command menu, for
+  whoever holds `projects.create`. A slug a visible project holds steps to
+  the next free one as it is derived; one only a private project holds is
+  refused naming the next free one. It lands on the new project's overview.
+- **Onboarding** names the organization, then its first project
+  (`/onboarding/$org`, name and editable slug, required), and lands on the
+  project overview's quick start. An organization has no project until
+  then; nothing is made for it.
+- **Objects that move**: `/$org/go/$kind/$id` asks `GET /resolve` and
+  redirects to the object's page under its project. A project page whose
+  object is not found under the project in its path asks the same and
+  redirects to the same page under the object's project, when the person
+  reaches it. Notifications, digests and CLI output print project URLs.
 
 ### Rights in the web
 
@@ -266,12 +306,24 @@ other paths to them and no `projectId` in a body or query string.
 - `GET /orgs/{org}/resolve?kind=&id=` answers an object's `projectId` and
   `projectSlug` (kinds: check, run, incident, suite_run, test, session,
   recording, draft, tunnel), 404 for one the caller does not reach. The
-  web's tunnel pages use it now; phase 3's moved-object links will too.
+  web's `/go` links and moved-object redirects use it.
 - Objects in a project carry `projectId` and `projectSlug`. A project
   carries `id`, `slug`, `name`, `description`, `defaultAccess`, the
-  caller's `role` and `can`, `counts` (checks, failing checks, open
-  incidents, environments, tunnels), its web `url`, `createdBy`,
-  `createdAt` and `updatedAt`. `PATCH /projects/{project}` takes any of
+  caller's `role` and `can`, `status`, `counts` (checks, failing, degraded
+  and paused checks, open incidents, suites and failing suites,
+  environments, tunnels), the caller's `visitedAt`, its web `url`,
+  `createdBy`, `createdAt` and `updatedAt`.
+- `status` is computed by the server from the counts, worst first:
+  **failing** (an enabled check failing, or a suite whose latest finished
+  run on the project's default branch failed), **degraded** (an enabled
+  check degraded, or an incident open), **empty** (no check and no suite
+  run on the default branch), **paused** (every check paused and no suite),
+  else **passing**. The default branch is the visual comparison branch.
+  A suite is a source with a finished run there.
+- `PUT /projects/{project}/visit` records that the person opened it now;
+  a key has no person and is refused. `GET /overview` answers
+  `suiteRuns`, the default-branch runs of the last 30 days and how many
+  passed. `PATCH /projects/{project}` takes any of
   `name`, `slug`, `description`, `defaultAccess`.
 - `GET /orgs/{org}/projects/{project}/members` answers people, groups and
   keys with their standing; `PUT` with one of `userId`, `groupName` or
@@ -320,6 +372,8 @@ other paths to them and no `projectId` in a body or query string.
   `group_roles.project_id` are gone. `identity.rs`
   `restrictions_migrate_into_memberships` proves the access before and
   after is the same.
+- Migration 0040 adds `project_visits (user_id, project_id, visited_at)`,
+  one row per person and project, dropped with either.
 - Migration 0039 put the project in the path: `projects.description`,
   `created_by` and `updated_at`; slugs that are the organization's page
   names (`settings`, `incidents`, `reports`, `status-pages`, `maintenance`,
@@ -391,6 +445,30 @@ Left open for the project in the path, and decided in phase 2:
 - **The audit log names the project** of every entry it can, and a
   project's admins read its entries at `/projects/{project}/audit`.
 
+Left open for navigation, and decided in phase 3:
+
+- **Project status** follows the counts in the order above. An open
+  incident makes a project degraded even with every check passing,
+  because someone still has to look; the default branch for suites is the
+  project's visual comparison branch, the one branch the project names.
+- **Recent is kept on the server** (`project_visits`), not in the browser,
+  so it follows a person to every device; the last page open is a cookie,
+  since it is about one browser and must be read while rendering on the
+  server.
+- **The organization's sidebar** lists All projects beside Overview, so the
+  list page has a place in the navigation in both states.
+- **Project routes stay organization routes** until phase 5: the project's
+  Routes page lists the organization's routes for the project or its
+  checks and edits them for whoever holds the organization's
+  `alerts.edit`, and lists every-project routes read-only.
+- **No one removes themselves**: removing a member is a members admin's,
+  and the API refuses it for one's own membership; there is no leaving an
+  organization from the Members page.
+- **A project's audit log exports** on its own path, as the organization's
+  does.
+- **The last project still cannot be deleted** until phase 4's restorable
+  delete, though an organization starts with none.
+
 ## Phases
 
 1. **The access model** (built): the rule, `project_members`, guests,
@@ -402,7 +480,7 @@ Left open for the project in the path, and decided in phase 2:
    CLI's project resolution and `ferricheck projects`, MCP tools taking
    `project`, and the web's project pages under `/$org/$project/...` with
    a plain project switcher.
-3. **Navigation**: the real switcher (recent projects, status dots,
+3. **Navigation** (built): the switcher (recent projects, status dots,
    search), organization and project overviews, All projects, the two
    settings menus, onboarding's first project, the command menu, and
    moved-object resolution through `/resolve` and `/$org/go/$kind/$id`.

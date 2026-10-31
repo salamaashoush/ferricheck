@@ -99,8 +99,8 @@ user agent and the proxy may name secrets as `{{NAME}}`.
 | Replay responses from a HAR archive | Starting state, Replay recorded responses | `config.context.har` | `context.routeFromHAR()` in the spec | all | same test |
 | Record a run's traffic as a HAR archive | Evidence, Keep a HAR archive | `config.capture.har` | `routeFromHAR(path, { update: true })` | all | same test |
 
-Storage states and HAR archives are project files: Settings, Browser files
-in the app, or `POST /api/v1/orgs/{org}/projects/{project}/browser-files`
+Storage states and HAR archives are project files: Browser files in the
+project's settings, or `POST /api/v1/orgs/{org}/projects/{project}/browser-files`
 with the file's content. They are sealed under `FERRICHECK_SECRET_KEY` like secrets, shown
 only by what they hold (cookies, origins, hosts, responses), and opened into
 the job of a check that names them and nothing else; every cookie and local
@@ -124,7 +124,7 @@ signed-in state. Tested by `api.rs`
 | Screenshot policy | Evidence, Keep a screenshot | `config.capture.screenshot` | `screenshot` | same test |
 | Retries, a video per attempt | Schedule, Retries | `retries`, `retryDelaySeconds`, `retryBackoff`, `retryElsewhere` | `retries` | `capture.rs` `retries_keep_a_video_for_each_attempt`, `e2e.rs` `browser_checks_record_each_test_and_its_attempts` |
 | A suite's videos | none | none | `[test.video] mode` | `capture.rs` `suite_units_keep_the_videos_their_config_records` |
-| Video retention | Settings, Data | `PUT .../data-controls` `videoRetentionDays` | the organization's | `governance.rs` `videos_are_kept_for_their_own_retention_then_deleted` |
+| Video retention | Organization settings, Data | `PUT .../data-controls` `videoRetentionDays` | the organization's | `governance.rs` `videos_are_kept_for_their_own_retention_then_deleted` |
 | Video size limit | none (the plan's) | `maxVideoMb` in the plan | the plan's | `execution.rs` `videos_past_the_plans_limit_are_refused_and_say_why` |
 
 Each policy is `always`, `on_failure`, `on_retry` (attempts after the first)

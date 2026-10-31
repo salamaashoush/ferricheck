@@ -747,9 +747,10 @@ result; a variable is shown in the app and API and in results as it is, so
 use variables for base URLs, account names and feature flags, and secrets
 for anything that grants access.
 
-Both can be defined for the whole organization (Settings, Variables or
-Secrets), for a project, or for one of the project's environments (the
-project's page under Settings, General). An environment such as `staging`
+Both can be defined for the whole organization (organization settings,
+Shared variables or Shared secrets), for a project (its settings, Variables
+and secrets), or for one of the project's environments (its settings,
+Environments). An environment such as `staging`
 holds its own values over the project's, and a check targets one
 environment or none; a check can also carry variable values of its own.
 A check reads each name from its own values first, then its environment,
@@ -1044,7 +1045,7 @@ declaration), suite runs (`ferricheck run --tunnel office`) and browser
 sessions and recordings (`tunnelId`, `ferricheck session open --tunnel
 office`, or `create_session`'s `tunnel_id` for an agent).
 
-1. Create the tunnel under Settings, Tunnels, for its project (or
+1. Create the tunnel under the project's settings, Tunnels (or
    `POST /api/v1/orgs/{org}/projects/{project}/tunnels`) with an allowlist, and copy its
    token; it is shown once.
 2. Start an agent where the hosts are reachable:
@@ -1351,8 +1352,8 @@ content, so a screenshot that matches one already kept costs nothing.
 
 ### Where baselines live
 
-A project chooses under Settings, the project, Visual testing (or `PUT
-/api/v1/orgs/{org}/projects/{id}/visual`):
+A project chooses in its settings, General, Visual testing (or `PUT
+/api/v1/orgs/{org}/projects/{project}/visual/settings`):
 
 - **In the repository** (the default): suites ship the snapshots they
   commit, as a local `ferridriver test` would find them, and a run shows
@@ -1499,9 +1500,8 @@ outlive the 30-day sweep of unused blobs.
 
 A CI job on GitHub Actions, GitLab CI or Buildkite can authenticate with
 its provider's OIDC id token instead of a stored API key. A project's
-trust policy says which pipelines may: under Settings, open the project and
-add one under CI trust policies (or `POST
-/api/v1/orgs/{org}/projects/{id}/trust-policies`).
+trust policy says which pipelines may: add one in the project's settings,
+CI (or `POST /api/v1/orgs/{org}/projects/{project}/trust-policies`).
 
 - **Issuer**: fixed for GitHub (`https://token.actions.githubusercontent.com`)
   and Buildkite (`https://agent.buildkite.com`); gitlab.com or your own
@@ -1591,7 +1591,7 @@ The provider's documentation for its claims: GitHub
 
 ## Usage and metering
 
-Settings, Usage shows this month's metered work beside the plan's limits
+Organization settings, Usage and billing, shows this month's metered work beside the plan's limits
 (`GET /api/v1/orgs/{org}/usage/metered?from=YYYY-MM-DD&to=YYYY-MM-DD`):
 
 - Worker time on ferricheck's locations, by kind of work and browser: from
