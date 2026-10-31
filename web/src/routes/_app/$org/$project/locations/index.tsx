@@ -90,7 +90,7 @@ function ProjectLocations() {
     </Link>
   );
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Locations"
         description={`Where the checks, tests, suites and sessions of ${project.name} may run. Its check form offers these and no others, and the API refuses the rest.`}

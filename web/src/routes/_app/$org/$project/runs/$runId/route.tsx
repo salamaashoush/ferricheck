@@ -94,7 +94,7 @@ function RunDetail() {
   const parts = runParts(run, context);
 
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         lead={<StatusDot status={shown} className="size-2.5" />}
         title={run.checkName}

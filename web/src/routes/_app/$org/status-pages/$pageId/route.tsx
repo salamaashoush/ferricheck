@@ -26,7 +26,7 @@ function StatusPageEditor() {
   const notices = useQuery(noticesQuery(org, pageId)).data;
   const params = { org, pageId };
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title={page.title}
         meta={[

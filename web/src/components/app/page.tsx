@@ -3,27 +3,13 @@ import { cn } from "cn";
 import { Hydrated } from "#/components/app/hydrated";
 
 /**
- * The content container every app page renders into. Every page starts at
- * the same edge, 32px after the sidebar, so the H1 never moves between
- * pages; the size only says how far the content may run: `wide` for lists,
- * detail pages and reports, `default` for overviews, the Projects page,
- * settings and full-page forms. There is no class name, so a route cannot
- * invent a third.
+ * The content container every app page renders into. Every page fills the
+ * same box, from 32px after the sidebar to 32px before the window's edge, at
+ * every screen size, so no page is narrower than its neighbour. It takes no
+ * class name or size, so a route cannot invent another width.
  */
-export function Page({ children, size = "default" }: { children: ReactNode; size?: "default" | "wide" }) {
-  return (
-    <div
-      data-page={size}
-      className={cn("w-full px-4 pt-8 pb-16 md:px-8", size === "wide" ? "max-w-[1664px]" : "max-w-[1248px]")}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** Narrow column for forms, settings sections and timelines, left-aligned with the title. */
-export function Narrow({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("w-full max-w-[720px]", className)}>{children}</div>;
+export function Page({ children }: { children: ReactNode }) {
+  return <div className="w-full px-4 pt-8 pb-16 md:px-8">{children}</div>;
 }
 
 export function PageHeader({

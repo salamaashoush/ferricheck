@@ -159,7 +159,7 @@ export function StatusPagesSection({ org, project }: { org: string; project: str
     />
   );
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Status pages"
         description={

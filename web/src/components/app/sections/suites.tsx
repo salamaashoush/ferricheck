@@ -59,7 +59,7 @@ export function SuitesSection({
     set({ status: "all", branch: undefined, project: undefined });
   };
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Suites"
         description={

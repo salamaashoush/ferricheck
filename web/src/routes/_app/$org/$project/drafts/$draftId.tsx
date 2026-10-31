@@ -7,7 +7,7 @@ import { CodeBlock } from "#/components/app/code-block";
 import { Disclosure } from "#/components/app/disclosure";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { LiveSession, SessionReplay, SessionScreen } from "#/components/app/session/live";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
@@ -95,7 +95,7 @@ function DraftDetail() {
     draft.attempts > 0 ? `Attempt ${draft.attempts} of 3` : undefined,
   ];
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         lead={<StatusDot status={draft.status} className="size-2.5" />}
         title={draft.goal}
@@ -143,7 +143,7 @@ function DraftDetail() {
         </Section>
       )}
       <Section id="progress" title="Progress">
-        <Narrow>
+        <>
           <Timeline
             label="Progress"
             events={steps.map((step, index) => {
@@ -185,7 +185,7 @@ function DraftDetail() {
                   : "Exploring…"}
             </p>
           )}
-        </Narrow>
+        </>
       </Section>
     </Page>
   );

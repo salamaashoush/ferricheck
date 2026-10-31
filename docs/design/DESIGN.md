@@ -452,22 +452,20 @@ projects the person reaches and take `?project=` repeated.
 
 ### Content widths
 
-`Page` is the only content container and takes no class name. **Every page
-starts at the same edge**, 32px after the sidebar (16px below `md`), and is
-never centred, so the H1 sits at the same x on every page; a detail page's
-status dot hangs in the margin before it. The size only says how far
-content may run:
+`Page` is the only content container and takes no class name or size.
+**Every page fills the same box**: from 32px after the sidebar to 32px
+before the window's edge (16px below `md`), at every screen size, never
+capped and never centred. The H1 sits at the same x on every page and the
+content ends at the same x on every page; a detail page's status dot hangs
+in the margin before its title. Grids of cards fill the width with
+auto-filling columns rather than a fixed count, so a wide window gets more
+columns, not wider cards.
 
-- `size="wide"`: up to 1664px including padding. Lists, detail pages,
-  reports, reviews.
-- `size="default"`: up to 1248px including padding. The Projects page,
-  overviews, settings and full-page forms.
-
-Settings pages and full-page forms keep the 720px column: settings beside
-their 200px menu, forms under their header (`Narrow`). Inside any width, a
-block that reads better narrow (a timeline) uses `Narrow` (720px,
-left-aligned with the title, never centred on its own); a SettingsCard is
-never wider than 720px.
+Settings pages and full-page forms run to the same end edge: settings
+beside their 200px menu, forms under their header, and every card, table
+and SettingsCard fills its column. What stays narrow is text and fields,
+never a container: descriptions and help stop at 72 characters, and a
+form's fields at 42rem inside their full-width card.
 
 ## Page templates
 
@@ -751,7 +749,7 @@ stays, with Settings current. `SettingsLayout` (from `settings/route.tsx`)
 puts the page's header at the start edge like every H1, then the settings
 menu, a 200px column sticky under the top bar headed "Organization
 settings" or "Project settings" and listing only what the person may read,
-beside the 720px settings column. Below `lg` the menu is a row that
+beside the settings column, which runs to the page's end edge. Below `lg` the menu is a row that
 scrolls sideways above the column. `/settings` is General; one LeaveGuard
 covers the page.
 
@@ -827,8 +825,8 @@ maintenance window, the identity provider, a CI trust policy.
 - A route of its own: `/new` to create, the object's page to edit (for
   example `/$org/maintenance/new` and `/$org/maintenance/$windowId`,
   `/$org/$project/settings/ci/new`).
-- `FormPage` (the header at the start edge, the form in the 720px column
-  under it) or, inside settings, the settings column with its own
+- `FormPage` (the header at the start edge, the form under it at the
+  page's full width) or, inside settings, the settings column with its own
   `PageHeader`.
 - The form is a stack of `FormSection` cards (heading, one-line description,
   fields), 24px apart. Two fields share a row only when short and related
@@ -846,7 +844,7 @@ maintenance window, the identity provider, a CI trust policy.
   SettingsCards, each saving on its own, instead of one ActionBar, grouped
   into the tabs of a detail page (Components, Notices, Settings) rather
   than stacked. Such a page is a detail page at the default width; its
-  form fields keep the 720px form measure inside their cards, and deleting
+  form fields keep the 42rem form measure inside their cards, and deleting
   the object is in the header's overflow menu, not a danger card.
 
 ### The check form
@@ -868,12 +866,11 @@ the options considered are in research.md section 12.
    - a sticky section index at `xl`, 180px, one 32px row per section
      with a 2px `foreground` rule on the current one, which is the last
      section whose heading has passed the top bar;
-   - the form, one column of FormSections 720px wide (Details, the kind's
+   - the form, one column of FormSections filling the page (Details, the kind's
      own section, Variables, Evidence and Visual comparisons where they
-     apply, Schedule, Alerting). A browser check's form takes the full
-     page width instead, because its script editor needs it; its fields
-     keep the 672px measure inside the wider cards, and only the parts
-     marked `data-wide` (the script editor) span the card;
+     apply, Schedule, Alerting). Fields keep the 42rem measure inside the
+     cards, and only the parts marked `data-wide` (a browser check's
+     script editor) span the card;
    - the ActionBar across the bottom: Unsaved changes, then Cancel, Run
      test (outline) and the primary.
 3. **Test results.** Nothing is reserved for them until a test runs. Run
@@ -1658,7 +1655,7 @@ Before merging a change to a route:
     heading above it; a list page's table has no heading of its own.
 19. Table rows are 44px or 36px, one line per cell; headers 36px.
 20. Text measures: descriptions and help at most 72 characters wide; form
-    columns 720px; settings column 880px.
+    fields 42rem; containers (cards, tables, columns) never capped.
 21. A row of fields either all have descriptions or none do.
 22. One way to do each thing: one table, one filter bar, one date range
     control, one detail sheet, one place for each action.

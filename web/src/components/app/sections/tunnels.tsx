@@ -316,7 +316,7 @@ export function TunnelsSection({
   const active = (search.q ? 1 : 0) + (search.status ? 1 : 0) + facet.length;
   const clear = () => setSearch({ q: undefined, status: undefined, project: undefined });
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Tunnels"
         description="Reach hosts only your network can: an agent you run inside it connects out to ferricheck, and checks, suites and sessions that name the tunnel go through it to what its allowlist names."

@@ -79,7 +79,7 @@ function TestPage() {
   }));
   const flaky = test.stats.flaky > 0;
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         lead={latest && <StatusDot status={latest.outcome} className="size-2.5" />}
         title={testTitle(test.titlePath)}

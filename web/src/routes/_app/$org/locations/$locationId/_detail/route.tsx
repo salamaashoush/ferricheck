@@ -167,7 +167,7 @@ function LocationDetail() {
   const noRunners = location.private && location.runnersTotal === 0;
   const params = { org, locationId };
   return (
-    <Page size="wide">
+    <Page>
       <LocationHeader org={org} location={location} admin={admin} />
       {noRunners ? (
         <Panel>

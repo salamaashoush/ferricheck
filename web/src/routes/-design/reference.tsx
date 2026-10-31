@@ -26,7 +26,7 @@ import { Differences, LocationResult, PhaseLegend, Verdict } from "#/components/
 import { HopChain } from "#/components/app/run/http";
 import { InlineSelect } from "#/components/app/inline-select";
 import { KeyValue } from "#/components/app/key-value";
-import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { Page, PageHeader, Panel, Section } from "#/components/app/page";
 import { DetailTabs } from "#/components/app/detail-tabs";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SettingsCard, useDraft } from "#/components/app/settings";
@@ -919,7 +919,7 @@ export function DesignReference() {
         </Block>
 
         <Block title="Form section and action bar">
-          <Narrow>
+          <>
             <FormSection
               title="Organization"
               description="Names in alerts and the address of every page."
@@ -959,7 +959,7 @@ export function DesignReference() {
             >
               <p className="text-muted-foreground">Export anything you need first; there is no undo.</p>
             </FormSection>
-          </Narrow>
+          </>
           <ActionBar note="Unsaved changes">
             <Button variant="outline">Cancel</Button>
             <Button>Save check</Button>

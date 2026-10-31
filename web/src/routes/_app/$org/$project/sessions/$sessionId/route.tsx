@@ -34,7 +34,7 @@ function SessionPage() {
   const connectable = open && (session.kind === "cdp" || session.kind === "mcp");
   return (
     <LiveSession org={org} project={project} session={session}>
-      <Page size="wide">
+      <Page>
         <SessionHeader org={org} project={project} session={session} me={me} />
         <DetailLayout>
           <DetailMain>

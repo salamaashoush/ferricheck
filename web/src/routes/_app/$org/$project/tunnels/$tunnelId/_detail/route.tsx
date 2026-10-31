@@ -121,7 +121,7 @@ function TunnelDetail() {
   const params = { org, project, tunnelId };
   const empty = tunnel.status === "never_connected";
   return (
-    <Page size="wide">
+    <Page>
       <TunnelHeader org={org} project={project} projectName={owner?.name} tunnel={tunnel} admin={admin} />
       <div className="flex flex-col gap-6">
         <Condition org={org} project={project} tunnel={tunnel} admin={admin} />

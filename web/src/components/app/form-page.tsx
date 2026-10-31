@@ -3,11 +3,11 @@ import { useRef } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { ConfirmDialog } from "#/components/app/dialog";
-import { Narrow, Page, PageHeader } from "#/components/app/page";
+import { Page, PageHeader } from "#/components/app/page";
 
 /**
  * A long form with a page of its own: the header at the page's start edge,
- * then the form in the 720px column under it. The form itself, its
+ * then the form under it, as wide as every page. The form itself, its
  * ActionBar and its LeaveGuard are the children, so the page owns layout
  * and the form owns state.
  */
@@ -25,7 +25,7 @@ export function FormPage({
   return (
     <Page>
       <PageHeader title={title} description={description} meta={meta} />
-      <Narrow>{children}</Narrow>
+      {children}
     </Page>
   );
 }

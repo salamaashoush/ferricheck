@@ -468,7 +468,6 @@ export function MaintenanceForm({
     <form
       method="post"
       noValidate
-      className="max-w-[720px]"
       onSubmit={(event) => {
         event.preventDefault();
         clearServerErrors(form);

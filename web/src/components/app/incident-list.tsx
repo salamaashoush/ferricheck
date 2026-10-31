@@ -345,7 +345,7 @@ export function IncidentList({
   };
   const reach = projects.length === 1 ? "the project you reach" : `the ${projects.length} projects you reach`;
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Incidents"
         description={

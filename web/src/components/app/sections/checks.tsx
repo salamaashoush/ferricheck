@@ -116,7 +116,7 @@ export function ChecksSection({
   const selectable = project !== null && (can.project(project, "checks.edit") || can.project(project, "checks.run"));
 
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Checks"
         description={

@@ -60,7 +60,7 @@ export function DraftsSection({
       projectColumn(org, names, (draft) => draft.projectSlug),
     );
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="AI drafts"
         description="Describe what a user should be able to do. ferricheck opens the page, writes a browser check, and runs it until it passes."

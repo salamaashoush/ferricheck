@@ -6,7 +6,7 @@ import { api, unwrap } from "#/api/client";
 import { keys, tunnelAgentsQuery, tunnelInstallQuery, tunnelKeysQuery, tunnelQuery } from "#/api/queries";
 import type { TunnelAgent, TunnelKey } from "#/api/queries";
 import { InstallTabs, keyExpired, plural } from "#/components/app/locations";
-import { Narrow, Page, PageHeader } from "#/components/app/page";
+import { Page, PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { SettingsCard } from "#/components/app/settings";
@@ -231,7 +231,7 @@ function AddAgent() {
         title="Add an agent"
         description={`Agents for ${tunnel.name} run inside the network it reaches and connect out to ferricheck over HTTPS, so nothing needs to be opened inbound. Start several with one key for redundancy; each appears by itself.`}
       />
-      <Narrow>
+      <>
         <SettingsCard
           id="key"
           title="Key"
@@ -409,7 +409,7 @@ function AddAgent() {
         {watched && (
           <Connection org={org} project={project} tunnelId={tunnelId} agent={joined} onAnother={() => void watch()} />
         )}
-      </Narrow>
+      </>
     </Page>
   );
 }

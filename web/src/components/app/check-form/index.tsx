@@ -233,7 +233,6 @@ export function CheckForm({
   ];
   // Code needs the width; fields read best at a measure. The results dock
   // beside either once a test runs, and the index gives way to them.
-  const wide = kind === "browser";
 
   return (
     <form
@@ -243,9 +242,7 @@ export function CheckForm({
         "grid grid-cols-1 gap-x-10 gap-y-8",
         testOpen
           ? "xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_460px]"
-          : wide
-            ? "xl:grid-cols-[180px_minmax(0,1fr)]"
-            : "xl:grid-cols-[180px_minmax(0,720px)]",
+          : "xl:grid-cols-[180px_minmax(0,1fr)]",
       )}
       onSubmit={(event) => {
         event.preventDefault();

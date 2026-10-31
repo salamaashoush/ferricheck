@@ -115,7 +115,7 @@ function CheckDetail() {
   const days = ninetyDays(history.data?.series ?? []);
 
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         lead={<StatusDot status={check.status} className="size-2.5" />}
         title={check.name}

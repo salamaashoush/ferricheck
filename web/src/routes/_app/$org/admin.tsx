@@ -31,7 +31,7 @@ function Admin() {
     { success: "Plan changed", invalidates: [KEY] },
   );
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader title="Admin" description="Every organization on this install. Staff only." />
       <DataTable
         label="Organizations"

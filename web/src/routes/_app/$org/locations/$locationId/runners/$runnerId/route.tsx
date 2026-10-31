@@ -156,7 +156,7 @@ function RunnerPage() {
   const caps = runner.capabilities;
   const live = !runner.revokedAt;
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         lead={<StatusDot status={runner.status} className="size-2.5" />}
         title={runner.name}

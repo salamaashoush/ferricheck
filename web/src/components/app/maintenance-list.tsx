@@ -145,7 +145,7 @@ export function MaintenanceList({
       : []),
   ];
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         description={
           project

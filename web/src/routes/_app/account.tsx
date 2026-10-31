@@ -8,7 +8,7 @@ import { cookie, lastOrganization } from "#/lib/session";
 import { titleOf } from "#/lib/trail";
 import { DataTable, Truncate } from "#/components/app/data-table";
 import { InlineAlert } from "#/components/app/inline-alert";
-import { Narrow, Page, PageHeader } from "#/components/app/page";
+import { Page, PageHeader } from "#/components/app/page";
 import { LeaveOrganization } from "#/components/app/project-lifecycle";
 import { RadioCards } from "#/components/app/radio-cards";
 import { CardGuard, SettingsCard, useDraft } from "#/components/app/settings";
@@ -50,9 +50,9 @@ function Account() {
   const page = (
     <CardGuard>
       <Page>
-        <Narrow>
+        <>
           <AccountSettings org={shellOrg} />
-        </Narrow>
+        </>
       </Page>
     </CardGuard>
   );

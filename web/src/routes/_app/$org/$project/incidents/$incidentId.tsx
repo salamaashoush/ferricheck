@@ -178,7 +178,7 @@ function IncidentDetail() {
   );
 
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         lead={<StatusDot status={incident.status} className="size-2.5" />}
         title={incident.title}

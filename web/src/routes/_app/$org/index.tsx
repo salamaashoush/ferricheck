@@ -447,7 +447,7 @@ function Projects() {
           ) : view === "list" ? (
             <ProjectsTable org={org} projects={shown} empty={needle ? noMatch : empty} />
           ) : shown.length > 0 ? (
-            <ul aria-label="Projects" className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <ul aria-label="Projects" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4">
               {shown.map((project) => (
                 <ProjectCard key={project.id} org={org} project={project} />
               ))}

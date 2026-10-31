@@ -7,7 +7,7 @@ import { keys, locationInstallQuery, locationKeysQuery, locationQuery, orgQuery,
 import type { Location, LocationKey, Runner } from "#/api/queries";
 import { InstallTabs, installCommands, keyExpired, keySuffix, plural } from "#/components/app/locations";
 import type { InstallOptions } from "#/components/app/locations";
-import { Narrow, Page, PageHeader } from "#/components/app/page";
+import { Page, PageHeader } from "#/components/app/page";
 import { RadioCards } from "#/components/app/radio-cards";
 import { SecretReveal } from "#/components/app/secret-reveal";
 import { SettingsCard } from "#/components/app/settings";
@@ -258,7 +258,7 @@ function AddRunner() {
         title="Add a runner"
         description={`Runners for ${location.name} connect out to ferricheck over HTTPS, so nothing needs to be opened inbound. Start as many as you need with one key; each joins as a runner of its own.`}
       />
-      <Narrow>
+      <>
         <SettingsCard
           id="key"
           title="Key"
@@ -480,7 +480,7 @@ function AddRunner() {
         </SettingsCard>
 
         {watched && <Connection org={org} locationId={locationId} runner={joined} onAnother={() => void watch()} />}
-      </Narrow>
+      </>
     </Page>
   );
 }

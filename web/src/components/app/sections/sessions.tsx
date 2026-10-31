@@ -133,7 +133,7 @@ export function SessionsSection({
       projectColumn(org, names, (session) => session.projectSlug),
     );
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Sessions"
         description={

@@ -200,7 +200,7 @@ function Locations() {
     </Button>
   );
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Locations"
         description="Where checks, suites and sessions run. A private location is runners you host inside your own network; they only call out to ferricheck."

@@ -201,7 +201,7 @@ export function ReportsSection({
   ];
 
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Reports"
         description={

@@ -46,7 +46,7 @@ export function RunsSection({
   const names = useProjectNames(org);
   const runs = useInfiniteQuery(projectRunsQuery(org, project, status, facet));
   return (
-    <Page size="wide">
+    <Page>
       <PageHeader
         title="Runs"
         description={

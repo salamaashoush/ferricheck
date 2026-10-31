@@ -42,7 +42,7 @@ export function CardGuard({ children }: { children: ReactNode }) {
 /**
  * A settings page: the page's header at the start edge like every other
  * H1, then the settings menu in a 200px column, sticky under the top bar,
- * beside the 720px settings column. The page renders its header and cards
+ * beside the settings column, which runs to the page's end edge. The page renders its header and cards
  * as it always has; the grid takes the header across both columns and
  * every card into the second. Below `lg` the menu is a row above the cards.
  */
@@ -50,7 +50,7 @@ export function SettingsLayout({ menu, children }: { menu: ReactNode; children: 
   return (
     <CardGuard>
       <Page>
-        <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,720px)] lg:gap-x-12">
+        <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-x-12">
           <div className="row-start-2 mb-6 min-w-0 lg:col-start-1 lg:mb-0 lg:[grid-row:2/span_100]">
             <div className="lg:sticky lg:top-20">{menu}</div>
           </div>
@@ -205,11 +205,7 @@ export function SettingsCard({
     </>
   );
 
-  // Drawn for the 720px settings column, and kept to it on wider pages.
-  const frame = cn(
-    "mt-6 max-w-[720px] overflow-clip rounded-lg border bg-card first:mt-0",
-    tone === "danger" && "border-bad/40",
-  );
+  const frame = cn("mt-6 overflow-clip rounded-lg border bg-card first:mt-0", tone === "danger" && "border-bad/40");
 
   if (!save) {
     return (
