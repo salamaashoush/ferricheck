@@ -779,7 +779,12 @@ what one environment's checks read.
 
 Each row says how many checks read it and opens a panel with them, when a
 run last received it, and its history: every new value is a version, and
-a replaced secret can be restored for 30 days. Deleting a variable checks
+a replaced secret can be restored for 30 days. A run's Values tab says
+which value of each name it read and where from (a secret by its version),
+its Changes tab names a value read differently from the last pass, and a
+check's Values tab says what its next run reads. A run whose check reads a
+name nothing defines is not sent: it shows as not judged, naming the
+variable, and opens no incident. Deleting a variable checks
 read is refused when nothing else defines the name; when a broader value
 does, the confirmation says what the checks read instead. An environment
 that checks run in, or that a CI trust policy releases, cannot be deleted.
@@ -791,7 +796,7 @@ trace keeps the URL it loaded.
 
 From a terminal, `ferricheck variables list|set|unset|usage` (secret values
 from standard input or `--from-env`, never the command line); over MCP,
-`list_variables`, `set_variable` (plain only), `delete_variable` and
+`list_variables`, `set_variable` (plain only), `delete_variable`, `get_check_values` and
 `list_environments`. The API is `/api/v1/orgs/{org}/variables` and
 `/api/v1/orgs/{org}/projects/{project}/variables` (`kind` plain or secret),
 with `/environments` beside them; `GET /api/v1/orgs/{org}/environments`

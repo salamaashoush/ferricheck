@@ -89,9 +89,10 @@ documentation, October 2026).
    impact and safe delete, trust policies' environments as a table, the
    guest fix, the organization-level table, the sheet and the impact
    dialog, the CLI and MCP tools.
-2. **What a run got.** The run's record of each name's source and version,
-   its Values tab and Changes, the check's Values tab, a missing name as
-   not judged, restoring a version.
+2. **What a run got.** Landed: the run's record of each name's source and
+   version, its Values tab and Changes, the check's Values tab, a missing
+   name as not judged (cause `configuration`), restoring a version, MCP
+   `get_check_values`.
 3. **Key ring and envelope encryption.** Rotation of the operator key and of
    an organization's data key.
 4. **External stores.** Workload identity, HashiCorp Vault and AWS Secrets

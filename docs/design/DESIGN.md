@@ -488,7 +488,11 @@ projects the person reaches and take `?project=` repeated.
   its history. Deleting one opens a confirmation built from the server's
   impact: what its checks read instead, or, when they would read nothing,
   a dialog that names them and offers no delete. An environment's row
-  links to its values, the Variables tab narrowed to it.
+  links to its values, the Variables tab narrowed to it. A check's Values
+  tab (after Definition, shown when its definition reads a name) is what
+  its next run reads, marking what changed since its last run; a run's
+  Values tab is what that run read. Their names open the variable's sheet,
+  and the sheet's Used by opens the checks, so the three link both ways.
 - **Usage** is what was used this month: at organization level the
   metered work, runs by day and each project's share; inside a project,
   that project's. The plan and its limits are Billing, in settings.
@@ -791,9 +795,11 @@ locations at the same tick), with the attempts and any diagnosis. The
 default tab is the evidence, already open: Steps for a browser run (the
 FramePlayer over the StepList with the failing step expanded), Result for
 the rest. Recording, Tests, Network, Console, Changes (what differs from
-the last pass), Trace and Output follow, each only when the run has it.
-The rail holds recent runs at the location, the certificate, artifacts with
-their expiry, and the run's details. Step and time live in the URL
+the last pass, a value read differently first), Values (each name the run
+read, where its value came from and which version, never a secret's
+value), Trace and Output follow, each only when the run has it. The rail
+holds recent runs at the location, the certificate, artifacts with their
+expiry, and the run's details, its environment among them. Step and time live in the URL
 (`?step=`, `?t=`) and carry across tabs, so a link lands on the failing
 moment.
 
@@ -1441,6 +1447,9 @@ is in the URL (`?entry=`), so a link lands on it.
     (`bad`), No agent (`warn`), Timed out (`bad`).
   - A run through a tunnel with no agent (`errorCause: tunnel_offline`) is
     Not judged, like a platform error, and its verdict names the tunnel.
+  - So is a run never sent because a name it reads has no value
+    (`errorCause: configuration`); its verdict names the variable, and its
+    Values tab marks it "Not defined".
   The rule "Online means an agent holds a socket now; Traffic shows whether
   hosts answer" is written in the footer of the agents list.
 - **Browser sessions** are computed on the server too

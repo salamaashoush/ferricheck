@@ -855,6 +855,22 @@ page takes plain values only: Chromium's trace keeps the URL it loaded
 where no redaction reaches, so saving refuses a secret or test value there
 and the claim never sends one.
 
+**What a run read.** When a job is claimed, the values it is sent are
+recorded on the job (`jobs.readings`) and copied to its run
+(`runs.readings`): its environment and, for each name it reads, where the
+value came from (`test`, `check`, `environment`, `project`,
+`organization`), the variable and version, when that version was set,
+and a plain value; never a secret's. A name nothing defines (left by a
+moved check, or a race the save's lock did not cover) stops the job at
+claim: the run is recorded `error` with cause `configuration`, which is
+not judged like a platform error and not retried elsewhere, since every
+location would read the same. `GET .../runs/{id}` returns `values`, the run
+context `valueChanges` against the last pass (a rotated secret shows as
+its version changing), and `GET .../checks/{id}/values` what the next run
+would read, each marked `changed` against the last run. A version can be
+restored (`POST .../variables/{id}/versions/{n}/restore`) while its value
+is kept.
+
 **Used by and safe delete.** `variable_users(id)` lists the checks a row
 is what they read: in its scope, reading its name, not setting it
 themselves, with no more specific value of the name; `variable_locations`
