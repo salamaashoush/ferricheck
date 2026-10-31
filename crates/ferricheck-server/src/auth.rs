@@ -974,6 +974,59 @@ pub async fn reached_projects(
   Ok(Some(ids))
 }
 
+/// The projects a list reads: the one a project route names, or, on an
+/// organization route, every project the caller reaches, narrowed to those
+/// a `?project=` facet names. Queries bind it as
+/// `($org::uuid IS NULL OR p.org_id = $org) AND p.deleted_at IS NULL
+///  AND ($projects::uuid[] IS NULL OR x.project_id = ANY($projects))`.
+#[derive(Debug, Clone)]
+pub struct Within {
+  org: Option<Uuid>,
+  projects: Option<Vec<Uuid>>,
+}
+
+impl Within {
+  #[must_use]
+  pub fn project(access: &ProjectAccess) -> Self {
+    Self {
+      org: Some(access.org_id),
+      projects: Some(vec![access.project_id]),
+    }
+  }
+
+  /// One project its caller resolved already.
+  #[must_use]
+  pub fn one(project: Uuid) -> Self {
+    Self {
+      org: None,
+      projects: Some(vec![project]),
+    }
+  }
+
+  /// Every project `access` reaches, or those of them `named`; a name it
+  /// does not reach is not found.
+  pub async fn reached(state: &AppState, access: &OrgAccess, named: &[String]) -> Result<Self, ApiError> {
+    let projects = match reached_projects(state, access, named).await? {
+      Some(ids) => Some(ids),
+      None => access.reachable().map(<[Uuid]>::to_vec),
+    };
+    Ok(Self {
+      org: Some(access.org_id),
+      projects,
+    })
+  }
+
+  #[must_use]
+  pub const fn org(&self) -> Option<Uuid> {
+    self.org
+  }
+
+  #[must_use]
+  pub fn projects(&self) -> Option<&[Uuid]> {
+    self.projects.as_deref()
+  }
+}
+
 /// A live project, as a path or a parameter named it.
 #[derive(Debug, Clone)]
 pub struct NamedProject {

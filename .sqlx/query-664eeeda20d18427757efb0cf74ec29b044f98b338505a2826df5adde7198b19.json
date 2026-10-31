@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at FROM status_pages p\n     WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR $3 OR EXISTS (\n       SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id\n       WHERE pc.page_id = p.id AND c.project_id = ANY($2)))\n     ORDER BY p.title",
+  "query": "SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at FROM status_pages p\n     WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR $3 OR EXISTS (\n       SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id\n       WHERE pc.page_id = p.id AND c.project_id = ANY($2)))\n       AND ($4::uuid[] IS NULL OR EXISTS (\n         SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id\n         WHERE pc.page_id = p.id AND c.project_id = ANY($4)))\n     ORDER BY p.title",
   "describe": {
     "columns": [
       {
@@ -85,7 +85,8 @@
       "Left": [
         "Uuid",
         "UuidArray",
-        "Bool"
+        "Bool",
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -98,5 +99,5 @@
       false
     ]
   },
-  "hash": "61a3e9778db7413bbbdf7f620d8e95cdff31f094e8b0d9c0571b5d173c9a7271"
+  "hash": "664eeeda20d18427757efb0cf74ec29b044f98b338505a2826df5adde7198b19"
 }

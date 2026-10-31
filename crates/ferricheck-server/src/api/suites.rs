@@ -26,9 +26,9 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
-use crate::api::types::{Cursor, Page};
+use crate::api::types::{Cursor, Page, ProjectFacet};
 use crate::api::wait::{self, Wait};
-use crate::auth::{Actor, ProjectAccess};
+use crate::auth::{Actor, OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::engine::results;
 use crate::engine::suites::{self, DEFAULT_UNIT_MS, RunQueue};
@@ -45,6 +45,7 @@ const MAX_RESULTS_PAGE: i64 = 1000;
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(create_suite_run, list_suite_runs))
+    .routes(routes!(list_org_suite_runs))
     .routes(routes!(get_suite_run))
     .routes(routes!(cancel_suite_run))
     .routes(routes!(suite_run_results))
@@ -894,25 +895,55 @@ async fn list_suite_runs(
   Query(cursor): Query<Cursor>,
   Query(filter): Query<SuiteRunFilter>,
 ) -> ApiResult<Json<Page<SuiteRunSummary>>> {
+  Ok(Json(
+    suite_runs(&state, &access.slug, &Within::project(&access), &cursor, &filter).await?,
+  ))
+}
+
+/// The recent suite runs of every project the caller reaches, or of those
+/// `project` names, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/suite-runs", tag = "suites",
+  params(("org" = String, Path), Cursor, SuiteRunFilter, ProjectFacet), responses((status = 200, body = Page<SuiteRunSummary>)))]
+async fn list_org_suite_runs(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+  Query(filter): Query<SuiteRunFilter>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Page<SuiteRunSummary>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(suite_runs(&state, &access.slug, &within, &cursor, &filter).await?))
+}
+
+async fn suite_runs(
+  state: &AppState,
+  org_slug: &str,
+  within: &Within,
+  cursor: &Cursor,
+  filter: &SuiteRunFilter,
+) -> ApiResult<Page<SuiteRunSummary>> {
   let limit = cursor.limit();
   let ids = sqlx::query_scalar!(
-    "SELECT id FROM suite_runs
-     WHERE project_id = $1 AND id < $2 AND ($3::text IS NULL OR branch = $3) AND ($4::text IS NULL OR status = $4)
-     ORDER BY id DESC LIMIT $5",
-    access.project_id,
+    "SELECT r.id FROM suite_runs r JOIN projects p ON p.id = r.project_id
+     WHERE ($6::uuid IS NULL OR p.org_id = $6) AND p.deleted_at IS NULL
+       AND ($1::uuid[] IS NULL OR r.project_id = ANY($1)) AND r.id < $2
+       AND ($3::text IS NULL OR r.branch = $3) AND ($4::text IS NULL OR r.status = $4)
+     ORDER BY r.id DESC LIMIT $5",
+    within.projects(),
     cursor.before(),
     filter.branch.as_deref().filter(|b| !b.is_empty()),
     filter.status.as_deref().filter(|s| !s.is_empty()),
     limit + 1,
+    within.org(),
   )
   .fetch_all(&state.db)
   .await?;
-  let summaries = summaries(&state, &access, &ids).await?;
-  Ok(Json(Page::from_overfetch(summaries, limit, |run| run.id)))
+  let summaries = summaries(state, org_slug, within, &ids).await?;
+  Ok(Page::from_overfetch(summaries, limit, |run| run.id))
 }
 
-/// The runs `ids` of the caller's project, in that order.
-async fn summaries(state: &AppState, access: &ProjectAccess, ids: &[Uuid]) -> ApiResult<Vec<SuiteRunSummary>> {
+/// The runs `ids` among the projects `within`, in that order.
+async fn summaries(state: &AppState, org_slug: &str, within: &Within, ids: &[Uuid]) -> ApiResult<Vec<SuiteRunSummary>> {
   let rows = sqlx::query!(
     r#"SELECT r.id, r.project_id, p.slug AS project_slug,
               (SELECT e.name FROM environments e WHERE e.id = r.environment_id) AS environment,
@@ -925,10 +956,11 @@ async fn summaries(state: &AppState, access: &ProjectAccess, ids: &[Uuid]) -> Ap
        JOIN suite_runs r ON r.id = x.id
        JOIN projects p ON p.id = r.project_id
        JOIN locations l ON l.id = r.location_id
-       WHERE r.project_id = $2
+       WHERE ($2::uuid[] IS NULL OR r.project_id = ANY($2)) AND ($3::uuid IS NULL OR p.org_id = $3)
        ORDER BY x.n"#,
     ids,
-    access.project_id,
+    within.projects(),
+    within.org(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -980,7 +1012,7 @@ async fn summaries(state: &AppState, access: &ProjectAccess, ids: &[Uuid]) -> Ap
       created_by: row.created_by,
       url: state
         .config
-        .link(&format!("/{}/{}/suites/{}", access.slug, row.project_slug, row.id)),
+        .link(&format!("/{}/{}/suites/{}", org_slug, row.project_slug, row.id)),
       project_slug: row.project_slug,
     });
   }
@@ -988,7 +1020,7 @@ async fn summaries(state: &AppState, access: &ProjectAccess, ids: &[Uuid]) -> Ap
 }
 
 async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<SuiteRun> {
-  let summary = summaries(state, access, &[id])
+  let summary = summaries(state, &access.slug, &Within::project(access), &[id])
     .await?
     .pop()
     .ok_or(ApiError::NotFound("suite run"))?;
@@ -1206,7 +1238,7 @@ async fn suite_run_results(
     wait_seconds: query.wait_seconds,
   };
   let read = || async {
-    let summary = summaries(&state, &access, &[id])
+    let summary = summaries(&state, &access.slug, &Within::project(&access), &[id])
       .await?
       .pop()
       .ok_or(ApiError::NotFound("suite run"))?;

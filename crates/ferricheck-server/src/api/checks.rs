@@ -18,8 +18,8 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::check_edits::record_version;
 use crate::api::locations::{refuse_paused, refuse_unusable};
-use crate::api::types::non_empty;
-use crate::auth::ProjectAccess;
+use crate::api::types::{ProjectFacet, non_empty};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -28,6 +28,7 @@ use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(list_org))
     .routes(routes!(list, create))
     .routes(routes!(get_check, update, delete))
     .routes(routes!(run_now))
@@ -159,7 +160,7 @@ struct CheckRow {
 /// locations, per-location state, open incident and last-day uptime.
 pub(crate) async fn fetch(
   state: &AppState,
-  project: Uuid,
+  within: &Within,
   id: Option<Uuid>,
   filter: &CheckFilter,
 ) -> ApiResult<Vec<Check>> {
@@ -192,7 +193,8 @@ pub(crate) async fn fetch(
          SELECT sum(runs)::bigint AS runs, sum(flaky)::bigint AS flaky FROM check_stats_hourly
          WHERE check_id = c.id AND hour >= date_trunc('hour', now() - interval '7 days')
        ) w ON true
-       WHERE c.project_id = $1
+       WHERE ($8::uuid IS NULL OR p.org_id = $8) AND p.deleted_at IS NULL
+         AND ($1::uuid[] IS NULL OR c.project_id = ANY($1))
          AND ($2::uuid IS NULL OR c.id = $2)
          AND ($3::text IS NULL OR c.kind = $3)
          AND ($4::text IS NULL OR $4 = ANY(c.tags))
@@ -200,13 +202,14 @@ pub(crate) async fn fetch(
          AND ($6::uuid IS NULL OR c.environment_id = $6)
          AND ($7::uuid IS NULL OR c.tunnel_id = $7)
        ORDER BY c.name, c.id"#,
-    project,
+    within.projects(),
     id,
     filter.kind.map(CheckKind::as_str),
     filter.tag,
     filter.q,
     filter.environment,
     filter.tunnel,
+    within.org(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -283,7 +286,7 @@ fn to_check(state: &AppState, row: CheckRow) -> ApiResult<Check> {
 
 /// A check of `project`.
 pub async fn load(state: &AppState, project: Uuid, id: Uuid) -> ApiResult<Check> {
-  fetch(state, project, Some(id), &CheckFilter::default())
+  fetch(state, &Within::one(project), Some(id), &CheckFilter::default())
     .await?
     .into_iter()
     .next()
@@ -297,7 +300,21 @@ async fn list(
   access: ProjectAccess,
   Query(filter): Query<CheckFilter>,
 ) -> ApiResult<Json<Vec<Check>>> {
-  Ok(Json(fetch(&state, access.project_id, None, &filter).await?))
+  Ok(Json(fetch(&state, &Within::project(&access), None, &filter).await?))
+}
+
+/// The checks of every project the caller reaches, or of those `project`
+/// names, by name.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/checks", tag = "checks", params(("org" = String, Path), CheckFilter, ProjectFacet),
+  responses((status = 200, body = Vec<Check>)))]
+async fn list_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(filter): Query<CheckFilter>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<Check>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(fetch(&state, &within, None, &filter).await?))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}", tag = "checks",

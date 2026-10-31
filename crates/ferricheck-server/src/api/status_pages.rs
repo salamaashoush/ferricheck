@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use crate::access::OrgAction;
 use crate::api::audit;
-use crate::api::types::{non_empty, required, slugify};
-use crate::auth::OrgAccess;
+use crate::api::types::{ProjectFacet, non_empty, required, slugify};
+use crate::auth::{OrgAccess, reached_projects};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -66,19 +66,31 @@ pub struct StatusPageDetail {
   pub dns_target: String,
 }
 
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path)),
+/// The organization's status pages the caller sees: every one for its
+/// members, the pages showing a check of their projects for a guest. With
+/// `project`, only the pages showing a check of those projects.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages", tag = "status-pages", params(("org" = String, Path), ProjectFacet),
   responses((status = 200, body = Vec<StatusPage>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<StatusPage>>> {
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<StatusPage>>> {
+  let named = reached_projects(&state, &access, &facet.project).await?;
   let pages = sqlx::query_as!(
     StatusPage,
     "SELECT p.id, p.slug, p.title, p.description, p.custom_domain, p.published, p.created_at FROM status_pages p
      WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR $3 OR EXISTS (
        SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
        WHERE pc.page_id = p.id AND c.project_id = ANY($2)))
+       AND ($4::uuid[] IS NULL OR EXISTS (
+         SELECT 1 FROM status_page_components pc JOIN checks c ON c.id = pc.check_id
+         WHERE pc.page_id = p.id AND c.project_id = ANY($4)))
      ORDER BY p.title",
     access.org_id,
     access.reachable(),
     access.org_wide(),
+    named.as_deref(),
   )
   .fetch_all(&state.db)
   .await?;

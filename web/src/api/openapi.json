@@ -2078,6 +2078,104 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/checks": {
+      "get": {
+        "tags": [
+          "checks"
+        ],
+        "summary": "The checks of every project the caller reaches, or of those `project`\nnames, by name.",
+        "operationId": "checks_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CheckKind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`passing`, `degraded`, `failing`, `pending`, `paused`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches the name, case-insensitively.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tunnel",
+            "in": "query",
+            "description": "The checks going through this tunnel.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Check"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/data-controls": {
       "get": {
         "tags": [
@@ -2395,6 +2493,67 @@
           },
           "422": {
             "description": "The record is not there yet"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/drafts": {
+      "get": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "The drafts of every project the caller reaches, or of those `project`\nnames, newest first.",
+        "operationId": "drafts_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Draft"
+                }
+              }
+            }
           }
         }
       }
@@ -3581,7 +3740,7 @@
         "tags": [
           "maintenance"
         ],
-        "summary": "The organization's own windows, covering every project.",
+        "summary": "The organization's own windows, covering every project, then the\nwindows of every project the caller reaches, or of those `project`\nnames.",
         "operationId": "maintenance_list",
         "parameters": [
           {
@@ -3590,6 +3749,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -6304,6 +6475,7 @@
         "tags": [
           "drafts"
         ],
+        "summary": "The project's drafts, newest first.",
         "operationId": "drafts_list",
         "parameters": [
           {
@@ -12513,6 +12685,104 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/runs": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "The recent runs of every project the caller reaches, or of those\n`project` names, newest first.",
+        "operationId": "runs_list_org_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`passed`, `degraded`, `failed`, `error`, or `failures` for the last two.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "runner",
+            "in": "query",
+            "description": "Only runs this runner ran.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "flaky",
+            "in": "query",
+            "description": "Only runs that passed on a retry after a failed attempt.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RunSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/scim-tokens": {
       "get": {
         "tags": [
@@ -12750,6 +13020,130 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/sessions": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "The sessions of every project the caller reaches, or of those `project`\nnames, newest first, with how many each status holds under the other\nfilters.",
+        "operationId": "sessions_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SessionFilter"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`ferridriver`, `cdp` or `mcp`; repeat for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/SessionKind"
+              }
+            }
+          },
+          {
+            "name": "recorder",
+            "in": "query",
+            "description": "Only recordings, or only sessions that are not.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Location ids; repeat for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "startedBy",
+            "in": "query",
+            "description": "`me`, or the id of a person or an API key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "`key=value`; repeat to ask for every one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/sso": {
       "get": {
         "tags": [
@@ -12841,6 +13235,7 @@
         "tags": [
           "status-pages"
         ],
+        "summary": "The organization's status pages the caller sees: every one for its\nmembers, the pages showing a check of their projects for a guest. With\n`project`, only the pages showing a check of those projects.",
         "operationId": "status_pages_list",
         "parameters": [
           {
@@ -12849,6 +13244,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -13142,6 +13549,138 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Notice"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/suite-runs": {
+      "get": {
+        "tags": [
+          "suites"
+        ],
+        "summary": "The recent suite runs of every project the caller reaches, or of those\n`project` names, newest first.",
+        "operationId": "suites_list_org_suite_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`running`, `passed`, `failed`, `not_judged` or `cancelled`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SuiteRunSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tunnels": {
+      "get": {
+        "tags": [
+          "tunnels"
+        ],
+        "summary": "The tunnels of every project the caller reaches, or of those `project`\nnames, each with its status.",
+        "operationId": "tunnels_list_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "closed",
+            "in": "query",
+            "description": "Include ephemeral tunnels whose run ended.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Tunnel"
+                  }
                 }
               }
             }
@@ -24219,6 +24758,17 @@
           "counts": {
             "$ref": "#/components/schemas/ProjectCounts"
           },
+          "lastSuiteRun": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSuiteRun",
+                "description": "Its newest suite run, on any branch."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "visitedAt": {
             "type": [
               "string",
@@ -24628,6 +25178,34 @@
           "paused",
           "passing"
         ]
+      },
+      "ProjectSuiteRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "`running`, `passed`, `failed`, `not_judged` or `cancelled`."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "Provider": {
         "type": "string",
@@ -31782,6 +32360,12 @@
             ],
             "format": "uuid",
             "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"

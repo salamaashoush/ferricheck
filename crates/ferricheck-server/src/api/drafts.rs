@@ -24,8 +24,8 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::checks::{Trial, enqueue_trial};
 use crate::api::sessions::{self, NewSession};
-use crate::api::types::{Cursor, Page, non_empty};
-use crate::auth::ProjectAccess;
+use crate::api::types::{Cursor, Page, ProjectFacet, non_empty};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
@@ -35,6 +35,7 @@ const MAX_ATTEMPTS: i16 = 3;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(list_org))
     .routes(routes!(list, create))
     .routes(routes!(get_draft))
     .routes(routes!(retry))
@@ -62,6 +63,7 @@ pub struct Draft {
   pub updated_at: DateTime<Utc>,
 }
 
+/// The project's drafts, newest first.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/drafts", tag = "drafts", params(("org" = String, Path), ("project" = String, Path), Cursor),
   responses((status = 200, body = Page<Draft>)))]
 async fn list(
@@ -69,21 +71,41 @@ async fn list(
   access: ProjectAccess,
   Query(cursor): Query<Cursor>,
 ) -> ApiResult<Json<Page<Draft>>> {
+  Ok(Json(drafts(&state, &Within::project(&access), &cursor).await?))
+}
+
+/// The drafts of every project the caller reaches, or of those `project`
+/// names, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/drafts", tag = "drafts", params(("org" = String, Path), Cursor, ProjectFacet),
+  responses((status = 200, body = Page<Draft>)))]
+async fn list_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Page<Draft>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(drafts(&state, &within, &cursor).await?))
+}
+
+async fn drafts(state: &AppState, within: &Within, cursor: &Cursor) -> ApiResult<Page<Draft>> {
   let limit = cursor.limit();
   let rows = sqlx::query_as!(
     Draft,
     r#"SELECT d.id, d.project_id, p.slug AS project_slug, d.goal, d.url, d.status, d.script, d.error, d.attempts,
               d.transcript, d.session_id, d.created_at, d.updated_at
        FROM check_drafts d JOIN projects p ON p.id = d.project_id
-       WHERE d.project_id = $1 AND d.id < $2
+       WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL
+         AND ($1::uuid[] IS NULL OR d.project_id = ANY($1)) AND d.id < $2
        ORDER BY d.id DESC LIMIT $3"#,
-    access.project_id,
+    within.projects(),
     cursor.before(),
     limit + 1,
+    within.org(),
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+  Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/drafts/{id}", tag = "drafts",

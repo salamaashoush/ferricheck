@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::api::checks::normalize_tags;
 use crate::api::owner::Owner;
-use crate::api::types::required;
-use crate::auth::{OrgAccess, ProjectAccess};
+use crate::api::types::{ProjectFacet, required};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -52,6 +52,7 @@ pub struct Window {
   /// The project whose checks it covers; `null` for the organization's,
   /// which cover every project's.
   pub project_id: Option<Uuid>,
+  pub project_slug: Option<String>,
   pub name: String,
   /// The first occurrence.
   pub starts_at: DateTime<Utc>,
@@ -82,10 +83,10 @@ pub(crate) async fn windows(
   Ok(
     sqlx::query_as!(
       Window,
-      r#"SELECT w.id, w.project_id, w.name, w.starts_at, w.ends_at, w.every_check,
+      r#"SELECT w.id, w.project_id, p.slug AS "project_slug?", w.name, w.starts_at, w.ends_at, w.every_check,
                 maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone,
                 maintenance_active(w, now()) AS "active!", w.key
-         FROM maintenance_windows w
+         FROM maintenance_windows w LEFT JOIN projects p ON p.id = w.project_id
          WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)
            AND ($3::uuid IS NULL OR w.id = $3)
            AND ($3::uuid IS NOT NULL OR w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')
@@ -99,11 +100,35 @@ pub(crate) async fn windows(
   )
 }
 
-/// The organization's own windows, covering every project.
-#[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path)),
+/// The organization's own windows, covering every project, then the
+/// windows of every project the caller reaches, or of those `project`
+/// names.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path), ProjectFacet),
   responses((status = 200, body = Vec<Window>)))]
-async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Window>>> {
-  Ok(Json(windows(&state, access.org_id, None, None).await?))
+async fn list(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<Window>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(
+    sqlx::query_as!(
+      Window,
+      r#"SELECT w.id, w.project_id, p.slug AS "project_slug?", w.name, w.starts_at, w.ends_at, w.every_check,
+                maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone,
+                maintenance_active(w, now()) AS "active!", w.key
+         FROM maintenance_windows w LEFT JOIN projects p ON p.id = w.project_id
+         WHERE w.org_id = $1
+           AND (w.project_id IS NULL
+                OR (p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR w.project_id = ANY($2))))
+           AND (w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')
+         ORDER BY w.project_id IS NOT NULL, w.starts_at DESC"#,
+      access.org_id,
+      within.projects(),
+    )
+    .fetch_all(&state.db)
+    .await?,
+  ))
 }
 
 /// The project's windows, then the organization's, which cover it too.

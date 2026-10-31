@@ -38,8 +38,9 @@ use uuid::Uuid;
 
 use crate::access::ProjectAction;
 use crate::api::audit;
+use crate::api::types::ProjectFacet;
 use crate::api::wait::{self, Wait};
-use crate::auth::{Actor, ProjectAccess};
+use crate::auth::{Actor, OrgAccess, ProjectAccess, Within};
 use crate::crypto::{hash_token, new_token};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{publish, wake_location};
@@ -73,6 +74,7 @@ const MAX_INSTRUCTIONS: usize = 2000;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(list_org))
     .routes(routes!(list, create))
     .routes(routes!(end_labelled))
     .routes(routes!(get_session))
@@ -612,7 +614,7 @@ fn labels_of(pairs: &[String], field: &str) -> ApiResult<serde_json::Map<String,
 }
 
 /// The id `startedBy` names: the caller's own for `me`.
-fn starter(access: &ProjectAccess, started_by: Option<&str>) -> ApiResult<Option<Uuid>> {
+fn starter(access: &OrgAccess, started_by: Option<&str>) -> ApiResult<Option<Uuid>> {
   match started_by.map(str::trim).filter(|value| !value.is_empty()) {
     None => Ok(None),
     Some("me") => Ok(Some(access.actor.user_id().or(access.actor.key_id()).ok_or_else(
@@ -634,13 +636,81 @@ async fn list(
   access: ProjectAccess,
   axum_extra::extract::Query(query): axum_extra::extract::Query<SessionQuery>,
 ) -> ApiResult<Json<SessionPage>> {
+  let (rows, page) = sessions(&state, &access, &Within::project(&access), &query).await?;
+  let items = rows.into_iter().map(|row| row.into_session(&access)).collect();
+  Ok(Json(page.with(items)))
+}
+
+/// The sessions of every project the caller reaches, or of those `project`
+/// names, newest first, with how many each status holds under the other
+/// filters.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/sessions", tag = "sessions", params(("org" = String, Path), SessionQuery, ProjectFacet),
+  responses((status = 200, body = SessionPage)))]
+async fn list_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  axum_extra::extract::Query(query): axum_extra::extract::Query<SessionQuery>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<SessionPage>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  let (rows, page) = sessions(&state, &access, &within, &query).await?;
+  let ids: Vec<Uuid> = rows.iter().map(|row| row.project_id).collect();
+  // What the caller may do with each session depends on its project.
+  let projects = sqlx::query!(
+    r#"SELECT id, slug, archived_at IS NOT NULL AS "archived!" FROM projects WHERE id = ANY($1)"#,
+    &ids,
+  )
+  .fetch_all(&state.db)
+  .await?;
+  let mut items = Vec::with_capacity(rows.len());
+  for row in rows {
+    let Some(project) = projects.iter().find(|p| p.id == row.project_id) else {
+      continue;
+    };
+    let Some(role) = access.role_in(project.id) else {
+      continue;
+    };
+    let here = ProjectAccess {
+      org: access.clone(),
+      project_id: project.id,
+      project_slug: project.slug.clone(),
+      role,
+      archived: project.archived,
+    };
+    items.push(row.into_session(&here));
+  }
+  Ok(Json(page.with(items)))
+}
+
+/// A page of sessions before each is turned into what the caller sees.
+struct Paged {
+  next_cursor: Option<Uuid>,
+  counts: SessionCounts,
+}
+
+impl Paged {
+  fn with(self, items: Vec<BrowserSession>) -> SessionPage {
+    SessionPage {
+      items,
+      next_cursor: self.next_cursor,
+      counts: self.counts,
+    }
+  }
+}
+
+async fn sessions(
+  state: &AppState,
+  access: &OrgAccess,
+  within: &Within,
+  query: &SessionQuery,
+) -> ApiResult<(Vec<Row>, Paged)> {
   let cursor = crate::api::types::Cursor {
     before: query.before,
     limit: query.limit,
   };
   let limit = cursor.limit();
   let kinds: Vec<String> = query.kind.iter().map(|kind| kind.as_str().to_owned()).collect();
-  let starter = starter(&access, query.started_by.as_deref())?;
+  let starter = starter(access, query.started_by.as_deref())?;
   let labels = serde_json::Value::Object(labels_of(&query.label, "label")?);
   let status = query.status.map(SessionFilter::as_str);
   let rows = sqlx::query_as!(
@@ -657,7 +727,8 @@ async fn list(
               d.id AS "draft_id?", d.goal AS "draft_goal?"
        FROM browser_sessions s JOIN projects p ON p.id = s.project_id JOIN locations l ON l.id = s.location_id
        LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN check_drafts d ON d.session_id = s.id
-       WHERE s.project_id = $1 AND s.id < $2
+       WHERE ($1::uuid[] IS NULL OR s.project_id = ANY($1)) AND s.id < $2
+         AND ($10::uuid IS NULL OR p.org_id = $10) AND p.deleted_at IS NULL
          AND (cardinality($4::text[]) = 0 OR s.kind = ANY($4))
          AND ($5::boolean IS NULL OR s.recorder = $5)
          AND (cardinality($6::uuid[]) = 0 OR s.location_id = ANY($6))
@@ -668,7 +739,7 @@ async fn list(
                            WHEN 'failed' THEN s.status = 'failed'
                            ELSE true END
        ORDER BY s.id DESC LIMIT $3"#,
-    access.project_id,
+    within.projects(),
     cursor.before(),
     limit + 1,
     &kinds,
@@ -677,38 +748,42 @@ async fn list(
     starter,
     labels,
     status,
+    within.org(),
   )
   .fetch_all(&state.db)
   .await?;
   let counts = sqlx::query_as!(
     SessionCounts,
     r#"SELECT count(*) AS "all!",
-              count(*) FILTER (WHERE status IN ('queued', 'starting', 'active')) AS "live!",
-              count(*) FILTER (WHERE status IN ('finished', 'cancelled')) AS "ended!",
-              count(*) FILTER (WHERE status = 'failed') AS "failed!"
-       FROM browser_sessions s
-       WHERE s.project_id = $1
+              count(*) FILTER (WHERE s.status IN ('queued', 'starting', 'active')) AS "live!",
+              count(*) FILTER (WHERE s.status IN ('finished', 'cancelled')) AS "ended!",
+              count(*) FILTER (WHERE s.status = 'failed') AS "failed!"
+       FROM browser_sessions s JOIN projects p ON p.id = s.project_id
+       WHERE ($1::uuid[] IS NULL OR s.project_id = ANY($1))
+         AND ($7::uuid IS NULL OR p.org_id = $7) AND p.deleted_at IS NULL
          AND (cardinality($2::text[]) = 0 OR s.kind = ANY($2))
          AND ($3::boolean IS NULL OR s.recorder = $3)
          AND (cardinality($4::uuid[]) = 0 OR s.location_id = ANY($4))
          AND ($5::uuid IS NULL OR s.created_by = $5 OR s.api_key_id = $5)
          AND s.labels @> $6"#,
-    access.project_id,
+    within.projects(),
     &kinds,
     query.recorder,
     &query.location,
     starter,
     labels,
+    within.org(),
   )
   .fetch_one(&state.db)
   .await?;
-  let rows: Vec<BrowserSession> = rows.into_iter().map(|row| row.into_session(&access)).collect();
-  let page = crate::api::types::Page::from_overfetch(rows, limit, |row| row.id);
-  Ok(Json(SessionPage {
-    items: page.items,
-    next_cursor: page.next_cursor,
-    counts,
-  }))
+  let mut rows = rows;
+  let next_cursor = if rows.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
+    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    rows.last().map(|row| row.id)
+  } else {
+    None
+  };
+  Ok((rows, Paged { next_cursor, counts }))
 }
 
 /// A session; with `waitSeconds`, held until it has started or ended.

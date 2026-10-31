@@ -18,14 +18,15 @@ use crate::access::ProjectAction;
 use crate::ai::{Diagnosis, DiagnosisInput};
 use crate::api::audit;
 use crate::api::suites::{SuiteTest, chain_tests};
-use crate::api::types::{Cursor, Page};
-use crate::auth::ProjectAccess;
+use crate::api::types::{Cursor, Page, ProjectFacet};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::error::{ApiError, ApiResult};
 use crate::events::publish;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(list_org_runs))
     .routes(routes!(list_runs))
     .routes(routes!(check_runs))
     .routes(routes!(get_run))
@@ -91,31 +92,51 @@ async fn list_runs(
   Query(cursor): Query<Cursor>,
   Query(filter): Query<RunFilter>,
 ) -> ApiResult<Json<Page<RunSummary>>> {
+  Ok(Json(runs(&state, &Within::project(&access), &cursor, &filter).await?))
+}
+
+/// The recent runs of every project the caller reaches, or of those
+/// `project` names, newest first.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/runs", tag = "runs", params(("org" = String, Path), Cursor, RunFilter, ProjectFacet),
+  responses((status = 200, body = Page<RunSummary>)))]
+async fn list_org_runs(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(cursor): Query<Cursor>,
+  Query(filter): Query<RunFilter>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Page<RunSummary>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(runs(&state, &within, &cursor, &filter).await?))
+}
+
+async fn runs(state: &AppState, within: &Within, cursor: &Cursor, filter: &RunFilter) -> ApiResult<Page<RunSummary>> {
   let limit = cursor.limit();
-  let wanted = statuses(&filter);
+  let wanted = statuses(filter);
   let rows = sqlx::query_as!(
     RunSummary,
     r#"SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, r.location_id, r.trigger,
               r.status, r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky
        FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id
-       WHERE r.org_id = $1 AND c.project_id = $7 AND r.id < $2
+       WHERE ($1::uuid IS NULL OR r.org_id = $1) AND p.deleted_at IS NULL
+         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7)) AND r.id < $2
          AND ($3::text[] IS NULL OR r.status = ANY($3))
          AND ($4::uuid IS NULL OR r.location_id = $4)
          AND ($6::bool IS NULL OR r.flaky = $6)
          AND ($8::uuid IS NULL OR r.runner_id = $8)
        ORDER BY r.id DESC LIMIT $5"#,
-    access.org_id,
+    within.org(),
     cursor.before(),
     wanted.as_deref(),
     filter.location,
     limit + 1,
     filter.flaky,
-    access.project_id,
+    within.projects(),
     filter.runner,
   )
   .fetch_all(&state.db)
   .await?;
-  Ok(Json(Page::from_overfetch(rows, limit, |row| row.id)))
+  Ok(Page::from_overfetch(rows, limit, |row| row.id))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/checks/{id}/runs", tag = "runs",

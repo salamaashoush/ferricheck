@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, r.location_id, r.trigger,\n              r.status, r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id\n       WHERE r.org_id = $1 AND c.project_id = $7 AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND ($6::bool IS NULL OR r.flaky = $6)\n         AND ($8::uuid IS NULL OR r.runner_id = $8)\n       ORDER BY r.id DESC LIMIT $5",
+  "query": "SELECT r.id, r.check_id, c.name AS check_name, c.project_id, p.slug AS project_slug, r.location_id, r.trigger,\n              r.status, r.attempt, r.started_at, r.duration_ms, r.error, r.error_cause, r.in_maintenance, r.flaky\n       FROM runs r JOIN checks c ON c.id = r.check_id JOIN projects p ON p.id = c.project_id\n       WHERE ($1::uuid IS NULL OR r.org_id = $1) AND p.deleted_at IS NULL\n         AND ($7::uuid[] IS NULL OR c.project_id = ANY($7)) AND r.id < $2\n         AND ($3::text[] IS NULL OR r.status = ANY($3))\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND ($6::bool IS NULL OR r.flaky = $6)\n         AND ($8::uuid IS NULL OR r.runner_id = $8)\n       ORDER BY r.id DESC LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -177,7 +177,7 @@
         "Uuid",
         "Int8",
         "Bool",
-        "Uuid",
+        "UuidArray",
         "Uuid"
       ]
     },
@@ -199,5 +199,5 @@
       false
     ]
   },
-  "hash": "42fa6458809bda689da578ed33ad00b49671f09f7345fd558585e0e2ae48cc95"
+  "hash": "93647100d55019764965df717bd88c507d88386915bdaa66a5960e0b0b4f1f15"
 }

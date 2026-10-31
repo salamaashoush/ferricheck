@@ -279,6 +279,8 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["blobs" | "manifests", ..] => Need::Scope(SuitesRun),
     ["overview" | "events" | "resolve"] | ["usage", ..] | ["reports", _] => Need::Scope(ChecksRead),
     ["incidents"] if read => Need::Scope(IncidentsRead),
+    // Each project section's list across the projects the caller reaches.
+    ["checks" | "runs" | "suite-runs" | "sessions" | "drafts" | "tunnels"] if read => Need::Scope(ChecksRead),
     ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
     ["secrets" | "variables", ..] => pick(ChecksRead, SecretsWrite),
     [

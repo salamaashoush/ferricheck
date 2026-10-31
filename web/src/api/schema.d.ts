@@ -917,6 +917,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The checks of every project the caller reaches, or of those `project`
+         *     names, by name.
+         */
+        get: operations["checks_list_org"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/data-controls": {
         parameters: {
             query?: never;
@@ -1046,6 +1066,26 @@ export interface paths {
         put?: never;
         /** Looks the TXT record up and, when it is there, marks the domain proven. */
         post: operations["sso_verify_domain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The drafts of every project the caller reaches, or of those `project`
+         *     names, newest first.
+         */
+        get: operations["drafts_list_org"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1402,7 +1442,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's own windows, covering every project. */
+        /**
+         * The organization's own windows, covering every project, then the
+         *     windows of every project the caller reaches, or of those `project`
+         *     names.
+         */
         get: operations["maintenance_list"];
         put?: never;
         post: operations["maintenance_create"];
@@ -2087,6 +2131,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The project's drafts, newest first. */
         get: operations["drafts_list"];
         put?: never;
         post: operations["drafts_create"];
@@ -3875,6 +3920,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The recent runs of every project the caller reaches, or of those
+         *     `project` names, newest first.
+         */
+        get: operations["runs_list_org_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/scim-tokens": {
         parameters: {
             query?: never;
@@ -3940,6 +4005,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The sessions of every project the caller reaches, or of those `project`
+         *     names, newest first, with how many each status holds under the other
+         *     filters.
+         */
+        get: operations["sessions_list_org"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/sso": {
         parameters: {
             query?: never;
@@ -3967,6 +4053,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * The organization's status pages the caller sees: every one for its
+         *     members, the pages showing a check of their projects for a guest. With
+         *     `project`, only the pages showing a check of those projects.
+         */
         get: operations["status_pages_list"];
         put?: never;
         post: operations["status_pages_create"];
@@ -4028,6 +4119,46 @@ export interface paths {
         get: operations["status_pages_list_notices"];
         put?: never;
         post: operations["status_pages_create_notice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/suite-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The recent suite runs of every project the caller reaches, or of those
+         *     `project` names, newest first.
+         */
+        get: operations["suites_list_org_suite_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/tunnels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tunnels of every project the caller reaches, or of those `project`
+         *     names, each with its status.
+         */
+        get: operations["tunnels_list_org"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7939,6 +8070,7 @@ export interface components {
             can: components["schemas"]["ProjectAction"][];
             status: components["schemas"]["ProjectStatus"];
             counts: components["schemas"]["ProjectCounts"];
+            lastSuiteRun?: components["schemas"]["ProjectSuiteRun"] | null;
             /**
              * Format: date-time
              * @description When the caller last opened it, for a person who has.
@@ -8120,6 +8252,15 @@ export interface components {
          * @enum {string}
          */
         ProjectStatus: "failing" | "degraded" | "empty" | "paused" | "passing";
+        ProjectSuiteRun: {
+            /** Format: uuid */
+            id: string;
+            /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
+            status: string;
+            branch?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
         /** @enum {string} */
         Provider: "github" | "google";
         /** @description A provider as the web app offers it. */
@@ -10786,6 +10927,7 @@ export interface components {
              *     which cover every project's.
              */
             projectId?: string | null;
+            projectSlug?: string | null;
             name: string;
             /**
              * Format: date-time
@@ -12325,6 +12467,42 @@ export interface operations {
             };
         };
     };
+    checks_list_org: {
+        parameters: {
+            query?: {
+                environment?: string;
+                kind?: components["schemas"]["CheckKind"];
+                /** @description `passing`, `degraded`, `failing`, `pending`, `paused`. */
+                status?: string;
+                tag?: string;
+                /** @description Matches the name, case-insensitively. */
+                q?: string;
+                /** @description The checks going through this tunnel. */
+                tunnel?: string;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"][];
+                };
+            };
+        };
+    };
     organizations_get_controls: {
         parameters: {
             query?: never;
@@ -12531,6 +12709,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    drafts_list_org: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Draft"];
+                };
             };
         };
     };
@@ -13246,7 +13453,13 @@ export interface operations {
     };
     maintenance_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
             header?: never;
             path: {
                 org: string;
@@ -17872,6 +18085,42 @@ export interface operations {
             };
         };
     };
+    runs_list_org_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                /** @description `passed`, `degraded`, `failed`, `error`, or `failures` for the last two. */
+                status?: string;
+                location?: string;
+                /** @description Only runs this runner ran. */
+                runner?: string;
+                /** @description Only runs that passed on a retry after a failed attempt. */
+                flaky?: boolean;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RunSummary"];
+                };
+            };
+        };
+    };
     scim_list_tokens: {
         parameters: {
             query?: never;
@@ -18028,6 +18277,46 @@ export interface operations {
             };
         };
     };
+    sessions_list_org: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                status?: components["schemas"]["SessionFilter"];
+                /** @description `ferridriver`, `cdp` or `mcp`; repeat for more than one. */
+                kind?: components["schemas"]["SessionKind"][];
+                /** @description Only recordings, or only sessions that are not. */
+                recorder?: boolean;
+                /** @description Location ids; repeat for more than one. */
+                location?: string[];
+                /** @description `me`, or the id of a person or an API key. */
+                startedBy?: string;
+                /** @description `key=value`; repeat to ask for every one. */
+                label?: string[];
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPage"];
+                };
+            };
+        };
+    };
     sso_get_connection: {
         parameters: {
             query?: never;
@@ -18095,7 +18384,13 @@ export interface operations {
     };
     status_pages_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
             header?: never;
             path: {
                 org: string;
@@ -18275,6 +18570,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Notice"];
+                };
+            };
+        };
+    };
+    suites_list_org_suite_runs: {
+        parameters: {
+            query?: {
+                before?: string;
+                limit?: number;
+                branch?: string;
+                /** @description `running`, `passed`, `failed`, `not_judged` or `cancelled`. */
+                status?: string;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SuiteRunSummary"];
+                };
+            };
+        };
+    };
+    tunnels_list_org: {
+        parameters: {
+            query?: {
+                /** @description Include ephemeral tunnels whose run ended. */
+                closed?: boolean;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tunnel"][];
                 };
             };
         };

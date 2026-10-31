@@ -29,7 +29,7 @@ use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated,
 use crate::api::deploy_alerts::{self, Changes, DeployAlerts, DeployWindow};
 use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
-use crate::auth::ProjectAccess;
+use crate::auth::{ProjectAccess, Within};
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::events::publish;
@@ -750,7 +750,7 @@ async fn export(
   }
   tx.commit().await?;
 
-  let checks: Vec<_> = fetch(&state, project, None, &CheckFilter::default())
+  let checks: Vec<_> = fetch(&state, &Within::one(project), None, &CheckFilter::default())
     .await?
     .into_iter()
     .filter(|check| check.environment_id == environment)

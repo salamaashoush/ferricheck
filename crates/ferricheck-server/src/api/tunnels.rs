@@ -42,8 +42,8 @@ use crate::access::ProjectAction;
 use crate::api::audit;
 use crate::api::locations::{Patch, VersionStatus};
 use crate::api::runner::JobToken;
-use crate::api::types::{Cursor, Page, required};
-use crate::auth::ProjectAccess;
+use crate::api::types::{Cursor, Page, ProjectFacet, required};
+use crate::auth::{OrgAccess, ProjectAccess, Within};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::CONTROL_PLANE_VERSION;
 use crate::error::{ApiError, ApiResult};
@@ -75,6 +75,7 @@ pub const AGENT_UPGRADE: &str = concat!(
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
+    .routes(routes!(list_org))
     .routes(routes!(list, create))
     .routes(routes!(create_ephemeral))
     .routes(routes!(close_ephemeral))
@@ -328,7 +329,7 @@ fn to_tunnel(state: &AppState, row: Row) -> Tunnel {
   }
 }
 
-async fn fetch(state: &AppState, project: Uuid, id: Option<Uuid>, filter: &TunnelQuery) -> ApiResult<Vec<Tunnel>> {
+async fn fetch(state: &AppState, within: &Within, id: Option<Uuid>, filter: &TunnelQuery) -> ApiResult<Vec<Tunnel>> {
   let rows = sqlx::query_as!(
     Row,
     r#"SELECT t.id, t.project_id, p.slug AS project_slug, t.name, t.description, t.allowlist, t.ephemeral,
@@ -372,14 +373,16 @@ async fn fetch(state: &AppState, project: Uuid, id: Option<Uuid>, filter: &Tunne
          SELECT r.id, r.branch, r.commit_sha FROM suite_runs r WHERE r.tunnel_id = t.id AND t.ephemeral
          ORDER BY r.created_at LIMIT 1
        ) sr ON true
-       WHERE t.project_id = $1 AND ($2::uuid IS NULL OR t.id = $2)
+       WHERE ($1::uuid[] IS NULL OR t.project_id = ANY($1)) AND ($2::uuid IS NULL OR t.id = $2)
+         AND ($6::uuid IS NULL OR p.org_id = $6) AND p.deleted_at IS NULL
          AND ($2::uuid IS NOT NULL OR $4 OR t.closed_at IS NULL)
-       ORDER BY t.ephemeral, t.name, t.id"#,
-    project,
+       ORDER BY t.ephemeral, t.name, p.slug, t.id"#,
+    within.projects(),
     id,
     LIVE,
     filter.closed,
     RAMP,
+    within.org(),
   )
   .fetch_all(&state.db)
   .await?;
@@ -387,7 +390,7 @@ async fn fetch(state: &AppState, project: Uuid, id: Option<Uuid>, filter: &Tunne
 }
 
 async fn load(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<Tunnel> {
-  fetch(state, access.project_id, Some(id), &TunnelQuery::default())
+  fetch(state, &Within::project(access), Some(id), &TunnelQuery::default())
     .await?
     .pop()
     .ok_or(ApiError::NotFound("tunnel"))
@@ -410,7 +413,21 @@ async fn list(
   access: ProjectAccess,
   Query(query): Query<TunnelQuery>,
 ) -> ApiResult<Json<Vec<Tunnel>>> {
-  Ok(Json(fetch(&state, access.project_id, None, &query).await?))
+  Ok(Json(fetch(&state, &Within::project(&access), None, &query).await?))
+}
+
+/// The tunnels of every project the caller reaches, or of those `project`
+/// names, each with its status.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/tunnels", tag = "tunnels", params(("org" = String, Path), TunnelQuery, ProjectFacet),
+  responses((status = 200, body = Vec<Tunnel>)))]
+async fn list_org(
+  State(state): State<AppState>,
+  access: OrgAccess,
+  Query(query): Query<TunnelQuery>,
+  axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
+) -> ApiResult<Json<Vec<Tunnel>>> {
+  let within = Within::reached(&state, &access, &facet.project).await?;
+  Ok(Json(fetch(&state, &within, None, &query).await?))
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/tunnels/{id}", tag = "tunnels",

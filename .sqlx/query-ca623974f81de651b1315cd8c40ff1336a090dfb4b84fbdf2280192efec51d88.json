@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT w.id, w.project_id, w.name, w.starts_at, w.ends_at, w.every_check,\n                maintenance_check_ids(w) AS \"check_ids!\", w.tags, w.recurrence, w.timezone,\n                maintenance_active(w, now()) AS \"active!\", w.key\n         FROM maintenance_windows w\n         WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)\n           AND ($3::uuid IS NULL OR w.id = $3)\n           AND ($3::uuid IS NOT NULL OR w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')\n         ORDER BY w.project_id IS NULL, w.starts_at DESC",
+  "query": "SELECT w.id, w.project_id, p.slug AS \"project_slug?\", w.name, w.starts_at, w.ends_at, w.every_check,\n                maintenance_check_ids(w) AS \"check_ids!\", w.tags, w.recurrence, w.timezone,\n                maintenance_active(w, now()) AS \"active!\", w.key\n         FROM maintenance_windows w LEFT JOIN projects p ON p.id = w.project_id\n         WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)\n           AND ($3::uuid IS NULL OR w.id = $3)\n           AND ($3::uuid IS NOT NULL OR w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')\n         ORDER BY w.project_id IS NULL, w.starts_at DESC",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "project_slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "starts_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "ends_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "every_check",
         "type_info": "Bool",
         "origin": {
@@ -70,13 +81,13 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "check_ids!",
         "type_info": "UuidArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "tags",
         "type_info": "TextArray",
         "origin": {
@@ -87,7 +98,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "recurrence",
         "type_info": "Text",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "timezone",
         "type_info": "Text",
         "origin": {
@@ -109,13 +120,13 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "active!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "key",
         "type_info": "Text",
         "origin": {
@@ -140,6 +151,7 @@
       false,
       false,
       false,
+      false,
       null,
       false,
       false,
@@ -148,5 +160,5 @@
       true
     ]
   },
-  "hash": "ef834e0a1fe9bb0d89ecb724fadffa50a9eea14ea73c3a1ff85a89706aee26ca"
+  "hash": "ca623974f81de651b1315cd8c40ff1336a090dfb4b84fbdf2280192efec51d88"
 }

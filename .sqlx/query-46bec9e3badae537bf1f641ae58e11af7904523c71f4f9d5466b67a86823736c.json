@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.project_id, p.slug AS project_slug, d.goal, d.url, d.status, d.script, d.error, d.attempts,\n              d.transcript, d.session_id, d.created_at, d.updated_at\n       FROM check_drafts d JOIN projects p ON p.id = d.project_id\n       WHERE d.project_id = $1 AND d.id < $2\n       ORDER BY d.id DESC LIMIT $3",
+  "query": "SELECT d.id, d.project_id, p.slug AS project_slug, d.goal, d.url, d.status, d.script, d.error, d.attempts,\n              d.transcript, d.session_id, d.created_at, d.updated_at\n       FROM check_drafts d JOIN projects p ON p.id = d.project_id\n       WHERE ($4::uuid IS NULL OR p.org_id = $4) AND p.deleted_at IS NULL\n         AND ($1::uuid[] IS NULL OR d.project_id = ANY($1)) AND d.id < $2\n       ORDER BY d.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -149,9 +149,10 @@
     ],
     "parameters": {
       "Left": [
+        "UuidArray",
         "Uuid",
-        "Uuid",
-        "Int8"
+        "Int8",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -170,5 +171,5 @@
       false
     ]
   },
-  "hash": "b19ea41bdf5ba771a7ae366b7480d4684a9f2f779ac72e4e4be0b47f2fa882e4"
+  "hash": "46bec9e3badae537bf1f641ae58e11af7904523c71f4f9d5466b67a86823736c"
 }

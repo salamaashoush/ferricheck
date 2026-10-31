@@ -29,6 +29,16 @@ impl Cursor {
   }
 }
 
+/// An organization-wide list narrowed to some projects.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ProjectFacet {
+  /// Only these projects', each by slug or id; repeat it for more than
+  /// one. A project the caller does not reach is not found.
+  #[serde(default)]
+  pub project: Vec<String>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Page<T> {

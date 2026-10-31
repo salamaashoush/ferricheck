@@ -48,6 +48,8 @@ pub struct Project {
   pub can: Vec<ProjectAction>,
   pub status: ProjectStatus,
   pub counts: ProjectCounts,
+  /// Its newest suite run, on any branch.
+  pub last_suite_run: Option<ProjectSuiteRun>,
   /// When the caller last opened it, for a person who has.
   pub visited_at: Option<DateTime<Utc>>,
   /// Its page in the web app.
@@ -63,6 +65,16 @@ pub struct Project {
   pub created_by: Option<Uuid>,
   pub created_at: DateTime<Utc>,
   pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSuiteRun {
+  pub id: Uuid,
+  /// `running`, `passed`, `failed`, `not_judged` or `cancelled`.
+  pub status: String,
+  pub branch: Option<String>,
+  pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -145,6 +157,10 @@ pub(crate) struct ProjectRow {
   failing_suites: i64,
   environments: i64,
   tunnels: i64,
+  suite_run_id: Option<Uuid>,
+  suite_run_status: Option<String>,
+  suite_run_branch: Option<String>,
+  suite_run_at: Option<DateTime<Utc>>,
 }
 
 impl ProjectRow {
@@ -182,6 +198,14 @@ impl ProjectRow {
       can,
       status: counts.status(),
       counts,
+      last_suite_run: self.suite_run_id.zip(self.suite_run_status).zip(self.suite_run_at).map(
+        |((id, status), created_at)| ProjectSuiteRun {
+          id,
+          status,
+          branch: self.suite_run_branch,
+          created_at,
+        },
+      ),
       visited_at: self.visited_at,
       aliases: self
         .alias_slugs
@@ -220,7 +244,9 @@ pub(crate) async fn rows(
                   AS "open_incidents!",
                 s.total AS "suites!", s.failing AS "failing_suites!",
                 (SELECT count(*) FROM environments e WHERE e.project_id = p.id) AS "environments!",
-                (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS "tunnels!"
+                (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS "tunnels!",
+                lr.id AS "suite_run_id?", lr.status AS "suite_run_status?", lr.branch AS "suite_run_branch?",
+                lr.created_at AS "suite_run_at?"
          FROM projects p
          LEFT JOIN project_visits v ON v.project_id = p.id AND v.user_id = $4
          LEFT JOIN users au ON au.id = p.archived_by_user
@@ -247,6 +273,10 @@ pub(crate) async fn rows(
                  WHERE r.project_id = p.id AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')
                  ORDER BY r.source, r.id DESC) latest
          ) s
+         LEFT JOIN LATERAL (
+           SELECT r.id, r.status, r.branch, r.created_at FROM suite_runs r WHERE r.project_id = p.id
+           ORDER BY r.id DESC LIMIT 1
+         ) lr ON true
          WHERE p.org_id = $1 AND p.deleted_at IS NULL AND ($2::uuid[] IS NULL OR p.id = ANY($2))
            AND ($3::uuid IS NULL OR p.id = $3)
          ORDER BY p.name"#,
@@ -338,7 +368,8 @@ async fn create(
                  NULL::timestamptz AS "visited_at?", 0::bigint AS "checks!", 0::bigint AS "failing_checks!",
                  0::bigint AS "degraded_checks!", 0::bigint AS "paused_checks!", 0::bigint AS "open_incidents!",
                  0::bigint AS "suites!", 0::bigint AS "failing_suites!", 0::bigint AS "environments!",
-                 0::bigint AS "tunnels!""#,
+                 0::bigint AS "tunnels!", NULL::uuid AS "suite_run_id?", NULL::text AS "suite_run_status?",
+                 NULL::text AS "suite_run_branch?", NULL::timestamptz AS "suite_run_at?""#,
     access.org_id,
     slug,
     name,
@@ -539,6 +570,13 @@ pub const RESERVED_SLUGS: &[&str] = &[
   "account",
   "admin",
   "go",
+  "checks",
+  "runs",
+  "suites",
+  "sessions",
+  "drafts",
+  "tunnels",
+  "locations",
 ];
 
 fn description(text: &str) -> ApiResult<String> {
