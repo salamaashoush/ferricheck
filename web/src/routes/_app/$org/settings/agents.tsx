@@ -289,7 +289,11 @@ function Clients({ org, policy, known }: { org: string; policy: Policy; known: K
                     />
                     <span className="min-w-0 flex-1 truncate">{client.name}</span>
                     <span className="min-w-0 shrink truncate font-mono type-meta text-muted-foreground">
-                      {client.kind === "host" ? `Documents from ${client.value}` : client.value}
+                      {client.kind === "host"
+                        ? `Documents from ${client.value}`
+                        : client.value === "ferricheck-cli"
+                          ? "ferricheck's own"
+                          : "Registered client"}
                     </span>
                   </label>
                 );
