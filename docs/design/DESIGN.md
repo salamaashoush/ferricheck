@@ -415,8 +415,8 @@ the person may make anything. It makes things in the scope the page is in:
   project's form inside a project, the organization-wide one at
   organization level), New alert route… (inside a project the project's;
   at organization level its dialog asks whether it covers every project or
-  one), New channel… and New escalation policy, the policy's page (the
-  organization's at both levels).
+  one), New channel…, New escalation policy and New on-call schedule, each
+  policy and schedule a page (the organization's at both levels).
 - Testing: New session…, New recording…, New AI draft…, New tunnel….
 - Configuration: New variable…, New secret… (the project's inside a
   project, the organization's shared one at organization level), New
@@ -432,7 +432,8 @@ the person may make anything. It makes things in the scope the page is in:
 project's, or every reached project's with the project's name beside
 each. Then the projects, recent first, an archived one only when searched
 for. Then every section of the level and each of its tabs ("Alerts /
-Channels"), the locations and the status pages. Last come the settings the
+Channels"), the locations, the status pages, the alert channels and the
+on-call schedules. Last come the settings the
 person may read: a viewer is offered no Members, API keys or Single
 sign-on. The objects load only once Find opens; sections, tabs and
 settings come from `navigation.ts`, never a second list.
@@ -461,11 +462,11 @@ projects the person reaches and take `?project=` repeated.
   Locations, the locations it may use; Status pages, the pages that show
   its checks; Reports, its checks; Usage, its share of the organization's.
 - **Alerts** is how people get told. Routes (the default tab), Channels,
-  Escalation policies and Deliveries, the last three for anyone above a
-  guest (`alerts.read`). At organization level Routes lists the
+  Escalation policies, On call and Deliveries, the last four for anyone
+  above a guest (`alerts.read`). At organization level Routes lists the
   organization's own (Project "Every project", in muted text) and every
   reached project's; inside a project, its own, then "From Acme"
-  read-only. Channels and policies are the organization's: editable at
+  read-only. Channels, policies and schedules are the organization's: editable at
   organization level, read-only inside a project, which lists only the
   ones its routes reach, with a sentence linking to them. Deliveries is
   the log at both levels: every reached project's and the alerts about
@@ -487,6 +488,29 @@ projects the person reaches and take `?project=` repeated.
   chips with a searchable list), Repeat and Acknowledgement. Its page's
   header says how many steps, whether it repeats and how many routes use
   it, with Delete in the overflow. The list's rows open it.
+- **An on-call schedule** is a page of its own
+  (`/$org/alerts/on-call/$scheduleId`): who is on call now and next, its
+  time zone and use in the meta row; Take cover (for someone in its
+  rotations) or Add override (for an admin), Edit rotations and an
+  overflow with Delete… as actions; then the tabs Shifts and Used by.
+  Shifts is two weeks as a timeline, a row per rotation, one for
+  overrides and the result last, each person a chart colour as a tinted
+  bar with a left rule (readable in both themes), a gap a dashed bad
+  block, with Earlier, Today and Later; under it the handoffs as a table,
+  which is the accessible reading of the timeline, and the overrides.
+  Rotations are edited on a full-page form (`.../rotations`, and
+  `/$org/alerts/on-call/new`), one FormSection per rotation: name, shift
+  length, first handoff in the schedule's zone, a turn order of members
+  with up, down and remove, and optional weekly hours. The list's rows
+  open the page; its segments are All, Has gaps and Recently deleted.
+- **A policy step's picker** groups Schedules (a red dot when nobody is
+  on call), Members and Channels. A step naming a schedule reads
+  "whoever is on call in Payments primary" in the policy's sentence.
+- **Account** holds how the person is paged: How you are paged (email and
+  push, each Off, At once or after a delay, for Urgent and Not urgent),
+  Push (the browsers it reaches, Turn on in this browser, Send test page)
+  and Your on-call shifts (the next 30 days in every organization, and a
+  calendar link shown once).
 - **A check's Alerts tab** (last, after History) lists the routes covering
   it at its severity, or the fallback when none does, and whom each pages
   first.

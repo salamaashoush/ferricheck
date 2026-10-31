@@ -75,7 +75,7 @@ and Rootly were read from their own docs.
 3. **Routing and escalation** (built): severities, infrastructure routes
    replacing the Observability card, the fallback route, the policy page,
    the check's Alerts tab.
-4. **On call**: schedules, people as targets, contact methods, rules, the
+4. **On call** (built): schedules, people as targets, contact methods, rules, the
    calendar feed.
 5. **Acknowledge anywhere**: links in emails and push, inbound sync from
    PagerDuty, JSM and incident.io.

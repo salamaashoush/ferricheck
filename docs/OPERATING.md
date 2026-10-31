@@ -32,7 +32,7 @@
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
-| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64; encrypts secrets and channel credentials. Keep it; losing it loses them |
+| `FERRICHECK_SECRET_KEY` | 32 random bytes, base64; encrypts secrets and channel credentials, and the web push key is derived from it. Keep it; losing it loses them, and browsers must turn push on again |
 | `FERRICHECK_PUBLIC_URL` | The web app's origin, used in links and to check the `Origin` of cookie-authenticated writes |
 | `FERRICHECK_STORAGE` | `file:///path` or `s3://bucket/prefix` (AWS variables for credentials) |
 | `FERRICHECK_SMTP_URL`, `FERRICHECK_MAIL_FROM` | Email for verification, invitations and email alerts |
@@ -1879,7 +1879,7 @@ narrow whatever its role reaches (Project access). Scopes:
 - `incidents:read`, `incidents:write` (acknowledge, resolve, comment, open,
   diagnose runs).
 - `alerting:read`, `alerting:write`: channels, routes, escalation policies,
-  maintenance windows, the delivery log.
+  on-call schedules and overrides, maintenance windows, the delivery log.
 - `status_pages:read`, `status_pages:write`.
 - `secrets:write`: secrets, variables and environments.
 - `tunnels:write`: create tunnels, change their allowlists, create and

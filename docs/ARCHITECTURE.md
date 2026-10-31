@@ -1348,10 +1348,34 @@ acknowledgement and resolution go to them, whatever the routes say by
 then, so an incident tool that opened an alert is always told to close it.
 Acknowledging stops the runs; resolving deletes them.
 
+A step's targets are channels, on-call schedules and members. An on-call
+schedule has a time zone and rotations (`on_call_layers`), each a turn
+order of members handing over every shift from a first handoff, and
+optionally only in weekly hours; `layer_hours` turns those hours into
+instants in the schedule's zone, daylight saving included, and
+`crate::oncall` computes the shifts: a later rotation wins where both have
+someone, an override wins over every rotation. Editing the rotations ends
+the old rows and starts new ones from then, so past shifts stay as they
+were. A step paging a schedule reaches whoever is on call when it runs;
+nobody on call is a `page_failed` entry on the timeline, and the rest of
+the step still pages. A person paged is queued one outbox row per way
+their rules name (email to their account's address, or web push to each
+browser they turned it on in) after its delay, for urgent (critical and
+major) or not urgent (minor) incidents, and emailed at once without
+rules; acknowledging or resolving withdraws pages still waiting on their
+delay. Someone paged again by the same run is reminded. Web push is
+encrypted per RFC 8291 and signed with a VAPID key derived from
+`FERRICHECK_SECRET_KEY`, so every replica signs alike. Someone leaving the
+organization leaves its rotations, overrides and steps, by a trigger that
+tells the owners and admins once per schedule (`schedule.left`). Each
+person's shifts are a calendar feed at `/api/v1/calendar/{token}`, the
+token stored hashed and replaced when renewed.
+
 A channel is deleted softly, kept for 30 days with its deliveries and
 restorable, then purged. Deleting one is refused while a route, a policy
 step, the location alerts or an open incident it was paged for uses it, and
-a policy's while a route sends to it, each refusal naming what depends on
+a policy's while a route sends to it, a schedule's while a policy pages
+it, each refusal naming what depends on
 it. Channel and policy names are unique in the organization, since deploy
 files, the CLI and MCP name them. Every change publishes `alerting.updated`.
 
