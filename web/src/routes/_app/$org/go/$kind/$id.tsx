@@ -12,7 +12,7 @@ const PAGES: Record<Kind, (id: string) => string> = {
   suite_run: (id) => `suites/${id}`,
   test: (id) => `suites/tests/${id}`,
   session: (id) => `sessions/${id}`,
-  recording: (id) => `recordings/${id}`,
+  recording: (id) => `sessions/${id}`,
   draft: (id) => `drafts/${id}`,
   tunnel: (id) => `settings/tunnels/${id}`,
 };

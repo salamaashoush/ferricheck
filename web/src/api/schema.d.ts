@@ -2490,105 +2490,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/projects/{project}/recordings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The project's recent recordings, newest first. */
-        get: operations["recordings_list"];
-        put?: never;
-        /**
-         * Starts a recording: a runner at the location opens the page, and the
-         *     recording's socket shows it and takes input. Refused with 429 when the
-         *     plan's quota of open sessions is reached or no runner there can start
-         *     it within a few seconds.
-         */
-        post: operations["recordings_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["recordings_get_recording"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ends a recording and keeps nothing. */
-        post: operations["recordings_cancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/socket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The recording's live view: binary messages are screencast frames (an
-         *     8-byte header holding the viewport's width and height as big-endian
-         *     `u32`s, then a JPEG), text messages are `RecorderUpdate`s. Send
-         *     `RecorderCommand`s as text to drive the page.
-         */
-        get: operations["recordings_socket"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ends a recording and keeps what it recorded: the runner stops the
-         *     recorder and reports the spec, which the recording then holds. One no
-         *     runner has started yet is cancelled instead.
-         */
-        post: operations["recordings_stop"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/projects/{project}/runs": {
         parameters: {
             query?: never;
@@ -2787,16 +2688,42 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's recent sessions, newest first, recordings among them. */
+        /**
+         * The project's sessions, newest first, recordings and drafts' among them,
+         *     with how many each status holds under the other filters.
+         */
         get: operations["sessions_list"];
         put?: never;
         /**
          * Opens a session: a runner at the location starts the browser, and the
          *     session's endpoint drives it. Refused with 429 when the plan's quota of
          *     open sessions is reached or no runner there can start it within a few
-         *     seconds; a `cdp` or `mcp` session comes with a connect URL.
+         *     seconds, with `Retry-After`; a `cdp` or `mcp` session comes with a
+         *     connect URL. Takes `Idempotency-Key`, so a retried open holds one place
+         *     of the quota.
          */
         post: operations["sessions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends every open session of the caller's own (started by the same
+         *     person, an agent of theirs, or the same API key) that carries all of
+         *     `labels`: the clean-up after a pipeline that was killed.
+         */
+        post: operations["sessions_end_labelled"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2864,6 +2791,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the session's pages logged to their console, and their uncaught
+         *     errors, in order.
+         */
+        get: operations["sessions_console"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Takes control of the live view, so the caller's input reaches the page
+         *     and nobody else's does. Free control goes to whoever may drive; a
+         *     project admin also takes it from someone else, which the timeline
+         *     records.
+         */
+        post: operations["sessions_take_control"];
+        /** Releases control of the live view, so someone else may take it. */
+        delete: operations["sessions_release_control"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end": {
         parameters: {
             query?: never;
@@ -2874,10 +2844,87 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ends a session: the runner closes the browser (a recording reports its
-         *     spec first). One no runner has started yet is cancelled instead.
+         * Ends a session: the runner closes the browser, keeping its replay (a
+         *     recording reports its spec first, unless `discard`). One no runner has
+         *     started yet is cancelled instead.
          */
         post: operations["sessions_end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves a session's time limit later, within the plan's longest session. */
+        post: operations["sessions_extend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Asks for a person to do something in the browser (a sign-in with a
+         *     one-time code, a CAPTCHA): the instructions show on the session's page
+         *     with Done and Give up until someone answers or the session ends. A new
+         *     request replaces one still open.
+         */
+        post: operations["sessions_ask_for_a_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A request for a person; with `waitSeconds`, held until someone answers
+         *     it or the session ends.
+         */
+        get: operations["sessions_person_asked"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answers an agent's request for a person: Done, or Give up. */
+        post: operations["sessions_answer_person"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2929,6 +2976,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The requests the session's pages made: method, URL, status, timing and
+         *     sizes, headers with credentials redacted, no bodies.
+         */
+        get: operations["sessions_network"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sessions_replay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay/frames/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One frame of a session's replay, a JPEG, by its place in the replay. */
+        get: operations["sessions_frame"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket": {
         parameters: {
             query?: never;
@@ -2939,11 +3039,53 @@ export interface paths {
         /**
          * A session's live view: binary messages are screencast frames (an 8-byte
          *     header holding the viewport's width and height as big-endian `u32`s,
-         *     then a JPEG), text messages are `RecorderUpdate`s. Whoever started the
-         *     session, or a project admin, takes control by sending
+         *     then a JPEG), text messages are `RecorderUpdate`s. The person holding
+         *     control (`POST .../control`) drives the page by sending
          *     `RecorderCommand`s as text; anyone else in the project watches.
          */
         get: operations["sessions_socket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Saves the browser's storage state (its cookies and local storage) as one
+         *     of the project's browser files, so a check starts signed in as the
+         *     session is. Taken by whoever started the session or holds control, who
+         *     may also manage the project's values.
+         */
+        post: operations["sessions_save_state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What happened to a session, oldest first: its own events and, once it
+         *     ended with a replay, the pages it visited.
+         */
+        get: operations["sessions_timeline"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4157,6 +4299,10 @@ export interface components {
          * @enum {string}
          */
         Allowance: "never" | "on_failure" | "always";
+        AnswerInput: {
+            /** @description `done` or `gave_up`. */
+            answer: components["schemas"]["PersonAnswer"];
+        };
         ApiKey: {
             /** Format: uuid */
             id: string;
@@ -4225,6 +4371,10 @@ export interface components {
         };
         /** @enum {string} */
         ArtifactKind: "trace" | "video" | "screenshot" | "perf_trace" | "detail" | "error_context" | "log" | "har";
+        AskInput: {
+            /** @description What the person is to do, shown on the session's page. */
+            instructions: string;
+        };
         Assertion: {
             source: components["schemas"]["Source"];
             /** @description Header name for `header`, `JSONPath` for `json_body`; unused otherwise. */
@@ -4547,6 +4697,7 @@ export interface components {
             projectSlug: string;
             /** Format: uuid */
             locationId: string;
+            locationName: string;
             tunnel?: components["schemas"]["TunnelRef"] | null;
             /**
              * @description What the session offers: `ferridriver` (the live view, and the
@@ -4560,14 +4711,15 @@ export interface components {
             url?: string | null;
             device?: string | null;
             viewport?: components["schemas"]["Viewport"] | null;
-            /** @description `queued`, `starting`, `active`, `finished`, `failed`, `cancelled`. */
-            status: string;
+            status: components["schemas"]["SessionStatus"];
             /**
              * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
              *     `runner_lost` or `no_runner`.
              */
             endedReason?: string | null;
             error?: string | null;
+            /** @description Who ended it, for one that was ended. */
+            stoppedBy?: string | null;
             /**
              * Format: int32
              * @description The hard limit, from when it started.
@@ -4592,12 +4744,40 @@ export interface components {
              * @description When someone last asked to keep it alive.
              */
             touchedAt?: string | null;
-            connect?: components["schemas"]["ConnectUrl"] | null;
             /**
-             * @description The caller may drive and end it: whoever started it, or an admin of
-             *     its project, holding the right to run sessions there.
+             * Format: int64
+             * @description From its start to its end, or to now while it is live.
              */
-            drivable: boolean;
+            durationSeconds?: number | null;
+            /**
+             * Format: date-time
+             * @description While it is live, when it ends by itself: the earlier of its time
+             *     limit and its idle deadline.
+             */
+            endsAt?: string | null;
+            /**
+             * Format: date-time
+             * @description While it is live, when it ends idle unless something happens; none
+             *     while a client keeps it busy.
+             */
+            idleAt?: string | null;
+            /** @description The caller's own key=value pairs. */
+            labels: {
+                [key: string]: string;
+            };
+            /** @description It keeps a replay. */
+            record: boolean;
+            /** @description The storage state it started from. */
+            browserFile?: string | null;
+            driver?: components["schemas"]["Driver"] | null;
+            clients: components["schemas"]["Clients"];
+            humanRequest?: components["schemas"]["HumanRequest"] | null;
+            replay?: components["schemas"]["ReplaySummary"] | null;
+            recording?: components["schemas"]["RecordingOutput"] | null;
+            draft?: components["schemas"]["DraftRef"] | null;
+            connect?: components["schemas"]["ConnectUrl"] | null;
+            /** @description What the caller may do with it now. */
+            can: components["schemas"]["SessionAction"][];
         };
         Budget: {
             metric: components["schemas"]["Metric"];
@@ -4638,7 +4818,11 @@ export interface components {
          *     heartbeat; the control plane keeps the latest.
          */
         Capabilities: {
-            /** @description The kinds of job it runs. */
+            /**
+             * @description The kinds of job it runs. Kinds this control plane no longer has
+             *     (an older runner's `explore`) are left out rather than refused, so
+             *     that runner still takes the work it can do.
+             */
             kinds: components["schemas"]["JobKind"][];
             /** @description The browsers that launched when asked, with their versions. */
             browsers?: components["schemas"]["BrowserBuild"][];
@@ -5195,6 +5379,18 @@ export interface components {
         };
         /** @enum {string} */
         CiProvider: "github" | "gitlab" | "buildkite" | "custom";
+        /** @description Who is connected to a session now, as the replica holding it counts. */
+        Clients: {
+            /**
+             * Format: int32
+             * @description Live views open.
+             */
+            viewers?: number;
+            /** Format: int32 */
+            cdp?: number;
+            /** Format: int32 */
+            mcp?: number;
+        };
         CodeRequest: {
             /** @description A code from the authenticator, or (where it says so) a recovery code. */
             code: string;
@@ -5365,6 +5561,11 @@ export interface components {
             auditRetentionDays?: number | null;
             traceCapture?: components["schemas"]["Allowance"] | null;
             videoCapture?: components["schemas"]["Allowance"] | null;
+            /**
+             * @description Keep replays of browser sessions; `false` keeps none, whatever a
+             *     session asks.
+             */
+            sessionReplays?: boolean | null;
         };
         DataSettings: {
             /** @description What the organization chose; `null` fields take the plan's limit. */
@@ -5703,6 +5904,12 @@ export interface components {
             attempts: number;
             /** @description What happened at each step, for the user to follow along. */
             transcript: unknown;
+            /**
+             * Format: uuid
+             * @description The browser session its latest exploration ran in: live while it
+             *     explores, then its replay.
+             */
+            sessionId?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -5718,6 +5925,20 @@ export interface components {
              */
             locationId: string;
             browser?: components["schemas"]["BrowserName"];
+        };
+        /** @description The AI draft a session explored for. */
+        DraftRef: {
+            /** Format: uuid */
+            id: string;
+            goal: string;
+        };
+        /** @description The one person whose input the live view takes. */
+        Driver: {
+            /** Format: uuid */
+            userId: string;
+            name: string;
+            /** Format: date-time */
+            since: string;
         };
         EditorGlobals: {
             /** @description A test file: the check API. */
@@ -5737,6 +5958,19 @@ export interface components {
              *     sees, which the editor loads as part of the script.
              */
             globals: components["schemas"]["EditorGlobals"];
+        };
+        EndInput: {
+            /** @description For a recording: keep nothing it recorded. */
+            discard?: boolean;
+        };
+        EndLabelled: {
+            /** @description Every label a session must carry to be ended. */
+            labels: {
+                [key: string]: string;
+            };
+        };
+        EndedSessions: {
+            ended: string[];
         };
         EnvOverride: {
             name: string;
@@ -5864,6 +6098,13 @@ export interface components {
              *     run in none.
              */
             environment?: string | null;
+        };
+        ExtendInput: {
+            /**
+             * Format: int32
+             * @description Seconds to add to its time limit, which stays within the plan's.
+             */
+            seconds: number;
         };
         /**
          * @description Takes a value from a step's response for later steps to use as
@@ -6108,6 +6349,18 @@ export interface components {
             body?: string | null;
         };
         /**
+         * @description An agent asked for a person to do something in the browser, such as a
+         *     sign-in with a one-time code.
+         */
+        HumanRequest: {
+            /** Format: uuid */
+            id: string;
+            instructions: string;
+            /** Format: date-time */
+            requestedAt: string;
+            requestedBy?: string | null;
+        };
+        /**
          * @description How badly a violation keeps people from using the page, in axe-core's
          *     four levels.
          * @enum {string}
@@ -6300,7 +6553,7 @@ export interface components {
          */
         Isolation: "process" | "sandbox";
         /** @enum {string} */
-        JobKind: "run" | "trial" | "explore" | "recording" | "suite" | "session";
+        JobKind: "run" | "trial" | "recording" | "suite" | "session";
         JobView: {
             /** Format: uuid */
             id: string;
@@ -6436,6 +6689,8 @@ export interface components {
              * @description Tunnels with an agent connected at once, ephemeral ones included.
              */
             maxTunnels: number;
+            /** @description Browser sessions keep a replay: frames, pages, console and network. */
+            sessionReplays: boolean;
         };
         /** @description One test as ferridriver lists it. */
         ListedTest: {
@@ -7252,6 +7507,21 @@ export interface components {
             message: string;
             stack?: string | null;
         };
+        /** @description A page opened, navigated or closed during a session. */
+        PageEvent: {
+            /** Format: int32 */
+            atMs: number;
+            kind: components["schemas"]["PageEventKind"];
+            /**
+             * Format: int32
+             * @description The tab, numbered in the order the session opened them.
+             */
+            page: number;
+            url: string;
+            title?: string | null;
+        };
+        /** @enum {string} */
+        PageEventKind: "opened" | "navigated" | "closed";
         PageInput: {
             title: string;
             slug?: string | null;
@@ -7346,70 +7616,6 @@ export interface components {
             /** Format: uuid */
             nextCursor?: string | null;
         };
-        Page_BrowserSession: {
-            items: {
-                /** Format: uuid */
-                id: string;
-                /** Format: uuid */
-                projectId: string;
-                projectSlug: string;
-                /** Format: uuid */
-                locationId: string;
-                tunnel?: components["schemas"]["TunnelRef"] | null;
-                /**
-                 * @description What the session offers: `ferridriver` (the live view, and the
-                 *     recorder for a recording), `cdp` or `mcp`.
-                 */
-                kind: components["schemas"]["SessionKind"];
-                /** @description ferridriver's recorder runs on it: a recording. */
-                recorder: boolean;
-                name?: string | null;
-                /** @description The page it opened on. */
-                url?: string | null;
-                device?: string | null;
-                viewport?: components["schemas"]["Viewport"] | null;
-                /** @description `queued`, `starting`, `active`, `finished`, `failed`, `cancelled`. */
-                status: string;
-                /**
-                 * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
-                 *     `runner_lost` or `no_runner`.
-                 */
-                endedReason?: string | null;
-                error?: string | null;
-                /**
-                 * Format: int32
-                 * @description The hard limit, from when it started.
-                 */
-                maxSeconds: number;
-                /**
-                 * Format: int32
-                 * @description How long it may go unused: no client connected, nothing sent to it.
-                 */
-                idleSeconds: number;
-                /** @description Someone asked it to end; the runner is closing it. */
-                stopRequested: boolean;
-                startedBy: components["schemas"]["StartedBy"];
-                /** Format: date-time */
-                createdAt: string;
-                /** Format: date-time */
-                startedAt?: string | null;
-                /** Format: date-time */
-                endedAt?: string | null;
-                /**
-                 * Format: date-time
-                 * @description When someone last asked to keep it alive.
-                 */
-                touchedAt?: string | null;
-                connect?: components["schemas"]["ConnectUrl"] | null;
-                /**
-                 * @description The caller may drive and end it: whoever started it, or an admin of
-                 *     its project, holding the right to run sessions there.
-                 */
-                drivable: boolean;
-            }[];
-            /** Format: uuid */
-            nextCursor?: string | null;
-        };
         Page_Delivery: {
             items: {
                 /** Format: uuid */
@@ -7470,6 +7676,12 @@ export interface components {
                 attempts: number;
                 /** @description What happened at each step, for the user to follow along. */
                 transcript: unknown;
+                /**
+                 * Format: uuid
+                 * @description The browser session its latest exploration ran in: live while it
+                 *     explores, then its replay.
+                 */
+                sessionId?: string | null;
                 /** Format: date-time */
                 createdAt: string;
                 /** Format: date-time */
@@ -7516,53 +7728,6 @@ export interface components {
                 /** Format: uuid */
                 lastRunId?: string | null;
                 failingLocations: string[];
-            }[];
-            /** Format: uuid */
-            nextCursor?: string | null;
-        };
-        Page_Recording: {
-            items: {
-                /** Format: uuid */
-                id: string;
-                /** Format: uuid */
-                projectId: string;
-                projectSlug: string;
-                /** Format: uuid */
-                locationId: string;
-                url: string;
-                device?: string | null;
-                viewport?: components["schemas"]["Viewport"] | null;
-                /** @description `queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`. */
-                status: string;
-                /**
-                 * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
-                 *     `runner_lost` or `no_runner`.
-                 */
-                endedReason?: string | null;
-                error?: string | null;
-                /** @description The recorded test, once it finished. */
-                spec?: string | null;
-                /** @description How `spec` is written, the style a check made from it takes. */
-                style: components["schemas"]["ScriptStyle"];
-                /** @description ferridriver's recorded actions, once it finished. */
-                actions: Record<string, never>[];
-                /** Format: int32 */
-                maxSeconds: number;
-                /** Format: int32 */
-                idleSeconds: number;
-                /** @description The person asked it to stop; the runner is producing the spec. */
-                stopRequested: boolean;
-                /** Format: date-time */
-                createdAt: string;
-                /** Format: date-time */
-                startedAt?: string | null;
-                /** Format: date-time */
-                endedAt?: string | null;
-                /**
-                 * @description The caller may stop or cancel it: whoever started it, or an admin of
-                 *     its project, holding the right to edit checks there.
-                 */
-                drivable: boolean;
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -7665,6 +7830,21 @@ export interface components {
             membership?: components["schemas"]["Membership"] | null;
             /** @description Deactivated by the identity provider: no access anywhere. */
             suspended: boolean;
+        };
+        /**
+         * @description Where a request for a person stands.
+         * @enum {string}
+         */
+        PersonAnswer: "pending" | "done" | "gave_up" | "ended";
+        PersonRequest: {
+            /** Format: uuid */
+            id: string;
+            instructions: string;
+            answer: components["schemas"]["PersonAnswer"];
+            /** @description Who answered. */
+            answeredBy?: string | null;
+            /** @description The session's page in the web app, for the person. */
+            liveUrl: string;
         };
         /** @description Who sent a heartbeat ping. */
         Ping: {
@@ -7857,10 +8037,11 @@ export interface components {
             suites: number;
             /** Format: int64 */
             suiteRuns: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Browser sessions, recordings among them.
+             */
             sessions: number;
-            /** Format: int64 */
-            recordings: number;
             /** Format: int64 */
             drafts: number;
             /** Format: int64 */
@@ -8119,6 +8300,16 @@ export interface components {
         } | {
             /** @enum {string} */
             type: "cancel";
+        } | {
+            /** Format: int32 */
+            maxSeconds: number;
+            /** @enum {string} */
+            type: "extend";
+        } | {
+            /** Format: uuid */
+            request: string;
+            /** @enum {string} */
+            type: "save_state";
         };
         /**
          * @description What the next click on the recorded page means.
@@ -8148,69 +8339,13 @@ export interface components {
             /** @enum {string} */
             type: "notice";
         };
-        Recording: {
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            projectId: string;
-            projectSlug: string;
-            /** Format: uuid */
-            locationId: string;
-            url: string;
-            device?: string | null;
-            viewport?: components["schemas"]["Viewport"] | null;
-            /** @description `queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`. */
-            status: string;
-            /**
-             * @description Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,
-             *     `runner_lost` or `no_runner`.
-             */
-            endedReason?: string | null;
-            error?: string | null;
-            /** @description The recorded test, once it finished. */
+        /** @description What a recording wrote, once it ended. */
+        RecordingOutput: {
             spec?: string | null;
             /** @description How `spec` is written, the style a check made from it takes. */
             style: components["schemas"]["ScriptStyle"];
-            /** @description ferridriver's recorded actions, once it finished. */
+            /** @description ferridriver's recorded actions. */
             actions: Record<string, never>[];
-            /** Format: int32 */
-            maxSeconds: number;
-            /** Format: int32 */
-            idleSeconds: number;
-            /** @description The person asked it to stop; the runner is producing the spec. */
-            stopRequested: boolean;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            startedAt?: string | null;
-            /** Format: date-time */
-            endedAt?: string | null;
-            /**
-             * @description The caller may stop or cancel it: whoever started it, or an admin of
-             *     its project, holding the right to edit checks there.
-             */
-            drivable: boolean;
-        };
-        RecordingInput: {
-            /**
-             * Format: uuid
-             * @description Where the browser runs: a location with a runner online.
-             */
-            locationId: string;
-            /** @description The page the recording opens on. */
-            url: string;
-            /**
-             * @description A device from the editor's device list, whose viewport and user agent
-             *     the browser takes.
-             */
-            device?: string | null;
-            viewport?: components["schemas"]["Viewport"] | null;
-            /**
-             * Format: uuid
-             * @description One of the project's tunnels for the browser's connections to leave
-             *     through, to record against a site only the tunnel's network reaches.
-             */
-            tunnelId?: string | null;
         };
         RecoveryCodes: {
             /** @description Shown once. Each signs in once in place of a code. */
@@ -8227,6 +8362,35 @@ export interface components {
          * @enum {string}
          */
         ReducedMotion: "reduce" | "no-preference";
+        /**
+         * @description A session's replay: its frames, each served by `.../replay/frames/{n}`,
+         *     and the pages it visited, on one clock from `startedAt`.
+         */
+        Replay: {
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: int64 */
+            durationMs: number;
+            frames: components["schemas"]["Frame"][];
+            /** @description The frames stopped at the plan's size limit before it ended. */
+            truncated: boolean;
+            pages: components["schemas"]["PageEvent"][];
+        };
+        /** @description What a session's replay holds, once it ended. */
+        ReplaySummary: {
+            /** Format: int32 */
+            frames: number;
+            /** Format: int32 */
+            pages: number;
+            /** Format: int32 */
+            console: number;
+            /** Format: int32 */
+            requests: number;
+            /** @description Frames stopped at the plan's size limit before it ended. */
+            truncated: boolean;
+            /** Format: int64 */
+            durationMs: number;
+        };
         RequestDiff: {
             /**
              * @description `METHOD url-without-query` of requests this run made that the last
@@ -8532,8 +8696,6 @@ export interface components {
             console?: components["schemas"]["ConsoleEntry"][];
             webVitals?: components["schemas"]["WebVitals"] | null;
             insights?: components["schemas"]["InsightSummary"][];
-            /** @description Explore jobs: the page's accessibility snapshot. */
-            snapshot?: string | null;
             /** @description Executor output, trimmed. */
             log?: string | null;
             verdict?: components["schemas"]["Verdict"] | null;
@@ -8821,6 +8983,12 @@ export interface components {
          * @enum {string}
          */
         RunnerStatus: "never_connected" | "online" | "paused" | "draining" | "disconnected" | "lost" | "removed";
+        SaveStateInput: {
+            /** @description The browser file's name: letters, digits, `-`, `_` and `.`. */
+            name: string;
+            /** @description Replace the project's storage state of that name, if it has one. */
+            replace?: boolean;
+        };
         ScimToken: {
             /** Format: uuid */
             id: string;
@@ -8897,6 +9065,36 @@ export interface components {
         SecretValue: {
             value: string;
         };
+        /**
+         * @description What a caller may do with a session now, by the rules its routes
+         *     enforce: `drive` (take control of the live view, connect a client),
+         *     `take_over` (take control from whoever holds it, a project admin's),
+         *     `end`, `connect` (mint a connect URL for its CDP or MCP endpoint) and
+         *     `save_state` (save its storage state as a browser file).
+         * @enum {string}
+         */
+        SessionAction: "drive" | "take_over" | "end" | "connect" | "save_state";
+        SessionConsole: {
+            /** Format: date-time */
+            startedAt: string;
+            entries: components["schemas"]["ConsoleEntry"][];
+        };
+        /** @description How many sessions each status holds, under the list's other filters. */
+        SessionCounts: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            live: number;
+            /** Format: int64 */
+            ended: number;
+            /** Format: int64 */
+            failed: number;
+        };
+        /**
+         * @description Which sessions a list holds, by how they stand.
+         * @enum {string}
+         */
+        SessionFilter: "live" | "ended" | "failed";
         SessionInfo: {
             /** Format: uuid */
             id: string;
@@ -8926,6 +9124,12 @@ export interface components {
              *     `ferridriver` for the live view alone.
              */
             kind?: components["schemas"]["SessionKind"];
+            /**
+             * @description Run ferridriver's recorder: what is done in the live view becomes a
+             *     browser check. Only a `ferridriver` session with a starting URL
+             *     records, and it takes the right to edit checks.
+             */
+            recorder?: boolean;
             /** @description The page the browser opens on. */
             url?: string | null;
             /**
@@ -8938,7 +9142,8 @@ export interface components {
             name?: string | null;
             /**
              * Format: int32
-             * @description How long it may go unused before it ends, in seconds.
+             * @description How long it may go unused before it ends, in seconds; shorter than
+             *     its time limit.
              */
             idleSeconds?: number | null;
             /**
@@ -8946,6 +9151,23 @@ export interface components {
              * @description The most it may run, in seconds, up to the plan's limit.
              */
             maxSeconds?: number | null;
+            /**
+             * @description The caller's own key=value pairs (`ci_run=1234`), at most 16, to find
+             *     and end it by.
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Keep a replay of it: frames, the pages it visited, console and
+             *     network, without bodies. On unless the organization keeps none.
+             */
+            record?: boolean | null;
+            /**
+             * @description One of the project's storage states for the browser to start from,
+             *     by name.
+             */
+            browserFile?: string | null;
         };
         /**
          * @description What a session offers whoever drives it: ferridriver's session
@@ -8955,6 +9177,29 @@ export interface components {
          * @enum {string}
          */
         SessionKind: "ferridriver" | "cdp" | "mcp";
+        SessionNetwork: {
+            /** Format: date-time */
+            startedAt: string;
+            entries: components["schemas"]["NetworkEntry"][];
+        };
+        SessionPage: {
+            items: components["schemas"]["BrowserSession"][];
+            /** Format: uuid */
+            nextCursor?: string | null;
+            counts: components["schemas"]["SessionCounts"];
+        };
+        /**
+         * @description What a session looks like to the people and tools around it, one word
+         *     for every screen: waiting for a runner (`queued`), `starting`, `live`,
+         *     `ended` (by someone, idle or at its limit), `cancelled` before it
+         *     started, `failed` (the browser or its runner broke) or `no_runner` (no
+         *     runner at its location took it).
+         * @enum {string}
+         */
+        SessionStatus: "queued" | "starting" | "live" | "ended" | "cancelled" | "failed" | "no_runner";
+        SessionTimeline: {
+            items: components["schemas"]["TimelineItem"][];
+        };
         SetupRequest: {
             /**
              * @description The account's password, when it has one: a borrowed session alone must
@@ -9073,7 +9318,7 @@ export interface components {
             /** Format: uuid */
             apiKeyId?: string | null;
             apiKeyName?: string | null;
-            /** @description `session` (the web app), `api_key` or `mcp`. */
+            /** @description `session` (the web app), `api_key`, `mcp` or `draft`. */
             via: string;
             /** @description The MCP client's name, or the client's user agent. */
             client?: string | null;
@@ -9656,6 +9901,18 @@ export interface components {
          * @enum {string}
          */
         Theme: "system" | "light" | "dark";
+        /**
+         * @description One thing that happened to a session: opened, started, control taken or
+         *     released, extended, a person asked for and answering, a state saved,
+         *     ended; or, from its replay, a page opened, navigated or closed.
+         */
+        TimelineItem: {
+            /** Format: date-time */
+            at: string;
+            kind: string;
+            actor?: string | null;
+            data: Record<string, never>;
+        };
         /** @description Milliseconds per phase of an HTTP request. */
         Timings: {
             /** Format: int32 */
@@ -10505,7 +10762,7 @@ export interface components {
          *     a route covering the whole organization would.
          * @enum {string}
          */
-        WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "audit.recorded";
+        WebhookEvent: "incident.opened" | "incident.acknowledged" | "incident.resolved" | "check.created" | "check.updated" | "check.deleted" | "run.failed" | "run.recovered" | "deploy.completed" | "session.started" | "session.ended" | "audit.recorded";
         WhoAmI: {
             /** @description `user`, `api_key`, or `agent` for an MCP client's OAuth token. */
             kind: string;
@@ -15193,167 +15450,6 @@ export interface operations {
             };
         };
     };
-    recordings_list: {
-        parameters: {
-            query?: {
-                before?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Recording"];
-                };
-            };
-        };
-    };
-    recordings_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RecordingInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Recording"];
-                };
-            };
-            /** @description Over the quota, or no runner has room */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    recordings_get_recording: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Recording"];
-                };
-            };
-        };
-    };
-    recordings_cancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Recording"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    recordings_socket: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Switches to a WebSocket */
-            101: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    recordings_stop: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Recording"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     runs_list_runs: {
         parameters: {
             query?: {
@@ -15680,8 +15776,17 @@ export interface operations {
             query?: {
                 before?: string;
                 limit?: number;
-                /** @description Only sessions still open: queued, starting or active. */
-                open?: boolean;
+                status?: components["schemas"]["SessionFilter"];
+                /** @description `ferridriver`, `cdp` or `mcp`; repeat for more than one. */
+                kind?: components["schemas"]["SessionKind"][];
+                /** @description Only recordings, or only sessions that are not. */
+                recorder?: boolean;
+                /** @description Location ids; repeat for more than one. */
+                location?: string[];
+                /** @description `me`, or the id of a person or an API key. */
+                startedBy?: string;
+                /** @description `key=value`; repeat to ask for every one. */
+                label?: string[];
             };
             header?: never;
             path: {
@@ -15697,7 +15802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_BrowserSession"];
+                    "application/json": components["schemas"]["SessionPage"];
                 };
             };
         };
@@ -15705,7 +15810,10 @@ export interface operations {
     sessions_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 org: string;
                 project: string;
@@ -15732,6 +15840,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    sessions_end_labelled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndLabelled"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndedSessions"];
+                };
             };
         };
     };
@@ -15819,7 +15953,37 @@ export interface operations {
             };
         };
     };
-    sessions_end: {
+    sessions_console: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionConsole"];
+                };
+            };
+            /** @description It kept no replay */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_take_control: {
         parameters: {
             query?: never;
             header?: never;
@@ -15838,6 +16002,210 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_release_control: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_end: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_extend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_ask_for_a_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonRequest"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_person_asked: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hold the request until it has settled, for up to this many seconds
+                 *     (at most 25), instead of answering at once.
+                 */
+                waitSeconds?: number;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                request: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonRequest"];
+                };
+            };
+        };
+    };
+    sessions_answer_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                request: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonRequest"];
                 };
             };
             409: {
@@ -15943,6 +16311,96 @@ export interface operations {
             };
         };
     };
+    sessions_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionNetwork"];
+                };
+            };
+            /** @description It kept no replay */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_replay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Replay"];
+                };
+            };
+            /** @description It kept no replay */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_frame: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     sessions_socket: {
         parameters: {
             query?: never;
@@ -15962,6 +16420,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    sessions_save_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveStateInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserFile"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_timeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionTimeline"];
+                };
             };
         };
     };

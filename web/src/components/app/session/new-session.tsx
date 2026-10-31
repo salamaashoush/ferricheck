@@ -1,0 +1,277 @@
+import { useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
+import { api, unwrap } from "#/api/client";
+import { browserFilesQuery, keys, projectLocationsQuery, tunnelsQuery } from "#/api/queries";
+import { DevicePicker } from "#/components/app/check-form/browser-fields";
+import { FormDialog } from "#/components/app/dialog";
+import { Disclosure } from "#/components/app/disclosure";
+import { useAppForm } from "#/components/app/form";
+import { statusLabel } from "#/components/app/status";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "#/components/ui/field";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+
+const NONE = "none";
+
+/** Where a session's freshest connect URL waits for its Connect tab, in this tab's memory only. */
+export const connectKey = (org: string, id: string) => [...keys.sessions(org), "detail", id, "connect"] as const;
+
+/** What a new session offers: the API's kind, or a recording's live view with the recorder on. */
+export type Preset = "ferridriver" | "cdp" | "mcp" | "recording";
+
+const PRESETS: { value: Preset; label: string; description: string }[] = [
+  { value: "ferridriver", label: "Live view", description: "Watch and drive the page here." },
+  { value: "recording", label: "Recording", description: "What you do becomes a browser check." },
+  { value: "cdp", label: "CDP", description: "Playwright, Puppeteer or ferridriver connect to it." },
+  { value: "mcp", label: "MCP", description: "An agent drives it with ferridriver's tools." },
+];
+
+const LIMITS = [
+  { value: "", label: "The plan's longest" },
+  { value: "900", label: "15 minutes" },
+  { value: "1800", label: "30 minutes" },
+  { value: "3600", label: "1 hour" },
+];
+
+/**
+ * New session: where the browser runs, what it offers and the page it opens
+ * on, then the session's page. Recording is a preset of the same dialog.
+ */
+export function NewSessionDialog({
+  org,
+  project,
+  open,
+  onOpenChange,
+  preset = "ferridriver",
+  canRecord,
+}: {
+  org: string;
+  project: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  preset?: Preset;
+  /** The reader may write checks, which recording does. */
+  canRecord: boolean;
+}) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const locations = useQuery({ ...projectLocationsQuery(org, project), enabled: open }).data ?? [];
+  const tunnels = (useQuery({ ...tunnelsQuery(org, project), enabled: open }).data ?? []).filter((t) => !t.ephemeral);
+  const files = (useQuery({ ...browserFilesQuery(org, project), enabled: open }).data ?? []).filter(
+    (file) => file.kind === "storage_state",
+  );
+  const online = locations.find((l) => l.status === "online") ?? locations[0];
+  const form = useAppForm({
+    defaultValues: {
+      preset: preset as Preset,
+      locationId: online?.id ?? "",
+      url: preset === "recording" ? "https://" : "",
+      tunnelId: "",
+      browserFile: "",
+      maxSeconds: "",
+      device: "",
+    },
+    validators: {
+      onSubmit: z
+        .object({
+          preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]),
+          locationId: z.string().min(1, "Pick a location"),
+          url: z.string(),
+          tunnelId: z.string(),
+          browserFile: z.string(),
+          maxSeconds: z.string(),
+          device: z.string(),
+        })
+        .refine((value) => value.preset !== "recording" || URL.canParse(value.url), {
+          message: "Enter the page to record from",
+          path: ["url"],
+        })
+        .refine((value) => value.url === "" || URL.canParse(value.url), {
+          message: "Enter a full URL, such as https://shop.example.com",
+          path: ["url"],
+        }),
+    },
+    onSubmit: async ({ value }) => {
+      const recording = value.preset === "recording";
+      const session = await unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/sessions", {
+          params: { path: { org, project } },
+          body: {
+            locationId: value.locationId,
+            kind: value.preset === "recording" ? "ferridriver" : value.preset,
+            recorder: recording,
+            url: value.url.trim() || null,
+            tunnelId: value.tunnelId || null,
+            browserFile: value.browserFile || null,
+            maxSeconds: value.maxSeconds ? Number(value.maxSeconds) : null,
+            device: value.device || null,
+          },
+        }),
+      );
+      // The URL minted with the session is shown once, on its Connect tab.
+      // The dialog goes with the list it opened over: closing it first
+      // would navigate back to the list, its `create` search cleared.
+      await queryClient.invalidateQueries({ queryKey: keys.sessions(org) });
+      if (session.connect) queryClient.setQueryData(connectKey(org, session.id), session.connect);
+      await navigate({
+        to: session.connect ? "/$org/$project/sessions/$sessionId/connect" : "/$org/$project/sessions/$sessionId",
+        params: { org, project, sessionId: session.id },
+      });
+    },
+  });
+  const presets = PRESETS.filter((p) => p.value !== "recording" || canRecord);
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={preset === "recording" ? "Record a journey" : "New session"}
+      description="A browser on one of your runners, closed when you end it, when it sits unused, or at its time limit."
+      submitLabel="Open session"
+      errorTitle="Session not opened"
+      form={form}
+    >
+      <FieldGroup>
+        <form.Field name="preset">
+          {(field) => (
+            <Field>
+              <FieldLabel>Connect with</FieldLabel>
+              <Select value={field.state.value} onValueChange={(next) => field.handleChange(next as Preset)}>
+                <SelectTrigger aria-label="Connect with">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {presets.map((p) => (
+                    <SelectItem key={p.value} value={p.value}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldDescription>{PRESETS.find((p) => p.value === field.state.value)?.description}</FieldDescription>
+            </Field>
+          )}
+        </form.Field>
+        <form.Field name="locationId">
+          {(field) => (
+            <Field>
+              <FieldLabel>Location</FieldLabel>
+              <Select value={field.state.value} onValueChange={field.handleChange}>
+                <SelectTrigger aria-label="Location">
+                  <SelectValue placeholder="Pick a location" />
+                </SelectTrigger>
+                <SelectContent>
+                  {locations.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.status === "online" ? l.name : `${l.name} (${statusLabel(l.status).toLowerCase()})`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldDescription>Where the browser runs, and the network its pages see.</FieldDescription>
+            </Field>
+          )}
+        </form.Field>
+        <form.Subscribe selector={(state) => state.values.preset}>
+          {(chosen) => (
+            <form.AppField name="url">
+              {(field) => (
+                <field.TextField
+                  label={chosen === "recording" ? "Start URL" : "Starting URL"}
+                  description={chosen === "recording" ? undefined : "Optional; a blank page otherwise."}
+                  placeholder="https://"
+                />
+              )}
+            </form.AppField>
+          )}
+        </form.Subscribe>
+        {tunnels.length > 0 && (
+          <form.Field name="tunnelId">
+            {(field) => (
+              <Field>
+                <FieldLabel>Tunnel</FieldLabel>
+                <Select
+                  value={field.state.value || NONE}
+                  onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                >
+                  <SelectTrigger aria-label="Tunnel">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>None, straight from the location</SelectItem>
+                    {tunnels.map((tunnel) => (
+                      <SelectItem key={tunnel.id} value={tunnel.id}>
+                        {tunnel.name}
+                        {tunnel.agentsOnline === 0 && " (no agent connected)"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>For a site only one of the project's networks reaches.</FieldDescription>
+              </Field>
+            )}
+          </form.Field>
+        )}
+        {files.length > 0 && (
+          <form.Field name="browserFile">
+            {(field) => (
+              <Field>
+                <FieldLabel>Start signed in</FieldLabel>
+                <Select
+                  value={field.state.value || NONE}
+                  onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                >
+                  <SelectTrigger aria-label="Start signed in">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>No, a clean browser</SelectItem>
+                    {files.map((file) => (
+                      <SelectItem key={file.id} value={file.name}>
+                        {file.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>One of the project's storage states, as a check starts from one.</FieldDescription>
+              </Field>
+            )}
+          </form.Field>
+        )}
+        <Disclosure label="More options">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <form.Field name="maxSeconds">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Time limit</FieldLabel>
+                  <Select
+                    value={field.state.value || NONE}
+                    onValueChange={(v) => field.handleChange(v === NONE ? "" : v)}
+                  >
+                    <SelectTrigger aria-label="Time limit">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LIMITS.map((limit) => (
+                        <SelectItem key={limit.label} value={limit.value || NONE}>
+                          {limit.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </form.Field>
+            <form.Field name="device">
+              {(field) => (
+                <Field>
+                  <FieldLabel>Device</FieldLabel>
+                  <DevicePicker value={field.state.value} onChange={field.handleChange} />
+                </Field>
+              )}
+            </form.Field>
+          </div>
+        </Disclosure>
+      </FieldGroup>
+    </FormDialog>
+  );
+}

@@ -14,7 +14,6 @@ export const keys = {
   runs: (org: string) => ["org", org, "runs"] as const,
   incidents: (org: string) => ["org", org, "incidents"] as const,
   drafts: (org: string) => ["org", org, "drafts"] as const,
-  recordings: (org: string) => ["org", org, "recordings"] as const,
   sessions: (org: string) => ["org", org, "sessions"] as const,
   suites: (org: string) => ["org", org, "suites"] as const,
   tunnels: (org: string) => ["org", org, "tunnels"] as const,
@@ -493,6 +492,14 @@ export const runTestsQuery = (org: string, project: string, id: string) =>
   });
 
 /** A run's requests, console and film strip; absent on older runs. */
+/** Page data that may not exist: `null` for a 404, the data otherwise. */
+async function maybe<T>(call: Promise<{ data?: T; response: Response }>): Promise<T | null> {
+  const { data, response } = await call;
+  if (response.status === 404) return null;
+  if (!data) throw new Error(`Couldn't load it (${response.status})`);
+  return data;
+}
+
 const fetchRunNetwork = async (org: string, project: string, id: string) => {
   const { data, response } = await api.GET("/api/v1/orgs/{org}/projects/{project}/runs/{id}/network", {
     params: { path: { org, project, id } },
@@ -954,42 +961,34 @@ export const draftQuery = (org: string, project: string, id: string) =>
       ),
   });
 
-export const recordingsQuery = (org: string, project: string) =>
-  infiniteQueryOptions({
-    queryKey: [...keys.recordings(org), "list", project],
-    queryFn: ({ pageParam }) =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/recordings", {
-          params: {
-            path: { org, project },
-            query: { before: pageParam, limit: 50 },
-          },
-        }),
-      ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
-  });
+/** What a sessions list holds: its status segment and facets, as the URL keeps them. */
+export type SessionFilter = {
+  status?: "live" | "ended" | "failed";
+  kind?: "ferridriver" | "cdp" | "mcp";
+  recorder?: boolean;
+  location?: string[];
+  startedBy?: string;
+  label?: string[];
+};
 
-export const recordingQuery = (org: string, project: string, id: string) =>
-  queryOptions({
-    queryKey: [...keys.recordings(org), id],
-    queryFn: () =>
-      load(
-        api.GET("/api/v1/orgs/{org}/projects/{project}/recordings/{id}", {
-          params: { path: { org, project, id } },
-        }),
-      ),
-  });
-
-export const browserSessionsQuery = (org: string, project: string, open = false) =>
+export const browserSessionsQuery = (org: string, project: string, filter: SessionFilter = {}) =>
   infiniteQueryOptions({
-    queryKey: [...keys.sessions(org), "list", project, { open }],
+    queryKey: [...keys.sessions(org), "list", project, filter],
     queryFn: ({ pageParam }) =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/sessions", {
           params: {
             path: { org, project },
-            query: { before: pageParam, limit: 50, open: open || undefined },
+            query: {
+              before: pageParam,
+              limit: 50,
+              status: filter.status,
+              kind: filter.kind ? [filter.kind] : undefined,
+              recorder: filter.recorder,
+              location: filter.location,
+              startedBy: filter.startedBy,
+              label: filter.label,
+            },
           },
         }),
       ),
@@ -1003,6 +1002,51 @@ export const browserSessionQuery = (org: string, project: string, id: string) =>
     queryFn: () =>
       load(
         api.GET("/api/v1/orgs/{org}/projects/{project}/sessions/{id}", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+/** A session's replay: its frames and the pages it visited; none when it kept nothing. */
+export const sessionReplayQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "detail", id, "replay"],
+    queryFn: () =>
+      maybe(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+export const sessionConsoleQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "detail", id, "console"],
+    queryFn: () =>
+      maybe(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+export const sessionNetworkQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "detail", id, "network"],
+    queryFn: () =>
+      maybe(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/network", {
+          params: { path: { org, project, id } },
+        }),
+      ),
+  });
+
+export const sessionTimelineQuery = (org: string, project: string, id: string) =>
+  queryOptions({
+    queryKey: [...keys.sessions(org), "detail", id, "timeline"],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/timeline", {
           params: { path: { org, project, id } },
         }),
       ),

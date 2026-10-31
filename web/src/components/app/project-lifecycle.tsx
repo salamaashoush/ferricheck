@@ -84,8 +84,7 @@ function Impact({ org, project }: { org: string; project: Project }) {
   const goes = [
     i.checks > 0 && `${plural(i.checks, "check")} with ${plural(i.runs, "run")} and ${plural(i.incidents, "incident")}`,
     i.suites > 0 && `${plural(i.suites, "suite")} (${plural(i.suiteRuns, "run")})`,
-    i.sessions + i.recordings > 0 &&
-      plural(i.sessions + i.recordings, "session or recording", "sessions and recordings"),
+    i.sessions > 0 && plural(i.sessions, "browser session"),
     i.drafts > 0 && plural(i.drafts, "AI draft"),
     i.environments > 0 && plural(i.environments, "environment"),
     i.values > 0 && plural(i.values, "variable or secret", "variables and secrets"),
@@ -127,18 +126,32 @@ export function ProjectLifecycleCard({ org, project }: { org: string; project: P
   const archive = useAction(
     () =>
       unwrap(
-        api.POST("/api/v1/orgs/{org}/projects/{project}/archive", { params: { path: { org, project: project.id } } }),
+        api.POST("/api/v1/orgs/{org}/projects/{project}/archive", {
+          params: { path: { org, project: project.id } },
+        }),
       ),
-    { success: `${project.name} archived`, invalidates: [keys.org(org)], inline: true },
+    {
+      success: `${project.name} archived`,
+      invalidates: [keys.org(org)],
+      inline: true,
+    },
   );
   const unarchive = useUnarchive(org, project);
   const remove = useAction(
     () =>
-      unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}", { params: { path: { org, project: project.id } } })),
+      unwrap(
+        api.DELETE("/api/v1/orgs/{org}/projects/{project}", {
+          params: { path: { org, project: project.id } },
+        }),
+      ),
     {
       success: `${project.name} deleted; restore it from All projects for 30 days`,
       onSuccess: async () => {
-        await navigate({ to: "/$org/projects", params: { org }, search: { state: "deleted" } });
+        await navigate({
+          to: "/$org/projects",
+          params: { org },
+          search: { state: "deleted" },
+        });
         await queryClient.invalidateQueries({ queryKey: keys.org(org) });
       },
       inline: true,
@@ -213,7 +226,11 @@ export function PreviousSlugs({ org, project, admin }: { org: string; project: P
           params: { path: { org, project: project.id, slug } },
         }),
       ),
-    { success: "Slug released", invalidates: [[...keys.org(org), "projects"]], inline: true },
+    {
+      success: "Slug released",
+      invalidates: [[...keys.org(org), "projects"]],
+      inline: true,
+    },
   );
   if (project.aliases.length === 0) return null;
   return (
@@ -268,7 +285,11 @@ export function RestoreProject({ org, project }: { org: string; project: Deleted
   const options = {
     success: (restored: Project) => `${restored.name} restored`,
     invalidates: [keys.org(org)],
-    onSuccess: (restored: Project) => void navigate({ to: "/$org/$project", params: { org, project: restored.slug } }),
+    onSuccess: (restored: Project) =>
+      void navigate({
+        to: "/$org/$project",
+        params: { org, project: restored.slug },
+      }),
   };
   const now = useAction(restore, options);
   // The dialog's own submit, so its failure shows in the dialog.

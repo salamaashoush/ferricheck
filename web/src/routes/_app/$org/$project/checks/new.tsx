@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
-import { draftQuery, keys, projectLocationsQuery, recordingQuery } from "#/api/queries";
+import { browserSessionQuery, draftQuery, keys, projectLocationsQuery } from "#/api/queries";
 import { CheckForm, defaults } from "#/components/app/check-form";
 import { KindPicker } from "#/components/app/check-form/kind-picker";
 import { Page, PageHeader } from "#/components/app/page";
@@ -37,7 +37,7 @@ export const Route = createFileRoute("/_app/$org/$project/checks/new")({
       context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
       deps.draft ? context.queryClient.ensureQueryData(draftQuery(params.org, params.project, deps.draft)) : null,
       deps.recording
-        ? context.queryClient.ensureQueryData(recordingQuery(params.org, params.project, deps.recording))
+        ? context.queryClient.ensureQueryData(browserSessionQuery(params.org, params.project, deps.recording))
         : null,
     ]),
   staticData: { crumb: "New check" },
@@ -53,7 +53,7 @@ function NewCheck() {
   const { draft: draftId, recording: recordingId, kind: chosen } = Route.useSearch();
   const draft = useQuery({ ...draftQuery(org, project, draftId ?? ""), enabled: Boolean(draftId) }).data;
   const recording = useQuery({
-    ...recordingQuery(org, project, recordingId ?? ""),
+    ...browserSessionQuery(org, project, recordingId ?? ""),
     enabled: Boolean(recordingId),
   }).data;
   const navigate = useNavigate();
@@ -83,10 +83,10 @@ function NewCheck() {
     initial.browser.style = "script";
     initial.name = draft.goal.slice(0, 80);
   }
-  if (recording?.spec) {
-    initial.browser.script = recording.spec;
-    initial.browser.style = recording.style;
-    initial.name = `Journey on ${new URL(recording.url).host}`;
+  if (recording?.recording?.spec) {
+    initial.browser.script = recording.recording.spec;
+    initial.browser.style = recording.recording.style;
+    initial.name = `Journey on ${recording.url ? new URL(recording.url).host : "the site"}`;
     initial.browser.context.device = recording.device ?? "";
     initial.browser.context.viewportWidth = recording.viewport?.width;
     initial.browser.context.viewportHeight = recording.viewport?.height;
@@ -116,7 +116,7 @@ function NewCheck() {
         submitLabel="Create check"
         recordAction={
           <Button type="button" variant="outline" size="sm" asChild>
-            <Link to="/$org/$project/recordings" params={{ org, project }} search={{ create: true }}>
+            <Link to="/$org/$project/sessions" params={{ org, project }} search={{ create: true, preset: "recording" }}>
               <CircleDot /> Record
             </Link>
           </Button>

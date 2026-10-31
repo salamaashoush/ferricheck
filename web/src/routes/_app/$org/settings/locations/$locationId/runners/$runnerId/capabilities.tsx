@@ -24,7 +24,6 @@ const BROWSERS: Record<string, string> = { chromium: "Chromium", firefox: "Firef
 const KINDS: Record<Schemas["JobKind"], string> = {
   run: "check runs",
   trial: "check tests",
-  explore: "AI drafts",
   recording: "recordings",
   suite: "suites",
   session: "browser sessions",

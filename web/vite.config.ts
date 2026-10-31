@@ -31,18 +31,9 @@ export default defineConfig(({ command }) => ({
   server: {
     port: 3000,
     proxy: {
-      // A recording's live socket, at a path of its own: the built server's
-      // proxy for /api cannot carry a WebSocket (see the relay below).
-      "/sockets/recordings": {
-        target: api,
-        ws: true,
-        rewrite: (path) =>
-          path.replace(
-            /^\/sockets\/recordings\/([^/]+)\/([^/]+)\/([^/?]+)/,
-            "/api/v1/orgs/$1/projects/$2/recordings/$3/socket",
-          ),
-      },
-      // A session's live view, and a cdp session's DevTools endpoint.
+      // A session's live view, and a cdp session's DevTools endpoint, at
+      // paths of their own: the built server's proxy for /api cannot carry
+      // a WebSocket (see the relay below).
       "/sockets/sessions": {
         target: api,
         ws: true,
@@ -66,14 +57,23 @@ export default defineConfig(({ command }) => ({
       // in development the dev server's proxy above carries them, and a
       // second upgrade handler would answer the handshake twice.
       features: { websocket: command === "build" },
-      plugins: command === "build" ? ["./src/server/require-api-target.ts"] : [],
+      plugins:
+        command === "build" ? ["./src/server/require-api-target.ts"] : [],
       handlers: [
-        ...proxied.map((route) => ({ route, handler: "./src/server/api-proxy.ts" })),
+        ...proxied.map((route) => ({
+          route,
+          handler: "./src/server/api-proxy.ts",
+        })),
         ...(command === "build"
           ? [
-              { route: "/sockets/recordings/:org/:project/:id", handler: "./src/server/session-socket.ts" },
-              { route: "/sockets/sessions/:org/:project/:id", handler: "./src/server/session-socket.ts" },
-              { route: "/sockets/sessions/:org/:project/:id/cdp", handler: "./src/server/session-socket.ts" },
+              {
+                route: "/sockets/sessions/:org/:project/:id",
+                handler: "./src/server/session-socket.ts",
+              },
+              {
+                route: "/sockets/sessions/:org/:project/:id/cdp",
+                handler: "./src/server/session-socket.ts",
+              },
             ]
           : []),
       ],

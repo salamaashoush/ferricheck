@@ -102,7 +102,11 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() =>
-                    navigate({ to: "/$org/$project/recordings", params: { org, project }, search: { create: true } })
+                    navigate({
+                      to: "/$org/$project/sessions",
+                      params: { org, project },
+                      search: { create: true, preset: "recording" },
+                    })
                   }
                 >
                   <Video />

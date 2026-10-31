@@ -91,7 +91,11 @@ function Overview() {
                     </Link>
                   </Button>
                   <Button variant="outline" size="sm" asChild>
-                    <Link to="/$org/$project/recordings" params={{ org, project }} search={{ create: true }}>
+                    <Link
+                      to="/$org/$project/sessions"
+                      params={{ org, project }}
+                      search={{ create: true, preset: "recording" }}
+                    >
                       <Video /> Record a journey
                     </Link>
                   </Button>

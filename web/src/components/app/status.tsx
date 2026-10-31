@@ -65,6 +65,9 @@ const TONE: Record<string, Tone> = {
   scheduled: "info",
   monitoring: "info",
   active: "info",
+  live: "info",
+  no_runner: "warn",
+  ended: "neutral",
   paused: "neutral",
   not_judged: "neutral",
   unknown: "neutral",
@@ -121,6 +124,10 @@ const LABEL: Record<string, string> = {
   connected: "Connected",
   no_agent: "No agent",
   timed_out: "Timed out",
+  queued: "Waiting for a runner",
+  live: "Live",
+  ended: "Ended",
+  no_runner: "No runner",
 };
 
 /**

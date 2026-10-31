@@ -12,6 +12,7 @@ import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Switch } from "#/components/ui/switch";
 
 export const Route = createFileRoute("/_app/$org/settings/data")({
   loader: ({ context, params }) =>
@@ -188,6 +189,47 @@ function CaptureLimits({ org, settings, admin }: { org: string; settings: Settin
   );
 }
 
+/** Whether browser sessions keep a replay: a switch that takes effect at once. */
+function SessionReplays({ org, settings, admin }: { org: string; settings: Settings; admin: boolean }) {
+  const { controls } = settings;
+  const save = useAction(
+    (sessionReplays: boolean) =>
+      unwrap(
+        api.PUT("/api/v1/orgs/{org}/data-controls", {
+          params: { path: { org } },
+          body: { ...controls, sessionReplays: sessionReplays ? null : false },
+        }),
+      ),
+    {
+      success: (saved) =>
+        saved.controls.sessionReplays === false ? "Sessions keep no replays" : "Sessions keep replays",
+      invalidates: [[...keys.org(org), "data-controls"]],
+    },
+  );
+  const keeping = controls.sessionReplays !== false;
+  return (
+    <SettingsCard
+      title="Browser sessions"
+      description="A session's replay is its frames, the pages it visited, its console and its network, without bodies, kept as long as the session (30 days)."
+      hint={admin ? undefined : READ_ONLY}
+      readOnly={!admin}
+    >
+      <Field orientation="horizontal">
+        <Switch
+          id="session-replays"
+          checked={keeping}
+          disabled={!admin || save.isPending}
+          onCheckedChange={(checked) => save.mutate(checked)}
+        />
+        <FieldLabel htmlFor="session-replays">Keep replays of browser sessions</FieldLabel>
+      </Field>
+      <FieldDescription>
+        Turn off for teams that drive pages with personal data. A session can also be opened to keep none.
+      </FieldDescription>
+    </SettingsCard>
+  );
+}
+
 function Data() {
   const { org } = Route.useParams();
   const { data: settings } = useSuspenseQuery(dataControlsQuery(org));
@@ -201,6 +243,7 @@ function Data() {
       />
       <Retention org={org} settings={settings} admin={admin} />
       <CaptureLimits org={org} settings={settings} admin={admin} />
+      <SessionReplays org={org} settings={settings} admin={admin} />
       <SettingsCard
         title="Export"
         description="Everything the organization holds, as JSON Lines: checks and their history, alerting, incidents, status pages, members, keys, runs and the audit log. Secret values, tokens and channel credentials stay out."

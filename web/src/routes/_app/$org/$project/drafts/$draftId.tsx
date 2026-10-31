@@ -1,13 +1,14 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { CircleCheck, CircleX, Compass, PenLine, Play, RotateCcw, Save } from "lucide-react";
 import { api, sentence, unwrap } from "#/api/client";
-import { draftQuery, keys } from "#/api/queries";
+import { browserSessionQuery, draftQuery, keys, meQuery } from "#/api/queries";
 import { CodeBlock } from "#/components/app/code-block";
 import { Disclosure } from "#/components/app/disclosure";
 import { EmptyState } from "#/components/app/empty-state";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { Narrow, Page, PageHeader, Panel, Section } from "#/components/app/page";
+import { LiveSession, SessionReplay, SessionScreen } from "#/components/app/session/live";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge, StatusDot } from "#/components/app/status";
 import type { Tone } from "#/components/app/status";
@@ -16,6 +17,7 @@ import { useAction } from "#/hooks/use-action";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ms } from "#/lib/format";
+import { isOpen } from "#/lib/browser-sessions";
 import { inProject } from "#/lib/moved";
 
 export const Route = createFileRoute("/_app/$org/$project/drafts/$draftId")({
@@ -125,6 +127,7 @@ function DraftDetail() {
           </p>
         </InlineAlert>
       )}
+      {draft.sessionId && <DraftBrowser org={org} project={project} sessionId={draft.sessionId} />}
       {(draft.script || working) && (
         <Section id="script" title="Script">
           {draft.script ? (
@@ -186,5 +189,44 @@ function DraftDetail() {
         </Narrow>
       </Section>
     </Page>
+  );
+}
+
+/**
+ * The browser session the draft explored its page in: live while it looks,
+ * its replay once it has read the page.
+ */
+function DraftBrowser({ org, project, sessionId }: { org: string; project: string; sessionId: string }) {
+  const session = useQuery({
+    ...browserSessionQuery(org, project, sessionId),
+    refetchInterval: (query) => (query.state.data && isOpen(query.state.data) ? 3000 : false),
+  }).data;
+  const me = useQuery(meQuery).data?.user.id;
+  if (!session) return null;
+  return (
+    <Section
+      id="browser"
+      title="Browser"
+      description={
+        isOpen(session)
+          ? "The page as the draft's browser sees it now."
+          : "What the draft's browser showed while it read the page."
+      }
+      actions={
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/$org/$project/sessions/$sessionId" params={{ org, project, sessionId }}>
+            Open session
+          </Link>
+        </Button>
+      }
+    >
+      {isOpen(session) ? (
+        <LiveSession org={org} project={project} session={session}>
+          <SessionScreen session={session} me={me} />
+        </LiveSession>
+      ) : (
+        <SessionReplay org={org} project={project} session={session} />
+      )}
+    </Section>
   );
 }

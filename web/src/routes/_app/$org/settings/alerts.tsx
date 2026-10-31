@@ -207,6 +207,8 @@ const WEBHOOK_EVENTS: { value: Schemas["WebhookEvent"]; label: string }[] = [
   { value: "run.failed", label: "Run failed" },
   { value: "run.recovered", label: "Run recovered" },
   { value: "deploy.completed", label: "Deploy completed" },
+  { value: "session.started", label: "Browser session started" },
+  { value: "session.ended", label: "Browser session ended" },
   { value: "audit.recorded", label: "Audit log entry" },
 ];
 

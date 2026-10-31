@@ -5,8 +5,7 @@ import { requireApiTarget } from "./api-target";
 // WebSocket, so a session's sockets are relayed here instead, one
 // connection to the control plane per client:
 //
-// - /sockets/recordings/{org}/{project}/{id} and
-//   /sockets/sessions/{org}/{project}/{id}: the live view, carrying the
+// - /sockets/sessions/{org}/{project}/{id}: the live view, carrying the
 //   browser's session cookie and origin, which the control plane checks;
 // - /sockets/sessions/{org}/{project}/{id}/cdp: a session's DevTools
 //   endpoint, for a CDP client with a connect URL's token or an API key.
@@ -30,8 +29,6 @@ function target(url: URL): { path: string; cdp: boolean } | undefined {
   const [kind = "", org = "", project = "", id = "", endpoint] = url.pathname.split("/").slice(2);
   const segment = (value: string) => encodeURIComponent(value);
   const base = `/api/v1/orgs/${segment(org)}/projects/${segment(project)}`;
-  if (kind === "recordings" && endpoint === undefined)
-    return { path: `${base}/recordings/${segment(id)}/socket`, cdp: false };
   if (kind === "sessions" && endpoint === undefined)
     return { path: `${base}/sessions/${segment(id)}/socket`, cdp: false };
   if (kind === "sessions" && endpoint === "cdp")

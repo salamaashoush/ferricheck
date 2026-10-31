@@ -67,7 +67,7 @@ export function KindPicker({ org, project }: { org: string; project: string }) {
         <p className="text-muted-foreground">Or start a browser check from a journey instead of code:</p>
         <div className="flex gap-2">
           <Button variant="outline" asChild>
-            <Link to="/$org/$project/recordings" params={{ org, project }} search={{ create: true }}>
+            <Link to="/$org/$project/sessions" params={{ org, project }} search={{ create: true, preset: "recording" }}>
               <CircleDot /> Record a journey
             </Link>
           </Button>

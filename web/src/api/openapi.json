@@ -7822,295 +7822,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/recordings": {
-      "get": {
-        "tags": [
-          "recordings"
-        ],
-        "summary": "The project's recent recordings, newest first.",
-        "operationId": "recordings_list",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Recording"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "recordings"
-        ],
-        "summary": "Starts a recording: a runner at the location opens the page, and the\nrecording's socket shows it and takes input. Refused with 429 when the\nplan's quota of open sessions is reached or no runner there can start\nit within a few seconds.",
-        "operationId": "recordings_create",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RecordingInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recording"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Over the quota, or no runner has room"
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}": {
-      "get": {
-        "tags": [
-          "recordings"
-        ],
-        "operationId": "recordings_get_recording",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recording"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/cancel": {
-      "post": {
-        "tags": [
-          "recordings"
-        ],
-        "summary": "Ends a recording and keeps nothing.",
-        "operationId": "recordings_cancel",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recording"
-                }
-              }
-            }
-          },
-          "409": {}
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/socket": {
-      "get": {
-        "tags": [
-          "recordings"
-        ],
-        "summary": "The recording's live view: binary messages are screencast frames (an\n8-byte header holding the viewport's width and height as big-endian\n`u32`s, then a JPEG), text messages are `RecorderUpdate`s. Send\n`RecorderCommand`s as text to drive the page.",
-        "operationId": "recordings_socket",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "101": {
-            "description": "Switches to a WebSocket"
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/recordings/{id}/stop": {
-      "post": {
-        "tags": [
-          "recordings"
-        ],
-        "summary": "Ends a recording and keeps what it recorded: the runner stops the\nrecorder and reports the spec, which the recording then holds. One no\nrunner has started yet is cancelled instead.",
-        "operationId": "recordings_stop",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recording"
-                }
-              }
-            }
-          },
-          "409": {}
-        }
-      }
-    },
     "/api/v1/orgs/{org}/projects/{project}/runs": {
       "get": {
         "tags": [
@@ -8778,7 +8489,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "The project's recent sessions, newest first, recordings among them.",
+        "summary": "The project's sessions, newest first, recordings and drafts' among them,\nwith how many each status holds under the other filters.",
         "operationId": "sessions_list",
         "parameters": [
           {
@@ -8817,12 +8528,66 @@
             }
           },
           {
-            "name": "open",
+            "name": "status",
             "in": "query",
-            "description": "Only sessions still open: queued, starting or active.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SessionFilter"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`ferridriver`, `cdp` or `mcp`; repeat for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/SessionKind"
+              }
+            }
+          },
+          {
+            "name": "recorder",
+            "in": "query",
+            "description": "Only recordings, or only sessions that are not.",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "description": "Location ids; repeat for more than one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "startedBy",
+            "in": "query",
+            "description": "`me`, or the id of a person or an API key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "`key=value`; repeat to ask for every one.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -8831,7 +8596,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_BrowserSession"
+                  "$ref": "#/components/schemas/SessionPage"
                 }
               }
             }
@@ -8842,7 +8607,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Opens a session: a runner at the location starts the browser, and the\nsession's endpoint drives it. Refused with 429 when the plan's quota of\nopen sessions is reached or no runner there can start it within a few\nseconds; a `cdp` or `mcp` session comes with a connect URL.",
+        "summary": "Opens a session: a runner at the location starts the browser, and the\nsession's endpoint drives it. Refused with 429 when the plan's quota of\nopen sessions is reached or no runner there can start it within a few\nseconds, with `Retry-After`; a `cdp` or `mcp` session comes with a\nconnect URL. Takes `Idempotency-Key`, so a retried open holds one place\nof the quota.",
         "operationId": "sessions_create",
         "parameters": [
           {
@@ -8859,6 +8624,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Any unique string up to 255 characters (a UUID). A retry with the same key and body within 24 hours returns the first answer without repeating the request; the same key with a different body is refused with 422, and one sent while the first is running with 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
             }
           }
         ],
@@ -8884,6 +8659,54 @@
           },
           "429": {
             "description": "Over the quota, or no runner has room"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/end": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Ends every open session of the caller's own (started by the same\nperson, an agent of theirs, or the same API key) that carries all of\n`labels`: the clean-up after a pipeline that was killed.",
+        "operationId": "sessions_end_labelled",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndLabelled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndedSessions"
+                }
+              }
+            }
           }
         }
       }
@@ -9045,13 +8868,63 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end": {
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/console": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "What the session's pages logged to their console, and their uncaught\nerrors, in order.",
+        "operationId": "sessions_console",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionConsole"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "It kept no replay"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/control": {
       "post": {
         "tags": [
           "sessions"
         ],
-        "summary": "Ends a session: the runner closes the browser (a recording reports its\nspec first). One no runner has started yet is cancelled instead.",
-        "operationId": "sessions_end",
+        "summary": "Takes control of the live view, so the caller's input reaches the page\nand nobody else's does. Free control goes to whoever may drive; a\nproject admin also takes it from someone else, which the timeline\nrecords.",
+        "operationId": "sessions_take_control",
         "parameters": [
           {
             "name": "org",
@@ -9085,6 +8958,362 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Releases control of the live view, so someone else may take it.",
+        "operationId": "sessions_release_control",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/end": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Ends a session: the runner closes the browser, keeping its replay (a\nrecording reports its spec first, unless `discard`). One no runner has\nstarted yet is cancelled instead.",
+        "operationId": "sessions_end",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/extend": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Moves a session's time limit later, within the plan's longest session.",
+        "operationId": "sessions_extend",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtendInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Asks for a person to do something in the browser (a sign-in with a\none-time code, a CAPTCHA): the instructions show on the session's page\nwith Done and Give up until someone answers or the session ends. A new\nrequest replaces one still open.",
+        "operationId": "sessions_ask_for_a_person",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRequest"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "A request for a person; with `waitSeconds`, held until someone answers\nit or the session ends.",
+        "operationId": "sessions_person_asked",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Hold the request until it has settled, for up to this many seconds\n(at most 25), instead of answering at once.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}/answer": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Answers an agent's request for a person: Done, or Give up.",
+        "operationId": "sessions_answer_person",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRequest"
                 }
               }
             }
@@ -9260,12 +9489,174 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/network": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "The requests the session's pages made: method, URL, status, timing and\nsizes, headers with credentials redacted, no bodies.",
+        "operationId": "sessions_network",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNetwork"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "It kept no replay"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "operationId": "sessions_replay",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replay"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "It kept no replay"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/replay/frames/{n}": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "One frame of a session's replay, a JPEG, by its place in the replay.",
+        "operationId": "sessions_frame",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/socket": {
       "get": {
         "tags": [
           "sessions"
         ],
-        "summary": "A session's live view: binary messages are screencast frames (an 8-byte\nheader holding the viewport's width and height as big-endian `u32`s,\nthen a JPEG), text messages are `RecorderUpdate`s. Whoever started the\nsession, or a project admin, takes control by sending\n`RecorderCommand`s as text; anyone else in the project watches.",
+        "summary": "A session's live view: binary messages are screencast frames (an 8-byte\nheader holding the viewport's width and height as big-endian `u32`s,\nthen a JPEG), text messages are `RecorderUpdate`s. The person holding\ncontrol (`POST .../control`) drives the page by sending\n`RecorderCommand`s as text; anyone else in the project watches.",
         "operationId": "sessions_socket",
         "parameters": [
           {
@@ -9297,6 +9688,112 @@
         "responses": {
           "101": {
             "description": "Switches to a WebSocket"
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/state": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Saves the browser's storage state (its cookies and local storage) as one\nof the project's browser files, so a check starts signed in as the\nsession is. Taken by whoever started the session or holds control, who\nmay also manage the project's values.",
+        "operationId": "sessions_save_state",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveStateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserFile"
+                }
+              }
+            }
+          },
+          "409": {},
+          "503": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/sessions/{id}/timeline": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "What happened to a session, oldest first: its own events and, once it\nended with a replay, the pages it visited.",
+        "operationId": "sessions_timeline",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTimeline"
+                }
+              }
+            }
           }
         }
       }
@@ -13400,6 +13897,18 @@
           "always"
         ]
       },
+      "AnswerInput": {
+        "type": "object",
+        "required": [
+          "answer"
+        ],
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/PersonAnswer",
+            "description": "`done` or `gave_up`."
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "required": [
@@ -13626,6 +14135,18 @@
           "log",
           "har"
         ]
+      },
+      "AskInput": {
+        "type": "object",
+        "required": [
+          "instructions"
+        ],
+        "properties": {
+          "instructions": {
+            "type": "string",
+            "description": "What the person is to do, shown on the session's page."
+          }
+        }
       },
       "Assertion": {
         "type": "object",
@@ -14440,6 +14961,7 @@
           "projectId",
           "projectSlug",
           "locationId",
+          "locationName",
           "kind",
           "recorder",
           "status",
@@ -14448,7 +14970,10 @@
           "stopRequested",
           "startedBy",
           "createdAt",
-          "drivable"
+          "labels",
+          "record",
+          "clients",
+          "can"
         ],
         "properties": {
           "id": {
@@ -14465,6 +14990,9 @@
           "locationId": {
             "type": "string",
             "format": "uuid"
+          },
+          "locationName": {
+            "type": "string"
           },
           "tunnel": {
             "oneOf": [
@@ -14515,8 +15043,7 @@
             ]
           },
           "status": {
-            "type": "string",
-            "description": "`queued`, `starting`, `active`, `finished`, `failed`, `cancelled`."
+            "$ref": "#/components/schemas/SessionStatus"
           },
           "endedReason": {
             "type": [
@@ -14530,6 +15057,13 @@
               "string",
               "null"
             ]
+          },
+          "stoppedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who ended it, for one that was ended."
           },
           "maxSeconds": {
             "type": "integer",
@@ -14574,6 +15108,108 @@
             "format": "date-time",
             "description": "When someone last asked to keep it alive."
           },
+          "durationSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "From its start to its end, or to now while it is live."
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "While it is live, when it ends by itself: the earlier of its time\nlimit and its idle deadline."
+          },
+          "idleAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "While it is live, when it ends idle unless something happens; none\nwhile a client keeps it busy."
+          },
+          "labels": {
+            "type": "object",
+            "description": "The caller's own key=value pairs.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "record": {
+            "type": "boolean",
+            "description": "It keeps a replay."
+          },
+          "browserFile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The storage state it started from."
+          },
+          "driver": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Driver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clients": {
+            "$ref": "#/components/schemas/Clients"
+          },
+          "humanRequest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HumanRequest",
+                "description": "An agent is waiting for a person to do something in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReplaySummary",
+                "description": "What its replay holds, once it ended and kept one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecordingOutput",
+                "description": "What it recorded, for a recording."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftRef",
+                "description": "The AI draft it explored for."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "connect": {
             "oneOf": [
               {
@@ -14585,9 +15221,12 @@
               }
             ]
           },
-          "drivable": {
-            "type": "boolean",
-            "description": "The caller may drive and end it: whoever started it, or an admin of\nits project, holding the right to run sessions there."
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionAction"
+            },
+            "description": "What the caller may do with it now."
           }
         }
       },
@@ -14709,7 +15348,7 @@
             "items": {
               "$ref": "#/components/schemas/JobKind"
             },
-            "description": "The kinds of job it runs."
+            "description": "The kinds of job it runs. Kinds this control plane no longer has\n(an older runner's `explore`) are left out rather than refused, so\nthat runner still takes the work it can do."
           },
           "browsers": {
             "type": "array",
@@ -16632,6 +17271,28 @@
           "custom"
         ]
       },
+      "Clients": {
+        "type": "object",
+        "description": "Who is connected to a session now, as the replica holding it counts.",
+        "properties": {
+          "viewers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Live views open.",
+            "minimum": 0
+          },
+          "cdp": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mcp": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -17135,6 +17796,13 @@
                 "type": "null"
               }
             ]
+          },
+          "sessionReplays": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Keep replays of browser sessions; `false` keeps none, whatever a\nsession asks."
           }
         }
       },
@@ -18054,6 +18722,14 @@
           "transcript": {
             "description": "What happened at each step, for the user to follow along."
           },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The browser session its latest exploration ran in: live while it\nexplores, then its replay."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -18086,6 +18762,45 @@
           },
           "browser": {
             "$ref": "#/components/schemas/BrowserName"
+          }
+        }
+      },
+      "DraftRef": {
+        "type": "object",
+        "description": "The AI draft a session explored for.",
+        "required": [
+          "id",
+          "goal"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goal": {
+            "type": "string"
+          }
+        }
+      },
+      "Driver": {
+        "type": "object",
+        "description": "The one person whose input the live view takes.",
+        "required": [
+          "userId",
+          "name",
+          "since"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -18133,6 +18848,48 @@
           "globals": {
             "$ref": "#/components/schemas/EditorGlobals",
             "description": "The files among `files` declaring the globals each script style\nsees, which the editor loads as part of the script."
+          }
+        }
+      },
+      "EndInput": {
+        "type": "object",
+        "properties": {
+          "discard": {
+            "type": "boolean",
+            "description": "For a recording: keep nothing it recorded."
+          }
+        }
+      },
+      "EndLabelled": {
+        "type": "object",
+        "required": [
+          "labels"
+        ],
+        "properties": {
+          "labels": {
+            "type": "object",
+            "description": "Every label a session must carry to be ended.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "EndedSessions": {
+        "type": "object",
+        "required": [
+          "ended"
+        ],
+        "properties": {
+          "ended": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -18469,6 +19226,20 @@
               "null"
             ],
             "description": "The checks of this environment, by name; without it, the checks that\nrun in none."
+          }
+        }
+      },
+      "ExtendInput": {
+        "type": "object",
+        "required": [
+          "seconds"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds to add to its time limit, which stays within the plan's.",
+            "minimum": 0
           }
         }
       },
@@ -19148,6 +19919,34 @@
           }
         }
       },
+      "HumanRequest": {
+        "type": "object",
+        "description": "An agent asked for a person to do something in the browser, such as a\nsign-in with a one-time code.",
+        "required": [
+          "id",
+          "instructions",
+          "requestedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requestedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Impact": {
         "type": "string",
         "description": "How badly a violation keeps people from using the page, in axe-core's\nfour levels.",
@@ -19719,7 +20518,6 @@
         "enum": [
           "run",
           "trial",
-          "explore",
           "recording",
           "suite",
           "session"
@@ -19765,7 +20563,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RunReport",
-                "description": "Trial and explore jobs: the runner's report, or why the job never ran."
+                "description": "Trial jobs: the runner's report, or why the job never ran."
               },
               {
                 "type": "null"
@@ -19971,7 +20769,8 @@
           "ai",
           "maxSessions",
           "maxSessionSeconds",
-          "maxTunnels"
+          "maxTunnels",
+          "sessionReplays"
         ],
         "properties": {
           "maxChecks": {
@@ -20065,6 +20864,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Tunnels with an agent connected at once, ephemeral ones included."
+          },
+          "sessionReplays": {
+            "type": "boolean",
+            "description": "Browser sessions keep a replay: frames, pages, console and network."
           }
         }
       },
@@ -22139,6 +22942,49 @@
           }
         }
       },
+      "PageEvent": {
+        "type": "object",
+        "description": "A page opened, navigated or closed during a session.",
+        "required": [
+          "atMs",
+          "kind",
+          "page",
+          "url"
+        ],
+        "properties": {
+          "atMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageEventKind"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The tab, numbered in the order the session opened them.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PageEventKind": {
+        "type": "string",
+        "enum": [
+          "opened",
+          "navigated",
+          "closed"
+        ]
+      },
       "PageInput": {
         "type": "object",
         "required": [
@@ -22402,182 +23248,6 @@
           }
         }
       },
-      "Page_BrowserSession": {
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "projectId",
-                "projectSlug",
-                "locationId",
-                "kind",
-                "recorder",
-                "status",
-                "maxSeconds",
-                "idleSeconds",
-                "stopRequested",
-                "startedBy",
-                "createdAt",
-                "drivable"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "projectId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "projectSlug": {
-                  "type": "string"
-                },
-                "locationId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "tunnel": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/TunnelRef",
-                      "description": "The project's tunnel the browser's connections leave through."
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "kind": {
-                  "$ref": "#/components/schemas/SessionKind",
-                  "description": "What the session offers: `ferridriver` (the live view, and the\nrecorder for a recording), `cdp` or `mcp`."
-                },
-                "recorder": {
-                  "type": "boolean",
-                  "description": "ferridriver's recorder runs on it: a recording."
-                },
-                "name": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "url": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The page it opened on."
-                },
-                "device": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "viewport": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Viewport"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "status": {
-                  "type": "string",
-                  "description": "`queued`, `starting`, `active`, `finished`, `failed`, `cancelled`."
-                },
-                "endedReason": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
-                },
-                "error": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "maxSeconds": {
-                  "type": "integer",
-                  "format": "int32",
-                  "description": "The hard limit, from when it started."
-                },
-                "idleSeconds": {
-                  "type": "integer",
-                  "format": "int32",
-                  "description": "How long it may go unused: no client connected, nothing sent to it."
-                },
-                "stopRequested": {
-                  "type": "boolean",
-                  "description": "Someone asked it to end; the runner is closing it."
-                },
-                "startedBy": {
-                  "$ref": "#/components/schemas/StartedBy"
-                },
-                "createdAt": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "startedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time"
-                },
-                "endedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time"
-                },
-                "touchedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time",
-                  "description": "When someone last asked to keep it alive."
-                },
-                "connect": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/ConnectUrl",
-                      "description": "A connect URL minted with this answer, when a `cdp` or `mcp` session\nis created."
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "drivable": {
-                  "type": "boolean",
-                  "description": "The caller may drive and end it: whoever started it, or an admin of\nits project, holding the right to run sessions there."
-                }
-              }
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
       "Page_Delivery": {
         "type": "object",
         "required": [
@@ -22757,6 +23427,14 @@
                 "transcript": {
                   "description": "What happened at each step, for the user to follow along."
                 },
+                "sessionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "The browser session its latest exploration ran in: live while it\nexplores, then its replay."
+                },
                 "createdAt": {
                   "type": "string",
                   "format": "date-time"
@@ -22906,147 +23584,6 @@
                     "type": "string",
                     "format": "uuid"
                   }
-                }
-              }
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
-      "Page_Recording": {
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "projectId",
-                "projectSlug",
-                "locationId",
-                "url",
-                "status",
-                "style",
-                "actions",
-                "maxSeconds",
-                "idleSeconds",
-                "stopRequested",
-                "createdAt",
-                "drivable"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "projectId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "projectSlug": {
-                  "type": "string"
-                },
-                "locationId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "url": {
-                  "type": "string"
-                },
-                "device": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "viewport": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Viewport"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "status": {
-                  "type": "string",
-                  "description": "`queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`."
-                },
-                "endedReason": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
-                },
-                "error": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "spec": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "The recorded test, once it finished."
-                },
-                "style": {
-                  "$ref": "#/components/schemas/ScriptStyle",
-                  "description": "How `spec` is written, the style a check made from it takes."
-                },
-                "actions": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  },
-                  "description": "ferridriver's recorded actions, once it finished."
-                },
-                "maxSeconds": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "idleSeconds": {
-                  "type": "integer",
-                  "format": "int32"
-                },
-                "stopRequested": {
-                  "type": "boolean",
-                  "description": "The person asked it to stop; the runner is producing the spec."
-                },
-                "createdAt": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "startedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time"
-                },
-                "endedAt": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time"
-                },
-                "drivable": {
-                  "type": "boolean",
-                  "description": "The caller may stop or cancel it: whoever started it, or an admin of\nits project, holding the right to edit checks there."
                 }
               }
             }
@@ -23378,6 +23915,48 @@
           "suspended": {
             "type": "boolean",
             "description": "Deactivated by the identity provider: no access anywhere."
+          }
+        }
+      },
+      "PersonAnswer": {
+        "type": "string",
+        "description": "Where a request for a person stands.",
+        "enum": [
+          "pending",
+          "done",
+          "gave_up",
+          "ended"
+        ]
+      },
+      "PersonRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "instructions",
+          "answer",
+          "liveUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/PersonAnswer"
+          },
+          "answeredBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who answered."
+          },
+          "liveUrl": {
+            "type": "string",
+            "description": "The session's page in the web app, for the person."
           }
         }
       },
@@ -23812,7 +24391,6 @@
           "suites",
           "suiteRuns",
           "sessions",
-          "recordings",
           "drafts",
           "environments",
           "values",
@@ -23849,11 +24427,8 @@
           },
           "sessions": {
             "type": "integer",
-            "format": "int64"
-          },
-          "recordings": {
-            "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Browser sessions, recordings among them."
           },
           "drafts": {
             "type": "integer",
@@ -24579,6 +25154,47 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The session's hard limit moved. Only the control plane sends it.",
+            "required": [
+              "maxSeconds",
+              "type"
+            ],
+            "properties": {
+              "maxSeconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "extend"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Read the browser's storage state for `request`. Only the control\nplane sends it.",
+            "required": [
+              "request",
+              "type"
+            ],
+            "properties": {
+              "request": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "save_state"
+                ]
+              }
+            }
           }
         ],
         "description": "One message from the person recording, relayed to the runner. Mouse\ncoordinates are CSS pixels in the viewport of the frames."
@@ -24697,81 +25313,19 @@
         ],
         "description": "What the person recording receives, beside frames."
       },
-      "Recording": {
+      "RecordingOutput": {
         "type": "object",
+        "description": "What a recording wrote, once it ended.",
         "required": [
-          "id",
-          "projectId",
-          "projectSlug",
-          "locationId",
-          "url",
-          "status",
           "style",
-          "actions",
-          "maxSeconds",
-          "idleSeconds",
-          "stopRequested",
-          "createdAt",
-          "drivable"
+          "actions"
         ],
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "projectId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "projectSlug": {
-            "type": "string"
-          },
-          "locationId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "url": {
-            "type": "string"
-          },
-          "device": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "viewport": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Viewport"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "status": {
-            "type": "string",
-            "description": "`queued`, `starting`, `recording`, `finished`, `failed`, `cancelled`."
-          },
-          "endedReason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it ended: `stopped`, `time_limit`, `idle`, `error`, `cancelled`,\n`runner_lost` or `no_runner`."
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "spec": {
             "type": [
               "string",
               "null"
-            ],
-            "description": "The recorded test, once it finished."
+            ]
           },
           "style": {
             "$ref": "#/components/schemas/ScriptStyle",
@@ -24782,85 +25336,7 @@
             "items": {
               "type": "object"
             },
-            "description": "ferridriver's recorded actions, once it finished."
-          },
-          "maxSeconds": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "idleSeconds": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "stopRequested": {
-            "type": "boolean",
-            "description": "The person asked it to stop; the runner is producing the spec."
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "startedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "endedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "drivable": {
-            "type": "boolean",
-            "description": "The caller may stop or cancel it: whoever started it, or an admin of\nits project, holding the right to edit checks there."
-          }
-        }
-      },
-      "RecordingInput": {
-        "type": "object",
-        "required": [
-          "locationId",
-          "url"
-        ],
-        "properties": {
-          "locationId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Where the browser runs: a location with a runner online."
-          },
-          "url": {
-            "type": "string",
-            "description": "The page the recording opens on."
-          },
-          "device": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A device from the editor's device list, whose viewport and user agent\nthe browser takes."
-          },
-          "viewport": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Viewport",
-                "description": "The viewport, overriding the device's."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tunnelId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "One of the project's tunnels for the browser's connections to leave\nthrough, to record against a site only the tunnel's network reaches."
+            "description": "ferridriver's recorded actions."
           }
         }
       },
@@ -24906,6 +25382,87 @@
           "reduce",
           "no-preference"
         ]
+      },
+      "Replay": {
+        "type": "object",
+        "description": "A session's replay: its frames, each served by `.../replay/frames/{n}`,\nand the pages it visited, on one clock from `startedAt`.",
+        "required": [
+          "startedAt",
+          "durationMs",
+          "frames",
+          "truncated",
+          "pages"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Frame"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The frames stopped at the plan's size limit before it ended."
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageEvent"
+            }
+          }
+        }
+      },
+      "ReplaySummary": {
+        "type": "object",
+        "description": "What a session's replay holds, once it ended.",
+        "required": [
+          "frames",
+          "pages",
+          "console",
+          "requests",
+          "truncated",
+          "durationMs"
+        ],
+        "properties": {
+          "frames": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "console": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Frames stopped at the plan's size limit before it ended."
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "RequestDiff": {
         "type": "object",
@@ -25730,13 +26287,6 @@
             "items": {
               "$ref": "#/components/schemas/InsightSummary"
             }
-          },
-          "snapshot": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Explore jobs: the page's accessibility snapshot."
           },
           "log": {
             "type": [
@@ -26585,6 +27135,22 @@
           "removed"
         ]
       },
+      "SaveStateInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The browser file's name: letters, digits, `-`, `_` and `.`."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Replace the project's storage state of that name, if it has one."
+          }
+        }
+      },
       "ScimToken": {
         "type": "object",
         "required": [
@@ -26806,6 +27372,73 @@
           }
         }
       },
+      "SessionAction": {
+        "type": "string",
+        "description": "What a caller may do with a session now, by the rules its routes\nenforce: `drive` (take control of the live view, connect a client),\n`take_over` (take control from whoever holds it, a project admin's),\n`end`, `connect` (mint a connect URL for its CDP or MCP endpoint) and\n`save_state` (save its storage state as a browser file).",
+        "enum": [
+          "drive",
+          "take_over",
+          "end",
+          "connect",
+          "save_state"
+        ]
+      },
+      "SessionConsole": {
+        "type": "object",
+        "required": [
+          "startedAt",
+          "entries"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleEntry"
+            }
+          }
+        }
+      },
+      "SessionCounts": {
+        "type": "object",
+        "description": "How many sessions each status holds, under the list's other filters.",
+        "required": [
+          "all",
+          "live",
+          "ended",
+          "failed"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "live": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ended": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SessionFilter": {
+        "type": "string",
+        "description": "Which sessions a list holds, by how they stand.",
+        "enum": [
+          "live",
+          "ended",
+          "failed"
+        ]
+      },
       "SessionInfo": {
         "type": "object",
         "required": [
@@ -26867,6 +27500,10 @@
             "$ref": "#/components/schemas/SessionKind",
             "description": "What the session offers: `cdp` for Playwright-compatible clients and\nagent frameworks, `mcp` for ferridriver's MCP tools on the browser,\n`ferridriver` for the live view alone."
           },
+          "recorder": {
+            "type": "boolean",
+            "description": "Run ferridriver's recorder: what is done in the live view becomes a\nbrowser check. Only a `ferridriver` session with a starting URL\nrecords, and it takes the right to edit checks."
+          },
           "url": {
             "type": [
               "string",
@@ -26905,7 +27542,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How long it may go unused before it ends, in seconds.",
+            "description": "How long it may go unused before it ends, in seconds; shorter than\nits time limit.",
             "minimum": 0
           },
           "maxSeconds": {
@@ -26916,6 +27553,30 @@
             "format": "int32",
             "description": "The most it may run, in seconds, up to the plan's limit.",
             "minimum": 0
+          },
+          "labels": {
+            "type": "object",
+            "description": "The caller's own key=value pairs (`ci_run=1234`), at most 16, to find\nand end it by.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "record": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Keep a replay of it: frames, the pages it visited, console and\nnetwork, without bodies. On unless the organization keeps none."
+          },
+          "browserFile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the project's storage states for the browser to start from,\nby name."
           }
         }
       },
@@ -26927,6 +27588,77 @@
           "cdp",
           "mcp"
         ]
+      },
+      "SessionNetwork": {
+        "type": "object",
+        "required": [
+          "startedAt",
+          "entries"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkEntry"
+            }
+          }
+        }
+      },
+      "SessionPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "counts"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowserSession"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SessionCounts"
+          }
+        }
+      },
+      "SessionStatus": {
+        "type": "string",
+        "description": "What a session looks like to the people and tools around it, one word\nfor every screen: waiting for a runner (`queued`), `starting`, `live`,\n`ended` (by someone, idle or at its limit), `cancelled` before it\nstarted, `failed` (the browser or its runner broke) or `no_runner` (no\nrunner at its location took it).",
+        "enum": [
+          "queued",
+          "starting",
+          "live",
+          "ended",
+          "cancelled",
+          "failed",
+          "no_runner"
+        ]
+      },
+      "SessionTimeline": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineItem"
+            }
+          }
+        }
       },
       "SetupRequest": {
         "type": "object",
@@ -27257,7 +27989,7 @@
           },
           "via": {
             "type": "string",
-            "description": "`session` (the web app), `api_key` or `mcp`."
+            "description": "`session` (the web app), `api_key`, `mcp` or `draft`."
           },
           "client": {
             "type": [
@@ -28821,6 +29553,33 @@
           "light",
           "dark"
         ]
+      },
+      "TimelineItem": {
+        "type": "object",
+        "description": "One thing that happened to a session: opened, started, control taken or\nreleased, extended, a person asked for and answering, a state saved,\nended; or, from its replay, a page opened, navigated or closed.",
+        "required": [
+          "at",
+          "kind",
+          "data"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data": {
+            "type": "object"
+          }
+        }
       },
       "Timings": {
         "type": "object",
@@ -30947,6 +31706,8 @@
           "run.failed",
           "run.recovered",
           "deploy.completed",
+          "session.started",
+          "session.ended",
           "audit.recorded"
         ]
       },
@@ -31183,9 +31944,6 @@
     },
     {
       "name": "drafts"
-    },
-    {
-      "name": "recordings"
     },
     {
       "name": "sessions"

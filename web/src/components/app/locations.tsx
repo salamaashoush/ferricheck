@@ -184,7 +184,6 @@ export function LocationHeader({ org, location, admin }: { org: string; location
 const JOB_KINDS: Record<Schemas["JobKind"], string> = {
   run: "Check run",
   trial: "Check test",
-  explore: "AI draft",
   recording: "Recording",
   suite: "Suite unit",
   session: "Browser session",

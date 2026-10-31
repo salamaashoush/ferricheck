@@ -1,64 +1,162 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { MonitorPlay } from "lucide-react";
+import { MonitorPlay, Plus, User } from "lucide-react";
 import { z } from "zod";
-import { browserSessionsQuery, locationNamesQuery } from "#/api/queries";
+import { browserSessionsQuery, projectLocationsQuery } from "#/api/queries";
+import type { SessionFilter } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
 import { DataTable, LoadMore, TableNote, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { EmptyState } from "#/components/app/empty-state";
-import { FilterBar } from "#/components/app/filter-bar";
+import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import { Page, PageHeader } from "#/components/app/page";
+import { NewSessionDialog } from "#/components/app/session/new-session";
+import type { Preset } from "#/components/app/session/new-session";
 import { PageSkeleton } from "#/components/app/skeletons";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { Badge } from "#/components/ui/badge";
-import { OPEN, kindLabel, sessionTitle, startedBy } from "#/lib/browser-sessions";
+import { Button } from "#/components/ui/button";
+import { Toggle } from "#/components/ui/toggle";
+import { useCreateDialog } from "#/hooks/use-create-dialog";
+import { useRights } from "#/hooks/use-rights";
+import { endedWhy, isOpen, kindLabel, sessionTitle, startedBy } from "#/lib/browser-sessions";
 import type { BrowserSession } from "#/lib/browser-sessions";
+import { duration } from "#/lib/format";
+
+const KINDS = ["live", "recording", "cdp", "mcp"] as const;
+type Kind = (typeof KINDS)[number];
+
+const searchSchema = z.object({
+  status: z.enum(["live", "ended", "failed"]).optional().catch(undefined),
+  kind: z.enum(KINDS).optional().catch(undefined),
+  location: z.array(z.string()).optional().catch(undefined),
+  mine: z.boolean().optional().catch(undefined),
+  label: z.array(z.string()).optional().catch(undefined),
+  create: z.boolean().optional(),
+  preset: z.enum(["ferridriver", "cdp", "mcp", "recording"]).optional().catch(undefined),
+});
+type Search = z.infer<typeof searchSchema>;
 
 export const Route = createFileRoute("/_app/$org/$project/sessions/")({
-  validateSearch: z.object({ status: z.enum(["open", "all"]).optional().catch(undefined) }),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(locationNamesQuery(params.org)),
+  validateSearch: searchSchema,
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData(projectLocationsQuery(params.org, params.project)),
   head: () => ({ meta: [{ title: "Sessions · ferricheck" }] }),
   pendingComponent: () => <PageSkeleton template="list" />,
   component: Sessions,
 });
 
-const OPEN_COMMAND = "ferricheck session open --kind cdp --location <slug>";
+const OPEN_COMMAND = "ferricheck session open --kind cdp --location <slug> --label ci_run=$CI_RUN";
+
+/** The API's filter for what the URL asks. */
+function filterOf(search: Search): SessionFilter {
+  const kind: Partial<Record<Kind, Pick<SessionFilter, "kind" | "recorder">>> = {
+    live: { kind: "ferridriver", recorder: false },
+    recording: { recorder: true },
+    cdp: { kind: "cdp" },
+    mcp: { kind: "mcp" },
+  };
+  return {
+    status: search.status,
+    ...(search.kind ? kind[search.kind] : {}),
+    location: search.location,
+    startedBy: search.mine ? "me" : undefined,
+    label: search.label,
+  };
+}
 
 function Sessions() {
   const { org, project } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const status = search.status ?? "all";
-  const { data: locations } = useSuspenseQuery(locationNamesQuery(org));
+  const rights = useRights(org);
+  const run = rights.project(project, "sessions.run");
+  const record = rights.project(project, "checks.edit");
+  const [creating, setCreating] = useCreateDialog(["preset"]);
+  const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
+  const filter = filterOf(search);
   const sessions = useInfiniteQuery({
-    ...browserSessionsQuery(org, project, status === "open"),
+    ...browserSessionsQuery(org, project, filter),
     // Live events refresh this; polling covers a dropped event stream.
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) => page.items.some((s) => OPEN.has(s.status))) ? 5000 : false,
+    refetchInterval: (query) => (query.state.data?.pages.some((page) => page.items.some(isOpen)) ? 10_000 : false),
   });
-  const locationName = new Map(locations.map((l) => [l.id, l.name]));
   const rows = sessions.data?.pages.flatMap((page) => page.items);
+  const counts = sessions.data?.pages[0]?.counts;
+  const set = (next: Partial<Search>) =>
+    void navigate({ search: (previous) => ({ ...previous, ...next }), replace: true });
+  const active = [search.kind, search.location?.length, search.mine, search.label?.length].filter(Boolean).length;
+  const filtered = active > 0 || search.status !== undefined;
+  const preset: Preset = search.preset ?? "ferridriver";
+  const newSession = (run || record) && (
+    <Button onClick={() => setCreating(true)}>
+      <Plus /> New session
+    </Button>
+  );
   return (
     <Page>
       <PageHeader
         title="Sessions"
-        description="Browsers kept on your runners for someone elsewhere to drive: recordings, remote browsers for CI and agents' browsers. Open one to watch it live, take control, or end it."
+        description="Browsers on your runners for someone elsewhere to drive: you, a CI suite or an agent."
+        actions={newSession}
       />
-      <FilterBar>
+      <NewSessionDialog
+        org={org}
+        project={project}
+        open={creating}
+        onOpenChange={setCreating}
+        preset={record ? preset : preset === "recording" ? "ferridriver" : preset}
+        canRecord={record}
+      />
+      <FilterBar
+        active={active}
+        onClear={() => set({ kind: undefined, location: undefined, mine: undefined, label: undefined })}
+      >
         <SegmentedControl
           label="Status"
-          value={status}
-          onChange={(value) =>
-            void navigate({ search: { status: value === "all" ? undefined : value }, replace: true })
-          }
+          value={search.status ?? "all"}
+          onChange={(value) => set({ status: value === "all" ? undefined : value })}
           items={[
-            { value: "all", label: "All" },
-            { value: "open", label: "Open", tone: "info" },
+            { value: "all", label: "All", count: counts?.all },
+            { value: "live", label: "Live", tone: "info", count: counts?.live },
+            { value: "ended", label: "Ended", tone: "neutral", count: counts?.ended },
+            { value: "failed", label: "Failed", tone: "bad", count: counts?.failed },
           ]}
         />
+        <FacetFilter<Kind>
+          title="Kind"
+          multiple={false}
+          value={search.kind ? [search.kind] : []}
+          onChange={([kind]) => set({ kind })}
+          options={[
+            { value: "live", label: "Live view" },
+            { value: "recording", label: "Recording" },
+            { value: "cdp", label: "CDP" },
+            { value: "mcp", label: "MCP" },
+          ]}
+        />
+        {locations.length > 1 && (
+          <FacetFilter
+            title="Location"
+            value={search.location ?? []}
+            onChange={(location) => set({ location: location.length > 0 ? location : undefined })}
+            options={locations.map((l) => ({ value: l.id, label: l.name }))}
+          />
+        )}
+        {search.label?.map((label) => (
+          <Badge key={label} variant="outline" className="shrink-0 font-mono">
+            {label}
+          </Badge>
+        ))}
+        <Toggle
+          variant="outline"
+          className="shrink-0"
+          pressed={search.mine === true}
+          onPressedChange={(mine) => set({ mine: mine || undefined })}
+        >
+          <User /> Started by me
+        </Toggle>
       </FilterBar>
       <DataTable
         label="Sessions"
@@ -67,7 +165,7 @@ function Sessions() {
         error={sessions.error}
         onRetry={() => void sessions.refetch()}
         rowKey={(session) => session.id}
-        columns={columns(org, locationName)}
+        columns={columns(org)}
         footer={
           rows && (
             <>
@@ -89,63 +187,133 @@ function Sessions() {
           )
         }
         empty={
-          <EmptyState
-            icon={MonitorPlay}
-            title={status === "open" ? "No session is open" : "No sessions yet"}
-            description="Record a check, run a suite with a remote browser, or let an agent open one through MCP."
-          />
+          filtered ? (
+            <EmptyState
+              icon={MonitorPlay}
+              title="No sessions match these filters"
+              description={describe(search, locations)}
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    set({ status: undefined, kind: undefined, location: undefined, mine: undefined, label: undefined })
+                  }
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={MonitorPlay}
+              title="No sessions yet"
+              description="A browser on your runners for you, your CI or an agent to drive."
+              action={
+                newSession && (
+                  <Button size="sm" onClick={() => setCreating(true)}>
+                    New session
+                  </Button>
+                )
+              }
+            />
+          )
         }
       />
     </Page>
   );
 }
 
-function columns(org: string, locationName: Map<string, string>): Column<BrowserSession>[] {
+/** The filters in words, for the empty state that quotes them. */
+function describe(search: Search, locations: { id: string; name: string }[]): string {
+  const kinds: Record<Kind, string> = { live: "Live view", recording: "Recording", cdp: "CDP", mcp: "MCP" };
+  const parts = [
+    search.status && `status ${search.status}`,
+    search.kind && `kind ${kinds[search.kind]}`,
+    search.location?.length &&
+      `at ${search.location.map((id) => locations.find((l) => l.id === id)?.name ?? id).join(" or ")}`,
+    search.mine && "started by you",
+    search.label?.length && `labelled ${search.label.join(", ")}`,
+  ].filter(Boolean);
+  return `Nothing matches ${parts.join(", ")}.`;
+}
+
+function columns(org: string): Column<BrowserSession>[] {
   return [
     {
       id: "status",
       header: "Status",
-      width: "w-32",
-      cell: (session) => <StatusBadge status={session.status} />,
+      width: "w-44",
+      cell: (session) => (
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <StatusBadge status={session.status} />
+          {endedWhy(session) && <span className="truncate type-meta text-faint">{endedWhy(session)}</span>}
+        </span>
+      ),
     },
     {
       id: "session",
       header: "Session",
       grow: true,
       cell: (session) => (
-        <Link
-          to="/$org/$project/sessions/$sessionId"
-          params={{ org, project: session.projectSlug, sessionId: session.id }}
-          className={`truncate ${rowLink}`}
-        >
-          {sessionTitle(session)}
-        </Link>
+        <span className="flex min-w-0 items-center gap-2">
+          <Link
+            to="/$org/$project/sessions/$sessionId"
+            params={{ org, project: session.projectSlug, sessionId: session.id }}
+            className={`truncate ${rowLink}`}
+          >
+            {sessionTitle(session)}
+          </Link>
+          {(session.recorder || session.draft) && (
+            <Badge variant="secondary" className="shrink-0">
+              {kindLabel(session)}
+            </Badge>
+          )}
+        </span>
       ),
     },
     {
-      id: "kind",
-      header: "Kind",
+      id: "with",
+      header: "Connect with",
       width: "w-28",
-      cell: (session) => <Badge variant="outline">{kindLabel(session)}</Badge>,
+      hideBelow: "sm",
+      cell: (session) => (
+        <span className="text-muted-foreground">
+          {session.kind === "cdp" ? "CDP" : session.kind === "mcp" ? "MCP" : "Live view"}
+        </span>
+      ),
     },
     {
       id: "by",
       header: "Started by",
+      width: "w-48",
       hideBelow: "md",
       cell: (session) => <span className="truncate text-muted-foreground">{startedBy(session)}</span>,
     },
     {
       id: "location",
       header: "Location",
+      width: "w-32",
+      hideBelow: "lg",
+      cell: (session) => <span className="truncate text-muted-foreground">{session.locationName}</span>,
+    },
+    {
+      id: "duration",
+      header: "Duration",
+      align: "end",
+      width: "w-20",
       hideBelow: "lg",
       cell: (session) => (
-        <span className="text-muted-foreground">{locationName.get(session.locationId) ?? "Unknown"}</span>
+        <span className="text-muted-foreground tabular-nums">
+          {session.startedAt ? duration(session.startedAt, session.endedAt) : ""}
+        </span>
       ),
     },
     {
       id: "started",
       header: "Started",
       align: "end",
+      width: "w-28",
       hideBelow: "sm",
       cell: (session) => <Timestamp iso={session.createdAt} className={`text-muted-foreground ${aboveRowLink}`} />,
     },

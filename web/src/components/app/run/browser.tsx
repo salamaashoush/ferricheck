@@ -40,19 +40,33 @@ export function frameAt(frames: Frame[], atMs: number): Frame | undefined {
   return found;
 }
 
-export function stepAt(steps: Step[], atMs: number): Step | undefined {
-  return steps.find((step) => atMs >= step.startMs && atMs <= step.startMs + step.durationMs) ?? steps.at(-1);
+/** What the player's ruler is made of: a run's steps, or the pages a session visited. */
+export type Segment = Pick<Step, "id" | "title" | "status" | "startMs" | "durationMs">;
+
+/** A moment the ruler marks above its segments, such as a console error. */
+export type Mark = { atMs: number; label: string };
+
+/**
+ * The segment under `atMs`: the one containing it, else the last to start
+ * before it (in a gap, or past the end), else the first, for a moment before
+ * any began, such as a replay's first frames before its first page loads.
+ */
+export function stepAt<T extends Segment>(steps: T[], atMs: number): T | undefined {
+  const containing = steps.find((step) => atMs >= step.startMs && atMs <= step.startMs + step.durationMs);
+  return containing ?? [...steps].reverse().find((step) => step.startMs <= atMs) ?? steps[0];
 }
 
 /** Where the run's steps end: the length of the player's ruler. */
-export function stepsEnd(steps: Step[]): number {
+export function stepsEnd(steps: Segment[]): number {
   return Math.max(1, ...steps.map((step) => step.startMs + step.durationMs));
 }
 
 /**
  * The page as the runner saw it, on the run's own clock. The ruler under the
  * frame is the steps, sized by how long each took; moving along it selects the
- * step, and selecting a step moves along it.
+ * step, and selecting a step moves along it. A session's replay passes the
+ * pages it visited as the segments, its length, and its console errors as
+ * marks above them.
  */
 export function FramePlayer({
   steps,
@@ -60,14 +74,24 @@ export function FramePlayer({
   frameUrl,
   atMs,
   onSeek,
+  durationMs: length,
+  marks = [],
+  clock = "run",
+  noun = "step",
 }: {
-  steps: Step[];
+  steps: Segment[];
   frames: Frame[];
   frameUrl: FrameUrl;
   atMs: number;
   onSeek: (atMs: number) => void;
+  durationMs?: number;
+  marks?: Mark[];
+  /** What the time is into, for the slider's name: the run or the session. */
+  clock?: "run" | "session";
+  /** What a segment is, for the buttons stepping through them. */
+  noun?: "step" | "page";
 }) {
-  const durationMs = stepsEnd(steps);
+  const durationMs = length ?? stepsEnd(steps);
   const [playing, setPlaying] = useState(false);
   const frame = frameAt(frames, atMs);
   const step = stepAt(steps, atMs);
@@ -99,7 +123,7 @@ export function FramePlayer({
     else return;
     event.preventDefault();
   };
-  const jump = (to: Step | undefined) => to && onSeek(to.startMs + to.durationMs);
+  const jump = (to: Segment | undefined) => to && onSeek(to.startMs + to.durationMs);
   const at = (value: number) => `${Math.min(100, (value / durationMs) * 100)}%`;
 
   return (
@@ -108,7 +132,7 @@ export function FramePlayer({
         {frame && (
           <img
             src={frameUrl(frame)}
-            alt={`The page ${ms(atMs)} into the run${step ? `, during ${step.title}` : ""}`}
+            alt={`The page ${ms(atMs)} into the ${clock}${step ? `, during ${step.title}` : ""}`}
             className="size-full object-contain"
           />
         )}
@@ -117,11 +141,11 @@ export function FramePlayer({
         <div
           role="slider"
           tabIndex={0}
-          aria-label="Time in the run"
+          aria-label={`Time in the ${clock}`}
           aria-valuemin={0}
           aria-valuemax={durationMs}
           aria-valuenow={atMs}
-          aria-valuetext={`${ms(atMs)}${step ? `, step ${index + 1}, ${step.title}` : ""}`}
+          aria-valuetext={`${ms(atMs)}${step ? `, ${noun} ${index + 1}, ${step.title}` : ""}`}
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);
             seekFromPointer(event);
@@ -142,6 +166,18 @@ export function FramePlayer({
               style={{ left: at(s.startMs), width: at(Math.max(s.durationMs, durationMs / 200)) }}
             />
           ))}
+          {marks.map((mark, i) => (
+            <Tooltip key={`mark-${i}`}>
+              <TooltipTrigger asChild>
+                <span
+                  aria-label={mark.label}
+                  className="absolute -top-0.5 h-1.5 w-1 -translate-x-1/2 rounded-full bg-bad"
+                  style={{ left: at(mark.atMs) }}
+                />
+              </TooltipTrigger>
+              <TooltipContent>{mark.label}</TooltipContent>
+            </Tooltip>
+          ))}
           {frames.map((f) => (
             <span
               key={`${f.trace}${f.entry}`}
@@ -157,7 +193,7 @@ export function FramePlayer({
           />
         </div>
         <div className="flex items-center gap-1">
-          <PlayerButton label="Previous step" onClick={() => jump(steps[index - 1])} disabled={index <= 0}>
+          <PlayerButton label={`Previous ${noun}`} onClick={() => jump(steps[index - 1])} disabled={index <= 0}>
             <SkipBack />
           </PlayerButton>
           <PlayerButton
@@ -169,7 +205,11 @@ export function FramePlayer({
           >
             {playing ? <Pause /> : <Play />}
           </PlayerButton>
-          <PlayerButton label="Next step" onClick={() => jump(steps[index + 1])} disabled={index >= steps.length - 1}>
+          <PlayerButton
+            label={`Next ${noun}`}
+            onClick={() => jump(steps[index + 1])}
+            disabled={index >= steps.length - 1}
+          >
             <SkipForward />
           </PlayerButton>
           <span className="ml-2 min-w-0 truncate">

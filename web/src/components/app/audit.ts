@@ -8,7 +8,6 @@ import {
   incidentQuery,
   locationNamesQuery,
   maintenanceWindowQuery,
-  recordingQuery,
   runQuery,
   statusPagesQuery,
   suiteRunQuery,
@@ -272,7 +271,7 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "session":
       return { to: "/$org/$project/sessions/$sessionId", params: { sessionId: id } };
     case "recording":
-      return { to: "/$org/$project/recordings/$recordingId", params: { recordingId: id } };
+      return { to: "/$org/$project/sessions/$sessionId", params: { sessionId: id } };
     case "tunnel":
       return { to: "/$org/$project/settings/tunnels/$tunnelId", params: { tunnelId: id } };
     case "project":
@@ -322,7 +321,7 @@ function singleQuery(org: string, project: string | null | undefined, prefix: st
       case "session":
         return browserSessionQuery(org, project, id);
       case "recording":
-        return recordingQuery(org, project, id);
+        return browserSessionQuery(org, project, id);
       case "tunnel":
         return tunnelQuery(org, project, id);
       case "run":
@@ -348,7 +347,7 @@ function nameOf(prefix: string, record: unknown): string | undefined {
     case "session":
       return sessionTitle(record as Schemas["BrowserSession"]);
     case "recording":
-      return `Recording on ${host(r.url as string)}`;
+      return `Recording on ${host((r.url as string | null) ?? "")}`;
     case "run":
       return `Run of ${r.checkName as string}`;
     case "suites":
