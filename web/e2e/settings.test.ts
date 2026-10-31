@@ -121,11 +121,13 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
   await page.getByRole("dialog").getByLabel("Title").fill(`Domains ${id}`);
   await page.getByRole("dialog").getByRole("button", { name: "Create page" }).click();
   await page.getByRole("navigation", { name: "Status page" }).getByRole("link", { name: "Settings" }).click();
-  await page.getByLabel("Custom domain").fill(`Status-${id}.Example.com`);
-  await expect(page.getByText(`Add a CNAME record for status-${id}.example.com`)).toBeVisible();
-  await page.getByRole("form", { name: "Page" }).getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Custom domain")).toHaveValue(`status-${id}.example.com`);
+  const domain = page.getByRole("form", { name: "Custom domain" });
+  await domain.getByLabel("Domain").fill(`Status-${id}.Example.com`);
+  await domain.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved; verify it once its DNS record is in place")).toBeVisible();
+  await expect(domain.getByLabel("Domain")).toHaveValue(`status-${id}.example.com`);
+  // The CNAME record to add, named for the domain as saved.
+  await expect(domain.getByText(`status-${id}.example.com`, { exact: true })).toBeVisible();
 
   // Deleting acts on the whole page, so it is in the header's menu rather than a settings card.
   await page.getByRole("button", { name: "More actions" }).click();
