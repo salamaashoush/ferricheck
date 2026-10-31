@@ -797,7 +797,7 @@ async fn delete(
     .await
     .map_err(|error| match &error {
       sqlx::Error::Database(db) if db.is_foreign_key_violation() => {
-        ApiError::Conflict("a check started using this tunnel; move it off first".to_owned())
+        ApiError::Conflict("a check or secret store started using this tunnel; move it off first".to_owned())
       },
       _ => error.into(),
     })?;
@@ -814,8 +814,24 @@ async fn delete(
   Ok(StatusCode::NO_CONTENT)
 }
 
-/// Refuses deleting a tunnel checks go through, naming the first of them.
+/// Refuses deleting a tunnel checks or secret stores go through, naming
+/// the first of them.
 async fn refuse_in_use(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid) -> ApiResult<()> {
+  let stores = sqlx::query_scalar!(
+    "SELECT name FROM secret_stores WHERE tunnel_id = $1 ORDER BY name FOR SHARE",
+    id
+  )
+  .fetch_all(&mut **tx)
+  .await?;
+  if let Some(first) = stores.first() {
+    return Err(ApiError::Conflict(match stores.len() {
+      1 => format!("the secret store {first} is reached through this tunnel; move it off first"),
+      n => format!(
+        "{n} secret stores are reached through this tunnel ({}); move them off first",
+        stores.join(", ")
+      ),
+    }));
+  }
   let names = sqlx::query_scalar!(
     "SELECT name FROM checks WHERE tunnel_id = $1 ORDER BY name, id FOR SHARE",
     id

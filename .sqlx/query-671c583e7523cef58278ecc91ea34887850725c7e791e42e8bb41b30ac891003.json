@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, value, version FROM variables WHERE org_id = $1 AND name = $2\n       AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4 FOR UPDATE",
+  "query": "SELECT v.id, v.kind, v.value, v.version, v.store_id, v.reference, s.name AS \"store_name?\"\n       FROM variables v LEFT JOIN secret_stores s ON s.id = v.store_id\n       WHERE v.org_id = $1 AND v.name = $2\n         AND v.project_id IS NOT DISTINCT FROM $3 AND v.environment_id IS NOT DISTINCT FROM $4 FOR UPDATE OF v",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,39 @@
             "name": "version"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "store_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "store_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "reference"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "store_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "name"
+          }
+        }
       }
     ],
     "parameters": {
@@ -60,8 +93,11 @@
       false,
       false,
       true,
+      false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "131591923cb8a27a063300f21cda4cb2fcfa1407f48becd6f47bb3643771fcd8"
+  "hash": "671c583e7523cef58278ecc91ea34887850725c7e791e42e8bb41b30ac891003"
 }

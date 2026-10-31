@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.name, v.value, s.name AS \"store?\", v.reference, e.name AS \"environment?\"\n       FROM variables v\n       LEFT JOIN secret_stores s ON s.id = v.store_id\n       LEFT JOIN environments e ON e.id = v.environment_id\n       WHERE v.project_id = $1 AND (v.kind = 'plain' OR v.store_id IS NOT NULL)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "value",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "store?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "variables",
+            "name": "reference"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "environment?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "environments",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "01b05b29f8b7c185e28527d9225f918bf9ab8cad6c58810b78a1df8b644dc4ae"
+}

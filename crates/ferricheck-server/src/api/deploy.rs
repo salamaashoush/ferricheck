@@ -91,6 +91,19 @@ const fn yes() -> bool {
 pub struct EnvironmentOverlay {
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   pub variables: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub secrets: BTreeMap<String, SecretReference>,
+}
+
+/// A secret a declaration names: where in which of the organization's
+/// stores its value is. A file never carries a secret's value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretReference {
+  /// The store, by name.
+  pub store: String,
+  /// Where in it, such as `web/stripe#api_key`.
+  pub reference: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -104,8 +117,12 @@ pub struct DeployRequest {
   /// they are.
   #[serde(default)]
   pub variables: BTreeMap<String, String>,
-  /// Environments by name, each with its variables over the project's.
-  /// Missing ones are created; none is deleted.
+  /// The project's secrets read from a store. Each one listed is set;
+  /// others are left as they are.
+  #[serde(default)]
+  pub secrets: BTreeMap<String, SecretReference>,
+  /// Environments by name, each with its variables and secrets over the
+  /// project's. Missing ones are created; none is deleted.
   #[serde(default)]
   pub environments: BTreeMap<String, EnvironmentOverlay>,
   pub checks: Vec<DeployCheck>,
@@ -137,8 +154,8 @@ pub struct DeployResult {
   pub deleted: Vec<String>,
   /// Environments the deploy created.
   pub environments: Vec<String>,
-  /// Variables it created or changed: `NAME` for the project's,
-  /// `environment/NAME` for an environment's.
+  /// Variables and secrets it created or changed: `NAME` for the
+  /// project's, `environment/NAME` for an environment's.
   pub variables: Vec<String>,
   /// The project's alert routes, by key.
   pub routes: Changes,
@@ -186,15 +203,74 @@ pub(crate) async fn location_ids(
 struct Configuration {
   /// The environment the checks run in.
   environment: Option<Uuid>,
-  /// Each declared environment: name, id, whether it is new, its variables.
-  environments: Vec<(String, Uuid, bool, BTreeMap<String, String>)>,
+  /// Each declared environment: name, id, whether it is new, its values.
+  environments: Vec<(String, Uuid, bool, Values)>,
+  values: Values,
+}
+
+/// The variables and secrets one scope of a declaration sets.
+#[derive(Clone)]
+struct Values {
   variables: BTreeMap<String, String>,
+  secrets: BTreeMap<String, SecretReference>,
+}
+
+impl Values {
+  fn read(
+    field: &str,
+    variables: &BTreeMap<String, String>,
+    secrets: &BTreeMap<String, SecretReference>,
+  ) -> ApiResult<Self> {
+    variables::validate_values(&format!("{field}variables"), variables)?;
+    let names: BTreeMap<String, String> = secrets.keys().map(|name| (name.clone(), String::new())).collect();
+    variables::validate_values(&format!("{field}secrets"), &names)?;
+    if let Some(name) = secrets.keys().find(|name| variables.contains_key(*name)) {
+      return Err(ApiError::invalid(
+        format!("{field}secrets"),
+        format!("{name} is declared as both a variable and a secret"),
+      ));
+    }
+    if let Some((name, _)) = secrets.iter().find(|(_, secret)| {
+      secret.store.trim().is_empty() || secret.reference.trim().is_empty() || secret.reference.len() > 512
+    }) {
+      return Err(ApiError::invalid(
+        format!("{field}secrets.{name}"),
+        "a store and where in it the value is, such as web/stripe#api_key",
+      ));
+    }
+    Ok(Self {
+      variables: variables.clone(),
+      secrets: secrets.clone(),
+    })
+  }
+
+  fn names(&self) -> impl Iterator<Item = String> + '_ {
+    self.variables.keys().chain(self.secrets.keys()).cloned()
+  }
+
+  fn declared(&self) -> impl Iterator<Item = (&String, variables::Declared<'_>)> {
+    let plain = self
+      .variables
+      .iter()
+      .map(|(name, value)| (name, variables::Declared::Plain(value)));
+    let secrets = self.secrets.iter().map(|(name, secret)| {
+      (
+        name,
+        variables::Declared::Reference {
+          store: secret.store.trim(),
+          reference: secret.reference.trim(),
+        },
+      )
+    });
+    plain.chain(secrets)
+  }
 }
 
 impl Configuration {
   async fn read(state: &AppState, access: &ProjectAccess, request: &DeployRequest) -> ApiResult<Self> {
     let project = access.project_id;
-    variables::validate_values("variables", &request.variables)?;
+    let values = Values::read("", &request.variables, &request.secrets)?;
+    let mut overlays = BTreeMap::new();
     for (name, overlay) in &request.environments {
       if !crate::api::environments::valid_name(name) {
         return Err(ApiError::invalid(
@@ -202,7 +278,10 @@ impl Configuration {
           "an environment name like staging: lowercase letters, digits, dashes and underscores",
         ));
       }
-      variables::validate_values(&format!("environments.{name}.variables"), &overlay.variables)?;
+      overlays.insert(
+        name.clone(),
+        Values::read(&format!("environments.{name}."), &overlay.variables, &overlay.secrets)?,
+      );
     }
     let existing: BTreeMap<String, Uuid> =
       sqlx::query!("SELECT id, name FROM environments WHERE project_id = $1", project)
@@ -211,14 +290,13 @@ impl Configuration {
         .into_iter()
         .map(|row| (row.name, row.id))
         .collect();
-    let environments: Vec<_> = request
-      .environments
-      .iter()
-      .map(|(name, overlay)| {
+    let environments: Vec<_> = overlays
+      .into_iter()
+      .map(|(name, values)| {
         let (id, new) = existing
-          .get(name)
+          .get(&name)
           .map_or_else(|| (Uuid::now_v7(), true), |id| (*id, false));
-        (name.clone(), id, new, overlay.variables.clone())
+        (name, id, new, values)
       })
       .collect();
     let environment = match &request.environment {
@@ -243,20 +321,20 @@ impl Configuration {
     Ok(Self {
       environment,
       environments,
-      variables: request.variables.clone(),
+      values,
     })
   }
 
   /// What the checks may name before the transaction that creates it.
   fn declared(&self) -> Declared {
-    let mut names: BTreeSet<String> = self.variables.keys().cloned().collect();
+    let mut names: BTreeSet<String> = self.values.names().collect();
     let mut environment = None;
     if let Some((_, id, new, values)) = self
       .environments
       .iter()
       .find(|(_, id, ..)| Some(*id) == self.environment)
     {
-      names.extend(values.keys().cloned());
+      names.extend(values.names());
       environment = new.then_some(*id);
     }
     Declared {
@@ -301,8 +379,8 @@ impl Configuration {
       project: Some(project),
       environment: None,
     };
-    for (name, value) in &self.variables {
-      if variables::set_plain(tx, access, project_scope, name, value, json!({ "deploy": true }))
+    for (name, declared) in self.values.declared() {
+      if variables::set_declared(tx, access, project_scope, name, declared, json!({ "deploy": true }))
         .await?
         .is_some()
       {
@@ -314,8 +392,8 @@ impl Configuration {
         project: Some(project),
         environment: Some(*id),
       };
-      for (name, value) in values {
-        if variables::set_plain(tx, access, scope, name, value, json!({ "deploy": true }))
+      for (name, declared) in values.declared() {
+        if variables::set_declared(tx, access, scope, name, declared, json!({ "deploy": true }))
           .await?
           .is_some()
         {
@@ -459,6 +537,7 @@ async fn deploy(
     "project": access.project_slug,
     "environment": request.environment,
     "variables": request.variables,
+    "secrets": serde_json::to_value(&request.secrets).map_err(anyhow::Error::from)?,
     "environments": serde_json::to_value(&request.environments).map_err(anyhow::Error::from)?,
     "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
     "alerts": serde_json::to_value(&request.alerts).map_err(anyhow::Error::from)?,
@@ -638,6 +717,8 @@ pub struct Declaration {
   #[serde(skip_serializing_if = "BTreeMap::is_empty")]
   pub variables: BTreeMap<String, String>,
   #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub secrets: BTreeMap<String, SecretReference>,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
   pub environments: BTreeMap<String, EnvironmentOverlay>,
   pub checks: Vec<DeployCheck>,
   #[serde(skip_serializing_if = "DeployAlerts::is_empty")]
@@ -709,7 +790,7 @@ async fn export(
       })?,
     ),
   };
-  let (variables, environments) = configuration_of(&state, project).await?;
+  let (variables, secrets, environments) = configuration_of(&state, project).await?;
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
     "SELECT id, name, key FROM checks WHERE project_id = $1 AND environment_id IS NOT DISTINCT FROM $2
@@ -760,6 +841,7 @@ async fn export(
     project: access.project_slug.clone(),
     environment: request.environment,
     variables,
+    secrets,
     environments,
     checks,
     alerts,
@@ -821,31 +903,51 @@ async fn declarations(
 async fn configuration_of(
   state: &AppState,
   project: Uuid,
-) -> ApiResult<(BTreeMap<String, String>, BTreeMap<String, EnvironmentOverlay>)> {
-  let variables = sqlx::query!(
-    r#"SELECT name, value AS "value!" FROM variables WHERE project_id = $1 AND environment_id IS NULL AND kind = 'plain'"#,
-    project
-  )
-  .fetch_all(&state.db)
-  .await?
-  .into_iter()
-  .map(|row| (row.name, row.value))
-  .collect();
-  let mut environments: BTreeMap<String, EnvironmentOverlay> = BTreeMap::new();
+) -> ApiResult<(
+  BTreeMap<String, String>,
+  BTreeMap<String, SecretReference>,
+  BTreeMap<String, EnvironmentOverlay>,
+)> {
+  let mut variables = BTreeMap::new();
+  let mut secrets = BTreeMap::new();
+  let mut environments: BTreeMap<String, EnvironmentOverlay> =
+    sqlx::query_scalar!("SELECT name FROM environments WHERE project_id = $1", project)
+      .fetch_all(&state.db)
+      .await?
+      .into_iter()
+      .map(|name| (name, EnvironmentOverlay::default()))
+      .collect();
+  // What a declaration writes back: plain values and store references. A
+  // secret whose value ferricheck keeps stays out of the file.
   for row in sqlx::query!(
-    r#"SELECT e.name AS "name!", v.name AS "variable?", v.value AS "value?" FROM environments e
-       LEFT JOIN variables v ON v.environment_id = e.id AND v.kind = 'plain' WHERE e.project_id = $1"#,
+    r#"SELECT v.name, v.value, s.name AS "store?", v.reference, e.name AS "environment?"
+       FROM variables v
+       LEFT JOIN secret_stores s ON s.id = v.store_id
+       LEFT JOIN environments e ON e.id = v.environment_id
+       WHERE v.project_id = $1 AND (v.kind = 'plain' OR v.store_id IS NOT NULL)"#,
     project
   )
   .fetch_all(&state.db)
   .await?
   {
-    let overlay = environments.entry(row.name).or_default();
-    if let (Some(name), Some(value)) = (row.variable, row.value) {
-      overlay.variables.insert(name, value);
+    let (variables, secrets) = match &row.environment {
+      None => (&mut variables, &mut secrets),
+      Some(environment) => {
+        let overlay = environments.entry(environment.clone()).or_default();
+        (&mut overlay.variables, &mut overlay.secrets)
+      },
+    };
+    match (row.value, row.store, row.reference) {
+      (Some(value), ..) => {
+        variables.insert(row.name, value);
+      },
+      (None, Some(store), Some(reference)) => {
+        secrets.insert(row.name, SecretReference { store, reference });
+      },
+      _ => {},
     }
   }
-  Ok((variables, environments))
+  Ok((variables, secrets, environments))
 }
 
 #[cfg(test)]

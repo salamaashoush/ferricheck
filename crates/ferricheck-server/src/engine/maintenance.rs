@@ -426,6 +426,20 @@ pub async fn purge_deleted_projects(state: &AppState) -> anyhow::Result<usize> {
     sqlx::query!("DELETE FROM jobs WHERE id = ANY($1)", &trials)
       .execute(&mut *tx)
       .await?;
+    // A store reached through one of the project's tunnels served only the
+    // project's secrets, so it goes with them.
+    let stores = sqlx::query_scalar!(
+      "SELECT s.id FROM secret_stores s JOIN tunnels t ON t.id = s.tunnel_id WHERE t.project_id = $1",
+      id
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query!("DELETE FROM variables WHERE store_id = ANY($1)", &stores)
+      .execute(&mut *tx)
+      .await?;
+    sqlx::query!("DELETE FROM secret_stores WHERE id = ANY($1)", &stores)
+      .execute(&mut *tx)
+      .await?;
     sqlx::query!("DELETE FROM projects WHERE id = $1", id)
       .execute(&mut *tx)
       .await?;

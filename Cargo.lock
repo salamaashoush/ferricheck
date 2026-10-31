@@ -1462,6 +1462,8 @@ dependencies = [
  "hmac 0.13.0",
  "http",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "jsonschema",
  "lettre",
  "metrics",
@@ -1498,6 +1500,7 @@ dependencies = [
  "utoipa-axum",
  "utoipa-scalar",
  "uuid",
+ "webpki-roots",
  "zip",
 ]
 

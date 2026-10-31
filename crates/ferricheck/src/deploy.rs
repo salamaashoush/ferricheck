@@ -110,7 +110,10 @@ pub struct Declaration {
   pub environment: Option<String>,
   /// The project's variables, by name.
   pub variables: Option<Value>,
-  /// Each environment's overlay: `{ "staging": { "variables": { ... } } }`.
+  /// The project's secrets read from a store, by name: `{ "STRIPE_KEY":
+  /// { "store": "vault-prod", "reference": "web/stripe#api_key" } }`.
+  pub secrets: Option<Value>,
+  /// Each environment's overlay: `{ "staging": { "variables": { ... }, "secrets": { ... } } }`.
   pub environments: Option<Value>,
   pub checks: Vec<Declared>,
   /// The project's alerting as the API takes it: `{ "routes": [...] }`.
@@ -207,6 +210,7 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
     project,
     environment,
     variables: declaration.get("variables").cloned(),
+    secrets: declaration.get("secrets").cloned(),
     environments: declaration.get("environments").cloned(),
     checks: resolved,
     alerts,
@@ -235,6 +239,7 @@ pub fn load(file: &Path) -> anyhow::Result<Value> {
   for (key, value) in [
     ("environment", declaration.environment.map(Value::String)),
     ("variables", declaration.variables),
+    ("secrets", declaration.secrets),
     ("environments", declaration.environments),
     ("alerts", declaration.alerts),
     ("maintenance", declaration.maintenance),
@@ -443,7 +448,7 @@ pub fn to_toml(declaration: &Value) -> anyhow::Result<String> {
     .collect();
   let mut file = toml::Table::new();
   file.insert("project".to_owned(), toml::Value::String(project.to_owned()));
-  for key in ["environment", "variables", "environments"] {
+  for key in ["environment", "variables", "secrets", "environments"] {
     if let Some(value) = declaration.get(key).and_then(toml_value) {
       file.insert(key.to_owned(), value);
     }
@@ -596,7 +601,14 @@ proxy = { server = "http://proxy.example.com:3128", username = "acme", password 
       "project": "web",
       "environment": "staging",
       "variables": { "BASE_URL": "https://example.com", "TEAM": "web" },
-      "environments": { "staging": { "variables": { "BASE_URL": "https://staging.example.com" } }, "eu": {} },
+      "secrets": { "STRIPE_KEY": { "store": "vault-prod", "reference": "web/stripe#api_key" } },
+      "environments": {
+        "staging": {
+          "variables": { "BASE_URL": "https://staging.example.com" },
+          "secrets": { "STRIPE_KEY": { "store": "vault-prod", "reference": "web/stripe-staging#api_key" } }
+        },
+        "eu": {}
+      },
       "checks": [
         { "key": "signup", "name": "Sign-up \"journey\"", "kind": "browser", "enabled": false, "intervalSeconds": 600,
           "timeoutMs": 60000, "retries": 1, "failureThreshold": 2, "recoveryThreshold": 1, "tags": ["smoke"],

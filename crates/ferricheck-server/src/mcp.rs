@@ -475,8 +475,13 @@ pub struct Deploy {
   /// The project's variables to set, by name.
   #[serde(default)]
   pub variables: std::collections::BTreeMap<String, String>,
-  /// Environments by name, each with the variables it sets over the
-  /// project's: `{ "staging": { "variables": { "BASE_URL": "..." } } }`.
+  /// The project's secrets read from a store, by name: where in which
+  /// store, `{ "STRIPE_KEY": { "store": "vault-prod", "reference": "web/stripe#api_key" } }`.
+  /// Never a secret's value.
+  #[serde(default)]
+  pub secrets: Map<String, Value>,
+  /// Environments by name, each with the variables and secrets it sets
+  /// over the project's: `{ "staging": { "variables": { "BASE_URL": "..." } } }`.
   #[serde(default)]
   pub environments: Map<String, Value>,
   /// Declared checks, each with a stable `key`.
@@ -2583,7 +2588,7 @@ impl Mcp {
         let base = self.in_project(&parts, &p.project).await?;
         let checks: Vec<Value> = p.checks.into_iter().map(|check| check.0).collect();
         let body = json!({ "environment": p.environment, "variables": p.variables,
-                           "environments": p.environments, "checks": checks, "dryRun": p.dry_run,
+                           "secrets": p.secrets, "environments": p.environments, "checks": checks, "dryRun": p.dry_run,
                            "confirmation": p.confirmation });
         self
           .send(

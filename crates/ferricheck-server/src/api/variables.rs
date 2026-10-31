@@ -719,22 +719,45 @@ where
   Ok(())
 }
 
-/// Sets a project's or environment's plain variable to `value`, as a deploy
-/// declares it, creating it when missing. Returns whether it changed:
-/// `Some(true)` created, `Some(false)` updated, `None` already so. A secret
-/// of the name there is refused rather than replaced: a declaration
-/// carries no secret material.
-pub(crate) async fn set_plain(
+/// What a declaration sets a name to: a plain value, or a secret read
+/// from a store. Never a secret's value, which a file does not carry.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Declared<'a> {
+  Plain(&'a str),
+  Reference { store: &'a str, reference: &'a str },
+}
+
+/// A variable as a declaration finds it.
+struct DeclaredRow {
+  id: Uuid,
+  kind: String,
+  value: Option<String>,
+  version: i32,
+  store_id: Option<Uuid>,
+  reference: Option<String>,
+  store_name: Option<String>,
+}
+
+/// Sets a project's or environment's variable as a deploy declares it,
+/// creating it when missing. Returns whether it changed: `Some(true)`
+/// created, `Some(false)` updated, `None` already so. A declaration changes
+/// only what it can write back: a plain variable stays plain and a store
+/// reference a reference, and a secret whose value ferricheck keeps is
+/// never replaced.
+pub(crate) async fn set_declared(
   tx: &mut Transaction<'_, Postgres>,
   access: &ProjectAccess,
   scope: Scope,
   name: &str,
-  value: &str,
+  declared: Declared<'_>,
   data: serde_json::Value,
 ) -> ApiResult<Option<bool>> {
-  let before = sqlx::query!(
-    "SELECT id, kind, value, version FROM variables WHERE org_id = $1 AND name = $2
-       AND project_id IS NOT DISTINCT FROM $3 AND environment_id IS NOT DISTINCT FROM $4 FOR UPDATE",
+  let before = sqlx::query_as!(
+    DeclaredRow,
+    r#"SELECT v.id, v.kind, v.value, v.version, v.store_id, v.reference, s.name AS "store_name?"
+       FROM variables v LEFT JOIN secret_stores s ON s.id = v.store_id
+       WHERE v.org_id = $1 AND v.name = $2
+         AND v.project_id IS NOT DISTINCT FROM $3 AND v.environment_id IS NOT DISTINCT FROM $4 FOR UPDATE OF v"#,
     access.org_id,
     name,
     scope.project,
@@ -742,61 +765,56 @@ pub(crate) async fn set_plain(
   )
   .fetch_optional(&mut **tx)
   .await?;
-  if before.as_ref().is_some_and(|row| row.kind == "secret") {
-    return Err(ApiError::conflict_on(
-      "variables",
-      format!(
-        "{name} is a secret here, and a declaration sets only plain variables; delete the secret or choose another name"
-      ),
-    ));
-  }
-  let created = match &before {
-    Some(row) if row.value.as_deref() == Some(value) => return Ok(None),
-    Some(row) => {
-      let version = row.version + 1;
-      let plain = Stored {
-        value: Some(value.to_owned()),
-        ..Stored::default()
-      };
-      write_version(tx, &access.org, row.id, version, VariableKind::Plain, &plain).await?;
-      sqlx::query!(
-        "UPDATE variables SET value = $2, version = $3, updated_at = now() WHERE id = $1",
-        row.id,
-        value,
-        version,
-      )
-      .execute(&mut **tx)
-      .await?;
-      false
-    },
-    None => {
-      let id = sqlx::query_scalar!(
-        "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value)
-         VALUES ($1, $2, $3, $4, 'plain', $5) RETURNING id",
-        access.org_id,
-        scope.project,
-        scope.environment,
-        name,
-        value,
-      )
-      .fetch_one(&mut **tx)
-      .await?;
-      let plain = Stored {
-        value: Some(value.to_owned()),
-        ..Stored::default()
-      };
-      write_version(tx, &access.org, id, 1, VariableKind::Plain, &plain).await?;
-      true
-    },
+  let Some((kind, new)) = declared_value(tx, access, scope, name, before.as_ref(), declared).await? else {
+    return Ok(None);
+  };
+  let created = if let Some(row) = &before {
+    let version = row.version + 1;
+    write_version(tx, &access.org, row.id, version, kind, &new).await?;
+    sqlx::query!(
+      "UPDATE variables SET value = $2, store_id = $3, reference = $4, version = $5, updated_at = now() WHERE id = $1",
+      row.id,
+      new.value,
+      new.store,
+      new.reference,
+      version,
+    )
+    .execute(&mut **tx)
+    .await?;
+    false
+  } else {
+    let id = sqlx::query_scalar!(
+      "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, store_id, reference)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+      access.org_id,
+      scope.project,
+      scope.environment,
+      name,
+      kind.as_str(),
+      new.value,
+      new.store,
+      new.reference,
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    write_version(tx, &access.org, id, 1, kind, &new).await?;
+    true
   };
   let mut data = data;
-  data["kind"] = json!("plain");
+  data["kind"] = json!(kind);
   data["projectId"] = json!(scope.project);
   data["environmentId"] = json!(scope.environment);
-  data["changes"] = audit::diff(
-    &json!({ "value": before.and_then(|row| row.value) }),
-    &json!({ "value": value }),
-  );
+  data["changes"] = match declared {
+    Declared::Plain(value) => audit::diff(
+      &json!({ "value": before.and_then(|row| row.value) }),
+      &json!({ "value": value }),
+    ),
+    Declared::Reference { store, reference } => audit::diff(
+      &json!({ "store": before.as_ref().and_then(|row| row.store_name.clone()),
+               "reference": before.and_then(|row| row.reference) }),
+      &json!({ "store": store, "reference": reference }),
+    ),
+  };
   let action = if created {
     "variable.created"
   } else {
@@ -805,6 +823,78 @@ pub(crate) async fn set_plain(
   audit::record(&mut **tx, access, action, name, data).await?;
   changed(&mut **tx, access.org_id, scope).await?;
   Ok(Some(created))
+}
+
+/// What a declaration stores for `name`, or `None` when it is already so.
+async fn declared_value(
+  tx: &mut Transaction<'_, Postgres>,
+  access: &ProjectAccess,
+  scope: Scope,
+  name: &str,
+  before: Option<&DeclaredRow>,
+  declared: Declared<'_>,
+) -> ApiResult<Option<(VariableKind, Stored)>> {
+  match declared {
+    Declared::Plain(value) => {
+      if before.is_some_and(|row| row.kind == "secret") {
+        return Err(ApiError::conflict_on(
+          "variables",
+          format!(
+            "{name} is a secret here, and a declaration sets it only under [secrets]; delete the secret or choose another name"
+          ),
+        ));
+      }
+      if before.is_some_and(|row| row.value.as_deref() == Some(value)) {
+        return Ok(None);
+      }
+      Ok(Some((
+        VariableKind::Plain,
+        Stored {
+          value: Some(value.to_owned()),
+          ..Stored::default()
+        },
+      )))
+    },
+    Declared::Reference { store, reference } => {
+      match before {
+        Some(row) if row.kind == "plain" => {
+          return Err(ApiError::conflict_on(
+            "secrets",
+            format!("{name} is a plain variable here; delete it or choose another name"),
+          ));
+        },
+        Some(row) if row.store_id.is_none() => {
+          return Err(ApiError::conflict_on(
+            "secrets",
+            format!(
+              "{name} is a secret whose value ferricheck keeps, which a declaration never replaces; delete it or choose another name"
+            ),
+          ));
+        },
+        Some(row) if row.store_name.as_deref() == Some(store) && row.reference.as_deref() == Some(reference) => {
+          return Ok(None);
+        },
+        _ => {},
+      }
+      let id = sqlx::query_scalar!(
+        "SELECT id FROM secret_stores WHERE org_id = $1 AND name = $2",
+        access.org_id,
+        store
+      )
+      .fetch_optional(&mut **tx)
+      .await?
+      .ok_or_else(|| ApiError::invalid("secrets", format!("the organization has no store named {store}")))?;
+      may_read_from(tx, Some(id), scope.project).await?;
+      Ok(Some((
+        VariableKind::Secret,
+        Stored {
+          store: Some(id),
+          reference: Some(reference.to_owned()),
+          ..Stored::default()
+        },
+      )))
+    },
+  }
 }
 
 /// Keeps a version of a variable, marking the one it replaces superseded.
@@ -1316,6 +1406,37 @@ async fn stored(
   }
 }
 
+/// Refuses a store reached through another project's tunnel, whose
+/// secrets only that project's may be. The store's row stays locked until
+/// commit, so its tunnel cannot change in between.
+pub(crate) async fn may_read_from(
+  tx: &mut Transaction<'_, Postgres>,
+  store: Option<Uuid>,
+  project: Option<Uuid>,
+) -> ApiResult<()> {
+  let Some(store) = store else {
+    return Ok(());
+  };
+  let row = sqlx::query!(
+    r#"SELECT s.name, t.project_id AS "tunnel_project?", p.name AS "project_name?"
+       FROM secret_stores s LEFT JOIN tunnels t ON t.id = s.tunnel_id LEFT JOIN projects p ON p.id = t.project_id
+       WHERE s.id = $1 FOR SHARE OF s"#,
+    store
+  )
+  .fetch_one(&mut **tx)
+  .await?;
+  match (row.tunnel_project, row.project_name) {
+    (Some(owner), Some(owner_name)) if project != Some(owner) => Err(ApiError::invalid(
+      "store",
+      format!(
+        "{} is reached through {owner_name}'s tunnel, so only {owner_name}'s secrets read from it",
+        row.name
+      ),
+    )),
+    _ => Ok(()),
+  }
+}
+
 /// What the audit log keeps of a value: a plain one, never a secret's.
 fn audited(kind: VariableKind, value: Option<&str>) -> serde_json::Value {
   match kind {
@@ -1344,6 +1465,7 @@ async fn create_at(
   .await?;
   let value = new.value.clone();
   let mut tx = state.db.begin().await?;
+  may_read_from(&mut tx, new.store, scope.project).await?;
   let id = sqlx::query_scalar!(
     "INSERT INTO variables (org_id, project_id, environment_id, name, kind, value, ciphertext, store_id, reference)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
@@ -1461,6 +1583,7 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: Variable
     .await?;
     let value = new.value.clone();
     let version = before.version + 1;
+    may_read_from(&mut tx, new.store, scope.project).await?;
     write_version(&mut tx, owner.org(), id, version, kind, &new).await?;
     sqlx::query!(
       "UPDATE variables SET kind = $2, value = $3, ciphertext = $4, store_id = $5, reference = $6, version = $7,

@@ -1557,7 +1557,7 @@ async fn values_for(state: &AppState, org: Uuid, task: &Task, values: Values) ->
       continue;
     }
     if let Some((store, name, reference)) = &reading.store {
-      match crate::stores::fetch(state, org, *store, reference).await {
+      match crate::stores::fetch(state, org, *store, reference, values.project).await {
         Ok(value) => {
           used.extend(reading.variable.map(|(id, _)| id));
           env.push(EnvVar {

@@ -13224,7 +13224,7 @@
         "tags": [
           "variables"
         ],
-        "summary": "Adds a store. A Vault with a JWT role, or an AWS role, trusts\nferricheck's tokens; the answer says what to configure there.",
+        "summary": "Adds a store. A store that trusts ferricheck's tokens answers with what\nto configure there.",
         "operationId": "variables_create_store",
         "parameters": [
           {
@@ -19184,6 +19184,15 @@
               "type": "string"
             }
           },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretReference"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "environments": {
             "type": "object",
             "additionalProperties": {
@@ -19514,9 +19523,19 @@
               "type": "string"
             }
           },
+          "secrets": {
+            "type": "object",
+            "description": "The project's secrets read from a store. Each one listed is set;\nothers are left as they are.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretReference"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "environments": {
             "type": "object",
-            "description": "Environments by name, each with its variables over the project's.\nMissing ones are created; none is deleted.",
+            "description": "Environments by name, each with its variables and secrets over the\nproject's. Missing ones are created; none is deleted.",
             "additionalProperties": {
               "$ref": "#/components/schemas/EnvironmentOverlay"
             },
@@ -19608,7 +19627,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Variables it created or changed: `NAME` for the project's,\n`environment/NAME` for an environment's."
+            "description": "Variables and secrets it created or changed: `NAME` for the\nproject's, `environment/NAME` for an environment's."
           },
           "routes": {
             "$ref": "#/components/schemas/Changes",
@@ -20264,6 +20283,15 @@
             "type": "object",
             "additionalProperties": {
               "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretReference"
             },
             "propertyNames": {
               "type": "string"
@@ -29265,6 +29293,25 @@
           "script"
         ]
       },
+      "SecretReference": {
+        "type": "object",
+        "description": "A secret a declaration names: where in which of the organization's\nstores its value is. A file never carries a secret's value.",
+        "required": [
+          "store",
+          "reference"
+        ],
+        "properties": {
+          "store": {
+            "type": "string",
+            "description": "The store, by name."
+          },
+          "reference": {
+            "type": "string",
+            "description": "Where in it, such as `web/stripe#api_key`."
+          }
+        },
+        "additionalProperties": false
+      },
       "SecretStore": {
         "type": "object",
         "required": [
@@ -29274,9 +29321,6 @@
           "cacheSeconds",
           "hasToken",
           "usedBy",
-          "issuer",
-          "subject",
-          "audience",
           "createdAt",
           "can"
         ],
@@ -29299,7 +29343,25 @@
           },
           "hasToken": {
             "type": "boolean",
-            "description": "A Vault token is kept, sealed, rather than a role trusting ferricheck."
+            "description": "A Vault or 1Password Connect token is kept, sealed."
+          },
+          "tunnel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreTunnel",
+                "description": "The project tunnel it is reached through; only that project's\nsecrets read from it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "caCertificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The certificate authority its TLS certificate chains to, beside the\npublic ones."
           },
           "usedBy": {
             "type": "integer",
@@ -29327,15 +29389,16 @@
             ],
             "format": "date-time"
           },
-          "issuer": {
-            "type": "string",
-            "description": "What the store's trust setup accepts: ferricheck's issuer URL, the\nsubject its tokens for this store carry, and their audience."
-          },
-          "subject": {
-            "type": "string"
-          },
-          "audience": {
-            "type": "string"
+          "trust": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreTrust",
+                "description": "What the store's trust setup accepts; absent for 1Password, which\ntakes a Connect token instead."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -29355,11 +29418,25 @@
           "config": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/StoreConfig"
+                "$ref": "#/components/schemas/StoreConfig",
+                "description": "Where the store is. Given, it replaces `tunnelId` and\n`caCertificate` too, which are part of where it is: absent, they are\nnone."
               },
               {
                 "type": "null"
               }
+            ]
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "caCertificate": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "token": {
@@ -29367,7 +29444,7 @@
               "string",
               "null"
             ],
-            "description": "A new Vault token; an empty one keeps none."
+            "description": "A new token; an empty one keeps none."
           },
           "cacheSeconds": {
             "type": [
@@ -29397,7 +29474,7 @@
               "string",
               "null"
             ],
-            "description": "A Vault token to keep, sealed, for a Vault that does not trust\nferricheck's tokens."
+            "description": "A Vault token to keep, sealed, for a Vault that does not trust\nferricheck's tokens; or the Connect token a 1Password store needs."
           },
           "cacheSeconds": {
             "type": [
@@ -29405,6 +29482,21 @@
               "null"
             ],
             "format": "int32"
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A tunnel of one of the organization's projects, for a store on a\nprivate network; only that project's secrets then read from it."
+          },
+          "caCertificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM certificates of the authority the store's certificate chains to,\nwhen it is not a public one."
           }
         }
       },
@@ -30392,6 +30484,116 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "GCP Secret Manager. A reference is a secret's name in `project`, or\nits full resource name, with `/versions/N` for a version other than\nthe latest and `#key` for one field of a JSON secret.",
+            "required": [
+              "workloadProvider",
+              "project",
+              "provider"
+            ],
+            "properties": {
+              "workloadProvider": {
+                "type": "string",
+                "description": "The workload identity pool provider that trusts ferricheck's\ntokens: `projects/123/locations/global/workloadIdentityPools/{pool}/providers/{provider}`."
+              },
+              "project": {
+                "type": "string",
+                "description": "The project a bare secret name is in."
+              },
+              "serviceAccount": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A service account the federated identity acts as; absent when the\nidentity itself is granted access to the secrets."
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another Secret Manager endpoint, such as a regional one."
+              },
+              "stsEndpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another Security Token Service endpoint."
+              },
+              "iamEndpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another IAM Credentials endpoint."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "gcp"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Azure Key Vault. A reference is a secret's name, with `/version` for\na version other than the current one and `#key` for one field of a\nJSON secret.",
+            "required": [
+              "vaultUrl",
+              "tenantId",
+              "clientId",
+              "provider"
+            ],
+            "properties": {
+              "vaultUrl": {
+                "type": "string",
+                "description": "`https://acme.vault.azure.net`."
+              },
+              "tenantId": {
+                "type": "string",
+                "description": "The Microsoft Entra tenant."
+              },
+              "clientId": {
+                "type": "string",
+                "description": "The application whose federated credential trusts ferricheck's\ntokens."
+              },
+              "authorityHost": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Another sign-in authority, such as a national cloud's."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "azure"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A 1Password Connect server, signed in to with a Connect token kept\nsealed. A reference is `vault/item#field`, by name or id, `password`\nwhen no field is named.",
+            "required": [
+              "address",
+              "provider"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "`https://connect.example.com`."
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "onepassword"
+                ]
+              }
+            }
           }
         ],
         "description": "Where a store is and how ferricheck signs in to it. Nothing secret."
@@ -30421,6 +30623,50 @@
           "message": {
             "type": "string",
             "description": "What happened, in the store's words when it refused."
+          }
+        }
+      },
+      "StoreTrust": {
+        "type": "object",
+        "description": "What a store trusts: ferricheck's issuer URL, the subject its tokens\nfor this store carry, and their audience.",
+        "required": [
+          "issuer",
+          "subject",
+          "audience"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          }
+        }
+      },
+      "StoreTunnel": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "projectSlug",
+          "projectName"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
           }
         }
       },

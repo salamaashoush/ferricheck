@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.name, s.config, s.cache_seconds, s.credential IS NOT NULL AS \"has_token!\",\n              (SELECT count(*) FROM variables v WHERE v.store_id = s.id) AS \"used_by!\",\n              s.last_fetch_at, s.last_error, s.last_error_at, s.created_at\n       FROM secret_stores s WHERE s.org_id = $1 AND ($2::uuid IS NULL OR s.id = $2) ORDER BY s.name",
+  "query": "SELECT s.id, s.name, s.config, s.cache_seconds, s.credential IS NOT NULL AS \"has_token!\",\n              s.tunnel_id, t.name AS \"tunnel_name?\", p.slug AS \"project_slug?\", p.name AS \"project_name?\",\n              s.ca_certificate,\n              (SELECT count(*) FROM variables v WHERE v.store_id = s.id) AS \"used_by!\",\n              s.last_fetch_at, s.last_error, s.last_error_at, s.created_at\n       FROM secret_stores s\n       LEFT JOIN tunnels t ON t.id = s.tunnel_id\n       LEFT JOIN projects p ON p.id = t.project_id\n       WHERE s.org_id = $1 AND ($2::uuid IS NULL OR s.id = $2) ORDER BY s.name",
   "describe": {
     "columns": [
       {
@@ -55,12 +55,67 @@
       },
       {
         "ordinal": 5,
+        "name": "tunnel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "tunnel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tunnel_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tunnels",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "project_slug?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "project_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "ca_certificate",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "secret_stores",
+            "name": "ca_certificate"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "used_by!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 11,
         "name": "last_fetch_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -71,7 +126,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 12,
         "name": "last_error",
         "type_info": "Text",
         "origin": {
@@ -82,7 +137,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 13,
         "name": "last_error_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -93,7 +148,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 14,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -116,6 +171,11 @@
       false,
       false,
       null,
+      true,
+      true,
+      true,
+      true,
+      true,
       null,
       true,
       true,
@@ -123,5 +183,5 @@
       false
     ]
   },
-  "hash": "9fb19833e6db14b51b2516d15a1a27c780a405ed83768a7e3c238f9d5f7ca700"
+  "hash": "5ed618b619f930c0c1d64aaacfc4e54dd916b74dff51a8044ab087d620cecad5"
 }

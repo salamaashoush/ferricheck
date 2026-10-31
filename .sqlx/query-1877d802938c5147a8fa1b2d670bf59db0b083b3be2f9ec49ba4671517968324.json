@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO secret_stores (org_id, name, provider, config, credential, cache_seconds, created_by)\n     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+  "query": "INSERT INTO secret_stores (org_id, name, provider, config, credential, cache_seconds, tunnel_id, ca_certificate,\n                                created_by)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -23,6 +23,8 @@
         "Jsonb",
         "Bytea",
         "Int4",
+        "Uuid",
+        "Text",
         "Uuid"
       ]
     },
@@ -30,5 +32,5 @@
       false
     ]
   },
-  "hash": "7c536bc2d67663fa527435dd2c837213512aac2b063ed96b8f281e5a1f7d1c06"
+  "hash": "1877d802938c5147a8fa1b2d670bf59db0b083b3be2f9ec49ba4671517968324"
 }
