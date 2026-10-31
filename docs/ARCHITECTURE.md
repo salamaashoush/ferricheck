@@ -299,6 +299,21 @@ authorization server metadata (RFC 8414); the issuer is the public URL.
   demotion narrows it and leaving the organization deletes the grant with
   the membership. The audit log records the person, method `mcp`, and the
   client's registered name rather than the name it reports.
+- **Agent policy.** An organization's admins decide whether agents may
+  connect at all, the most scope one may hold, and which clients may
+  connect, by a metadata document's host or a client id
+  (`agent_policy.rs`, columns on `organizations`). It is read in the same
+  query that loads a token and applied like the role: off or a client off
+  the list refuses the token (`/mcp` answers 403 with the reason, since
+  signing in again cannot help), and the cap is intersected with the
+  granted scopes and the role. The token endpoint refuses codes and
+  refreshes under a refusing policy, consent offers no more than the cap
+  and explains a refusal, and an agent's event stream ends with it. Grants
+  are kept, so undoing a change reopens them. Every change is audited
+  (`agent.policy_updated`) and announced as `agent.updated`.
+- **Who sees grants.** A person lists and disconnects their own, in every
+  organization, at `/api/v1/me/agents`; `/orgs/{org}/agents` is every
+  member's, for admins (`agents.manage`), who may disconnect any.
 
 ## Checks
 
