@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { StoresPanel, secretStoresQuery, storesSearch } from "#/components/app/secret-stores";
 
-export const Route = createFileRoute("/_app/$org/variables/stores")({
+export const Route = createFileRoute("/_app/$org/variables/_tabs/stores")({
   validateSearch: storesSearch,
   loader: ({ context, params }) => context.queryClient.ensureQueryData(secretStoresQuery(params.org)),
   head: ({ matches }) => ({ meta: [{ title: tabTitle(matches, "Stores") }] }),

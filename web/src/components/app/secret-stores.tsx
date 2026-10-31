@@ -1,6 +1,7 @@
+import { Link } from "@tanstack/react-router";
 import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { DatabaseZap, FlaskConical, Plus, Trash2 } from "lucide-react";
+import { DatabaseZap, FlaskConical, Pencil, Plus, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { api, load, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
@@ -9,14 +10,12 @@ import { CopyButton } from "#/components/app/code-block";
 import { DataTable, Truncate, rowLink } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
 import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
-import { ConfirmDialog, DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
+import { ConfirmDialog, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { plural } from "#/components/app/locations";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
-import { SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
-import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -25,9 +24,24 @@ import { Input } from "#/components/ui/input";
 type Store = Schemas["SecretStore"];
 type Provider = Store["config"]["provider"];
 
-const PROVIDER: Record<Provider, string> = { vault: "Vault", aws: "AWS Secrets Manager" };
+export const PROVIDER: Record<Provider, string> = {
+  vault: "Vault",
+  aws: "AWS Secrets Manager",
+  gcp: "GCP Secret Manager",
+  azure: "Azure Key Vault",
+  onepassword: "1Password",
+};
 
-export const storesSearch = z.object({ create: z.boolean().optional(), store: z.string().optional() });
+/** A reference in each provider's form, for placeholders. */
+const EXAMPLE: Record<Provider, string> = {
+  vault: "web/stripe#api_key",
+  aws: "prod/db#password",
+  gcp: "stripe-key",
+  azure: "db-password",
+  onepassword: "Production/Stripe#password",
+};
+
+export const storesSearch = z.object({ store: z.string().optional() });
 export type StoresSearch = z.infer<typeof storesSearch>;
 
 export const secretStoresQuery = (org: string) =>
@@ -38,164 +52,24 @@ export const secretStoresQuery = (org: string) =>
 
 /** Where a store is, in a few words. */
 function where(store: Store) {
-  return store.config.provider === "vault" ? store.config.address : store.config.region;
+  const config = store.config;
+  switch (config.provider) {
+    case "vault":
+    case "onepassword":
+      return config.address;
+    case "aws":
+      return config.region;
+    case "gcp":
+      return config.project;
+    case "azure":
+      return config.vaultUrl;
+  }
 }
 
 function health(store: Store) {
   if (store.lastError) return <StatusBadge status="failed" label="Failing" />;
   if (store.lastFetchAt) return <StatusBadge status="passed" label="Answering" />;
   return <span className="text-faint">Not used yet</span>;
-}
-
-/** Adds a store: where it is, and the role or token ferricheck signs in with. */
-function AddStoreDialog({
-  org,
-  open,
-  onOpenChange,
-  onAdded,
-}: {
-  org: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onAdded: (id: string) => void;
-}) {
-  const [provider, setProvider] = useState<Provider>("vault");
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [role, setRole] = useState("ferricheck");
-  const [token, setToken] = useState("");
-  const [region, setRegion] = useState("");
-  const [roleArn, setRoleArn] = useState("");
-  const create = useAction(
-    () =>
-      unwrap(
-        api.POST("/api/v1/orgs/{org}/secret-stores", {
-          params: { path: { org } },
-          body: {
-            name,
-            token: provider === "vault" && token ? token : undefined,
-            config:
-              provider === "vault" ? { provider, address, role: role.trim() || null } : { provider, region, roleArn },
-          },
-        }),
-      ),
-    {
-      success: (store) => `Store ${store.name} added`,
-      invalidates: [[...keys.org(org), "variables", "stores"]],
-      inline: true,
-      onSuccess: (store) => onAdded(store.id),
-    },
-  );
-  const field = (
-    id: string,
-    label: string,
-    value: string,
-    set: (v: string) => void,
-    hint: string,
-    placeholder: string,
-  ) => (
-    <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <DialogField name={id === "store-name" ? "name" : `config.${id.replace("store-", "")}`} description={hint}>
-        {(error) => (
-          <Input
-            id={id}
-            value={value}
-            placeholder={placeholder}
-            onChange={(e) => set(e.target.value)}
-            className="font-mono"
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={Boolean(error) || undefined}
-          />
-        )}
-      </DialogField>
-    </Field>
-  );
-  return (
-    <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Add a secret store"
-      description="Secrets can then name a value in it rather than hold one. ferricheck reads it when a run needs it and never keeps it."
-      submitLabel="Add store"
-      errorTitle="Store not added"
-      submitDisabled={!name.trim() || (provider === "vault" ? !address.trim() : !region.trim() || !roleArn.trim())}
-      onSubmit={() => create.mutateAsync(undefined)}
-    >
-      <Field>
-        <FieldLabel>Provider</FieldLabel>
-        <SegmentedControl
-          label="Provider"
-          size="sm"
-          value={provider}
-          onChange={setProvider}
-          items={[
-            { value: "vault", label: PROVIDER.vault },
-            { value: "aws", label: PROVIDER.aws },
-          ]}
-        />
-      </Field>
-      {field(
-        "store-name",
-        "Name",
-        name,
-        (v) => setName(v.toLowerCase().replace(/[^a-z0-9_-]/g, "-")),
-        "How secrets name it.",
-        "vault-prod",
-      )}
-      {provider === "vault" ? (
-        <>
-          {field(
-            "store-address",
-            "Address",
-            address,
-            setAddress,
-            "Where Vault answers.",
-            "https://vault.example.com:8200",
-          )}
-          {field(
-            "store-role",
-            "JWT role",
-            role,
-            setRole,
-            "The role of Vault's JWT auth that trusts ferricheck; its setup is shown once the store is added.",
-            "ferricheck",
-          )}
-          <Field>
-            <FieldLabel htmlFor="store-token">Token</FieldLabel>
-            <DialogField
-              name="token"
-              description="Optional. Only for a Vault that cannot trust ferricheck's tokens; it is encrypted and never shown again."
-            >
-              {(error) => (
-                <Input
-                  id="store-token"
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  autoComplete="off"
-                  aria-invalid={Boolean(error) || undefined}
-                />
-              )}
-            </DialogField>
-          </Field>
-        </>
-      ) : (
-        <>
-          {field("store-region", "Region", region, setRegion, "Where the secrets are.", "eu-west-1")}
-          {field(
-            "store-roleArn",
-            "Role ARN",
-            roleArn,
-            setRoleArn,
-            "The role ferricheck assumes; its trust policy is shown once the store is added.",
-            "arn:aws:iam::123456789012:role/ferricheck",
-          )}
-        </>
-      )}
-    </FormDialog>
-  );
 }
 
 /** Signs in to a store and, with a reference, reads it, showing whether it worked but never the value. */
@@ -245,7 +119,7 @@ function TestStoreDialog({
         <Input
           id="store-reference"
           value={reference}
-          placeholder={store?.config.provider === "aws" ? "prod/db#password" : "web/stripe#api_key"}
+          placeholder={store ? EXAMPLE[store.config.provider] : undefined}
           onChange={(e) => setReference(e.target.value)}
           className="font-mono"
           autoComplete="off"
@@ -257,6 +131,17 @@ function TestStoreDialog({
   );
 }
 
+/** What each provider's own setup does with the issuer, subject and audience. */
+const SETUP: Record<Provider, string> = {
+  vault:
+    "In Vault, enable the JWT auth method with the issuer as oidc_discovery_url, and give the role bound_audiences of this audience and bound_subject of this subject, with a policy that reads the secrets it may.",
+  aws: "In IAM, add an OpenID Connect identity provider for the issuer with this audience, and let the role trust it for this subject alone. Give the role secretsmanager:GetSecretValue on the secrets it may read.",
+  gcp: "In IAM, add an OIDC provider to a workload identity pool with the issuer, mapping google.subject to assertion.sub. Grant this subject's principal, or the service account it acts as, Secret Manager Secret Accessor on the secrets it may read.",
+  azure:
+    "In Microsoft Entra, add a federated credential to the application with the issuer, this subject and this audience. Grant the application Key Vault Secrets User on the vault, or a get permission on secrets.",
+  onepassword: "ferricheck signs in with the Connect token kept for this store.",
+};
+
 /** What the store's own setup must accept, to copy into it. */
 function TrustSetup({ store }: { store: Store }) {
   const value = (text: string) => (
@@ -265,18 +150,21 @@ function TrustSetup({ store }: { store: Store }) {
       <CopyButton value={text} label="Copy" />
     </span>
   );
+  if (!store.trust || (store.config.provider === "vault" && store.hasToken && !store.config.role)) {
+    return (
+      <SheetField label="Signing in">
+        {store.config.provider === "onepassword"
+          ? SETUP.onepassword
+          : "ferricheck signs in with the token kept for this store."}
+      </SheetField>
+    );
+  }
   return (
     <>
-      <SheetField label="Issuer">{value(store.issuer)}</SheetField>
-      <SheetField label="Subject">{value(store.subject)}</SheetField>
-      <SheetField label="Audience">{value(store.audience)}</SheetField>
-      <SheetField label="Setup">
-        {store.config.provider === "aws"
-          ? "In IAM, add an OpenID Connect identity provider for the issuer with this audience, and let the role trust it for this subject alone. Give the role secretsmanager:GetSecretValue on the secrets it may read."
-          : store.hasToken
-            ? "ferricheck signs in with the token kept for this store."
-            : "In Vault, enable the JWT auth method with the issuer as oidc_discovery_url, and give the role bound_audiences of this audience and bound_subject of this subject, with a policy that reads the secrets it may."}
-      </SheetField>
+      <SheetField label="Issuer">{value(store.trust.issuer)}</SheetField>
+      <SheetField label="Subject">{value(store.trust.subject)}</SheetField>
+      <SheetField label="Audience">{value(store.trust.audience)}</SheetField>
+      <SheetField label="Setup">{SETUP[store.config.provider]}</SheetField>
     </>
   );
 }
@@ -293,7 +181,6 @@ export function StoresPanel({
 }) {
   const can = useRights(org);
   const { data: stores } = useSuspenseQuery(secretStoresQuery(org));
-  const [adding, setAdding] = useCreateDialog();
   const [testing, setTesting] = useState<Store>();
   const editable = can.org("values.edit");
   const open = stores.find((store) => store.id === search.store);
@@ -307,15 +194,17 @@ export function StoresPanel({
     },
   );
   const add = editable && (
-    <Button size="sm" onClick={() => setAdding(true)}>
-      <Plus /> Add store
+    <Button size="sm" asChild>
+      <Link to="/$org/variables/stores/new" params={{ org }}>
+        <Plus /> Add store
+      </Link>
     </Button>
   );
   const index = stores.findIndex((store) => store.id === search.store);
   useQuery({ ...secretStoresQuery(org), refetchInterval: open ? 10_000 : false });
   return (
     <>
-      <PanelToolbar description="Vault or AWS Secrets Manager, for secrets that stay there: a secret names a value in one, read when a run needs it and never kept. ferricheck signs in with a short-lived token it signs, so no credential is stored.">
+      <PanelToolbar description="Vault, AWS Secrets Manager, GCP Secret Manager, Azure Key Vault or 1Password, for secrets that stay there: a secret names a value in one, read when a run needs it and never kept. ferricheck signs in with a short-lived token it signs wherever the store can trust one.">
         {stores.length > 0 && add}
       </PanelToolbar>
       <DataTable
@@ -399,7 +288,7 @@ export function StoresPanel({
           <EmptyState
             icon={DatabaseZap}
             title="No secret stores yet"
-            description="Keep secrets in Vault or AWS Secrets Manager and let checks read them there, without a copy in ferricheck."
+            description="Keep secrets in Vault, a cloud's secret manager or 1Password and let checks read them there, without a copy in ferricheck."
             action={add}
           />
         }
@@ -411,11 +300,46 @@ export function StoresPanel({
         description={open ? PROVIDER[open.config.provider] : undefined}
         onPrevious={index > 0 ? () => onSearch({ store: stores[index - 1]!.id }) : undefined}
         onNext={index >= 0 && index < stores.length - 1 ? () => onSearch({ store: stores[index + 1]!.id }) : undefined}
+        footer={
+          open &&
+          editable && (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setTesting(open)}>
+                <FlaskConical /> Test
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/$org/variables/stores/$storeId/edit" params={{ org, storeId: open.id }}>
+                  <Pencil /> Edit
+                </Link>
+              </Button>
+            </>
+          )
+        }
       >
         {open && (
           <SheetFields>
             <SheetField label="Where">
               <span className="font-mono type-meta break-all">{where(open)}</span>
+            </SheetField>
+            <SheetField label="Reached">
+              {open.tunnel ? (
+                <>
+                  Through{" "}
+                  <Link
+                    to="/$org/$project/tunnels/$tunnelId"
+                    params={{ org, project: open.tunnel.projectSlug, tunnelId: open.tunnel.id }}
+                    className="font-mono text-link hover:underline"
+                  >
+                    {open.tunnel.name}
+                  </Link>
+                  , so only {open.tunnel.projectName}'s secrets read from it.
+                </>
+              ) : (
+                "Over the internet"
+              )}
+              {open.caCertificate && (
+                <span className="block text-muted-foreground">Trusting its own certificate authority.</span>
+              )}
             </SheetField>
             <SheetField label="Status">
               {open.lastError ? (
@@ -438,9 +362,6 @@ export function StoresPanel({
           </SheetFields>
         )}
       </DetailSheet>
-      {editable && (
-        <AddStoreDialog org={org} open={adding} onOpenChange={setAdding} onAdded={(id) => onSearch({ store: id })} />
-      )}
       <TestStoreDialog
         key={testing?.id ?? "none"}
         org={org}

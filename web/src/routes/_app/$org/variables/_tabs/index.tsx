@@ -3,7 +3,7 @@ import { orgVariablesQuery } from "#/api/queries";
 import { PanelSkeleton } from "#/components/app/detail-tabs";
 import { VariablesPanel, variablesSearch } from "#/components/app/sections/variables";
 
-export const Route = createFileRoute("/_app/$org/variables/")({
+export const Route = createFileRoute("/_app/$org/variables/_tabs/")({
   validateSearch: variablesSearch,
   loaderDeps: ({ search }) => ({ project: search.project ?? [], kind: search.kind, q: search.q }),
   loader: ({ context, params, deps }) =>

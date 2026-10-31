@@ -4,6 +4,7 @@ import {
   BellRing,
   Braces,
   Cable,
+  DatabaseZap,
   CalendarClock,
   Check,
   ChevronDown,
@@ -379,6 +380,12 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     ),
     inProject("Upload file…", <Upload />, "values.edit", values, (p) =>
       navigate({ to: "/$org/$project/variables/files", params: { org, project: p }, search: { create: true } }),
+    ),
+    can.org("values.edit") && (
+      <DropdownMenuItem key="store" onSelect={() => navigate({ to: "/$org/variables/stores/new", params: { org } })}>
+        <DatabaseZap />
+        New secret store
+      </DropdownMenuItem>
     ),
   ].filter(Boolean);
   const organizationItems = [

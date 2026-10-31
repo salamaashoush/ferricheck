@@ -3,7 +3,7 @@ import { orgEnvironmentsQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { EnvironmentsPanel, projectListSearch } from "#/components/app/sections/variables";
 
-export const Route = createFileRoute("/_app/$org/variables/environments")({
+export const Route = createFileRoute("/_app/$org/variables/_tabs/environments")({
   validateSearch: projectListSearch,
   loaderDeps: ({ search }) => ({ project: search.project ?? [] }),
   loader: ({ context, params, deps }) =>

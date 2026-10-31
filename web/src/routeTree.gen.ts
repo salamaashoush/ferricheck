@@ -89,11 +89,7 @@ import { Route as AppOrgStatusPagesIndexRouteImport } from './routes/_app/$org/s
 import { Route as AppOrgStatusPagesPageIdRouteRouteImport } from './routes/_app/$org/status-pages/$pageId/route'
 import { Route as AppOrgSuitesIndexRouteImport } from './routes/_app/$org/suites/index'
 import { Route as AppOrgTunnelsIndexRouteImport } from './routes/_app/$org/tunnels/index'
-import { Route as AppOrgVariablesIndexRouteImport } from './routes/_app/$org/variables/index'
-import { Route as AppOrgVariablesSplatRouteImport } from './routes/_app/$org/variables/$'
-import { Route as AppOrgVariablesEnvironmentsRouteImport } from './routes/_app/$org/variables/environments'
-import { Route as AppOrgVariablesFilesRouteImport } from './routes/_app/$org/variables/files'
-import { Route as AppOrgVariablesStoresRouteImport } from './routes/_app/$org/variables/stores'
+import { Route as AppOrgVariablesTabsRouteRouteImport } from './routes/_app/$org/variables/_tabs/route'
 import { Route as AppOrgProjectAlertsIndexRouteImport } from './routes/_app/$org/$project/alerts/index'
 import { Route as AppOrgProjectAlertsSplatRouteImport } from './routes/_app/$org/$project/alerts/$'
 import { Route as AppOrgProjectAlertsChannelsRouteImport } from './routes/_app/$org/$project/alerts/channels'
@@ -134,6 +130,12 @@ import { Route as AppOrgStatusPagesPageIdIndexRouteImport } from './routes/_app/
 import { Route as AppOrgStatusPagesPageIdSplatRouteImport } from './routes/_app/$org/status-pages/$pageId/$'
 import { Route as AppOrgStatusPagesPageIdNoticesRouteImport } from './routes/_app/$org/status-pages/$pageId/notices'
 import { Route as AppOrgStatusPagesPageIdSettingsRouteImport } from './routes/_app/$org/status-pages/$pageId/settings'
+import { Route as AppOrgVariablesTabsIndexRouteImport } from './routes/_app/$org/variables/_tabs/index'
+import { Route as AppOrgVariablesTabsSplatRouteImport } from './routes/_app/$org/variables/_tabs/$'
+import { Route as AppOrgVariablesTabsEnvironmentsRouteImport } from './routes/_app/$org/variables/_tabs/environments'
+import { Route as AppOrgVariablesTabsFilesRouteImport } from './routes/_app/$org/variables/_tabs/files'
+import { Route as AppOrgVariablesTabsStoresRouteImport } from './routes/_app/$org/variables/_tabs/stores'
+import { Route as AppOrgVariablesStoresNewRouteImport } from './routes/_app/$org/variables/stores_/new'
 import { Route as AppOrgProjectChecksCheckIdDetailRouteRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/route'
 import { Route as AppOrgProjectChecksCheckIdEditRouteImport } from './routes/_app/$org/$project/checks/$checkId/edit'
 import { Route as AppOrgProjectChecksCheckIdVisualRouteImport } from './routes/_app/$org/$project/checks/$checkId/visual'
@@ -170,6 +172,7 @@ import { Route as AppOrgLocationsLocationIdDetailScalingRouteImport } from './ro
 import { Route as AppOrgLocationsLocationIdDetailSettingsRouteImport } from './routes/_app/$org/locations/$locationId/_detail/settings'
 import { Route as AppOrgLocationsLocationIdRunnersRunnerIdRouteRouteImport } from './routes/_app/$org/locations/$locationId/runners/$runnerId/route'
 import { Route as AppOrgLocationsLocationIdRunnersNewRouteImport } from './routes/_app/$org/locations/$locationId/runners/new'
+import { Route as AppOrgVariablesStoresStoreIdEditRouteImport } from './routes/_app/$org/variables/stores_/$storeId.edit'
 import { Route as AppOrgProjectChecksCheckIdDetailIndexRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/index'
 import { Route as AppOrgProjectChecksCheckIdDetailSplatRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/$'
 import { Route as AppOrgProjectChecksCheckIdDetailDefinitionRouteImport } from './routes/_app/$org/$project/checks/$checkId/_detail/definition'
@@ -604,32 +607,11 @@ const AppOrgTunnelsIndexRoute = AppOrgTunnelsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppOrgTunnelsRouteRoute,
 } as any)
-const AppOrgVariablesIndexRoute = AppOrgVariablesIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppOrgVariablesRouteRoute,
-} as any)
-const AppOrgVariablesSplatRoute = AppOrgVariablesSplatRouteImport.update({
-  id: '/$',
-  path: '/$',
-  getParentRoute: () => AppOrgVariablesRouteRoute,
-} as any)
-const AppOrgVariablesEnvironmentsRoute =
-  AppOrgVariablesEnvironmentsRouteImport.update({
-    id: '/environments',
-    path: '/environments',
+const AppOrgVariablesTabsRouteRoute =
+  AppOrgVariablesTabsRouteRouteImport.update({
+    id: '/_tabs',
     getParentRoute: () => AppOrgVariablesRouteRoute,
   } as any)
-const AppOrgVariablesFilesRoute = AppOrgVariablesFilesRouteImport.update({
-  id: '/files',
-  path: '/files',
-  getParentRoute: () => AppOrgVariablesRouteRoute,
-} as any)
-const AppOrgVariablesStoresRoute = AppOrgVariablesStoresRouteImport.update({
-  id: '/stores',
-  path: '/stores',
-  getParentRoute: () => AppOrgVariablesRouteRoute,
-} as any)
 const AppOrgProjectAlertsIndexRoute =
   AppOrgProjectAlertsIndexRouteImport.update({
     id: '/',
@@ -865,6 +847,42 @@ const AppOrgStatusPagesPageIdSettingsRoute =
     path: '/settings',
     getParentRoute: () => AppOrgStatusPagesPageIdRouteRoute,
   } as any)
+const AppOrgVariablesTabsIndexRoute =
+  AppOrgVariablesTabsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgVariablesTabsRouteRoute,
+  } as any)
+const AppOrgVariablesTabsSplatRoute =
+  AppOrgVariablesTabsSplatRouteImport.update({
+    id: '/$',
+    path: '/$',
+    getParentRoute: () => AppOrgVariablesTabsRouteRoute,
+  } as any)
+const AppOrgVariablesTabsEnvironmentsRoute =
+  AppOrgVariablesTabsEnvironmentsRouteImport.update({
+    id: '/environments',
+    path: '/environments',
+    getParentRoute: () => AppOrgVariablesTabsRouteRoute,
+  } as any)
+const AppOrgVariablesTabsFilesRoute =
+  AppOrgVariablesTabsFilesRouteImport.update({
+    id: '/files',
+    path: '/files',
+    getParentRoute: () => AppOrgVariablesTabsRouteRoute,
+  } as any)
+const AppOrgVariablesTabsStoresRoute =
+  AppOrgVariablesTabsStoresRouteImport.update({
+    id: '/stores',
+    path: '/stores',
+    getParentRoute: () => AppOrgVariablesTabsRouteRoute,
+  } as any)
+const AppOrgVariablesStoresNewRoute =
+  AppOrgVariablesStoresNewRouteImport.update({
+    id: '/stores_/new',
+    path: '/stores/new',
+    getParentRoute: () => AppOrgVariablesRouteRoute,
+  } as any)
 const AppOrgProjectChecksCheckIdDetailRouteRoute =
   AppOrgProjectChecksCheckIdDetailRouteRouteImport.update({
     id: '/_detail',
@@ -1078,6 +1096,12 @@ const AppOrgLocationsLocationIdRunnersNewRoute =
     path: '/runners/new',
     getParentRoute: () => AppOrgLocationsLocationIdRouteRoute,
   } as any)
+const AppOrgVariablesStoresStoreIdEditRoute =
+  AppOrgVariablesStoresStoreIdEditRouteImport.update({
+    id: '/stores_/$storeId/edit',
+    path: '/stores/$storeId/edit',
+    getParentRoute: () => AppOrgVariablesRouteRoute,
+  } as any)
 const AppOrgProjectChecksCheckIdDetailIndexRoute =
   AppOrgProjectChecksCheckIdDetailIndexRouteImport.update({
     id: '/',
@@ -1271,10 +1295,6 @@ export interface FileRoutesByFullPath {
   '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
-  '/$org/variables/$': typeof AppOrgVariablesSplatRoute
-  '/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
-  '/$org/variables/files': typeof AppOrgVariablesFilesRoute
-  '/$org/variables/stores': typeof AppOrgVariablesStoresRoute
   '/$org/$project/': typeof AppOrgProjectIndexRoute
   '/$org/alerts/': typeof AppOrgAlertsIndexRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -1288,7 +1308,6 @@ export interface FileRoutesByFullPath {
   '/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/$org/tunnels/': typeof AppOrgTunnelsIndexRoute
-  '/$org/variables/': typeof AppOrgVariablesIndexRoute
   '/$org/$project/checks/$checkId': typeof AppOrgProjectChecksCheckIdRouteRouteWithChildren
   '/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdRouteRouteWithChildren
   '/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdRouteRouteWithChildren
@@ -1313,6 +1332,11 @@ export interface FileRoutesByFullPath {
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
   '/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
   '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
+  '/$org/variables/$': typeof AppOrgVariablesTabsSplatRoute
+  '/$org/variables/environments': typeof AppOrgVariablesTabsEnvironmentsRoute
+  '/$org/variables/files': typeof AppOrgVariablesTabsFilesRoute
+  '/$org/variables/stores': typeof AppOrgVariablesTabsStoresRoute
+  '/$org/variables/stores/new': typeof AppOrgVariablesStoresNewRoute
   '/$org/$project/alerts/': typeof AppOrgProjectAlertsIndexRoute
   '/$org/$project/checks/': typeof AppOrgProjectChecksIndexRoute
   '/$org/$project/drafts/': typeof AppOrgProjectDraftsIndexRoute
@@ -1328,6 +1352,7 @@ export interface FileRoutesByFullPath {
   '/$org/$project/variables/': typeof AppOrgProjectVariablesIndexRoute
   '/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/$org/status-pages/$pageId/': typeof AppOrgStatusPagesPageIdIndexRoute
+  '/$org/variables/': typeof AppOrgVariablesTabsIndexRoute
   '/$org/locations/$locationId/runners/$runnerId': typeof AppOrgLocationsLocationIdRunnersRunnerIdRouteRouteWithChildren
   '/$org/$project/checks/$checkId/edit': typeof AppOrgProjectChecksCheckIdEditRoute
   '/$org/$project/checks/$checkId/visual': typeof AppOrgProjectChecksCheckIdVisualRoute
@@ -1357,6 +1382,7 @@ export interface FileRoutesByFullPath {
   '/$org/locations/$locationId/scaling': typeof AppOrgLocationsLocationIdDetailScalingRoute
   '/$org/locations/$locationId/settings': typeof AppOrgLocationsLocationIdDetailSettingsRoute
   '/$org/locations/$locationId/runners/new': typeof AppOrgLocationsLocationIdRunnersNewRoute
+  '/$org/variables/stores/$storeId/edit': typeof AppOrgVariablesStoresStoreIdEditRoute
   '/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/$project/sessions/$sessionId/': typeof AppOrgProjectSessionsSessionIdIndexRoute
   '/$org/$project/settings/ci/': typeof AppOrgProjectSettingsCiIndexRoute
@@ -1397,6 +1423,7 @@ export interface FileRoutesByTo {
   '/_design/locations': typeof DesignLocationsRoute
   '/status/$slug': typeof StatusSlugRoute
   '/_design': typeof DesignIndexRoute
+  '/$org/variables': typeof AppOrgVariablesTabsIndexRoute
   '/$org/admin': typeof AppOrgAdminRoute
   '/$org/reports': typeof AppOrgReportsRoute
   '/$org/usage': typeof AppOrgUsageRoute
@@ -1420,10 +1447,6 @@ export interface FileRoutesByTo {
   '/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
-  '/$org/variables/$': typeof AppOrgVariablesSplatRoute
-  '/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
-  '/$org/variables/files': typeof AppOrgVariablesFilesRoute
-  '/$org/variables/stores': typeof AppOrgVariablesStoresRoute
   '/$org/$project': typeof AppOrgProjectIndexRoute
   '/$org/alerts': typeof AppOrgAlertsIndexRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
@@ -1437,7 +1460,6 @@ export interface FileRoutesByTo {
   '/$org/status-pages': typeof AppOrgStatusPagesIndexRoute
   '/$org/suites': typeof AppOrgSuitesIndexRoute
   '/$org/tunnels': typeof AppOrgTunnelsIndexRoute
-  '/$org/variables': typeof AppOrgVariablesIndexRoute
   '/$org/$project/checks/$checkId': typeof AppOrgProjectChecksCheckIdDetailIndexRoute
   '/$org/$project/suites/$runId': typeof AppOrgProjectSuitesRunIdDetailIndexRoute
   '/$org/$project/tunnels/$tunnelId': typeof AppOrgProjectTunnelsTunnelIdDetailIndexRoute
@@ -1459,6 +1481,11 @@ export interface FileRoutesByTo {
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
   '/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
   '/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
+  '/$org/variables/$': typeof AppOrgVariablesTabsSplatRoute
+  '/$org/variables/environments': typeof AppOrgVariablesTabsEnvironmentsRoute
+  '/$org/variables/files': typeof AppOrgVariablesTabsFilesRoute
+  '/$org/variables/stores': typeof AppOrgVariablesTabsStoresRoute
+  '/$org/variables/stores/new': typeof AppOrgVariablesStoresNewRoute
   '/$org/$project/alerts': typeof AppOrgProjectAlertsIndexRoute
   '/$org/$project/checks': typeof AppOrgProjectChecksIndexRoute
   '/$org/$project/drafts': typeof AppOrgProjectDraftsIndexRoute
@@ -1502,6 +1529,7 @@ export interface FileRoutesByTo {
   '/$org/locations/$locationId/scaling': typeof AppOrgLocationsLocationIdDetailScalingRoute
   '/$org/locations/$locationId/settings': typeof AppOrgLocationsLocationIdDetailSettingsRoute
   '/$org/locations/$locationId/runners/new': typeof AppOrgLocationsLocationIdRunnersNewRoute
+  '/$org/variables/stores/$storeId/edit': typeof AppOrgVariablesStoresStoreIdEditRoute
   '/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdIndexRoute
   '/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdIndexRoute
   '/$org/$project/settings/ci': typeof AppOrgProjectSettingsCiIndexRoute
@@ -1578,6 +1606,7 @@ export interface FileRoutesById {
   '/_app/$org/locations/$locationId': typeof AppOrgLocationsLocationIdRouteRouteWithChildren
   '/_app/$org/settings/sso': typeof AppOrgSettingsSsoRouteRouteWithChildren
   '/_app/$org/status-pages/$pageId': typeof AppOrgStatusPagesPageIdRouteRouteWithChildren
+  '/_app/$org/variables/_tabs': typeof AppOrgVariablesTabsRouteRouteWithChildren
   '/_app/$org/$project/reports': typeof AppOrgProjectReportsRoute
   '/_app/$org/$project/usage': typeof AppOrgProjectUsageRoute
   '/_app/$org/alerts/$': typeof AppOrgAlertsSplatRoute
@@ -1593,10 +1622,6 @@ export interface FileRoutesById {
   '/_app/$org/settings/data': typeof AppOrgSettingsDataRoute
   '/_app/$org/settings/members': typeof AppOrgSettingsMembersRoute
   '/_app/$org/settings/observability': typeof AppOrgSettingsObservabilityRoute
-  '/_app/$org/variables/$': typeof AppOrgVariablesSplatRoute
-  '/_app/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
-  '/_app/$org/variables/files': typeof AppOrgVariablesFilesRoute
-  '/_app/$org/variables/stores': typeof AppOrgVariablesStoresRoute
   '/_app/$org/$project/': typeof AppOrgProjectIndexRoute
   '/_app/$org/alerts/': typeof AppOrgAlertsIndexRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -1610,7 +1635,6 @@ export interface FileRoutesById {
   '/_app/$org/status-pages/': typeof AppOrgStatusPagesIndexRoute
   '/_app/$org/suites/': typeof AppOrgSuitesIndexRoute
   '/_app/$org/tunnels/': typeof AppOrgTunnelsIndexRoute
-  '/_app/$org/variables/': typeof AppOrgVariablesIndexRoute
   '/_app/$org/$project/checks/$checkId': typeof AppOrgProjectChecksCheckIdRouteRouteWithChildren
   '/_app/$org/$project/runs/$runId': typeof AppOrgProjectRunsRunIdRouteRouteWithChildren
   '/_app/$org/$project/sessions/$sessionId': typeof AppOrgProjectSessionsSessionIdRouteRouteWithChildren
@@ -1636,6 +1660,11 @@ export interface FileRoutesById {
   '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
   '/_app/$org/status-pages/$pageId/notices': typeof AppOrgStatusPagesPageIdNoticesRoute
   '/_app/$org/status-pages/$pageId/settings': typeof AppOrgStatusPagesPageIdSettingsRoute
+  '/_app/$org/variables/_tabs/$': typeof AppOrgVariablesTabsSplatRoute
+  '/_app/$org/variables/_tabs/environments': typeof AppOrgVariablesTabsEnvironmentsRoute
+  '/_app/$org/variables/_tabs/files': typeof AppOrgVariablesTabsFilesRoute
+  '/_app/$org/variables/_tabs/stores': typeof AppOrgVariablesTabsStoresRoute
+  '/_app/$org/variables/stores_/new': typeof AppOrgVariablesStoresNewRoute
   '/_app/$org/$project/alerts/': typeof AppOrgProjectAlertsIndexRoute
   '/_app/$org/$project/checks/': typeof AppOrgProjectChecksIndexRoute
   '/_app/$org/$project/drafts/': typeof AppOrgProjectDraftsIndexRoute
@@ -1651,6 +1680,7 @@ export interface FileRoutesById {
   '/_app/$org/$project/variables/': typeof AppOrgProjectVariablesIndexRoute
   '/_app/$org/settings/sso/': typeof AppOrgSettingsSsoIndexRoute
   '/_app/$org/status-pages/$pageId/': typeof AppOrgStatusPagesPageIdIndexRoute
+  '/_app/$org/variables/_tabs/': typeof AppOrgVariablesTabsIndexRoute
   '/_app/$org/$project/checks/$checkId/_detail': typeof AppOrgProjectChecksCheckIdDetailRouteRouteWithChildren
   '/_app/$org/$project/suites/$runId/_detail': typeof AppOrgProjectSuitesRunIdDetailRouteRouteWithChildren
   '/_app/$org/$project/tunnels/$tunnelId/_detail': typeof AppOrgProjectTunnelsTunnelIdDetailRouteRouteWithChildren
@@ -1683,6 +1713,7 @@ export interface FileRoutesById {
   '/_app/$org/locations/$locationId/_detail/scaling': typeof AppOrgLocationsLocationIdDetailScalingRoute
   '/_app/$org/locations/$locationId/_detail/settings': typeof AppOrgLocationsLocationIdDetailSettingsRoute
   '/_app/$org/locations/$locationId/runners/new': typeof AppOrgLocationsLocationIdRunnersNewRoute
+  '/_app/$org/variables/stores_/$storeId/edit': typeof AppOrgVariablesStoresStoreIdEditRoute
   '/_app/$org/$project/runs/$runId/': typeof AppOrgProjectRunsRunIdIndexRoute
   '/_app/$org/$project/sessions/$sessionId/': typeof AppOrgProjectSessionsSessionIdIndexRoute
   '/_app/$org/$project/settings/ci/': typeof AppOrgProjectSettingsCiIndexRoute
@@ -1777,10 +1808,6 @@ export interface FileRouteTypes {
     | '/$org/settings/data'
     | '/$org/settings/members'
     | '/$org/settings/observability'
-    | '/$org/variables/$'
-    | '/$org/variables/environments'
-    | '/$org/variables/files'
-    | '/$org/variables/stores'
     | '/$org/$project/'
     | '/$org/alerts/'
     | '/$org/checks/'
@@ -1794,7 +1821,6 @@ export interface FileRouteTypes {
     | '/$org/status-pages/'
     | '/$org/suites/'
     | '/$org/tunnels/'
-    | '/$org/variables/'
     | '/$org/$project/checks/$checkId'
     | '/$org/$project/runs/$runId'
     | '/$org/$project/sessions/$sessionId'
@@ -1819,6 +1845,11 @@ export interface FileRouteTypes {
     | '/$org/status-pages/$pageId/$'
     | '/$org/status-pages/$pageId/notices'
     | '/$org/status-pages/$pageId/settings'
+    | '/$org/variables/$'
+    | '/$org/variables/environments'
+    | '/$org/variables/files'
+    | '/$org/variables/stores'
+    | '/$org/variables/stores/new'
     | '/$org/$project/alerts/'
     | '/$org/$project/checks/'
     | '/$org/$project/drafts/'
@@ -1834,6 +1865,7 @@ export interface FileRouteTypes {
     | '/$org/$project/variables/'
     | '/$org/settings/sso/'
     | '/$org/status-pages/$pageId/'
+    | '/$org/variables/'
     | '/$org/locations/$locationId/runners/$runnerId'
     | '/$org/$project/checks/$checkId/edit'
     | '/$org/$project/checks/$checkId/visual'
@@ -1863,6 +1895,7 @@ export interface FileRouteTypes {
     | '/$org/locations/$locationId/scaling'
     | '/$org/locations/$locationId/settings'
     | '/$org/locations/$locationId/runners/new'
+    | '/$org/variables/stores/$storeId/edit'
     | '/$org/$project/runs/$runId/'
     | '/$org/$project/sessions/$sessionId/'
     | '/$org/$project/settings/ci/'
@@ -1903,6 +1936,7 @@ export interface FileRouteTypes {
     | '/_design/locations'
     | '/status/$slug'
     | '/_design'
+    | '/$org/variables'
     | '/$org/admin'
     | '/$org/reports'
     | '/$org/usage'
@@ -1926,10 +1960,6 @@ export interface FileRouteTypes {
     | '/$org/settings/data'
     | '/$org/settings/members'
     | '/$org/settings/observability'
-    | '/$org/variables/$'
-    | '/$org/variables/environments'
-    | '/$org/variables/files'
-    | '/$org/variables/stores'
     | '/$org/$project'
     | '/$org/alerts'
     | '/$org/checks'
@@ -1943,7 +1973,6 @@ export interface FileRouteTypes {
     | '/$org/status-pages'
     | '/$org/suites'
     | '/$org/tunnels'
-    | '/$org/variables'
     | '/$org/$project/checks/$checkId'
     | '/$org/$project/suites/$runId'
     | '/$org/$project/tunnels/$tunnelId'
@@ -1965,6 +1994,11 @@ export interface FileRouteTypes {
     | '/$org/status-pages/$pageId/$'
     | '/$org/status-pages/$pageId/notices'
     | '/$org/status-pages/$pageId/settings'
+    | '/$org/variables/$'
+    | '/$org/variables/environments'
+    | '/$org/variables/files'
+    | '/$org/variables/stores'
+    | '/$org/variables/stores/new'
     | '/$org/$project/alerts'
     | '/$org/$project/checks'
     | '/$org/$project/drafts'
@@ -2008,6 +2042,7 @@ export interface FileRouteTypes {
     | '/$org/locations/$locationId/scaling'
     | '/$org/locations/$locationId/settings'
     | '/$org/locations/$locationId/runners/new'
+    | '/$org/variables/stores/$storeId/edit'
     | '/$org/$project/runs/$runId'
     | '/$org/$project/sessions/$sessionId'
     | '/$org/$project/settings/ci'
@@ -2083,6 +2118,7 @@ export interface FileRouteTypes {
     | '/_app/$org/locations/$locationId'
     | '/_app/$org/settings/sso'
     | '/_app/$org/status-pages/$pageId'
+    | '/_app/$org/variables/_tabs'
     | '/_app/$org/$project/reports'
     | '/_app/$org/$project/usage'
     | '/_app/$org/alerts/$'
@@ -2098,10 +2134,6 @@ export interface FileRouteTypes {
     | '/_app/$org/settings/data'
     | '/_app/$org/settings/members'
     | '/_app/$org/settings/observability'
-    | '/_app/$org/variables/$'
-    | '/_app/$org/variables/environments'
-    | '/_app/$org/variables/files'
-    | '/_app/$org/variables/stores'
     | '/_app/$org/$project/'
     | '/_app/$org/alerts/'
     | '/_app/$org/checks/'
@@ -2115,7 +2147,6 @@ export interface FileRouteTypes {
     | '/_app/$org/status-pages/'
     | '/_app/$org/suites/'
     | '/_app/$org/tunnels/'
-    | '/_app/$org/variables/'
     | '/_app/$org/$project/checks/$checkId'
     | '/_app/$org/$project/runs/$runId'
     | '/_app/$org/$project/sessions/$sessionId'
@@ -2141,6 +2172,11 @@ export interface FileRouteTypes {
     | '/_app/$org/status-pages/$pageId/$'
     | '/_app/$org/status-pages/$pageId/notices'
     | '/_app/$org/status-pages/$pageId/settings'
+    | '/_app/$org/variables/_tabs/$'
+    | '/_app/$org/variables/_tabs/environments'
+    | '/_app/$org/variables/_tabs/files'
+    | '/_app/$org/variables/_tabs/stores'
+    | '/_app/$org/variables/stores_/new'
     | '/_app/$org/$project/alerts/'
     | '/_app/$org/$project/checks/'
     | '/_app/$org/$project/drafts/'
@@ -2156,6 +2192,7 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/variables/'
     | '/_app/$org/settings/sso/'
     | '/_app/$org/status-pages/$pageId/'
+    | '/_app/$org/variables/_tabs/'
     | '/_app/$org/$project/checks/$checkId/_detail'
     | '/_app/$org/$project/suites/$runId/_detail'
     | '/_app/$org/$project/tunnels/$tunnelId/_detail'
@@ -2188,6 +2225,7 @@ export interface FileRouteTypes {
     | '/_app/$org/locations/$locationId/_detail/scaling'
     | '/_app/$org/locations/$locationId/_detail/settings'
     | '/_app/$org/locations/$locationId/runners/new'
+    | '/_app/$org/variables/stores_/$storeId/edit'
     | '/_app/$org/$project/runs/$runId/'
     | '/_app/$org/$project/sessions/$sessionId/'
     | '/_app/$org/$project/settings/ci/'
@@ -2785,39 +2823,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgTunnelsIndexRouteImport
       parentRoute: typeof AppOrgTunnelsRouteRoute
     }
-    '/_app/$org/variables/': {
-      id: '/_app/$org/variables/'
-      path: '/'
-      fullPath: '/$org/variables/'
-      preLoaderRoute: typeof AppOrgVariablesIndexRouteImport
-      parentRoute: typeof AppOrgVariablesRouteRoute
-    }
-    '/_app/$org/variables/$': {
-      id: '/_app/$org/variables/$'
-      path: '/$'
-      fullPath: '/$org/variables/$'
-      preLoaderRoute: typeof AppOrgVariablesSplatRouteImport
-      parentRoute: typeof AppOrgVariablesRouteRoute
-    }
-    '/_app/$org/variables/environments': {
-      id: '/_app/$org/variables/environments'
-      path: '/environments'
-      fullPath: '/$org/variables/environments'
-      preLoaderRoute: typeof AppOrgVariablesEnvironmentsRouteImport
-      parentRoute: typeof AppOrgVariablesRouteRoute
-    }
-    '/_app/$org/variables/files': {
-      id: '/_app/$org/variables/files'
-      path: '/files'
-      fullPath: '/$org/variables/files'
-      preLoaderRoute: typeof AppOrgVariablesFilesRouteImport
-      parentRoute: typeof AppOrgVariablesRouteRoute
-    }
-    '/_app/$org/variables/stores': {
-      id: '/_app/$org/variables/stores'
-      path: '/stores'
-      fullPath: '/$org/variables/stores'
-      preLoaderRoute: typeof AppOrgVariablesStoresRouteImport
+    '/_app/$org/variables/_tabs': {
+      id: '/_app/$org/variables/_tabs'
+      path: ''
+      fullPath: '/$org/variables'
+      preLoaderRoute: typeof AppOrgVariablesTabsRouteRouteImport
       parentRoute: typeof AppOrgVariablesRouteRoute
     }
     '/_app/$org/$project/alerts/': {
@@ -3100,6 +3110,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgStatusPagesPageIdSettingsRouteImport
       parentRoute: typeof AppOrgStatusPagesPageIdRouteRoute
     }
+    '/_app/$org/variables/_tabs/': {
+      id: '/_app/$org/variables/_tabs/'
+      path: '/'
+      fullPath: '/$org/variables/'
+      preLoaderRoute: typeof AppOrgVariablesTabsIndexRouteImport
+      parentRoute: typeof AppOrgVariablesTabsRouteRoute
+    }
+    '/_app/$org/variables/_tabs/$': {
+      id: '/_app/$org/variables/_tabs/$'
+      path: '/$'
+      fullPath: '/$org/variables/$'
+      preLoaderRoute: typeof AppOrgVariablesTabsSplatRouteImport
+      parentRoute: typeof AppOrgVariablesTabsRouteRoute
+    }
+    '/_app/$org/variables/_tabs/environments': {
+      id: '/_app/$org/variables/_tabs/environments'
+      path: '/environments'
+      fullPath: '/$org/variables/environments'
+      preLoaderRoute: typeof AppOrgVariablesTabsEnvironmentsRouteImport
+      parentRoute: typeof AppOrgVariablesTabsRouteRoute
+    }
+    '/_app/$org/variables/_tabs/files': {
+      id: '/_app/$org/variables/_tabs/files'
+      path: '/files'
+      fullPath: '/$org/variables/files'
+      preLoaderRoute: typeof AppOrgVariablesTabsFilesRouteImport
+      parentRoute: typeof AppOrgVariablesTabsRouteRoute
+    }
+    '/_app/$org/variables/_tabs/stores': {
+      id: '/_app/$org/variables/_tabs/stores'
+      path: '/stores'
+      fullPath: '/$org/variables/stores'
+      preLoaderRoute: typeof AppOrgVariablesTabsStoresRouteImport
+      parentRoute: typeof AppOrgVariablesTabsRouteRoute
+    }
+    '/_app/$org/variables/stores_/new': {
+      id: '/_app/$org/variables/stores_/new'
+      path: '/stores/new'
+      fullPath: '/$org/variables/stores/new'
+      preLoaderRoute: typeof AppOrgVariablesStoresNewRouteImport
+      parentRoute: typeof AppOrgVariablesRouteRoute
+    }
     '/_app/$org/$project/checks/$checkId/_detail': {
       id: '/_app/$org/$project/checks/$checkId/_detail'
       path: ''
@@ -3351,6 +3403,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/$org/locations/$locationId/runners/new'
       preLoaderRoute: typeof AppOrgLocationsLocationIdRunnersNewRouteImport
       parentRoute: typeof AppOrgLocationsLocationIdRouteRoute
+    }
+    '/_app/$org/variables/stores_/$storeId/edit': {
+      id: '/_app/$org/variables/stores_/$storeId/edit'
+      path: '/stores/$storeId/edit'
+      fullPath: '/$org/variables/stores/$storeId/edit'
+      preLoaderRoute: typeof AppOrgVariablesStoresStoreIdEditRouteImport
+      parentRoute: typeof AppOrgVariablesRouteRoute
     }
     '/_app/$org/$project/checks/$checkId/_detail/': {
       id: '/_app/$org/$project/checks/$checkId/_detail/'
@@ -4257,20 +4316,38 @@ const AppOrgTunnelsRouteRouteChildren: AppOrgTunnelsRouteRouteChildren = {
 const AppOrgTunnelsRouteRouteWithChildren =
   AppOrgTunnelsRouteRoute._addFileChildren(AppOrgTunnelsRouteRouteChildren)
 
+interface AppOrgVariablesTabsRouteRouteChildren {
+  AppOrgVariablesTabsSplatRoute: typeof AppOrgVariablesTabsSplatRoute
+  AppOrgVariablesTabsEnvironmentsRoute: typeof AppOrgVariablesTabsEnvironmentsRoute
+  AppOrgVariablesTabsFilesRoute: typeof AppOrgVariablesTabsFilesRoute
+  AppOrgVariablesTabsStoresRoute: typeof AppOrgVariablesTabsStoresRoute
+  AppOrgVariablesTabsIndexRoute: typeof AppOrgVariablesTabsIndexRoute
+}
+
+const AppOrgVariablesTabsRouteRouteChildren: AppOrgVariablesTabsRouteRouteChildren =
+  {
+    AppOrgVariablesTabsSplatRoute: AppOrgVariablesTabsSplatRoute,
+    AppOrgVariablesTabsEnvironmentsRoute: AppOrgVariablesTabsEnvironmentsRoute,
+    AppOrgVariablesTabsFilesRoute: AppOrgVariablesTabsFilesRoute,
+    AppOrgVariablesTabsStoresRoute: AppOrgVariablesTabsStoresRoute,
+    AppOrgVariablesTabsIndexRoute: AppOrgVariablesTabsIndexRoute,
+  }
+
+const AppOrgVariablesTabsRouteRouteWithChildren =
+  AppOrgVariablesTabsRouteRoute._addFileChildren(
+    AppOrgVariablesTabsRouteRouteChildren,
+  )
+
 interface AppOrgVariablesRouteRouteChildren {
-  AppOrgVariablesSplatRoute: typeof AppOrgVariablesSplatRoute
-  AppOrgVariablesEnvironmentsRoute: typeof AppOrgVariablesEnvironmentsRoute
-  AppOrgVariablesFilesRoute: typeof AppOrgVariablesFilesRoute
-  AppOrgVariablesStoresRoute: typeof AppOrgVariablesStoresRoute
-  AppOrgVariablesIndexRoute: typeof AppOrgVariablesIndexRoute
+  AppOrgVariablesTabsRouteRoute: typeof AppOrgVariablesTabsRouteRouteWithChildren
+  AppOrgVariablesStoresNewRoute: typeof AppOrgVariablesStoresNewRoute
+  AppOrgVariablesStoresStoreIdEditRoute: typeof AppOrgVariablesStoresStoreIdEditRoute
 }
 
 const AppOrgVariablesRouteRouteChildren: AppOrgVariablesRouteRouteChildren = {
-  AppOrgVariablesSplatRoute: AppOrgVariablesSplatRoute,
-  AppOrgVariablesEnvironmentsRoute: AppOrgVariablesEnvironmentsRoute,
-  AppOrgVariablesFilesRoute: AppOrgVariablesFilesRoute,
-  AppOrgVariablesStoresRoute: AppOrgVariablesStoresRoute,
-  AppOrgVariablesIndexRoute: AppOrgVariablesIndexRoute,
+  AppOrgVariablesTabsRouteRoute: AppOrgVariablesTabsRouteRouteWithChildren,
+  AppOrgVariablesStoresNewRoute: AppOrgVariablesStoresNewRoute,
+  AppOrgVariablesStoresStoreIdEditRoute: AppOrgVariablesStoresStoreIdEditRoute,
 }
 
 const AppOrgVariablesRouteRouteWithChildren =

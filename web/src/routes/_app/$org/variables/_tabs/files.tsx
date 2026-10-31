@@ -3,7 +3,7 @@ import { orgBrowserFilesQuery } from "#/api/queries";
 import { PanelSkeleton, tabTitle } from "#/components/app/detail-tabs";
 import { FilesPanel, projectListSearch } from "#/components/app/sections/variables";
 
-export const Route = createFileRoute("/_app/$org/variables/files")({
+export const Route = createFileRoute("/_app/$org/variables/_tabs/files")({
   validateSearch: projectListSearch,
   loaderDeps: ({ search }) => ({ project: search.project ?? [] }),
   loader: ({ context, params, deps }) =>

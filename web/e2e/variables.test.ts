@@ -300,19 +300,48 @@ test("an admin rotates the organization's encryption key and its secrets move to
 
 test("a secret can name a value in the organization's own store, which is kept while one does", async ({ page }) => {
   const org = await signUp(page, "Stores");
+  const tunnel = await page.request.post(`/api/v1/orgs/${org}/projects/web/tunnels`, {
+    headers: origin(page),
+    data: { name: "office", allowlist: ["vault.internal:8200"] },
+  });
+  expect(tunnel.status()).toBe(201);
   await open(page, `/${org}/variables/stores`);
-  await page.getByRole("button", { name: "Add store" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add a secret store" });
-  await dialog.getByLabel("Name", { exact: true }).fill("vault-prod");
-  await dialog.getByLabel("Address").fill("https://vault.example.com:8200");
-  await dialog.getByRole("button", { name: "Add store" }).click();
-  // Its sheet opens on what Vault's trust setup must accept.
+  await page.getByRole("link", { name: "Add store" }).click();
+  await expect(page).toHaveURL(/\/variables\/stores\/new$/);
+  const form = page.getByRole("form", { name: "New secret store" });
+  // 1Password takes a Connect token; Vault with a role takes none.
+  await form.getByRole("combobox", { name: "Provider" }).click();
+  await page.getByRole("option", { name: "1Password" }).click();
+  await expect(form.getByLabel("Connect token")).toBeVisible();
+  await form.getByRole("combobox", { name: "Provider" }).click();
+  await page.getByRole("option", { name: "Vault", exact: true }).click();
+  await expect(form.getByLabel("Vault token")).toHaveCount(0);
+  await form.getByLabel("Name", { exact: true }).fill("vault-prod");
+  await form.getByLabel("Address").fill("https://vault.example.com:8200");
+  await form.getByRole("button", { name: "Add store" }).click();
+  // The Stores tab opens its sheet on what Vault's trust setup must accept.
+  await expect(page).toHaveURL(/\/variables\/stores\?store=/);
   const sheet = page.getByRole("dialog", { name: "vault-prod" });
   await expect(sheet.getByText(/^org:.*:store:/)).toBeVisible();
   await expect(sheet.getByText("vault", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Over the internet")).toBeVisible();
+
+  // On a private network it is reached through a project's tunnel, and then only that project's secrets read it.
+  await sheet.getByRole("link", { name: "Edit" }).click();
+  const editing = page.getByRole("form", { name: "Edit vault-prod" });
+  await editing.getByRole("radio", { name: "Through a tunnel" }).click();
+  await expect(editing.getByText("Only Web's secrets can read from this store.", { exact: false })).toBeVisible();
+  await editing.getByLabel("Address").fill("https://vault.internal:8200");
+  await editing.getByRole("button", { name: "Save store" }).click();
+  await expect(page.getByRole("dialog", { name: "vault-prod" }).getByRole("link", { name: "office" })).toBeVisible();
+  const refused = await page.request.post(`/api/v1/orgs/${org}/variables`, {
+    headers: origin(page),
+    data: { kind: "secret", name: "ORG_KEY", store: "vault-prod", reference: "web/org#key" },
+  });
+  expect(refused.status()).toBe(422);
   await page.keyboard.press("Escape");
 
-  await open(page, `/${org}/variables`);
+  await open(page, `/${org}/web/variables`);
   await page.getByRole("button", { name: "Add variable" }).click();
   const add = page.getByRole("dialog");
   await add.getByRole("radio", { name: "Secret" }).click();
@@ -323,7 +352,7 @@ test("a secret can name a value in the organization's own store, which is kept w
   await add.getByRole("button", { name: "Add secret" }).click();
   await expect(
     page
-      .getByRole("table", { name: "Variables" })
+      .getByRole("table", { name: "Web's variables" })
       .getByRole("row", { name: /STRIPE_KEY/ })
       .getByText(/From vault-prod/),
   ).toBeVisible();
@@ -336,7 +365,7 @@ test("a secret can name a value in the organization's own store, which is kept w
   await edit.getByRole("button", { name: "Save secret" }).click();
   await expect(
     page
-      .getByRole("table", { name: "Variables" })
+      .getByRole("table", { name: "Web's variables" })
       .getByRole("row", { name: /STRIPE_KEY/ })
       .getByText(/live_key/),
   ).toBeVisible();

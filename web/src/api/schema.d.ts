@@ -4130,8 +4130,8 @@ export interface paths {
         get: operations["variables_list_stores"];
         put?: never;
         /**
-         * Adds a store. A Vault with a JWT role, or an AWS role, trusts
-         *     ferricheck's tokens; the answer says what to configure there.
+         * Adds a store. A store that trusts ferricheck's tokens answers with what
+         *     to configure there.
          */
         post: operations["variables_create_store"];
         delete?: never;
@@ -6016,6 +6016,9 @@ export interface components {
             variables?: {
                 [key: string]: string;
             };
+            secrets?: {
+                [key: string]: components["schemas"]["SecretReference"];
+            };
             environments?: {
                 [key: string]: components["schemas"]["EnvironmentOverlay"];
             };
@@ -6138,8 +6141,15 @@ export interface components {
                 [key: string]: string;
             };
             /**
-             * @description Environments by name, each with its variables over the project's.
-             *     Missing ones are created; none is deleted.
+             * @description The project's secrets read from a store. Each one listed is set;
+             *     others are left as they are.
+             */
+            secrets?: {
+                [key: string]: components["schemas"]["SecretReference"];
+            };
+            /**
+             * @description Environments by name, each with its variables and secrets over the
+             *     project's. Missing ones are created; none is deleted.
              */
             environments?: {
                 [key: string]: components["schemas"]["EnvironmentOverlay"];
@@ -6173,8 +6183,8 @@ export interface components {
             /** @description Environments the deploy created. */
             environments: string[];
             /**
-             * @description Variables it created or changed: `NAME` for the project's,
-             *     `environment/NAME` for an environment's.
+             * @description Variables and secrets it created or changed: `NAME` for the
+             *     project's, `environment/NAME` for an environment's.
              */
             variables: string[];
             /** @description The project's alert routes, by key. */
@@ -6414,6 +6424,9 @@ export interface components {
         EnvironmentOverlay: {
             variables?: {
                 [key: string]: string;
+            };
+            secrets?: {
+                [key: string]: components["schemas"]["SecretReference"];
             };
         };
         EnvironmentRename: {
@@ -9689,6 +9702,16 @@ export interface components {
          * @enum {string}
          */
         ScriptStyle: "test" | "script";
+        /**
+         * @description A secret a declaration names: where in which of the organization's
+         *     stores its value is. A file never carries a secret's value.
+         */
+        SecretReference: {
+            /** @description The store, by name. */
+            store: string;
+            /** @description Where in it, such as `web/stripe#api_key`. */
+            reference: string;
+        };
         SecretStore: {
             /** Format: uuid */
             id: string;
@@ -9700,8 +9723,14 @@ export interface components {
              * @description How long a value it gave is reused, in seconds.
              */
             cacheSeconds: number;
-            /** @description A Vault token is kept, sealed, rather than a role trusting ferricheck. */
+            /** @description A Vault or 1Password Connect token is kept, sealed. */
             hasToken: boolean;
+            tunnel?: components["schemas"]["StoreTunnel"] | null;
+            /**
+             * @description The certificate authority its TLS certificate chains to, beside the
+             *     public ones.
+             */
+            caCertificate?: string | null;
             /**
              * Format: int64
              * @description Secret variables that read from it.
@@ -9713,20 +9742,17 @@ export interface components {
             lastError?: string | null;
             /** Format: date-time */
             lastErrorAt?: string | null;
-            /**
-             * @description What the store's trust setup accepts: ferricheck's issuer URL, the
-             *     subject its tokens for this store carry, and their audience.
-             */
-            issuer: string;
-            subject: string;
-            audience: string;
+            trust?: components["schemas"]["StoreTrust"] | null;
             /** Format: date-time */
             createdAt: string;
             can: components["schemas"]["VariableAction"][];
         };
         SecretStoreChange: {
             config?: components["schemas"]["StoreConfig"] | null;
-            /** @description A new Vault token; an empty one keeps none. */
+            /** Format: uuid */
+            tunnelId?: string | null;
+            caCertificate?: string | null;
+            /** @description A new token; an empty one keeps none. */
             token?: string | null;
             /** Format: int32 */
             cacheSeconds?: number | null;
@@ -9737,11 +9763,22 @@ export interface components {
             config: components["schemas"]["StoreConfig"];
             /**
              * @description A Vault token to keep, sealed, for a Vault that does not trust
-             *     ferricheck's tokens.
+             *     ferricheck's tokens; or the Connect token a 1Password store needs.
              */
             token?: string | null;
             /** Format: int32 */
             cacheSeconds?: number | null;
+            /**
+             * Format: uuid
+             * @description A tunnel of one of the organization's projects, for a store on a
+             *     private network; only that project's secrets then read from it.
+             */
+            tunnelId?: string | null;
+            /**
+             * @description PEM certificates of the authority the store's certificate chains to,
+             *     when it is not a public one.
+             */
+            caCertificate?: string | null;
         };
         /**
          * @description What a caller may do with a session now, by the rules its routes
@@ -10103,6 +10140,46 @@ export interface components {
             stsEndpoint?: string | null;
             /** @enum {string} */
             provider: "aws";
+        } | {
+            /**
+             * @description The workload identity pool provider that trusts ferricheck's
+             *     tokens: `projects/123/locations/global/workloadIdentityPools/{pool}/providers/{provider}`.
+             */
+            workloadProvider: string;
+            /** @description The project a bare secret name is in. */
+            project: string;
+            /**
+             * @description A service account the federated identity acts as; absent when the
+             *     identity itself is granted access to the secrets.
+             */
+            serviceAccount?: string | null;
+            /** @description Another Secret Manager endpoint, such as a regional one. */
+            endpoint?: string | null;
+            /** @description Another Security Token Service endpoint. */
+            stsEndpoint?: string | null;
+            /** @description Another IAM Credentials endpoint. */
+            iamEndpoint?: string | null;
+            /** @enum {string} */
+            provider: "gcp";
+        } | {
+            /** @description `https://acme.vault.azure.net`. */
+            vaultUrl: string;
+            /** @description The Microsoft Entra tenant. */
+            tenantId: string;
+            /**
+             * @description The application whose federated credential trusts ferricheck's
+             *     tokens.
+             */
+            clientId: string;
+            /** @description Another sign-in authority, such as a national cloud's. */
+            authorityHost?: string | null;
+            /** @enum {string} */
+            provider: "azure";
+        } | {
+            /** @description `https://connect.example.com`. */
+            address: string;
+            /** @enum {string} */
+            provider: "onepassword";
         };
         StoreTest: {
             /** @description A reference to read as well as signing in, such as `web/stripe#api_key`. */
@@ -10112,6 +10189,22 @@ export interface components {
             ok: boolean;
             /** @description What happened, in the store's words when it refused. */
             message: string;
+        };
+        /**
+         * @description What a store trusts: ferricheck's issuer URL, the subject its tokens
+         *     for this store carry, and their audience.
+         */
+        StoreTrust: {
+            issuer: string;
+            subject: string;
+            audience: string;
+        };
+        StoreTunnel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            projectSlug: string;
+            projectName: string;
         };
         /** @description One attempt of a test, in a suite run or in a monitor's retry chain. */
         SuiteAttempt: {
