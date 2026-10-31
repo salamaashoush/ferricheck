@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE on_call_layers SET effective_to = now() WHERE schedule_id = $1 AND effective_to IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59b3cf0c7fdd2886811f7bcf8334d580735e46dfb84e66717c474d978380caf3"
+}

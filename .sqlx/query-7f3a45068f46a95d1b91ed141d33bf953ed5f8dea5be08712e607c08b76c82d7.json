@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.name, l.starts_at, l.shift_minutes, l.hours,\n              coalesce((SELECT jsonb_agg(jsonb_build_object('userId', u.id, 'name', u.name) ORDER BY m.position)\n                        FROM on_call_layer_members m JOIN users u ON u.id = m.user_id WHERE m.layer_id = l.id), '[]')\n                AS \"members!\"\n       FROM on_call_layers l WHERE l.schedule_id = $1 AND l.effective_to IS NULL ORDER BY l.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "shift_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "shift_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "hours",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "hours"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "members!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "7f3a45068f46a95d1b91ed141d33bf953ed5f8dea5be08712e607c08b76c82d7"
+}

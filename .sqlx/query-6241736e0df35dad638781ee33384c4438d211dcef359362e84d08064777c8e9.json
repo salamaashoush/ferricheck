@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, incident_id, user_id, method, event, payload, next_attempt_at)\n       SELECT i.org_id, i.id, person, r.method, $3, '{}'::jsonb, now() + make_interval(mins => r.after_minutes)\n       FROM incidents i\n       CROSS JOIN unnest($2::uuid[]) AS person\n       CROSS JOIN LATERAL (\n         SELECT n.method, n.after_minutes FROM notification_rules n\n         WHERE n.user_id = person AND n.urgency = CASE WHEN i.severity = 'minor' THEN 'not_urgent' ELSE 'urgent' END\n         UNION ALL\n         SELECT 'email', 0 WHERE NOT EXISTS (\n           SELECT 1 FROM notification_rules n\n           WHERE n.user_id = person AND n.urgency = CASE WHEN i.severity = 'minor' THEN 'not_urgent' ELSE 'urgent' END)\n       ) r\n       WHERE i.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6241736e0df35dad638781ee33384c4438d211dcef359362e84d08064777c8e9"
+}

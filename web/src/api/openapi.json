@@ -684,6 +684,26 @@
         }
       }
     },
+    "/api/v1/me/calendar-token": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Makes the caller a new calendar feed URL of their shifts, replacing any\nbefore it.",
+        "operationId": "auth_calendar_token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarFeed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/mfa": {
       "get": {
         "tags": [
@@ -819,6 +839,128 @@
         }
       }
     },
+    "/api/v1/me/paging": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_get_paging",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPaging"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/paging/browsers": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Turns push on for a browser, or renews it when it subscribed before.",
+        "operationId": "auth_add_browser",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPaging"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/paging/browsers/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Turns push off for a browser.",
+        "operationId": "auth_remove_browser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/me/paging/rules": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Replaces the caller's rules for both urgencies.",
+        "operationId": "auth_set_rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPaging"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/paging/test": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Pushes a test page to every browser the caller turned push on in.",
+        "operationId": "auth_test_push",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushTest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/password": {
       "post": {
         "tags": [
@@ -893,6 +1035,29 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/v1/me/shifts": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The caller's own shifts over the next 30 days, in every organization.",
+        "operationId": "auth_my_shifts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MyShift"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -4611,6 +4776,39 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ObservabilitySettings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/on-call": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Who is on call now in each of the organization's schedules.",
+        "operationId": "alerting_on_call_now",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OnCallNow"
+                  }
                 }
               }
             }
@@ -13346,6 +13544,384 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/schedules": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "The organization's schedules, each with who is on call now and next.",
+        "operationId": "alerting_list_schedules",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "description": "The deleted schedules that can still be restored, instead of the rest.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Schedule"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_create_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/schedules/{id}": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_get_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Renames the schedule and replaces its layers from now on; its time zone\nstays.",
+        "operationId": "alerting_update_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Refused while an escalation policy pages the schedule; otherwise it is\ndeleted softly, restorable for 30 days.",
+        "operationId": "alerting_delete_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/schedules/{id}/overrides": {
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Puts someone on call over every layer for a while. Admins put anyone;\na member in the schedule's rotations may put themselves, taking cover.",
+        "operationId": "alerting_create_override",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/schedules/{id}/overrides/{override_id}": {
+      "delete": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Removes an override: an admin's, or the person's own.",
+        "operationId": "alerting_delete_override",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "override_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/schedules/{id}/restore": {
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "operationId": "alerting_restore_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/schedules/{id}/shifts": {
+      "get": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "The schedule's shifts over a span of up to 62 days: each layer's, the\noverrides, and who is on call as the result.",
+        "operationId": "alerting_shifts",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shifts"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/scim-tokens": {
       "get": {
         "tags": [
@@ -15798,6 +16374,34 @@
           }
         }
       },
+      "Browser": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "BrowserBuild": {
         "type": "object",
         "description": "A browser and the version it reported when launched.",
@@ -16158,6 +16762,41 @@
               "type": "string"
             },
             "description": "The hosts the cookies or responses belong to, at most ten."
+          }
+        }
+      },
+      "BrowserInput": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "keys"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "The push service's URL for this browser, from `PushSubscription`."
+          },
+          "keys": {
+            "$ref": "#/components/schemas/BrowserKeys"
+          },
+          "label": {
+            "type": "string",
+            "description": "What the person calls it: \"Chrome on a Mac\"."
+          }
+        }
+      },
+      "BrowserKeys": {
+        "type": "object",
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "properties": {
+          "p256dh": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
           }
         }
       },
@@ -16545,6 +17184,18 @@
               "format": "uuid"
             },
             "description": "`run`: the queued jobs."
+          }
+        }
+      },
+      "CalendarFeed": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "A calendar app subscribes to it; shown this once, and a new one\nreplaces it."
           }
         }
       },
@@ -20947,6 +21598,23 @@
           }
         }
       },
+      "Gap": {
+        "type": "object",
+        "required": [
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Geolocation": {
         "type": "object",
         "required": [
@@ -21176,6 +21844,30 @@
           "overdueSince": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "Hours": {
+        "type": "object",
+        "description": "One weekly window a layer is on call in: `day` 0 is Monday; `to` before\n`from` runs past midnight.",
+        "required": [
+          "day",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "day": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "from": {
+            "type": "string",
+            "description": "`HH:MM`, local."
+          },
+          "to": {
+            "type": "string",
+            "description": "`HH:MM`, local."
           }
         }
       },
@@ -22297,6 +22989,109 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "LayerDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "startsAt",
+          "shiftMinutes",
+          "hours",
+          "members"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "shiftMinutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hours": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Hours"
+            }
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            }
+          }
+        }
+      },
+      "LayerInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "startsAt",
+          "shiftMinutes",
+          "members"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The first handoff; shifts follow every `shiftMinutes` from it."
+          },
+          "shiftMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "60 minutes to 4 weeks.",
+            "minimum": 0
+          },
+          "hours": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Hours"
+            },
+            "description": "The weekly windows it is on call in; every hour when empty."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Members of the organization in the order they take turns."
+          }
+        }
+      },
+      "LayerShifts": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "shifts"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shifts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Shift"
+            }
           }
         }
       },
@@ -23843,6 +24638,64 @@
           }
         }
       },
+      "MyPaging": {
+        "type": "object",
+        "required": [
+          "rules",
+          "browsers",
+          "pushKey",
+          "email"
+        ],
+        "properties": {
+          "rules": {
+            "$ref": "#/components/schemas/Rules",
+            "description": "With none of its own for an urgency, a person is emailed at once."
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Browser"
+            }
+          },
+          "pushKey": {
+            "type": "string",
+            "description": "The server's key, for a browser's `applicationServerKey`."
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "MyShift": {
+        "type": "object",
+        "required": [
+          "orgSlug",
+          "scheduleId",
+          "scheduleName",
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "orgSlug": {
+            "type": "string"
+          },
+          "scheduleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scheduleName": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Network": {
         "type": "object",
         "description": "The network a browser check's page is throttled to: a preset, or added\nlatency and bandwidth caps.",
@@ -24179,6 +25032,55 @@
           }
         }
       },
+      "OnCall": {
+        "type": "object",
+        "required": [
+          "userId",
+          "name",
+          "until"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the shift ends, or the next handoff."
+          }
+        }
+      },
+      "OnCallNow": {
+        "type": "object",
+        "required": [
+          "scheduleId",
+          "scheduleName"
+        ],
+        "properties": {
+          "scheduleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scheduleName": {
+            "type": "string"
+          },
+          "onCall": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnCall",
+                "description": "Null in a gap."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "OrgAction": {
         "type": "string",
         "description": "Something a caller may do across the organization.",
@@ -24399,6 +25301,65 @@
           "connections": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "OverrideDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "userId",
+          "name",
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OverrideInput": {
+        "type": "object",
+        "required": [
+          "userId",
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -25641,6 +26602,22 @@
           "screen-wake-lock"
         ]
       },
+      "Person": {
+        "type": "object",
+        "required": [
+          "userId",
+          "name"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PersonAccess": {
         "type": "object",
         "required": [
@@ -26724,6 +27701,27 @@
           "generatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PushTest": {
+        "type": "object",
+        "required": [
+          "delivered",
+          "failed"
+        ],
+        "properties": {
+          "delivered": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What each browser that did not take it answered."
           }
         }
       },
@@ -28034,6 +29032,48 @@
           }
         }
       },
+      "Rule": {
+        "type": "object",
+        "required": [
+          "method",
+          "afterMinutes"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "`email` or `push`."
+          },
+          "afterMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 to 60.",
+            "minimum": 0
+          }
+        }
+      },
+      "Rules": {
+        "type": "object",
+        "required": [
+          "urgent",
+          "notUrgent"
+        ],
+        "properties": {
+          "urgent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "description": "Critical and major incidents."
+          },
+          "notUrgent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "description": "Minor incidents."
+          }
+        }
+      },
       "Run": {
         "allOf": [
           {
@@ -29137,6 +30177,141 @@
           }
         }
       },
+      "Schedule": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "timeZone",
+          "gap",
+          "policies",
+          "can"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "IANA name; fixed when the schedule is made."
+          },
+          "onCall": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnCall",
+                "description": "Who is on call now; null in a gap."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnCall",
+                "description": "Who takes over next, and when."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gap": {
+            "type": "boolean",
+            "description": "Whether nobody is on call at some moment of the next 7 days."
+          },
+          "policies": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many escalation policies page it."
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            }
+          }
+        }
+      },
+      "ScheduleDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Schedule"
+          },
+          {
+            "type": "object",
+            "required": [
+              "layers",
+              "overrides",
+              "usedBy",
+              "mayCover"
+            ],
+            "properties": {
+              "layers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LayerDetail"
+                },
+                "description": "In order: a later layer wins where both have someone."
+              },
+              "overrides": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OverrideDetail"
+                },
+                "description": "Those not over yet, soonest first."
+              },
+              "usedBy": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UsingPolicy"
+                }
+              },
+              "mayCover": {
+                "type": "boolean",
+                "description": "Whether the caller may take cover in it: they are in its rotations."
+              }
+            }
+          }
+        ]
+      },
+      "ScheduleInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "layers"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only when made; UTC unless given."
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerInput"
+            }
+          }
+        }
+      },
       "ScimToken": {
         "type": "object",
         "required": [
@@ -29663,6 +30838,74 @@
           "major",
           "minor"
         ]
+      },
+      "Shift": {
+        "type": "object",
+        "required": [
+          "startsAt",
+          "endsAt",
+          "userId"
+        ],
+        "properties": {
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "Shifts": {
+        "type": "object",
+        "required": [
+          "layers",
+          "overrides",
+          "onCall",
+          "gaps",
+          "people"
+        ],
+        "properties": {
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerShifts"
+            },
+            "description": "Each layer in effect over the span, in order."
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Shift"
+            },
+            "description": "The overrides over the span."
+          },
+          "onCall": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Shift"
+            },
+            "description": "Who is on call: the result of the layers and overrides."
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Gap"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "description": "Everyone named in the shifts."
+          }
+        }
       },
       "SignupRequest": {
         "type": "object",
@@ -31182,6 +32425,34 @@
                 "type": "string",
                 "format": "uuid",
                 "description": "One of the organization's channels."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Whoever is on call in one of the organization's schedules then.",
+            "required": [
+              "schedule"
+            ],
+            "properties": {
+              "schedule": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Whoever is on call in one of the organization's schedules then."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A member of the organization, by their user id.",
+            "required": [
+              "member"
+            ],
+            "properties": {
+              "member": {
+                "type": "string",
+                "format": "uuid",
+                "description": "A member of the organization, by their user id."
               }
             }
           }

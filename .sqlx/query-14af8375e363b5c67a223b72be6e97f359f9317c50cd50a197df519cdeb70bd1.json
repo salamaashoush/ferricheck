@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT t.user_id AS \"user_id!\" FROM escalation_runs e\n       JOIN escalation_recipients t ON t.run_id = e.id AND t.user_id IS NOT NULL\n       WHERE e.incident_id = $1 AND e.plan->'events' ? $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "escalation_recipients",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "14af8375e363b5c67a223b72be6e97f359f9317c50cd50a197df519cdeb70bd1"
+}

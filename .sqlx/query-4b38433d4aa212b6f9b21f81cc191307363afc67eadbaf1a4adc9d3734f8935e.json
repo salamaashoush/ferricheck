@@ -1,0 +1,118 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.position, l.starts_at, l.shift_minutes, l.effective_from, l.effective_to,\n              jsonb_array_length(l.hours) > 0 AS \"restricted!\",\n              coalesce((SELECT array_agg(m.user_id ORDER BY m.position) FROM on_call_layer_members m\n                        WHERE m.layer_id = l.id), '{}') AS \"members!\",\n              coalesce((SELECT array_agg(w.start ORDER BY w.start) FROM layer_hours(l, s.time_zone, $2, $3) w), '{}')\n                AS \"window_starts!\",\n              coalesce((SELECT array_agg(w.finish ORDER BY w.start) FROM layer_hours(l, s.time_zone, $2, $3) w), '{}')\n                AS \"window_ends!\"\n       FROM on_call_layers l JOIN on_call_schedules s ON s.id = l.schedule_id\n       WHERE l.schedule_id = $1 AND l.effective_from < $3 AND (l.effective_to IS NULL OR l.effective_to > $2)\n       ORDER BY l.position, l.effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "position",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "shift_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "shift_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "effective_to",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "on_call_layers",
+            "name": "effective_to"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "restricted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "members!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "window_starts!",
+        "type_info": "TimestamptzArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "window_ends!",
+        "type_info": "TimestamptzArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4b38433d4aa212b6f9b21f81cc191307363afc67eadbaf1a4adc9d3734f8935e"
+}

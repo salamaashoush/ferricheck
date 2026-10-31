@@ -103,7 +103,7 @@ const EXCERPT: usize = 500;
 
 /// Sends the request and reads what came back. Redirects count as
 /// failures: the client never follows them.
-async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
+pub(crate) async fn send(request: reqwest::RequestBuilder) -> Result<Receipt, Failure> {
   let started = Instant::now();
   let response = request
     .send()

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name FROM alert_channels WHERE id = ANY($1) ORDER BY lower(name)",
+  "query": "SELECT name FROM users WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "alert_channels",
+            "table": "users",
             "name": "name"
           }
         }
@@ -17,12 +17,12 @@
     ],
     "parameters": {
       "Left": [
-        "UuidArray"
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "a74c4784066af1582e634aaf37aebdd84fa0b4e3be2ea650867107615f4d0200"
+  "hash": "0271cee4bc0f087f54029fe355b390aaa93326981d2d1b00d1188a637f1cc24b"
 }

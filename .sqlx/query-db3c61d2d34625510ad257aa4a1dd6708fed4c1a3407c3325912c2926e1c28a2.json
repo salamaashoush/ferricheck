@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.name, p.created_at, p.repeat_count, p.repeat_after_minutes, p.ack_timeout_minutes,\n              (SELECT count(*) FROM alert_routes r WHERE r.policy_id = p.id) AS \"routes!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                          'delayMinutes', s.delay_minutes,\n                          'targets', (SELECT coalesce(jsonb_agg(jsonb_build_object('channel', t.channel_id) ORDER BY t.ordinal), '[]')\n                                      FROM escalation_targets t WHERE t.policy_id = s.policy_id AND t.position = s.position))\n                          ORDER BY s.position)\n                        FROM escalation_steps s WHERE s.policy_id = p.id), '[]') AS \"steps!\"\n       FROM escalation_policies p\n       WHERE p.org_id = $1 AND ($2::uuid IS NULL OR p.id = $2)\n       ORDER BY lower(p.name), p.id",
+  "query": "SELECT p.id, p.name, p.created_at, p.repeat_count, p.repeat_after_minutes, p.ack_timeout_minutes,\n              (SELECT count(*) FROM alert_routes r WHERE r.policy_id = p.id) AS \"routes!\",\n              coalesce((SELECT jsonb_agg(jsonb_build_object(\n                          'delayMinutes', s.delay_minutes,\n                          'targets', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(\n                                        'channel', t.channel_id, 'schedule', t.schedule_id, 'member', t.user_id))\n                                      ORDER BY t.ordinal), '[]')\n                                      FROM escalation_targets t WHERE t.policy_id = s.policy_id AND t.position = s.position))\n                          ORDER BY s.position)\n                        FROM escalation_steps s WHERE s.policy_id = p.id), '[]') AS \"steps!\"\n       FROM escalation_policies p\n       WHERE p.org_id = $1 AND ($2::uuid IS NULL OR p.id = $2)\n       ORDER BY lower(p.name), p.id",
   "describe": {
     "columns": [
       {
@@ -99,5 +99,5 @@
       null
     ]
   },
-  "hash": "fe099f7b907b472c987a495e07bf804aefde42c4ae82f75ad55c0094cbbf95c3"
+  "hash": "db3c61d2d34625510ad257aa4a1dd6708fed4c1a3407c3325912c2926e1c28a2"
 }

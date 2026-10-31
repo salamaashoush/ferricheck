@@ -1468,6 +1468,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "object_store",
  "openidconnect",
+ "p256",
  "parking_lot",
  "qrcode",
  "rand 0.10.3",

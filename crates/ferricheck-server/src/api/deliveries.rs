@@ -124,7 +124,8 @@ pub(crate) async fn page(
                 d.project_slug AS "project_slug?", d.replay_of AS "replay_of?", d.created_at AS "created_at!",
                 d.sent_at AS "sent_at?"
          FROM (
-           SELECT n.id, n.channel_id, coalesce(c.name, 'Owners and admins') AS destination, n.kind, n.event,
+           SELECT n.id, n.channel_id,
+                  coalesce(c.name, u.name || ' by ' || n.method, 'Owners and admins') AS destination, n.kind, n.event,
                   CASE WHEN n.status = 'pending' AND n.attempts = 0 THEN 'queued'
                        WHEN n.status = 'pending' THEN 'retrying'
                        WHEN n.status = 'sent' THEN 'delivered' ELSE n.status END AS status,
@@ -133,6 +134,7 @@ pub(crate) async fn page(
                   n.sent_at, p.id AS project_id
            FROM notifications n
            LEFT JOIN alert_channels c ON c.id = n.channel_id
+           LEFT JOIN users u ON u.id = n.user_id
            LEFT JOIN incidents i ON i.id = n.incident_id
            LEFT JOIN projects p ON p.id = coalesce(i.project_id,
              (SELECT pr.id FROM projects pr WHERE pr.org_id = n.org_id

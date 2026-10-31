@@ -916,6 +916,175 @@ async fn an_acknowledgement_that_times_out_pages_again(pool: PgPool) {
   incident_post(&setup, incident, "acknowledge").await;
 }
 
+/// Every page to a person as their email, the method, the event and the
+/// status, oldest first.
+async fn pages(setup: &Setup) -> Vec<(String, String, String, String)> {
+  sqlx::query_as(
+    "SELECT u.email::text, n.method, n.event, n.status FROM notifications n JOIN users u ON u.id = n.user_id
+     WHERE n.org_id = $1 ORDER BY n.id",
+  )
+  .bind(setup.org)
+  .fetch_all(&setup.app.state.db)
+  .await
+  .unwrap()
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_policy_pages_whoever_is_on_call_the_way_they_asked(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  let org = |rest: &str| format!("/api/v1/orgs/{}/{rest}", setup.slug);
+  let started = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+  let later = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+  let on_call = setup
+    .app
+    .post(
+      &org("schedules"),
+      &setup.cookie,
+      json!({ "name": "Payments primary", "layers": [
+        { "name": "Weekly", "startsAt": started, "shiftMinutes": 10080, "members": [me] }] }),
+    )
+    .await;
+  assert_eq!(on_call.status, StatusCode::CREATED, "{}", on_call.body);
+  let empty = setup
+    .app
+    .post(
+      &org("schedules"),
+      &setup.cookie,
+      json!({ "name": "Nobody yet", "layers": [
+        { "name": "Weekly", "startsAt": later, "shiftMinutes": 10080, "members": [me] }] }),
+    )
+    .await;
+  assert_eq!(empty.status, StatusCode::CREATED, "{}", empty.body);
+  let rules = setup
+    .app
+    .request(
+      axum::http::Method::PUT,
+      "/api/v1/me/paging/rules",
+      Some(&setup.cookie),
+      Some(
+        json!({ "urgent": [{ "method": "email", "afterMinutes": 0 }, { "method": "email", "afterMinutes": 5 }],
+                   "notUrgent": [{ "method": "email", "afterMinutes": 30 }] }),
+      ),
+    )
+    .await;
+  assert_eq!(rules.status, StatusCode::OK, "{}", rules.body);
+  let policy = setup
+    .app
+    .post(
+      &org("escalation-policies"),
+      &setup.cookie,
+      json!({ "name": "Payments", "steps": [
+        { "delayMinutes": 0, "targets": [{ "schedule": on_call.body["id"] }, { "schedule": empty.body["id"] }] },
+        { "delayMinutes": 10, "targets": [{ "member": me }] },
+      ] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  route(
+    &setup,
+    json!({ "policyId": policy.body["id"], "events": ["opened", "acknowledged", "resolved"] }),
+  )
+  .await;
+
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  let page = |event: &str, status: &str| {
+    (
+      "salama@example.com".to_owned(),
+      "email".to_owned(),
+      event.to_owned(),
+      status.to_owned(),
+    )
+  };
+  assert_eq!(
+    pages(&setup).await,
+    vec![page("opened", "pending")],
+    "a rule repeating one way keeps the soonest, and whoever is on call is paged"
+  );
+  let detail = setup
+    .app
+    .get(
+      &format!("/api/v1/orgs/{}/projects/web/incidents/{incident}", setup.slug),
+      &setup.cookie,
+    )
+    .await;
+  assert!(
+    detail.body["events"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|event| event["kind"] == "page_failed" && event["body"] == "Nobody was on call in Nobody yet"),
+    "a schedule with nobody on call is said so: {}",
+    detail.body["events"]
+  );
+
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    pages(&setup).await,
+    vec![page("opened", "pending"), page("reminder", "pending")],
+    "the second step pages the member, who the first already reached, so it reminds them"
+  );
+  incident_post(&setup, incident, "resolve").await;
+  assert_eq!(
+    pages(&setup).await[2..],
+    [page("resolved", "pending")],
+    "someone paged twice by one run hears it is over once"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn a_page_waiting_on_its_delay_is_not_sent_once_acknowledged(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'salama@example.com'")
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  let rules = setup
+    .app
+    .request(
+      axum::http::Method::PUT,
+      "/api/v1/me/paging/rules",
+      Some(&setup.cookie),
+      Some(json!({ "urgent": [{ "method": "email", "afterMinutes": 5 }],
+                   "notUrgent": [{ "method": "email", "afterMinutes": 0 }] })),
+    )
+    .await;
+  assert_eq!(rules.status, StatusCode::OK, "{}", rules.body);
+  let policy = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Me", "steps": [{ "delayMinutes": 0, "targets": [{ "member": me }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  route(
+    &setup,
+    json!({ "policyId": policy.body["id"], "events": ["opened", "acknowledged"] }),
+  )
+  .await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  incident_post(&setup, incident, "acknowledge").await;
+  let statuses: Vec<(String, String)> = pages(&setup)
+    .await
+    .into_iter()
+    .map(|(_, _, event, status)| (event, status))
+    .collect();
+  assert_eq!(
+    statuses,
+    vec![
+      ("opened".to_owned(), "not_sent".to_owned()),
+      ("acknowledged".to_owned(), "pending".to_owned())
+    ],
+    "the page five minutes in is withdrawn, and the news goes out at once"
+  );
+}
+
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn severities_choose_the_route_and_the_fallback_takes_the_rest(pool: PgPool) {
   let setup = setup(pool, json!({ "severity": "minor" })).await;

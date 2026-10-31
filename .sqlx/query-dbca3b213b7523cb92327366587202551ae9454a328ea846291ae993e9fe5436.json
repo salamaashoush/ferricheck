@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE notifications SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1\n       WHERE id IN (\n         SELECT n.id FROM notifications n\n         WHERE n.status = 'pending' AND n.next_attempt_at <= now()\n           AND NOT EXISTS (SELECT 1 FROM notifications e\n                           WHERE e.channel_id = n.channel_id AND e.incident_id = n.incident_id\n                             AND e.status = 'pending' AND e.id < n.id)\n         ORDER BY n.next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, channel_id, incident_id, event, payload, attempts,\n                 coalesce(replay_of, id) AS \"message_id!\", created_at",
+  "query": "UPDATE notifications SET next_attempt_at = now() + interval '2 minutes', attempts = attempts + 1\n       WHERE id IN (\n         SELECT n.id FROM notifications n\n         WHERE n.status = 'pending' AND n.next_attempt_at <= now()\n           AND NOT EXISTS (SELECT 1 FROM notifications e\n                           WHERE e.channel_id = n.channel_id AND e.incident_id = n.incident_id\n                             AND e.status = 'pending' AND e.id < n.id)\n         ORDER BY n.next_attempt_at LIMIT $1 FOR UPDATE SKIP LOCKED\n       )\n       RETURNING id, org_id, channel_id, incident_id, user_id, method, event, payload, attempts,\n                 coalesce(replay_of, id) AS \"message_id!\", created_at",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,28 @@
       },
       {
         "ordinal": 4,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "method",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notifications",
+            "name": "method"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "event",
         "type_info": "Text",
         "origin": {
@@ -59,7 +81,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 7,
         "name": "payload",
         "type_info": "Jsonb",
         "origin": {
@@ -70,7 +92,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "attempts",
         "type_info": "Int2",
         "origin": {
@@ -81,13 +103,13 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "message_id!",
         "type_info": "Uuid",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -108,6 +130,8 @@
       false,
       true,
       true,
+      true,
+      true,
       false,
       false,
       false,
@@ -115,5 +139,5 @@
       false
     ]
   },
-  "hash": "b8d0c738511f43d150a34306935287b398f5f65ef4d6e414466feadb0b474231"
+  "hash": "dbca3b213b7523cb92327366587202551ae9454a328ea846291ae993e9fe5436"
 }

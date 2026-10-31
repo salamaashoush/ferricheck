@@ -39,11 +39,13 @@ pub mod observability;
 pub mod orgs;
 pub mod owner;
 pub mod paging;
+pub mod paging_me;
 pub mod ping;
 pub mod projects;
 pub mod reports;
 pub mod runner;
 pub mod runs;
+pub mod schedules;
 pub mod scim;
 pub mod secrets;
 pub mod sessions;
@@ -167,6 +169,8 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(channels::router())
     .merge(deliveries::router())
     .merge(paging::router())
+    .merge(paging_me::router())
+    .merge(schedules::router())
     .merge(alert_routes::router())
     .merge(escalation::router())
     .merge(maintenance::router())
@@ -265,6 +269,7 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
     .merge(authorize::router())
     .merge(runner::router())
     .merge(ping::router())
+    .merge(schedules::calendar_router())
     .merge(trace_viewer::router())
     .merge(health::router(metrics))
     .layer(

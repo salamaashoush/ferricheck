@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE on_call_schedules SET deleted_at = NULL, deleted_by = NULL\n     WHERE id = $1 AND org_id = $2 AND deleted_at IS NOT NULL RETURNING name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "on_call_schedules",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2a05efdee8fcfcdde50b63002080c9ea34907bbd45c03048289d79bf4e5fcdf2"
+}

@@ -33,6 +33,7 @@ object_store.workspace = true
 openidconnect.workspace = true
 parking_lot.workspace = true
 qrcode.workspace = true
+p256.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true

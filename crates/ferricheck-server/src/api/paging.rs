@@ -86,21 +86,37 @@ async fn paging(
       .and_then(|step| plan.steps.get(step))
       .map(|step| step.targets.clone())
       .unwrap_or_default();
-    let channels: Vec<Uuid> = targets
-      .iter()
-      .filter_map(|target| match target {
-        PlanTarget::Channel(id) => Some(*id),
-        PlanTarget::Admins => None,
-      })
-      .collect();
-    let mut next = sqlx::query_scalar!(
-      "SELECT name FROM alert_channels WHERE id = ANY($1) ORDER BY lower(name)",
-      &channels
-    )
-    .fetch_all(&state.db)
-    .await?;
-    if targets.contains(&PlanTarget::Admins) {
-      next.push("Owners and admins".to_owned());
+    let mut next = Vec::new();
+    let mut conn = state.db.acquire().await?;
+    for target in targets {
+      let name = match target {
+        PlanTarget::Channel(id) => {
+          sqlx::query_scalar!("SELECT name FROM alert_channels WHERE id = $1", id)
+            .fetch_optional(&mut *conn)
+            .await?
+        },
+        PlanTarget::Member(id) => {
+          sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", id)
+            .fetch_optional(&mut *conn)
+            .await?
+        },
+        PlanTarget::Schedule(id) => {
+          let schedule = sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or_default();
+          let at = row.due_at.unwrap_or_else(chrono::Utc::now);
+          match crate::oncall::on_call_at(&mut conn, id, at).await? {
+            Some(user) => sqlx::query_scalar!("SELECT name FROM users WHERE id = $1", user)
+              .fetch_optional(&mut *conn)
+              .await?
+              .map(|person| format!("{person} ({schedule})")),
+            None => Some(format!("nobody on call in {schedule}")),
+          }
+        },
+        PlanTarget::Admins => Some("Owners and admins".to_owned()),
+      };
+      next.extend(name);
     }
     runs.push(PagingRun {
       id: row.id,

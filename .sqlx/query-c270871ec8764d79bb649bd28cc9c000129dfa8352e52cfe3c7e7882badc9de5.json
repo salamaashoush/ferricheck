@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT urgency, method, after_minutes FROM notification_rules WHERE user_id = $1 ORDER BY after_minutes, method",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "urgency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notification_rules",
+            "name": "urgency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "method",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notification_rules",
+            "name": "method"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "after_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notification_rules",
+            "name": "after_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c270871ec8764d79bb649bd28cc9c000129dfa8352e52cfe3c7e7882badc9de5"
+}

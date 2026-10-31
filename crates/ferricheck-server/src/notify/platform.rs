@@ -18,6 +18,9 @@ pub const OUTDATED: &str = "runner.outdated";
 pub const TUNNEL_OFFLINE: &str = "tunnel.offline";
 pub const TUNNEL_RECOVERED: &str = "tunnel.recovered";
 pub const CHANNEL_FAILING: &str = "channel.failing";
+/// Someone in a schedule's rotations left the organization; queued by the
+/// database as the membership goes.
+pub const SCHEDULE_LEFT: &str = "schedule.left";
 
 /// What a platform alert is about.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +39,11 @@ pub enum Subject {
   },
   /// A channel whose deliveries started failing.
   Channel {
+    id: Uuid,
+    name: String,
+  },
+  /// A schedule someone in its rotations left.
+  Schedule {
     id: Uuid,
     name: String,
   },
@@ -69,7 +77,7 @@ pub async fn enqueue(
   let payload = serde_json::to_value(alert)?;
   let project = match &alert.subject {
     Subject::Tunnel { project, .. } => Some(project.as_str()),
-    Subject::Location { .. } | Subject::Channel { .. } => None,
+    Subject::Location { .. } | Subject::Channel { .. } | Subject::Schedule { .. } => None,
   };
   let announced = if matches!(event, RECOVERED | TUNNEL_RECOVERED) {
     "resolved"
@@ -178,7 +186,7 @@ pub async fn message(
   let (project, location, tunnel) = match alert.subject {
     Subject::Location { name, .. } => (None, Some(name), None),
     Subject::Tunnel { name, project_name, .. } => (Some(project_name), None, Some(name)),
-    Subject::Channel { .. } => (None, None, None),
+    Subject::Channel { .. } | Subject::Schedule { .. } => (None, None, None),
   };
   Ok(Message {
     event: event.to_owned(),
@@ -207,6 +215,7 @@ fn page(org: &str, subject: &Subject) -> String {
     Subject::Location { id, .. } => format!("/{org}/locations/{id}"),
     Subject::Tunnel { id, project, .. } => format!("/{org}/{project}/tunnels/{id}"),
     Subject::Channel { id, .. } => format!("/{org}/alerts/channels/{id}"),
+    Subject::Schedule { id, .. } => format!("/{org}/alerts/on-call/{id}"),
   }
 }
 

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM on_call_layers WHERE schedule_id = $1 AND effective_from >= now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c819b68451f7261c4a9b2928c182211a7cb3c154d19b26c0380aba341a28a2bb"
+}

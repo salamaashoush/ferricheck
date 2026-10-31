@@ -13,6 +13,9 @@ const NONCE_LEN: usize = 12;
 #[derive(Clone)]
 pub struct Crypto {
   cipher: Aes256Gcm,
+  /// Keys the server derives from its secret rather than storing: the web
+  /// push signing key, the same on every replica and across restarts.
+  derived: [u8; 32],
 }
 
 impl std::fmt::Debug for Crypto {
@@ -28,7 +31,19 @@ impl Crypto {
       .context("FERRICHECK_SECRET_KEY is not base64")?;
     let cipher =
       Aes256Gcm::new_from_slice(&bytes).map_err(|_| anyhow!("FERRICHECK_SECRET_KEY must decode to 32 bytes"))?;
-    Ok(Self { cipher })
+    let derived = <hmac::Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&bytes)
+      .map_err(|_| anyhow!("FERRICHECK_SECRET_KEY must decode to 32 bytes"))?;
+    let derived = hmac::Mac::chain_update(derived, b"ferricheck web push signing key");
+    Ok(Self {
+      cipher,
+      derived: hmac::Mac::finalize(derived).into_bytes().into(),
+    })
+  }
+
+  /// The web push (VAPID) signing key's 32 secret bytes.
+  #[must_use]
+  pub fn vapid_secret(&self) -> [u8; 32] {
+    self.derived
   }
 
   /// `nonce || ciphertext`.

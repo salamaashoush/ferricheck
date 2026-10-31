@@ -175,6 +175,18 @@ pub struct ListOrgIncidents {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateOverride {
+  /// The schedule, by its name or id from `who_is_on_call`.
+  pub schedule: String,
+  /// Who goes on call: someone in the schedule's rotations, by name.
+  pub member: String,
+  /// RFC 3339.
+  pub starts_at: String,
+  /// RFC 3339; after `starts_at`.
+  pub ends_at: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListDeliveries {
   /// Only these projects' deliveries, by slug from `list_projects`; omit
   /// for every project the credentials reach and alerts about none.
@@ -1108,6 +1120,17 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
   ),
   ("list_org_incidents", Method::GET, "/api/v1/orgs/{org}/incidents"),
   ("list_channels", Method::GET, "/api/v1/orgs/{org}/channels"),
+  (
+    "list_escalation_policies",
+    Method::GET,
+    "/api/v1/orgs/{org}/escalation-policies",
+  ),
+  ("who_is_on_call", Method::GET, "/api/v1/orgs/{org}/schedules"),
+  (
+    "create_override",
+    Method::POST,
+    "/api/v1/orgs/{org}/schedules/{id}/overrides",
+  ),
   ("list_deliveries", Method::GET, "/api/v1/orgs/{org}/deliveries"),
   (
     "get_incident_paging",
@@ -2737,6 +2760,109 @@ impl Mcp {
           .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/channels"), None)
           .await?;
         Ok(items(channels))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "The organization's escalation policies: each one's steps (minutes after the step before, and the channels, schedules and members each pages), how many times it repeats while nobody acknowledges, its acknowledgement timeout, and how many routes send to it.",
+    output_schema = output_items("EscalationPolicy"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_escalation_policies(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let policies = self
+          .call(
+            &parts,
+            Method::GET,
+            &format!("/api/v1/orgs/{org}/escalation-policies"),
+            None,
+          )
+          .await?;
+        Ok(items(policies))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Who is on call: each of the organization's on-call schedules with whoever is on call now and until when, who takes over next, and whether the week ahead has a gap with nobody on call.",
+    output_schema = output_items("Schedule"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn who_is_on_call(&self, Extension(parts): Extension<http::request::Parts>) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let schedules = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/schedules"), None)
+          .await?;
+        Ok(items(schedules))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Put someone on call in a schedule for a while, over every layer: to take cover for a shift, or hand one over. A member in the schedule's rotations may put themselves; admins may put anyone.",
+    output_schema = output("ScheduleDetail"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+  )]
+  async fn create_override(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<CreateOverride>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let schedules = self
+          .call(&parts, Method::GET, &format!("/api/v1/orgs/{org}/schedules"), None)
+          .await?;
+        let schedule = schedules
+          .as_array()
+          .into_iter()
+          .flatten()
+          .find(|s| s["id"] == p.schedule.as_str() || s["name"] == p.schedule.as_str())
+          .and_then(|s| s["id"].as_str().map(str::to_owned))
+          .ok_or_else(|| Failure {
+            field: Some("schedule".to_owned()),
+            ..Failure::new("invalid", format!("no schedule is named {}", p.schedule))
+          })?;
+        let detail = self
+          .call(
+            &parts,
+            Method::GET,
+            &format!("/api/v1/orgs/{org}/schedules/{schedule}"),
+            None,
+          )
+          .await?;
+        let wanted = p.member.trim().to_lowercase();
+        let user = detail["layers"]
+          .as_array()
+          .into_iter()
+          .flatten()
+          .flat_map(|layer| layer["members"].as_array().into_iter().flatten())
+          .find(|m| m["name"].as_str().is_some_and(|name| name.to_lowercase() == wanted))
+          .map(|m| m["userId"].clone())
+          .ok_or_else(|| Failure {
+            field: Some("member".to_owned()),
+            ..Failure::new(
+              "invalid",
+              format!("nobody named {} is in the schedule's rotations", p.member),
+            )
+          })?;
+        self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("/api/v1/orgs/{org}/schedules/{schedule}/overrides"),
+            Some(json!({ "userId": user, "startsAt": p.starts_at, "endsAt": p.ends_at })),
+          )
+          .await
       }
       .await,
     )

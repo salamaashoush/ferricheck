@@ -36,8 +36,8 @@ pub enum Scope {
   /// Open, acknowledge, resolve and comment on incidents; diagnose runs.
   #[serde(rename = "incidents:write")]
   IncidentsWrite,
-  /// Channels, alert routes, escalation policies, maintenance windows and
-  /// the delivery log.
+  /// Channels, alert routes, escalation policies, on-call schedules,
+  /// maintenance windows and the delivery log.
   #[serde(rename = "alerting:read")]
   AlertingRead,
   #[serde(rename = "alerting:write")]
@@ -288,7 +288,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     ["projects"] | ["locations" | "runners", ..] => pick(ChecksRead, Admin),
     ["secrets" | "variables", ..] => pick(ChecksRead, SecretsWrite),
     [
-      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "deliveries",
+      "channels" | "alert-routes" | "escalation-policies" | "maintenance" | "deliveries" | "schedules" | "on-call",
       ..,
     ] => pick(AlertingRead, AlertingWrite),
     ["status-pages" | "notices", ..] => pick(StatusPagesRead, StatusPagesWrite),

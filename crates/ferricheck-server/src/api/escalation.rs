@@ -35,6 +35,10 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub enum Target {
   /// One of the organization's channels.
   Channel(Uuid),
+  /// Whoever is on call in one of the organization's schedules then.
+  Schedule(Uuid),
+  /// A member of the organization, by their user id.
+  Member(Uuid),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -89,7 +93,9 @@ where
               (SELECT count(*) FROM alert_routes r WHERE r.policy_id = p.id) AS "routes!",
               coalesce((SELECT jsonb_agg(jsonb_build_object(
                           'delayMinutes', s.delay_minutes,
-                          'targets', (SELECT coalesce(jsonb_agg(jsonb_build_object('channel', t.channel_id) ORDER BY t.ordinal), '[]')
+                          'targets', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                                        'channel', t.channel_id, 'schedule', t.schedule_id, 'member', t.user_id))
+                                      ORDER BY t.ordinal), '[]')
                                       FROM escalation_targets t WHERE t.policy_id = s.policy_id AND t.position = s.position))
                           ORDER BY s.position)
                         FROM escalation_steps s WHERE s.policy_id = p.id), '[]') AS "steps!"
@@ -204,22 +210,30 @@ async fn validate(state: &AppState, org: Uuid, input: EscalationPolicyInput) -> 
         format!("between 1 and {MAX_TARGETS} to page"),
       ));
     }
-    let channels: Vec<Uuid> = step
-      .targets
-      .iter()
-      .map(|target| match target {
-        Target::Channel(id) => *id,
-      })
-      .collect();
-    let owned = sqlx::query_scalar!(
-      r#"SELECT count(*) AS "n!" FROM alert_channels WHERE id = ANY($1) AND org_id = $2 AND deleted_at IS NULL"#,
+    let ids = |pick: fn(&Target) -> Option<Uuid>| step.targets.iter().filter_map(pick).collect::<Vec<Uuid>>();
+    let channels = ids(|t| if let Target::Channel(id) = t { Some(*id) } else { None });
+    let schedules = ids(|t| if let Target::Schedule(id) = t { Some(*id) } else { None });
+    let members = ids(|t| if let Target::Member(id) = t { Some(*id) } else { None });
+    let known = sqlx::query!(
+      r#"SELECT (SELECT count(*) FROM alert_channels WHERE id = ANY($1) AND org_id = $4 AND deleted_at IS NULL) AS "channels!",
+                (SELECT count(*) FROM on_call_schedules WHERE id = ANY($2) AND org_id = $4 AND deleted_at IS NULL) AS "schedules!",
+                (SELECT count(*) FROM memberships WHERE user_id = ANY($3) AND org_id = $4) AS "members!""#,
       &channels,
+      &schedules,
+      &members,
       org,
     )
     .fetch_one(&state.db)
     .await?;
-    if usize::try_from(owned).unwrap_or(0) != channels.len() {
-      return Err(ApiError::invalid(format!("steps.{index}.targets"), "unknown channel"));
+    let field = format!("steps.{index}.targets");
+    if usize::try_from(known.channels).unwrap_or(0) != channels.len() {
+      return Err(ApiError::invalid(field, "unknown channel"));
+    }
+    if usize::try_from(known.schedules).unwrap_or(0) != schedules.len() {
+      return Err(ApiError::invalid(field, "unknown schedule"));
+    }
+    if usize::try_from(known.members).unwrap_or(0) != members.len() {
+      return Err(ApiError::invalid(field, "not a member of the organization"));
     }
   }
   if input.repeat > MAX_REPEAT {
@@ -263,14 +277,21 @@ async fn write_steps(
     .execute(&mut **tx)
     .await?;
     for (ordinal, target) in step.targets.iter().enumerate() {
-      let Target::Channel(channel) = target;
+      let (channel, schedule, member) = match *target {
+        Target::Channel(id) => (Some(id), None, None),
+        Target::Schedule(id) => (None, Some(id), None),
+        Target::Member(id) => (None, None, Some(id)),
+      };
       sqlx::query!(
-        "INSERT INTO escalation_targets (policy_id, position, ordinal, org_id, channel_id) VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO escalation_targets (policy_id, position, ordinal, org_id, channel_id, schedule_id, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
         policy,
         position,
         i16::try_from(ordinal).unwrap_or(i16::MAX),
         org,
         channel,
+        schedule,
+        member,
       )
       .execute(&mut **tx)
       .await?;

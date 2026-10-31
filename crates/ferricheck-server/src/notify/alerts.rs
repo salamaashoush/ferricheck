@@ -26,6 +26,9 @@ use crate::api::escalation::{self, Target};
 #[serde(rename_all = "camelCase")]
 pub enum PlanTarget {
   Channel(Uuid),
+  /// Whoever is on call in the schedule when the step pages.
+  Schedule(Uuid),
+  Member(Uuid),
   /// The organization's owners and admins, by email: where a fallback route
   /// with no channel sends.
   Admins,
@@ -35,6 +38,8 @@ impl From<Target> for PlanTarget {
   fn from(target: Target) -> Self {
     match target {
       Target::Channel(id) => Self::Channel(id),
+      Target::Schedule(id) => Self::Schedule(id),
+      Target::Member(id) => Self::Member(id),
     }
   }
 }
@@ -209,6 +214,9 @@ pub async fn incident_acknowledged(tx: &mut Transaction<'_, Postgres>, incident:
   if admins_told(tx, incident, "acknowledged").await? {
     notify_admins(tx, incident, "acknowledged").await?;
   }
+  withdraw(tx, incident, "acknowledged before it went out").await?;
+  let people = people_told(tx, incident, "acknowledged").await?;
+  email_people(tx, incident, &people, "acknowledged").await?;
   channels.extend(subscribed(tx, incident, "acknowledged").await?);
   sqlx::query!(
     r#"UPDATE escalation_runs SET acknowledged_at = now(), held = false,
@@ -228,6 +236,9 @@ pub async fn incident_resolved(tx: &mut Transaction<'_, Postgres>, incident: Uui
   if admins_told(tx, incident, "resolved").await? {
     notify_admins(tx, incident, "resolved").await?;
   }
+  withdraw(tx, incident, "resolved before it went out").await?;
+  let people = people_told(tx, incident, "resolved").await?;
+  email_people(tx, incident, &people, "resolved").await?;
   channels.extend(subscribed(tx, incident, "resolved").await?);
   sqlx::query!("DELETE FROM escalation_runs WHERE incident_id = $1", incident)
     .execute(&mut **tx)
@@ -248,6 +259,58 @@ async fn told(tx: &mut Transaction<'_, Postgres>, incident: Uuid, event: &str) -
   )
   .fetch_all(&mut **tx)
   .await
+}
+
+/// The people the incident's runs paged whose route announces `event`.
+async fn people_told(tx: &mut Transaction<'_, Postgres>, incident: Uuid, event: &str) -> sqlx::Result<Vec<Uuid>> {
+  sqlx::query_scalar!(
+    r#"SELECT DISTINCT t.user_id AS "user_id!" FROM escalation_runs e
+       JOIN escalation_recipients t ON t.run_id = e.id AND t.user_id IS NOT NULL
+       WHERE e.incident_id = $1 AND e.plan->'events' ? $2"#,
+    incident,
+    event,
+  )
+  .fetch_all(&mut **tx)
+  .await
+}
+
+/// Tells people by email at once: news of an incident they were paged for
+/// does not wait on their paging rules.
+async fn email_people(
+  tx: &mut Transaction<'_, Postgres>,
+  incident: Uuid,
+  people: &[Uuid],
+  event: &str,
+) -> sqlx::Result<()> {
+  if people.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!(
+    "INSERT INTO notifications (org_id, incident_id, user_id, method, event, payload)
+     SELECT i.org_id, i.id, person, 'email', $3, '{}'::jsonb FROM incidents i, unnest($2::uuid[]) AS person
+     WHERE i.id = $1",
+    incident,
+    people,
+    event,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
+}
+
+/// A page to a person that was still waiting for its delay is not sent
+/// once the incident is acknowledged or resolved.
+async fn withdraw(tx: &mut Transaction<'_, Postgres>, incident: Uuid, why: &str) -> sqlx::Result<()> {
+  sqlx::query!(
+    "UPDATE notifications SET status = 'not_sent', response_excerpt = $2
+     WHERE incident_id = $1 AND user_id IS NOT NULL AND status = 'pending' AND attempts = 0
+       AND next_attempt_at > now() AND event IN ('opened', 'escalated', 'reminder')",
+    incident,
+    why,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Whether a run paged the owners and admins and announces `event`.
@@ -440,17 +503,65 @@ async fn unacknowledge(tx: &mut Transaction<'_, Postgres>, incident: Uuid, minut
   Ok(true)
 }
 
-/// Whom a step reaches, grouped by what each hears: a target paged before
-/// in this run is reminded, the first step of the first round announces
-/// the incident, and later steps escalate it. `None` is the owners and
-/// admins.
+/// Someone a step pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Recipient {
+  Channel(Uuid),
+  Person(Uuid),
+  Admins,
+}
+
+/// Whom a step reaches, grouped by what each hears: a recipient paged
+/// before in this run is reminded, the first step of the first round
+/// announces the incident, and later steps escalate it. A schedule reaches
+/// whoever is on call in it now; one with nobody is returned apart, by
+/// name, for the timeline.
 async fn reached<'a>(
   tx: &mut Transaction<'_, Postgres>,
   run: Uuid,
   round: i16,
   step: usize,
   current: &PlanStep,
-) -> sqlx::Result<BTreeMap<&'a str, Vec<(Option<Uuid>, String)>>> {
+) -> sqlx::Result<(BTreeMap<&'a str, Vec<(Recipient, String)>>, Vec<String>)> {
+  let mut people: Vec<Uuid> = Vec::new();
+  let mut nobody = Vec::new();
+  let mut channels = Vec::new();
+  let mut admins = false;
+  for target in &current.targets {
+    match *target {
+      PlanTarget::Channel(id) => channels.push(id),
+      PlanTarget::Member(id) => people.push(id),
+      PlanTarget::Admins => admins = true,
+      PlanTarget::Schedule(id) => match crate::oncall::on_call_at(tx, id, chrono::Utc::now()).await? {
+        Some(user) => people.push(user),
+        None => nobody.push(
+          sqlx::query_scalar!("SELECT name FROM on_call_schedules WHERE id = $1", id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or_default(),
+        ),
+      },
+    }
+  }
+  let rows = sqlx::query!(
+    r#"SELECT ch.id AS "id!", ch.name AS "name!", false AS "person!",
+              EXISTS (SELECT 1 FROM escalation_recipients t WHERE t.run_id = $3 AND t.channel_id = ch.id) AS "paged!"
+       FROM alert_channels ch
+       WHERE ch.id = ANY($1) AND ch.enabled AND ch.deleted_at IS NULL
+       UNION ALL
+       SELECT u.id, u.name, true,
+              EXISTS (SELECT 1 FROM escalation_recipients t WHERE t.run_id = $3 AND t.user_id = u.id)
+       FROM users u
+       WHERE u.id = ANY($2)
+         AND EXISTS (SELECT 1 FROM memberships m JOIN escalation_runs e ON e.id = $3
+                     JOIN incidents i ON i.id = e.incident_id WHERE m.user_id = u.id AND m.org_id = i.org_id)
+       ORDER BY 2, 1"#,
+    &channels,
+    &people,
+    run,
+  )
+  .fetch_all(&mut **tx)
+  .await?;
   let event = |paged: bool| {
     if paged {
       "reminder"
@@ -460,27 +571,8 @@ async fn reached<'a>(
       "escalated"
     }
   };
-  let channels: Vec<Uuid> = current
-    .targets
-    .iter()
-    .filter_map(|target| match target {
-      PlanTarget::Channel(id) => Some(*id),
-      PlanTarget::Admins => None,
-    })
-    .collect();
-  let reachable = sqlx::query!(
-    r#"SELECT ch.id, ch.name,
-              EXISTS (SELECT 1 FROM escalation_recipients t WHERE t.run_id = $2 AND t.channel_id = ch.id) AS "paged!"
-       FROM alert_channels ch
-       WHERE ch.id = ANY($1) AND ch.enabled AND ch.deleted_at IS NULL
-       ORDER BY ch.name, ch.id"#,
-    &channels,
-    run,
-  )
-  .fetch_all(&mut **tx)
-  .await?;
-  let mut by_event: BTreeMap<&str, Vec<(Option<Uuid>, String)>> = BTreeMap::new();
-  if current.targets.contains(&PlanTarget::Admins) {
+  let mut by_event: BTreeMap<&str, Vec<(Recipient, String)>> = BTreeMap::new();
+  if admins {
     let paged = sqlx::query_scalar!(
       r#"SELECT EXISTS (SELECT 1 FROM escalation_recipients WHERE run_id = $1 AND admins) AS "x!""#,
       run
@@ -490,15 +582,58 @@ async fn reached<'a>(
     by_event
       .entry(event(paged))
       .or_default()
-      .push((None, "Owners and admins".to_owned()));
+      .push((Recipient::Admins, "Owners and admins".to_owned()));
   }
-  for channel in reachable {
+  for row in rows {
+    let recipient = if row.person {
+      Recipient::Person(row.id)
+    } else {
+      Recipient::Channel(row.id)
+    };
     by_event
-      .entry(event(channel.paged))
+      .entry(event(row.paged))
       .or_default()
-      .push((Some(channel.id), channel.name));
+      .push((recipient, row.name));
   }
-  Ok(by_event)
+  for list in by_event.values_mut() {
+    list.dedup_by_key(|(recipient, _)| *recipient);
+  }
+  Ok((by_event, nobody))
+}
+
+/// Queues messages to people: by each method their rules give for the
+/// incident's urgency, after the minutes the rule says; a person with no
+/// rules is emailed at once.
+async fn notify_people(
+  tx: &mut Transaction<'_, Postgres>,
+  incident: Uuid,
+  people: &[Uuid],
+  event: &str,
+) -> sqlx::Result<()> {
+  if people.is_empty() {
+    return Ok(());
+  }
+  sqlx::query!(
+    r#"INSERT INTO notifications (org_id, incident_id, user_id, method, event, payload, next_attempt_at)
+       SELECT i.org_id, i.id, person, r.method, $3, '{}'::jsonb, now() + make_interval(mins => r.after_minutes)
+       FROM incidents i
+       CROSS JOIN unnest($2::uuid[]) AS person
+       CROSS JOIN LATERAL (
+         SELECT n.method, n.after_minutes FROM notification_rules n
+         WHERE n.user_id = person AND n.urgency = CASE WHEN i.severity = 'minor' THEN 'not_urgent' ELSE 'urgent' END
+         UNION ALL
+         SELECT 'email', 0 WHERE NOT EXISTS (
+           SELECT 1 FROM notification_rules n
+           WHERE n.user_id = person AND n.urgency = CASE WHEN i.severity = 'minor' THEN 'not_urgent' ELSE 'urgent' END)
+       ) r
+       WHERE i.id = $1"#,
+    incident,
+    people,
+    event,
+  )
+  .execute(&mut **tx)
+  .await?;
+  Ok(())
 }
 
 /// Queues one step's messages, notes them on the incident's timeline and
@@ -513,15 +648,45 @@ async fn page(
   step: usize,
   current: &PlanStep,
 ) -> sqlx::Result<bool> {
-  let by_event = reached(tx, run, round, step, current).await?;
+  let (by_event, nobody) = reached(tx, run, round, step, current).await?;
   let mut changed = false;
-  for (event, channels) in &by_event {
-    let ids: Vec<Uuid> = channels.iter().filter_map(|(id, _)| *id).collect();
-    let to_admins = channels.iter().any(|(id, _)| id.is_none());
+  for schedule in nobody {
+    sqlx::query!(
+      "INSERT INTO incident_events (incident_id, kind, body) VALUES ($1, 'page_failed', $2)",
+      incident,
+      format!("Nobody was on call in {schedule}"),
+    )
+    .execute(&mut **tx)
+    .await?;
+    changed = true;
+  }
+  for (event, recipients) in &by_event {
+    let channels: Vec<Uuid> = recipients
+      .iter()
+      .filter_map(|(r, _)| {
+        if let Recipient::Channel(id) = r {
+          Some(*id)
+        } else {
+          None
+        }
+      })
+      .collect();
+    let people: Vec<Uuid> = recipients
+      .iter()
+      .filter_map(|(r, _)| if let Recipient::Person(id) = r { Some(*id) } else { None })
+      .collect();
+    let to_admins = recipients.iter().any(|(r, _)| *r == Recipient::Admins);
     sqlx::query!(
       "INSERT INTO escalation_recipients (run_id, channel_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
       run,
-      &ids,
+      &channels,
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query!(
+      "INSERT INTO escalation_recipients (run_id, user_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
+      run,
+      &people,
     )
     .execute(&mut **tx)
     .await?;
@@ -536,11 +701,12 @@ async fn page(
     if *event == "opened" && !plan.announces("opened") {
       continue;
     }
-    notify(tx, incident, &ids, event).await?;
+    notify(tx, incident, &channels, event).await?;
+    notify_people(tx, incident, &people, event).await?;
     if to_admins {
       notify_admins(tx, incident, event).await?;
     }
-    let names = channels
+    let names = recipients
       .iter()
       .map(|(_, name)| name.as_str())
       .collect::<Vec<_>>()

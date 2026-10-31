@@ -393,6 +393,26 @@ export interface paths {
         patch: operations["auth_update_me"];
         trace?: never;
     };
+    "/api/v1/me/calendar-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes the caller a new calendar feed URL of their shifts, replacing any
+         *     before it.
+         */
+        post: operations["auth_calendar_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/mfa": {
         parameters: {
             query?: never;
@@ -470,6 +490,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/paging": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auth_get_paging"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/paging/browsers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turns push on for a browser, or renews it when it subscribed before. */
+        post: operations["auth_add_browser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/paging/browsers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Turns push off for a browser. */
+        delete: operations["auth_remove_browser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/paging/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces the caller's rules for both urgencies. */
+        put: operations["auth_set_rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/paging/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pushes a test page to every browser the caller turned push on in. */
+        post: operations["auth_test_push"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/password": {
         parameters: {
             query?: never;
@@ -530,6 +634,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["auth_revoke_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/shifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own shifts over the next 30 days, in every organization. */
+        get: operations["auth_my_shifts"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1686,6 +1807,23 @@ export interface paths {
         };
         get: operations["organizations_get_settings"];
         put: operations["organizations_put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/on-call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is on call now in each of the organization's schedules. */
+        get: operations["alerting_on_call_now"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -4103,6 +4241,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's schedules, each with who is on call now and next. */
+        get: operations["alerting_list_schedules"];
+        put?: never;
+        post: operations["alerting_create_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["alerting_get_schedule"];
+        /**
+         * Renames the schedule and replaces its layers from now on; its time zone
+         *     stays.
+         */
+        put: operations["alerting_update_schedule"];
+        post?: never;
+        /**
+         * Refused while an escalation policy pages the schedule; otherwise it is
+         *     deleted softly, restorable for 30 days.
+         */
+        delete: operations["alerting_delete_schedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/schedules/{id}/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Puts someone on call over every layer for a while. Admins put anyone;
+         *     a member in the schedule's rotations may put themselves, taking cover.
+         */
+        post: operations["alerting_create_override"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/schedules/{id}/overrides/{override_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes an override: an admin's, or the person's own. */
+        delete: operations["alerting_delete_override"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/schedules/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["alerting_restore_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/schedules/{id}/shifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The schedule's shifts over a span of up to 62 days: each layer's, the
+         *     overrides, and who is on call as the result.
+         */
+        get: operations["alerting_shifts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/scim-tokens": {
         parameters: {
             query?: never;
@@ -4860,6 +5112,15 @@ export interface components {
             /** @description SHA-256 digests, lowercase hex. */
             digests: string[];
         };
+        Browser: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+        };
         /** @description A browser and the version it reported when launched. */
         BrowserBuild: {
             name: components["schemas"]["BrowserName"];
@@ -5017,6 +5278,17 @@ export interface components {
             /** @description The hosts the cookies or responses belong to, at most ten. */
             hosts?: string[];
         };
+        BrowserInput: {
+            /** @description The push service's URL for this browser, from `PushSubscription`. */
+            endpoint: string;
+            keys: components["schemas"]["BrowserKeys"];
+            /** @description What the person calls it: "Chrome on a Mac". */
+            label?: string;
+        };
+        BrowserKeys: {
+            p256dh: string;
+            auth: string;
+        };
         /** @enum {string} */
         BrowserName: "chromium" | "firefox" | "webkit";
         BrowserSession: {
@@ -5142,6 +5414,13 @@ export interface components {
             checks: string[];
             /** @description `run`: the queued jobs. */
             jobs: string[];
+        };
+        CalendarFeed: {
+            /**
+             * @description A calendar app subscribes to it; shown this once, and a new one
+             *     replaces it.
+             */
+            url: string;
         };
         /**
          * @description What a runner can do and has room for, sent with every claim and
@@ -6632,6 +6911,12 @@ export interface components {
             /** Format: int32 */
             height: number;
         };
+        Gap: {
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+        };
         Geolocation: {
             /** Format: double */
             latitude: number;
@@ -6725,6 +7010,18 @@ export interface components {
             graceSeconds: number;
             /** Format: date-time */
             overdueSince: string;
+        };
+        /**
+         * @description One weekly window a layer is on call in: `day` 0 is Monday; `to` before
+         *     `from` runs past midnight.
+         */
+        Hours: {
+            /** Format: int32 */
+            day: number;
+            /** @description `HH:MM`, local. */
+            from: string;
+            /** @description `HH:MM`, local. */
+            to: string;
         };
         HttpConfig: {
             method?: string;
@@ -7084,6 +7381,40 @@ export interface components {
             /** Format: int32 */
             responseStatus?: number | null;
             error?: string | null;
+        };
+        LayerDetail: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: int32 */
+            shiftMinutes: number;
+            hours: components["schemas"]["Hours"][];
+            members: components["schemas"]["Person"][];
+        };
+        LayerInput: {
+            name: string;
+            /**
+             * Format: date-time
+             * @description The first handoff; shifts follow every `shiftMinutes` from it.
+             */
+            startsAt: string;
+            /**
+             * Format: int32
+             * @description 60 minutes to 4 weeks.
+             */
+            shiftMinutes: number;
+            /** @description The weekly windows it is on call in; every hour when empty. */
+            hours?: components["schemas"]["Hours"][];
+            /** @description Members of the organization in the order they take turns. */
+            members: string[];
+        };
+        LayerShifts: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            shifts: components["schemas"]["Shift"][];
         };
         Limits: {
             /** Format: int64 */
@@ -7755,6 +8086,24 @@ export interface components {
              */
             reason?: string | null;
         };
+        MyPaging: {
+            /** @description With none of its own for an urgency, a person is emailed at once. */
+            rules: components["schemas"]["Rules"];
+            browsers: components["schemas"]["Browser"][];
+            /** @description The server's key, for a browser's `applicationServerKey`. */
+            pushKey: string;
+            email: string;
+        };
+        MyShift: {
+            orgSlug: string;
+            /** Format: uuid */
+            scheduleId: string;
+            scheduleName: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+        };
         /**
          * @description The network a browser check's page is throttled to: a preset, or added
          *     latency and bandwidth caps.
@@ -7866,6 +8215,22 @@ export interface components {
             traceUrlTemplate?: string | null;
             otlp?: components["schemas"]["OtlpSettings"] | null;
         };
+        OnCall: {
+            /** Format: uuid */
+            userId: string;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the shift ends, or the next handoff.
+             */
+            until: string;
+        };
+        OnCallNow: {
+            /** Format: uuid */
+            scheduleId: string;
+            scheduleName: string;
+            onCall?: components["schemas"]["OnCall"] | null;
+        };
         /**
          * @description Something a caller may do across the organization.
          * @enum {string}
@@ -7936,6 +8301,26 @@ export interface components {
             outcome: string;
             /** Format: int64 */
             connections: number;
+        };
+        OverrideDetail: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            userId: string;
+            name: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            createdBy?: string | null;
+        };
+        OverrideInput: {
+            /** Format: uuid */
+            userId: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
         };
         Overview: {
             checks: components["schemas"]["StatusCounts"];
@@ -8373,6 +8758,11 @@ export interface components {
          * @enum {string}
          */
         Permission: "geolocation" | "notifications" | "camera" | "microphone" | "clipboard-read" | "clipboard-write" | "midi" | "midi-sysex" | "background-sync" | "ambient-light-sensor" | "accelerometer" | "gyroscope" | "magnetometer" | "payment-handler" | "storage-access" | "local-fonts" | "local-network-access" | "screen-wake-lock";
+        Person: {
+            /** Format: uuid */
+            userId: string;
+            name: string;
+        };
         PersonAccess: {
             /** Format: uuid */
             userId: string;
@@ -8797,6 +9187,12 @@ export interface components {
             notices: components["schemas"]["Notice"][];
             /** Format: date-time */
             generatedAt: string;
+        };
+        PushTest: {
+            /** Format: int32 */
+            delivered: number;
+            /** @description What each browser that did not take it answered. */
+            failed: string[];
         };
         /** @enum {string} */
         QualityCategory: "seo" | "best_practices";
@@ -9274,6 +9670,21 @@ export interface components {
             /** @description Defaults to `opened` and `resolved`. */
             events?: string[] | null;
         };
+        Rule: {
+            /** @description `email` or `push`. */
+            method: string;
+            /**
+             * Format: int32
+             * @description 0 to 60.
+             */
+            afterMinutes: number;
+        };
+        Rules: {
+            /** @description Critical and major incidents. */
+            urgent: components["schemas"]["Rule"][];
+            /** @description Minor incidents. */
+            notUrgent: components["schemas"]["Rule"][];
+        };
         Run: components["schemas"]["RunSummary"] & {
             checkKind: string;
             /**
@@ -9633,6 +10044,40 @@ export interface components {
             /** @description Replace the project's storage state of that name, if it has one. */
             replace?: boolean;
         };
+        Schedule: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description IANA name; fixed when the schedule is made. */
+            timeZone: string;
+            onCall?: components["schemas"]["OnCall"] | null;
+            next?: components["schemas"]["OnCall"] | null;
+            /** @description Whether nobody is on call at some moment of the next 7 days. */
+            gap: boolean;
+            /**
+             * Format: int64
+             * @description How many escalation policies page it.
+             */
+            policies: number;
+            /** Format: date-time */
+            deletedAt?: string | null;
+            can: components["schemas"]["OrgAction"][];
+        };
+        ScheduleDetail: components["schemas"]["Schedule"] & {
+            /** @description In order: a later layer wins where both have someone. */
+            layers: components["schemas"]["LayerDetail"][];
+            /** @description Those not over yet, soonest first. */
+            overrides: components["schemas"]["OverrideDetail"][];
+            usedBy: components["schemas"]["UsingPolicy"][];
+            /** @description Whether the caller may take cover in it: they are in its rotations. */
+            mayCover: boolean;
+        };
+        ScheduleInput: {
+            name: string;
+            /** @description Only when made; UTC unless given. */
+            timeZone?: string | null;
+            layers: components["schemas"]["LayerInput"][];
+        };
         ScimToken: {
             /** Format: uuid */
             id: string;
@@ -9858,6 +10303,25 @@ export interface components {
          * @enum {string}
          */
         Severity: "critical" | "major" | "minor";
+        Shift: {
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** Format: uuid */
+            userId: string;
+        };
+        Shifts: {
+            /** @description Each layer in effect over the span, in order. */
+            layers: components["schemas"]["LayerShifts"][];
+            /** @description The overrides over the span. */
+            overrides: components["schemas"]["Shift"][];
+            /** @description Who is on call: the result of the layers and overrides. */
+            onCall: components["schemas"]["Shift"][];
+            gaps: components["schemas"]["Gap"][];
+            /** @description Everyone named in the shifts. */
+            people: components["schemas"]["Person"][];
+        };
         SignupRequest: {
             name: string;
             email: string;
@@ -10394,6 +10858,18 @@ export interface components {
              * @description One of the organization's channels.
              */
             channel: string;
+        } | {
+            /**
+             * Format: uuid
+             * @description Whoever is on call in one of the organization's schedules then.
+             */
+            schedule: string;
+        } | {
+            /**
+             * Format: uuid
+             * @description A member of the organization, by their user id.
+             */
+            member: string;
         };
         /**
          * @description Opens a TCP connection, optionally writes a payload, and judges what the
@@ -12091,6 +12567,25 @@ export interface operations {
             };
         };
     };
+    auth_calendar_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarFeed"];
+                };
+            };
+        };
+    };
     auth_status: {
         parameters: {
             query?: never;
@@ -12214,6 +12709,109 @@ export interface operations {
             };
         };
     };
+    auth_get_paging: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPaging"];
+                };
+            };
+        };
+    };
+    auth_add_browser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPaging"];
+                };
+            };
+        };
+    };
+    auth_remove_browser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_set_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Rules"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPaging"];
+                };
+            };
+        };
+    };
+    auth_test_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushTest"];
+                };
+            };
+        };
+    };
     auth_change_password: {
         parameters: {
             query?: never;
@@ -12287,6 +12885,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    auth_my_shifts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShift"][];
+                };
             };
         };
     };
@@ -14505,6 +15122,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ObservabilitySettings"];
+                };
+            };
+        };
+    };
+    alerting_on_call_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnCallNow"][];
                 };
             };
         };
@@ -18924,6 +19562,223 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_RunSummary"];
+                };
+            };
+        };
+    };
+    alerting_list_schedules: {
+        parameters: {
+            query?: {
+                /** @description The deleted schedules that can still be restored, instead of the rest. */
+                deleted?: boolean;
+            };
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"][];
+                };
+            };
+        };
+    };
+    alerting_create_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetail"];
+                };
+            };
+        };
+    };
+    alerting_get_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetail"];
+                };
+            };
+        };
+    };
+    alerting_update_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetail"];
+                };
+            };
+        };
+    };
+    alerting_delete_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    alerting_create_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverrideInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetail"];
+                };
+            };
+        };
+    };
+    alerting_delete_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+                override_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    alerting_restore_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetail"];
+                };
+            };
+        };
+    };
+    alerting_shifts: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shifts"];
                 };
             };
         };
