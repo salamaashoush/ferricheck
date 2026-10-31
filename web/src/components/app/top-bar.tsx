@@ -373,7 +373,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     (project ? can.project(project, "values.edit") : can.org("values.edit")) &&
       go("variable", "New variable…", <Braces />, `${here}/variables`, { create: true }),
     (project ? can.project(project, "values.edit") : can.org("values.edit")) &&
-      go("secret", "New secret…", <Lock />, `${here}/variables/secrets`, { create: true }),
+      go("secret", "New secret…", <Lock />, `${here}/variables`, { create: true, kind: "secret" }),
     inProject("New environment…", <Layers />, "values.edit", values, (p) =>
       navigate({ to: "/$org/$project/variables/environments", params: { org, project: p }, search: { create: true } }),
     ),

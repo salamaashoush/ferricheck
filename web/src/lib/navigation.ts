@@ -70,7 +70,6 @@ export const ALERT_TABS: readonly Tab[] = [
 
 export const VARIABLE_TABS: readonly Tab[] = [
   { key: "variables", label: "Variables", path: "" },
-  { key: "secrets", label: "Secrets", path: "secrets" },
   { key: "environments", label: "Environments", path: "environments" },
   { key: "files", label: "Files", path: "files" },
 ];

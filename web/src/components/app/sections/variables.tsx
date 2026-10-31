@@ -1,11 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import type { ReactNode } from "react";
-import { Braces, FileJson, KeyRound, Layers, Lock, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Braces, FileJson, Layers, Lock, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { z } from "zod";
 import { cn } from "cn";
-import { api, unwrap } from "#/api/client";
+import { api, sentence, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import {
   browserFilesQuery,
@@ -14,18 +13,19 @@ import {
   orgBrowserFilesQuery,
   orgEnvironmentsQuery,
   orgQuery,
-  projectsQuery,
-  secretsQuery,
-  variablesQuery,
+  orgVariablesQuery,
+  projectVariablesQuery,
+  variableImpactQuery,
+  variableQuery,
 } from "#/api/queries";
-import { DataTable, LoadMore, Truncate, aboveRowLink } from "#/components/app/data-table";
+import { DataTable, LoadMore, Truncate, aboveRowLink, rowLink } from "#/components/app/data-table";
 import type { Column } from "#/components/app/data-table";
 import { PanelToolbar } from "#/components/app/detail-tabs";
-import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog";
+import { DetailSheet, SheetField, SheetFields } from "#/components/app/detail-sheet";
+import { ConfirmDialog, DialogField, FormDialog, Modal } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter } from "#/components/app/filter-bar";
 import { plural } from "#/components/app/locations";
-import { Section } from "#/components/app/page";
 import { size } from "#/components/app/run/common";
 import {
   NewInProject,
@@ -36,7 +36,7 @@ import {
   useProjectNames,
 } from "#/components/app/scope";
 import { Timestamp } from "#/components/app/time";
-import { SegmentedControl } from "#/components/app/toolbar";
+import { SearchField, SegmentedControl } from "#/components/app/toolbar";
 import { useAction } from "#/hooks/use-action";
 import { useCreateDialog } from "#/hooks/use-create-dialog";
 import { useRights } from "#/hooks/use-rights";
@@ -50,27 +50,20 @@ import { Textarea } from "#/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { count } from "#/lib/format";
 
-type Kind = "variable" | "secret";
+type Variable = Schemas["Variable"];
+type Kind = Schemas["VariableKind"];
 
-type Value = {
-  id: string;
-  name: string;
-  /** A variable's value; a secret's is never sent. */
-  value?: string;
-  projectId?: string | null;
-  environmentId?: string | null;
-  updatedAt: string;
-};
-
-const NOUN: Record<Kind, { one: string; many: string; title: string }> = {
-  variable: { one: "variable", many: "variables", title: "Variable" },
-  secret: { one: "secret", many: "secrets", title: "Secret" },
+const KIND: Record<Kind, { label: string; noun: string }> = {
+  plain: { label: "Variable", noun: "variable" },
+  secret: { label: "Secret", noun: "secret" },
 };
 
 /** Every environment of a project at once, as a value's scope. */
 const EVERY = "";
+/** The organization's own, as the scope the Add dialog offers at organization level. */
+const ORGANIZATION = "";
 
-/** `UPPER_SNAKE_CASE` as it is typed, which secret and variable names must be. */
+/** `UPPER_SNAKE_CASE` as it is typed, which variable names must be. */
 function valueName(text: string) {
   return text.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
 }
@@ -87,11 +80,16 @@ const reads = (
   </>
 );
 
-export const valuesSearch = z.object({
+export const variablesSearch = z.object({
   create: z.boolean().optional(),
+  kind: z.enum(["plain", "secret"]).optional(),
   environment: z.string().optional(),
+  project: projectFacet,
+  q: z.string().optional(),
+  /** The variable whose sheet is open. */
+  value: z.string().optional(),
 });
-export type ValuesSearch = z.infer<typeof valuesSearch>;
+export type VariablesSearch = z.infer<typeof variablesSearch>;
 
 export const projectListSearch = z.object({ create: z.boolean().optional(), project: projectFacet });
 export type ProjectListSearch = z.infer<typeof projectListSearch>;
@@ -154,69 +152,97 @@ function Multiline({ id, checked, onChange }: { id: string; checked: boolean; on
   );
 }
 
+function KindField({ id, value, onChange }: { id: string; value: Kind; onChange: (kind: Kind) => void }) {
+  return (
+    <Field>
+      <FieldLabel id={id}>Kind</FieldLabel>
+      <SegmentedControl
+        label="Kind"
+        size="sm"
+        value={value}
+        onChange={onChange}
+        items={[
+          { value: "plain", label: "Variable" },
+          { value: "secret", label: "Secret" },
+        ]}
+      />
+      <FieldDescription>
+        {value === "secret"
+          ? "Encrypted at rest, never shown again, and scrubbed from every result."
+          : "Shown in clear and never redacted, so keep credentials in secrets."}
+      </FieldDescription>
+    </Field>
+  );
+}
+
 const invalidatesValues = (org: string) => [
   [...keys.org(org), "variables"],
-  [...keys.org(org), "secrets"],
   [...keys.org(org), "environments"],
 ];
 
-/** Adds a variable or a secret: the organization's, or a project's for every environment or one. */
-function AddValueDialog({
+/**
+ * Adds a variable: inside a project, the project's for every environment or
+ * one; at organization level, the organization's own or one project's.
+ */
+function AddVariableDialog({
   org,
-  kind,
   project,
-  environments,
+  kind: presetKind,
   environment,
   open,
   onOpenChange,
 }: {
   org: string;
-  kind: Kind;
   project: string | null;
-  environments: Schemas["Environment"][];
+  kind?: Kind;
   /** The environment chosen when it opens, by name. */
   environment?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const owners = project ? [] : can.projectsWhere("values.edit");
+  const ownOrg = !project && can.org("values.edit");
+  const [owner, setOwner] = useState<string>(project ?? (ownOrg ? ORGANIZATION : (owners[0]?.slug ?? ORGANIZATION)));
+  const environments = useQuery({ ...environmentsQuery(org, owner), enabled: owner !== ORGANIZATION }).data ?? [];
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const [kind, setKind] = useState<Kind>(presetKind ?? "plain");
   const [multiline, setMultiline] = useState(false);
   const preset = environments.find((e) => e.name === environment)?.id ?? EVERY;
-  const [scope, setScope] = useState(preset);
+  const [scope, setScope] = useState<string>();
+  const chosen = scope ?? preset;
+  const reset = () => {
+    setName("");
+    setValue("");
+    setKind(presetKind ?? "plain");
+    setMultiline(false);
+    setScope(undefined);
+  };
   const create = useAction(
     () => {
-      const body = { name, value };
-      if (!project)
-        return kind === "secret"
-          ? unwrap(api.POST("/api/v1/orgs/{org}/secrets", { params: { path: { org } }, body }))
-          : unwrap(api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body }));
-      const params = { path: { org, project } };
-      const scoped = { ...body, environmentId: scope || null };
-      return kind === "secret"
-        ? unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/secrets", { params, body: scoped }))
-        : unwrap(api.POST("/api/v1/orgs/{org}/projects/{project}/variables", { params, body: scoped }));
+      const body = { name, value, kind };
+      if (owner === ORGANIZATION)
+        return unwrap(api.POST("/api/v1/orgs/{org}/variables", { params: { path: { org } }, body }));
+      return unwrap(
+        api.POST("/api/v1/orgs/{org}/projects/{project}/variables", {
+          params: { path: { org, project: owner } },
+          body: { ...body, environmentId: chosen || null },
+        }),
+      );
     },
-    { success: `${NOUN[kind].title} ${name} added`, invalidates: invalidatesValues(org), inline: true },
+    { success: `${KIND[kind].label} ${name} added`, invalidates: invalidatesValues(org), inline: true },
   );
   return (
     <FormDialog
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
-        if (!next) {
-          setName("");
-          setValue("");
-          setMultiline(false);
-          setScope(preset);
-        }
+        if (!next) reset();
       }}
       title={kind === "secret" ? "Add a secret" : "Add a variable"}
-      description={
-        kind === "secret"
-          ? "Encrypted at rest, never shown again, and scrubbed from every result."
-          : "Shown in clear and never redacted, so keep credentials in secrets."
-      }
+      description={`Checks read it ${project ? "" : "anywhere it applies "}by name, as {{NAME}} or process.env.NAME.`}
       submitLabel={kind === "secret" ? "Add secret" : "Add variable"}
       errorTitle={kind === "secret" ? "Secret not added" : "Variable not added"}
       submitDisabled={!name.trim() || !value}
@@ -239,15 +265,41 @@ function AddValueDialog({
           )}
         </DialogField>
       </Field>
+      <KindField id="value-kind" value={kind} onChange={setKind} />
       <Field>
         <FieldLabel htmlFor="value-value">Value</FieldLabel>
         <ValueInput id="value-value" kind={kind} value={value} onChange={setValue} multiline={multiline} />
       </Field>
       {kind === "secret" && <Multiline id="value-multiline" checked={multiline} onChange={setMultiline} />}
-      {project && environments.length > 0 && (
+      {!project && (ownOrg || owners.length > 0) && (
+        <Field>
+          <FieldLabel htmlFor="value-owner">Read by</FieldLabel>
+          <Select
+            value={owner || "organization"}
+            onValueChange={(next) => {
+              setOwner(next === "organization" ? ORGANIZATION : next);
+              setScope(undefined);
+            }}
+          >
+            <SelectTrigger id="value-owner" className="sm:w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ownOrg && <SelectItem value="organization">Every project in {organization.name}</SelectItem>}
+              {owners.map((p) => (
+                <SelectItem key={p.id} value={p.slug}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>A project's value overrides the organization's for its checks.</FieldDescription>
+        </Field>
+      )}
+      {owner !== ORGANIZATION && environments.length > 0 && (
         <Field>
           <FieldLabel htmlFor="value-environment">Environment</FieldLabel>
-          <Select value={scope || "every"} onValueChange={(next) => setScope(next === "every" ? EVERY : next)}>
+          <Select value={chosen || "every"} onValueChange={(next) => setScope(next === "every" ? EVERY : next)}>
             <SelectTrigger id="value-environment" className="sm:w-64">
               <SelectValue />
             </SelectTrigger>
@@ -269,296 +321,563 @@ function AddValueDialog({
   );
 }
 
-/** Edits a variable's value, or replaces a secret's, which is never shown. */
-function EditValueDialog({
+/** Gives a variable a new value, and kind: a new version. A secret's value is never shown, so it is typed again. */
+function EditVariableDialog({
   org,
-  kind,
-  project,
   row,
   onOpenChange,
 }: {
   org: string;
-  kind: Kind;
-  project: string | null;
-  row: Value | undefined;
+  row: Variable | undefined;
   onOpenChange: (open: boolean) => void;
 }) {
   const [draft, setDraft] = useState(row?.value ?? "");
+  const [kind, setKind] = useState<Kind>(row?.kind ?? "plain");
   const [multiline, setMultiline] = useState(false);
   const update = useAction(
     () => {
       const id = row?.id ?? "";
-      const body = { value: draft };
-      if (!project)
-        return kind === "secret"
-          ? unwrap(api.PUT("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id } }, body }))
-          : unwrap(api.PUT("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id } }, body }));
-      const params = { path: { org, project, id } };
-      return kind === "secret"
-        ? unwrap(api.PUT("/api/v1/orgs/{org}/projects/{project}/secrets/{id}", { params, body }))
-        : unwrap(api.PUT("/api/v1/orgs/{org}/projects/{project}/variables/{id}", { params, body }));
+      const body = { value: draft, kind };
+      return row?.projectSlug
+        ? unwrap(
+            api.PATCH("/api/v1/orgs/{org}/projects/{project}/variables/{id}", {
+              params: { path: { org, project: row.projectSlug, id } },
+              body,
+            }),
+          )
+        : unwrap(api.PATCH("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id } }, body }));
     },
     {
-      success: kind === "secret" ? `${row?.name} replaced` : `${row?.name} saved`,
+      success: (saved) => `${saved.name} is now version ${saved.version}`,
       invalidates: invalidatesValues(org),
       inline: true,
     },
   );
-  const secret = kind === "secret";
+  const secret = row?.kind === "secret";
   return (
     <FormDialog
       open={row !== undefined}
       onOpenChange={onOpenChange}
       title={secret ? `Replace ${row?.name}` : `Edit ${row?.name}`}
       description={
-        secret
-          ? "The next run of every check that uses it reads the new value. The old one is gone for good."
-          : "The next run of every check that reads it gets the new value."
+        <>
+          The next run of every check that reads it gets the new value, as version {(row?.version ?? 0) + 1}.
+          {secret && " The old value is never shown; it can be restored for 30 days."}
+        </>
       }
-      submitLabel={secret ? "Replace secret" : "Save variable"}
+      submitLabel={secret ? "Replace value" : "Save variable"}
       errorTitle={secret ? "Secret not replaced" : "Variable not saved"}
-      submitDisabled={!draft}
+      submitDisabled={!draft || (draft === row?.value && kind === row?.kind)}
       onSubmit={() => update.mutateAsync(undefined)}
     >
       <Field>
         <FieldLabel htmlFor="value-draft">{secret ? "New value" : "Value"}</FieldLabel>
         <ValueInput id="value-draft" kind={kind} value={draft} onChange={setDraft} multiline={multiline} />
       </Field>
-      {secret && <Multiline id="value-draft-multiline" checked={multiline} onChange={setMultiline} />}
+      {kind === "secret" && <Multiline id="value-draft-multiline" checked={multiline} onChange={setMultiline} />}
+      <KindField id="value-draft-kind" value={kind} onChange={setKind} />
     </FormDialog>
   );
 }
 
+/** How a variable's scope reads in a project's table, or across the organization. */
+function scopeOf(row: Variable, organization: string) {
+  if (row.level === "environment") return <span className="font-mono type-meta">{row.environment}</span>;
+  if (row.level === "project") return "Every environment";
+  return <span className="text-muted-foreground">{organization}, every project</span>;
+}
+
+/** Hidden by production, Hidden by Web: what a check reads instead of this row. */
+function hiddenLabel(row: Variable, projectName: string | undefined) {
+  if (!row.hiddenBy) return undefined;
+  return row.hiddenBy.level === "environment"
+    ? `Hidden by ${row.hiddenBy.environment}`
+    : `Hidden by ${projectName ?? "the project"}`;
+}
+
+function ValueCell({ row }: { row: Variable }) {
+  if (row.kind === "secret")
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <Lock className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">Secret, version {row.version}</span>
+      </span>
+    );
+  return <Truncate className="font-mono type-meta">{row.value}</Truncate>;
+}
+
 /**
- * The values of one kind as a table: name, value (a secret's never), the
- * environment a project's value is for, and its actions for those who may
- * change it. `overridden` marks a shared name the project sets too.
+ * Deleting a variable: what its checks read without it, from the impact the
+ * server computes; refused outright when they would read nothing.
  */
-function ValuesTable({
+function DeleteVariable({
   org,
-  kind,
-  project,
-  label,
-  rows,
-  environments,
-  editable,
-  overridden,
-  empty,
+  row,
+  onOpenChange,
+  onDeleted,
 }: {
   org: string;
-  kind: Kind;
-  project: string | null;
-  label: string;
-  rows: Value[] | undefined;
-  environments?: Schemas["Environment"][];
-  editable: boolean;
-  overridden?: Set<string>;
-  empty: ReactNode;
+  row: Variable | undefined;
+  onOpenChange: (open: boolean) => void;
+  onDeleted?: () => void;
 }) {
-  const [editing, setEditing] = useState<Value>();
+  const impact = useQuery({
+    ...variableImpactQuery(org, row?.projectSlug ?? null, row?.id ?? ""),
+    enabled: row !== undefined,
+  });
   const remove = useAction(
-    (row: Value) => {
-      if (!project)
-        return kind === "secret"
-          ? unwrap(api.DELETE("/api/v1/orgs/{org}/secrets/{id}", { params: { path: { org, id: row.id } } }))
-          : unwrap(api.DELETE("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id: row.id } } }));
-      const params = { path: { org, project, id: row.id } };
-      return kind === "secret"
-        ? unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}/secrets/{id}", { params }))
-        : unwrap(api.DELETE("/api/v1/orgs/{org}/projects/{project}/variables/{id}", { params }));
+    (fallback: boolean) => {
+      const id = row?.id ?? "";
+      return row?.projectSlug
+        ? unwrap(
+            api.DELETE("/api/v1/orgs/{org}/projects/{project}/variables/{id}", {
+              params: { path: { org, project: row.projectSlug, id }, query: { fallback } },
+            }),
+          )
+        : unwrap(
+            api.DELETE("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id }, query: { fallback } } }),
+          );
     },
-    { success: (_, row) => `${row.name} deleted`, invalidates: invalidatesValues(org), inline: true },
+    { success: `${row?.name} deleted`, invalidates: invalidatesValues(org), inline: true, onSuccess: onDeleted },
   );
-  const environmentName = new Map(environments?.map((e) => [e.id, e.name]) ?? []);
-  const columns: Column<Value>[] = [
+  if (!row) return null;
+  const found = impact.data;
+  const checks = found?.checks ?? [];
+  const list = checks.length > 0 && (
+    <ul className="flex flex-col gap-1">
+      {checks.map((check) => (
+        <li key={check.id} className="truncate">
+          <Link
+            to="/$org/$project/checks/$checkId"
+            params={{ org, project: check.projectSlug, checkId: check.id }}
+            className="text-link hover:underline"
+          >
+            {check.name}
+          </Link>
+          {check.environment && <span className="text-muted-foreground"> in {check.environment}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+  if (found?.refused)
+    return (
+      <Modal
+        open
+        onOpenChange={onOpenChange}
+        title={`${row.name} cannot be deleted`}
+        description={sentence(found.refused)}
+      >
+        <div className="flex flex-col gap-3">
+          {list}
+          {found.locations.map((location) => (
+            <p key={location.id}>
+              <Link
+                to="/$org/locations/$locationId/settings"
+                params={{ org, locationId: location.id }}
+                className="text-link hover:underline"
+              >
+                {location.name}
+              </Link>{" "}
+              names it in its TLS defaults.
+            </p>
+          ))}
+        </div>
+      </Modal>
+    );
+  const fallback = found?.fallback;
+  const falls = fallback && checks.length + found.unreachedChecks > 0;
+  const broader = fallback?.level === "project" ? "the project's value" : "the organization's value";
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={onOpenChange}
+      title={`Delete ${row.name}${row.environment ? ` in ${row.environment}` : ""}?`}
+      description={
+        !found ? (
+          "Checking what reads it…"
+        ) : falls ? (
+          <>
+            {plural(checks.length + found.unreachedChecks, "check")}{" "}
+            {checks.length + found.unreachedChecks === 1
+              ? "reads it here; without it, it reads"
+              : "read it here; without it, they read"}{" "}
+            {broader}
+            {fallback.kind === "plain" ? (
+              <>
+                , <span className="font-mono type-meta">{fallback.value}</span>
+              </>
+            ) : (
+              ", a secret"
+            )}
+            . This cannot be undone.
+          </>
+        ) : (
+          `No check reads it.${found.suiteRuns.length > 0 ? ` ${plural(found.suiteRuns.length, "suite run")} of the last 30 days asked for it.` : ""} This cannot be undone.`
+        )
+      }
+      body={falls ? list : undefined}
+      action={row.kind === "secret" ? "Delete secret" : "Delete variable"}
+      onConfirm={() => (found ? remove.mutateAsync(Boolean(falls)) : undefined)}
+    />
+  );
+}
+
+/** One variable read in full: its value or version, scope, what reads it and its history. */
+function VariableSheet({
+  org,
+  project,
+  id,
+  rows,
+  onOpen,
+  onEdit,
+  onDelete,
+}: {
+  org: string;
+  project: string | null;
+  id: string | undefined;
+  rows: Variable[];
+  onOpen: (id: string | undefined) => void;
+  onEdit: (row: Variable) => void;
+  onDelete: (row: Variable) => void;
+}) {
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const names = useProjectNames(org);
+  const listed = rows.find((row) => row.id === id);
+  // Inside a project its page reads every row its checks read; across the
+  // organization each row is read where it belongs.
+  const owner = project ?? listed?.projectSlug ?? null;
+  const detail = useQuery({ ...variableQuery(org, owner, id ?? ""), enabled: Boolean(id) });
+  const row = detail.data ?? listed;
+  const index = rows.findIndex((r) => r.id === id);
+  // The organization's own change at organization level, for every project.
+  const inherited = Boolean(project && row?.level === "organization");
+  const editable = row?.can.includes("edit") && !inherited;
+  const where = row
+    ? row.level === "organization"
+      ? `${organization.name}, every project`
+      : `${names.get(row.projectSlug ?? "") ?? row.projectSlug}${row.environment ? ` · ${row.environment}` : ""}`
+    : "";
+  return (
+    <DetailSheet
+      open={Boolean(id)}
+      onOpenChange={(open) => !open && onOpen(undefined)}
+      title={<span className="font-mono">{row?.name}</span>}
+      description={row ? `${KIND[row.kind].label} · ${where}` : undefined}
+      onPrevious={index > 0 ? () => onOpen(rows[index - 1]!.id) : undefined}
+      onNext={index >= 0 && index < rows.length - 1 ? () => onOpen(rows[index + 1]!.id) : undefined}
+      footer={
+        row && inherited ? (
+          <Link to="/$org/variables" params={{ org }} search={{ value: row.id }} className="text-link hover:underline">
+            Change it in {organization.name}'s Variables
+          </Link>
+        ) : row && editable ? (
+          <>
+            <Button variant="outline" size="sm" onClick={() => onDelete(row)}>
+              <Trash2 /> Delete
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => onEdit(row)}>
+              <Pencil /> {row.kind === "secret" ? "Replace value" : "Edit value"}
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      {row && (
+        <SheetFields>
+          <SheetField label="Value">
+            {row.kind === "secret" ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="size-3.5" aria-hidden /> Secret, version {row.version}. Never shown.
+              </span>
+            ) : (
+              <span className="font-mono type-meta break-all">{row.value}</span>
+            )}
+          </SheetField>
+          <SheetField label="Read by">
+            {row.level === "environment"
+              ? `Checks in ${row.environment}, over the project's value.`
+              : row.level === "project"
+                ? "Every check in the project, unless its environment sets the name."
+                : "Every project's checks, unless the project or environment sets the name."}
+            {row.hiddenBy && (
+              <span className="block text-muted-foreground">{hiddenLabel(row, names.get(project ?? ""))} here.</span>
+            )}
+          </SheetField>
+          <SheetField label="Last used">
+            {row.lastUsedAt ? (
+              <Timestamp iso={row.lastUsedAt} />
+            ) : (
+              <span className="text-muted-foreground">Not yet</span>
+            )}
+          </SheetField>
+          <SheetField label="Used by">
+            {detail.data && detail.data.checks.length > 0 ? (
+              <ul className="flex flex-col gap-1">
+                {detail.data.checks.map((check) => (
+                  <li key={check.id} className="truncate">
+                    <Link
+                      to="/$org/$project/checks/$checkId"
+                      params={{ org, project: check.projectSlug, checkId: check.id }}
+                      className="text-link hover:underline"
+                    >
+                      {check.name}
+                    </Link>
+                    {check.environment && <span className="text-muted-foreground"> in {check.environment}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="text-muted-foreground">No check reads it.</span>
+            )}
+          </SheetField>
+          {detail.data && detail.data.locations.length > 0 && (
+            <SheetField label="Locations">
+              {detail.data.locations.map((location) => (
+                <Link
+                  key={location.id}
+                  to="/$org/locations/$locationId/settings"
+                  params={{ org, locationId: location.id }}
+                  className="block text-link hover:underline"
+                >
+                  {location.name}
+                </Link>
+              ))}
+            </SheetField>
+          )}
+          {detail.data && detail.data.suiteRuns.length > 0 && (
+            <SheetField label="Suite runs">
+              {plural(detail.data.suiteRuns.length, "run")} of the last 30 days asked for it, the latest{" "}
+              <Link
+                to="/$org/$project/suites/$runId"
+                params={{ org, project: detail.data.suiteRuns[0]!.projectSlug, runId: detail.data.suiteRuns[0]!.id }}
+                className="text-link hover:underline"
+              >
+                <Timestamp iso={detail.data.suiteRuns[0]!.createdAt} />
+              </Link>
+              .
+            </SheetField>
+          )}
+          {detail.data && (
+            <SheetField label="History">
+              <ol className="flex flex-col gap-1.5">
+                {detail.data.versions.map((version) => (
+                  <li key={version.version} className="flex min-w-0 items-baseline gap-2">
+                    <span className="w-8 shrink-0 tabular-nums text-muted-foreground">v{version.version}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {version.kind === "plain" && <span className="font-mono type-meta">{version.value} </span>}
+                      <span className="text-muted-foreground">
+                        {version.kind === "plain" ? "by" : "Secret set by"} {version.setBy ?? "a deleted account"}
+                      </span>
+                    </span>
+                    <Timestamp iso={version.setAt} className="shrink-0 text-muted-foreground" />
+                  </li>
+                ))}
+              </ol>
+            </SheetField>
+          )}
+        </SheetFields>
+      )}
+    </DetailSheet>
+  );
+}
+
+/**
+ * The Variables tab, plain and secret in one table. Inside a project, every
+ * value its checks read: its own, its environments' and the organization's,
+ * a row a more specific one hides marked as such; with an Environment facet,
+ * exactly what that environment's checks read. At organization level, the
+ * organization's own and every reached project's, with Project and
+ * Environment columns.
+ */
+export function VariablesPanel({
+  org,
+  project,
+  search,
+  onSearch,
+}: {
+  org: string;
+  project: string | null;
+  search: VariablesSearch;
+  onSearch: (patch: Partial<VariablesSearch>) => void;
+}) {
+  const can = useRights(org);
+  const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const names = useProjectNames(org);
+  const facet = facetOf(project, search.project);
+  const filter = { kind: search.kind, q: search.q?.trim() || undefined };
+  const own = useQuery({
+    ...projectVariablesQuery(org, project ?? "", search.environment),
+    enabled: Boolean(project),
+  });
+  const across = useInfiniteQuery({ ...orgVariablesQuery(org, facet, filter), enabled: !project });
+  const environments = useQuery({ ...environmentsQuery(org, project ?? ""), enabled: Boolean(project) }).data ?? [];
+  const query = (search.q ?? "").trim().toLowerCase();
+  const rows: Variable[] | undefined = project
+    ? own.data?.filter(
+        (row) => (!search.kind || row.kind === search.kind) && (!query || row.name.toLowerCase().includes(query)),
+      )
+    : across.data?.pages.flatMap((page) => page.items);
+  const list = project ? own : across;
+  const [adding, setAdding] = useCreateDialog();
+  const [editing, setEditing] = useState<Variable>();
+  const [deleting, setDeleting] = useState<Variable>();
+  const projectName = project ? names.get(project) : undefined;
+  const editable = project
+    ? can.project(project, "values.edit")
+    : can.org("values.edit") || can.projectsWhere("values.edit").length > 0;
+  const add = editable && (
+    <Button size="sm" onClick={() => setAdding(true)}>
+      <Plus /> Add variable
+    </Button>
+  );
+  // Inside a project the organization's own are read-only: they change for
+  // every project, at organization level.
+  const changes = (row: Variable) => row.can.includes("edit") && !(project && row.level === "organization");
+  const active = (search.kind ? 1 : 0) + (query ? 1 : 0) + (search.environment ? 1 : 0) + facet.length;
+  const clear = () => onSearch({ kind: undefined, q: undefined, environment: undefined, project: undefined });
+  const columns: Column<Variable>[] = [
     {
       id: "name",
       header: "Name",
       width: "w-72 max-w-72",
       cell: (row) => (
         <span className="flex min-w-0 items-center gap-2">
-          <Truncate
+          <button
+            type="button"
             className={cn(
-              "font-mono type-meta font-medium",
-              overridden?.has(row.name) && "text-muted-foreground line-through",
+              "min-w-0 truncate text-start font-mono type-meta font-medium",
+              rowLink,
+              row.hiddenBy && "text-muted-foreground line-through",
             )}
+            onClick={() => onSearch({ value: row.id })}
           >
             {row.name}
-          </Truncate>
-          {overridden?.has(row.name) && (
+          </button>
+          {row.hiddenBy && (
             <Badge variant="outline" className="shrink-0">
-              Overridden here
+              {hiddenLabel(row, projectName)}
             </Badge>
           )}
         </span>
       ),
     },
-    {
-      id: "value",
-      header: "Value",
-      grow: true,
-      cell: (row) =>
-        kind === "secret" ? (
-          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            <Lock className="size-3.5" aria-hidden /> Never shown
-          </span>
-        ) : (
-          <Truncate className="font-mono type-meta">{row.value}</Truncate>
-        ),
-    },
-    ...(environments
+    { id: "value", header: "Value", grow: true, cell: (row) => <ValueCell row={row} /> },
+    ...(project
       ? [
+          {
+            id: "scope",
+            header: "Scope",
+            width: "w-48 max-w-48",
+            hideBelow: "md" as const,
+            cell: (row: Variable) => <Truncate>{scopeOf(row, organization.name)}</Truncate>,
+          },
+        ]
+      : [
+          projectColumn<Variable>(org, names, (row) => row.projectSlug, {
+            empty: <span className="text-muted-foreground">Every project</span>,
+          }),
           {
             id: "environment",
             header: "Environment",
-            width: "w-44 max-w-44",
-            hideBelow: "md" as const,
-            cell: (row: Value) =>
-              row.environmentId ? (
-                <Truncate className="font-mono type-meta">{environmentName.get(row.environmentId)}</Truncate>
-              ) : (
+            width: "w-40 max-w-40",
+            hideBelow: "lg" as const,
+            cell: (row: Variable) =>
+              row.environment ? (
+                <Truncate className="font-mono type-meta">{row.environment}</Truncate>
+              ) : row.projectSlug ? (
                 <span className="text-muted-foreground">Every environment</span>
-              ),
+              ) : null,
           },
-        ]
-      : []),
+        ]),
+    {
+      id: "used",
+      header: "Used by",
+      align: "end",
+      width: "w-28",
+      cell: (row) =>
+        row.usedBy === 0 ? (
+          <span className="text-faint">Not used</span>
+        ) : (
+          <button
+            type="button"
+            className={`tabular-nums text-link hover:underline ${aboveRowLink}`}
+            onClick={() => onSearch({ value: row.id })}
+          >
+            {plural(row.usedBy, "check")}
+          </button>
+        ),
+    },
     {
       id: "updated",
       header: "Updated",
       align: "end",
-      hideBelow: "md",
+      hideBelow: "xl",
       cell: (row) => <Timestamp iso={row.updatedAt} className="text-muted-foreground" />,
     },
-    ...(editable
+    ...((rows ?? []).some(changes)
       ? [
           {
             id: "actions",
             header: <span className="sr-only">Actions</span>,
             width: "w-20",
-            cell: (row: Value) => (
-              <div className="flex justify-end gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={kind === "secret" ? `Replace ${row.name}` : `Edit ${row.name}`}
-                  onClick={() => setEditing(row)}
-                >
-                  <Pencil />
-                </Button>
-                <ConfirmDialog
-                  title={`Delete ${row.name}?`}
-                  description="Checks that read it here fall back to a broader scope's value, or fail without one. This cannot be undone."
-                  action={kind === "secret" ? "Delete secret" : "Delete variable"}
-                  onConfirm={() => remove.mutateAsync(row)}
-                >
-                  <Button variant="ghost" size="icon-sm" aria-label={`Delete ${row.name}`}>
+            cell: (row: Variable) =>
+              changes(row) && (
+                <div className={`flex justify-end gap-1 ${aboveRowLink}`}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={row.kind === "secret" ? `Replace ${row.name}` : `Edit ${row.name}`}
+                    onClick={() => setEditing(row)}
+                  >
+                    <Pencil />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Delete ${row.name}`}
+                    onClick={() => setDeleting(row)}
+                  >
                     <Trash2 />
                   </Button>
-                </ConfirmDialog>
-              </div>
-            ),
+                </div>
+              ),
           },
         ]
       : []),
   ];
   return (
     <>
-      <DataTable label={label} rows={rows} rowKey={(row) => row.id} empty={empty} columns={columns} />
-      <EditValueDialog
-        key={editing?.id ?? "none"}
-        org={org}
-        kind={kind}
-        project={project}
-        row={editing}
-        onOpenChange={(open) => !open && setEditing(undefined)}
-      />
-    </>
-  );
-}
-
-const byName = (a: Value, b: Value) => a.name.localeCompare(b.name);
-
-/**
- * The Variables or Secrets tab. At organization level, the values every
- * project's checks read. Inside a project, its own (each for every
- * environment or one), then the organization's in a read-only table of
- * their own, a name the project sets too marked as overridden.
- */
-export function ValuesPanel({
-  org,
-  kind,
-  project,
-  search,
-  onSearch,
-}: {
-  org: string;
-  kind: Kind;
-  project: string | null;
-  search: ValuesSearch;
-  onSearch: (patch: Partial<ValuesSearch>) => void;
-}) {
-  const can = useRights(org);
-  const { data: organization } = useSuspenseQuery(orgQuery(org));
-  const { data: projects } = useSuspenseQuery(projectsQuery(org));
-  const { data: variables } = useSuspenseQuery(variablesQuery(org, project));
-  const { data: secrets } = useSuspenseQuery(secretsQuery(org, project));
-  const sharedVariables = useQuery({ ...variablesQuery(org, null), enabled: Boolean(project) }).data;
-  const sharedSecrets = useQuery({ ...secretsQuery(org, null), enabled: Boolean(project) }).data;
-  const values: Value[] = kind === "secret" ? secrets : variables;
-  const shared: Value[] | undefined = kind === "secret" ? sharedSecrets : sharedVariables;
-  const environments = useQuery({ ...environmentsQuery(org, project ?? ""), enabled: Boolean(project) }).data;
-  const named = project ? projects.find((p) => p.slug === project) : undefined;
-  const editable = project ? can.project(project, "values.edit") : can.org("values.edit");
-  const [adding, setAdding] = useCreateDialog();
-  const environment = environments?.find((e) => e.name === search.environment);
-  const shown = values.filter((v) => !environment || v.environmentId === environment.id).sort(byName);
-  // A check reads its environment's value first, then the project's, then the organization's.
-  const overridden = new Set([...variables, ...secrets].filter((v: Value) => !v.environmentId).map((v) => v.name));
-  const noun = NOUN[kind];
-  const add = editable && (
-    <Button size="sm" onClick={() => setAdding(true)}>
-      <Plus /> Add {noun.one}
-    </Button>
-  );
-  const sharedPage = (
-    <Link
-      to={kind === "secret" ? "/$org/variables/secrets" : "/$org/variables"}
-      params={{ org }}
-      className="text-link hover:underline"
-    >
-      {organization.name}'s Variables
-    </Link>
-  );
-  return (
-    <>
       <PanelToolbar
         description={
           project ? (
-            kind === "secret" ? (
-              <>
-                Tokens, passwords and keys {named?.name ?? "the project"}'s checks read {reads}. A runner receives only
-                the secrets its check mentions, and scrubs them from every result.
-              </>
-            ) : (
-              <>
-                Values {named?.name ?? "the project"}'s checks read {reads}. A check reads each name from its
-                environment first, then the project, then {organization.name}.
-              </>
-            )
-          ) : kind === "secret" ? (
             <>
-              Tokens, passwords and keys every project's checks read {reads}, unless a project sets the same name. A
-              runner receives only the secrets its check mentions, and scrubs them from every result.
+              What {projectName ?? "the project"}'s checks read {reads}: each name from the check's environment first,
+              then the project, then {organization.name}. Secrets are never shown and are scrubbed from every result.
             </>
           ) : (
             <>
-              Values every project's checks read {reads}, unless a project or environment sets the same name. Shown in
-              clear and never redacted, so keep credentials in secrets.
+              Values checks read {reads}: {organization.name}'s own, which every project reads, and each project's.
+              Secrets are never shown and are scrubbed from every result.
             </>
           )
         }
       >
-        {environments && environments.length > 0 && (
+        <SearchField
+          value={search.q ?? ""}
+          onChange={(q) => onSearch({ q: q || undefined })}
+          placeholder="Search names"
+        />
+        <FacetFilter
+          title="Kind"
+          multiple={false}
+          options={[
+            { value: "plain" as const, label: "Variable" },
+            { value: "secret" as const, label: "Secret" },
+          ]}
+          value={search.kind ? [search.kind] : []}
+          onChange={(next) => onSearch({ kind: next[0] })}
+        />
+        {project && environments.length > 0 && (
           <FacetFilter
             title="Environment"
             multiple={false}
@@ -567,80 +886,90 @@ export function ValuesPanel({
             onChange={(next) => onSearch({ environment: next[0] })}
           />
         )}
-        {values.length > 0 && add}
+        {!project && <ProjectFilter org={org} value={facet} onChange={(value) => onSearch({ project: value })} />}
+        {(rows?.length ?? 0) > 0 && add}
       </PanelToolbar>
-      <ValuesTable
-        org={org}
-        kind={kind}
-        project={project}
-        label={project ? `${named?.name ?? "The project"}'s ${noun.many}` : `${noun.title}s`}
-        rows={shown}
-        environments={project ? (environments ?? []) : undefined}
-        editable={editable}
+      <DataTable
+        label={project ? `${projectName ?? "The project"}'s variables` : "Variables"}
+        rows={rows}
+        loading={list.isPending}
+        error={list.error}
+        onRetry={() => void list.refetch()}
+        rowKey={(row) => row.id}
+        activeKey={search.value}
+        columns={columns}
+        footer={
+          !project &&
+          rows && (
+            <LoadMore
+              shown={rows.length}
+              hasMore={!!across.hasNextPage}
+              loading={across.isFetchingNextPage}
+              onLoad={() => void across.fetchNextPage()}
+            />
+          )
+        }
         empty={
-          search.environment ? (
+          active > 0 ? (
             <EmptyState
-              title={`No ${noun.many} of ${search.environment}'s own.`}
-              description="Its checks read the project's."
+              title={
+                search.environment && active === 1
+                  ? `Nothing for ${search.environment}'s checks to read.`
+                  : "No variables match these filters."
+              }
               action={
-                <Button variant="outline" size="sm" onClick={() => onSearch({ environment: undefined })}>
+                <Button variant="outline" size="sm" onClick={clear}>
                   Clear filters
                 </Button>
               }
             />
           ) : (
             <EmptyState
-              icon={kind === "secret" ? KeyRound : Braces}
-              title={project ? `No ${noun.many} of its own` : `No ${noun.many} yet`}
+              icon={Braces}
+              title="No variables yet"
               description={
-                kind === "secret"
-                  ? project
-                    ? `A secret keeps a token or password out of the project's check definitions; until it has one, its checks read ${organization.name}'s.`
-                    : "A secret keeps a token or password out of every check definition, and out of every result."
-                  : project
-                    ? `A variable gives the project's checks a value such as a base URL; until it has one, they read ${organization.name}'s.`
-                    : "A variable shares a value such as a base URL or a test account's name across every project's checks."
+                project
+                  ? `A variable gives ${projectName ?? "the project"}'s checks a value such as a base URL; a secret keeps a token or password out of its definitions and its results.`
+                  : `A variable shares a value such as a base URL across checks; a secret keeps a token or password out of every definition and every result.`
               }
               action={add}
             />
           )
         }
       />
-      {project && (
-        <Section
-          id="shared"
-          title={`From ${organization.name}`}
-          description={
-            <>
-              Every project's checks read these; where this project sets the same name, its checks read the project's.
-              Read-only here. Change them in {sharedPage}.
-            </>
-          }
-        >
-          <ValuesTable
-            org={org}
-            kind={kind}
-            project={null}
-            label={`${noun.title}s shared by ${organization.name}`}
-            rows={shared ? [...shared].sort(byName) : undefined}
-            editable={false}
-            overridden={overridden}
-            empty={<EmptyState variant="inline" title={`The organization shares no ${noun.many}.`} />}
-          />
-        </Section>
-      )}
+      <VariableSheet
+        org={org}
+        project={project}
+        id={search.value}
+        rows={rows ?? []}
+        onOpen={(value) => onSearch({ value })}
+        onEdit={setEditing}
+        onDelete={setDeleting}
+      />
       {editable && (
-        <AddValueDialog
-          key={search.environment ?? "every"}
+        <AddVariableDialog
+          key={`${search.environment ?? "every"}:${search.kind ?? ""}`}
           org={org}
-          kind={kind}
           project={project}
-          environments={environments ?? []}
+          kind={search.kind}
           environment={search.environment}
           open={adding}
           onOpenChange={setAdding}
         />
       )}
+      <EditVariableDialog
+        key={editing?.id ?? "none"}
+        org={org}
+        row={editing}
+        onOpenChange={(open) => !open && setEditing(undefined)}
+      />
+      <DeleteVariable
+        key={deleting?.id ?? "none"}
+        org={org}
+        row={deleting}
+        onOpenChange={(open) => !open && setDeleting(undefined)}
+        onDeleted={() => deleting?.id === search.value && onSearch({ value: undefined })}
+      />
     </>
   );
 }

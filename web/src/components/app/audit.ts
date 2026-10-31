@@ -251,7 +251,7 @@ function targetRoute(entry: AuditEntry): TargetRoute | undefined {
     case "variable":
       return { to: "/$org/variables", params: {} };
     case "secret":
-      return { to: "/$org/variables/secrets", params: {} };
+      return { to: "/$org/variables", params: {} };
     case "location":
       return { to: "/$org/locations/$locationId", params: { locationId: id } };
     default:
@@ -277,7 +277,7 @@ function projectRoute(prefix: string, id: string): { to: string; params: Record<
     case "variable":
       return { to: "/$org/$project/variables", params: {} };
     case "secret":
-      return { to: "/$org/$project/variables/secrets", params: {} };
+      return { to: "/$org/$project/variables", params: {} };
     case "draft":
       return { to: "/$org/$project/drafts/$draftId", params: { draftId: id } };
     case "run":

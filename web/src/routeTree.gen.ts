@@ -93,7 +93,6 @@ import { Route as AppOrgVariablesIndexRouteImport } from './routes/_app/$org/var
 import { Route as AppOrgVariablesSplatRouteImport } from './routes/_app/$org/variables/$'
 import { Route as AppOrgVariablesEnvironmentsRouteImport } from './routes/_app/$org/variables/environments'
 import { Route as AppOrgVariablesFilesRouteImport } from './routes/_app/$org/variables/files'
-import { Route as AppOrgVariablesSecretsRouteImport } from './routes/_app/$org/variables/secrets'
 import { Route as AppOrgProjectAlertsIndexRouteImport } from './routes/_app/$org/$project/alerts/index'
 import { Route as AppOrgProjectAlertsSplatRouteImport } from './routes/_app/$org/$project/alerts/$'
 import { Route as AppOrgProjectAlertsChannelsRouteImport } from './routes/_app/$org/$project/alerts/channels'
@@ -126,7 +125,6 @@ import { Route as AppOrgProjectVariablesIndexRouteImport } from './routes/_app/$
 import { Route as AppOrgProjectVariablesSplatRouteImport } from './routes/_app/$org/$project/variables/$'
 import { Route as AppOrgProjectVariablesEnvironmentsRouteImport } from './routes/_app/$org/$project/variables/environments'
 import { Route as AppOrgProjectVariablesFilesRouteImport } from './routes/_app/$org/$project/variables/files'
-import { Route as AppOrgProjectVariablesSecretsRouteImport } from './routes/_app/$org/$project/variables/secrets'
 import { Route as AppOrgGoKindIdRouteImport } from './routes/_app/$org/go/$kind/$id'
 import { Route as AppOrgLocationsLocationIdDetailRouteRouteImport } from './routes/_app/$org/locations/$locationId/_detail/route'
 import { Route as AppOrgSettingsSsoIndexRouteImport } from './routes/_app/$org/settings/sso/index'
@@ -624,11 +622,6 @@ const AppOrgVariablesFilesRoute = AppOrgVariablesFilesRouteImport.update({
   path: '/files',
   getParentRoute: () => AppOrgVariablesRouteRoute,
 } as any)
-const AppOrgVariablesSecretsRoute = AppOrgVariablesSecretsRouteImport.update({
-  id: '/secrets',
-  path: '/secrets',
-  getParentRoute: () => AppOrgVariablesRouteRoute,
-} as any)
 const AppOrgProjectAlertsIndexRoute =
   AppOrgProjectAlertsIndexRouteImport.update({
     id: '/',
@@ -817,12 +810,6 @@ const AppOrgProjectVariablesFilesRoute =
   AppOrgProjectVariablesFilesRouteImport.update({
     id: '/files',
     path: '/files',
-    getParentRoute: () => AppOrgProjectVariablesRouteRoute,
-  } as any)
-const AppOrgProjectVariablesSecretsRoute =
-  AppOrgProjectVariablesSecretsRouteImport.update({
-    id: '/secrets',
-    path: '/secrets',
     getParentRoute: () => AppOrgProjectVariablesRouteRoute,
   } as any)
 const AppOrgGoKindIdRoute = AppOrgGoKindIdRouteImport.update({
@@ -1267,7 +1254,6 @@ export interface FileRoutesByFullPath {
   '/$org/variables/$': typeof AppOrgVariablesSplatRoute
   '/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
   '/$org/variables/files': typeof AppOrgVariablesFilesRoute
-  '/$org/variables/secrets': typeof AppOrgVariablesSecretsRoute
   '/$org/$project/': typeof AppOrgProjectIndexRoute
   '/$org/alerts/': typeof AppOrgAlertsIndexRoute
   '/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -1301,7 +1287,6 @@ export interface FileRoutesByFullPath {
   '/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
   '/$org/$project/variables/environments': typeof AppOrgProjectVariablesEnvironmentsRoute
   '/$org/$project/variables/files': typeof AppOrgProjectVariablesFilesRoute
-  '/$org/$project/variables/secrets': typeof AppOrgProjectVariablesSecretsRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1415,7 +1400,6 @@ export interface FileRoutesByTo {
   '/$org/variables/$': typeof AppOrgVariablesSplatRoute
   '/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
   '/$org/variables/files': typeof AppOrgVariablesFilesRoute
-  '/$org/variables/secrets': typeof AppOrgVariablesSecretsRoute
   '/$org/$project': typeof AppOrgProjectIndexRoute
   '/$org/alerts': typeof AppOrgAlertsIndexRoute
   '/$org/checks': typeof AppOrgChecksIndexRoute
@@ -1446,7 +1430,6 @@ export interface FileRoutesByTo {
   '/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
   '/$org/$project/variables/environments': typeof AppOrgProjectVariablesEnvironmentsRoute
   '/$org/$project/variables/files': typeof AppOrgProjectVariablesFilesRoute
-  '/$org/$project/variables/secrets': typeof AppOrgProjectVariablesSecretsRoute
   '/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1587,7 +1570,6 @@ export interface FileRoutesById {
   '/_app/$org/variables/$': typeof AppOrgVariablesSplatRoute
   '/_app/$org/variables/environments': typeof AppOrgVariablesEnvironmentsRoute
   '/_app/$org/variables/files': typeof AppOrgVariablesFilesRoute
-  '/_app/$org/variables/secrets': typeof AppOrgVariablesSecretsRoute
   '/_app/$org/$project/': typeof AppOrgProjectIndexRoute
   '/_app/$org/alerts/': typeof AppOrgAlertsIndexRoute
   '/_app/$org/checks/': typeof AppOrgChecksIndexRoute
@@ -1622,7 +1604,6 @@ export interface FileRoutesById {
   '/_app/$org/$project/variables/$': typeof AppOrgProjectVariablesSplatRoute
   '/_app/$org/$project/variables/environments': typeof AppOrgProjectVariablesEnvironmentsRoute
   '/_app/$org/$project/variables/files': typeof AppOrgProjectVariablesFilesRoute
-  '/_app/$org/$project/variables/secrets': typeof AppOrgProjectVariablesSecretsRoute
   '/_app/$org/go/$kind/$id': typeof AppOrgGoKindIdRoute
   '/_app/$org/settings/sso/provider': typeof AppOrgSettingsSsoProviderRoute
   '/_app/$org/status-pages/$pageId/$': typeof AppOrgStatusPagesPageIdSplatRoute
@@ -1770,7 +1751,6 @@ export interface FileRouteTypes {
     | '/$org/variables/$'
     | '/$org/variables/environments'
     | '/$org/variables/files'
-    | '/$org/variables/secrets'
     | '/$org/$project/'
     | '/$org/alerts/'
     | '/$org/checks/'
@@ -1804,7 +1784,6 @@ export interface FileRouteTypes {
     | '/$org/$project/variables/$'
     | '/$org/$project/variables/environments'
     | '/$org/$project/variables/files'
-    | '/$org/$project/variables/secrets'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -1918,7 +1897,6 @@ export interface FileRouteTypes {
     | '/$org/variables/$'
     | '/$org/variables/environments'
     | '/$org/variables/files'
-    | '/$org/variables/secrets'
     | '/$org/$project'
     | '/$org/alerts'
     | '/$org/checks'
@@ -1949,7 +1927,6 @@ export interface FileRouteTypes {
     | '/$org/$project/variables/$'
     | '/$org/$project/variables/environments'
     | '/$org/$project/variables/files'
-    | '/$org/$project/variables/secrets'
     | '/$org/go/$kind/$id'
     | '/$org/settings/sso/provider'
     | '/$org/status-pages/$pageId/$'
@@ -2089,7 +2066,6 @@ export interface FileRouteTypes {
     | '/_app/$org/variables/$'
     | '/_app/$org/variables/environments'
     | '/_app/$org/variables/files'
-    | '/_app/$org/variables/secrets'
     | '/_app/$org/$project/'
     | '/_app/$org/alerts/'
     | '/_app/$org/checks/'
@@ -2124,7 +2100,6 @@ export interface FileRouteTypes {
     | '/_app/$org/$project/variables/$'
     | '/_app/$org/$project/variables/environments'
     | '/_app/$org/$project/variables/files'
-    | '/_app/$org/$project/variables/secrets'
     | '/_app/$org/go/$kind/$id'
     | '/_app/$org/settings/sso/provider'
     | '/_app/$org/status-pages/$pageId/$'
@@ -2800,13 +2775,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgVariablesFilesRouteImport
       parentRoute: typeof AppOrgVariablesRouteRoute
     }
-    '/_app/$org/variables/secrets': {
-      id: '/_app/$org/variables/secrets'
-      path: '/secrets'
-      fullPath: '/$org/variables/secrets'
-      preLoaderRoute: typeof AppOrgVariablesSecretsRouteImport
-      parentRoute: typeof AppOrgVariablesRouteRoute
-    }
     '/_app/$org/$project/alerts/': {
       id: '/_app/$org/$project/alerts/'
       path: '/'
@@ -3029,13 +2997,6 @@ declare module '@tanstack/react-router' {
       path: '/files'
       fullPath: '/$org/$project/variables/files'
       preLoaderRoute: typeof AppOrgProjectVariablesFilesRouteImport
-      parentRoute: typeof AppOrgProjectVariablesRouteRoute
-    }
-    '/_app/$org/$project/variables/secrets': {
-      id: '/_app/$org/$project/variables/secrets'
-      path: '/secrets'
-      fullPath: '/$org/$project/variables/secrets'
-      preLoaderRoute: typeof AppOrgProjectVariablesSecretsRouteImport
       parentRoute: typeof AppOrgProjectVariablesRouteRoute
     }
     '/_app/$org/go/$kind/$id': {
@@ -3884,7 +3845,6 @@ interface AppOrgProjectVariablesRouteRouteChildren {
   AppOrgProjectVariablesSplatRoute: typeof AppOrgProjectVariablesSplatRoute
   AppOrgProjectVariablesEnvironmentsRoute: typeof AppOrgProjectVariablesEnvironmentsRoute
   AppOrgProjectVariablesFilesRoute: typeof AppOrgProjectVariablesFilesRoute
-  AppOrgProjectVariablesSecretsRoute: typeof AppOrgProjectVariablesSecretsRoute
   AppOrgProjectVariablesIndexRoute: typeof AppOrgProjectVariablesIndexRoute
 }
 
@@ -3894,7 +3854,6 @@ const AppOrgProjectVariablesRouteRouteChildren: AppOrgProjectVariablesRouteRoute
     AppOrgProjectVariablesEnvironmentsRoute:
       AppOrgProjectVariablesEnvironmentsRoute,
     AppOrgProjectVariablesFilesRoute: AppOrgProjectVariablesFilesRoute,
-    AppOrgProjectVariablesSecretsRoute: AppOrgProjectVariablesSecretsRoute,
     AppOrgProjectVariablesIndexRoute: AppOrgProjectVariablesIndexRoute,
   }
 
@@ -4238,7 +4197,6 @@ interface AppOrgVariablesRouteRouteChildren {
   AppOrgVariablesSplatRoute: typeof AppOrgVariablesSplatRoute
   AppOrgVariablesEnvironmentsRoute: typeof AppOrgVariablesEnvironmentsRoute
   AppOrgVariablesFilesRoute: typeof AppOrgVariablesFilesRoute
-  AppOrgVariablesSecretsRoute: typeof AppOrgVariablesSecretsRoute
   AppOrgVariablesIndexRoute: typeof AppOrgVariablesIndexRoute
 }
 
@@ -4246,7 +4204,6 @@ const AppOrgVariablesRouteRouteChildren: AppOrgVariablesRouteRouteChildren = {
   AppOrgVariablesSplatRoute: AppOrgVariablesSplatRoute,
   AppOrgVariablesEnvironmentsRoute: AppOrgVariablesEnvironmentsRoute,
   AppOrgVariablesFilesRoute: AppOrgVariablesFilesRoute,
-  AppOrgVariablesSecretsRoute: AppOrgVariablesSecretsRoute,
   AppOrgVariablesIndexRoute: AppOrgVariablesIndexRoute,
 }
 

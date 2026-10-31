@@ -6902,7 +6902,7 @@
         "tags": [
           "environments"
         ],
-        "summary": "Deletes the environment with its variables and secrets. One that checks\nstill run in is refused: they would quietly lose its values.",
+        "summary": "Deletes the environment with its variables. One that checks still run\nin, or that a CI trust policy releases, is refused: they would quietly\nlose its values.",
         "operationId": "environments_delete",
         "parameters": [
           {
@@ -6934,7 +6934,7 @@
         "responses": {
           "204": {},
           "409": {
-            "description": "Checks still run in it"
+            "description": "Checks run in it, or a trust policy releases it"
           }
         }
       },
@@ -8617,176 +8617,6 @@
               }
             }
           }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/secrets": {
-      "get": {
-        "tags": [
-          "secrets"
-        ],
-        "summary": "The project's secrets and its environments', names only.",
-        "operationId": "secrets_list_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Secret"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_create_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Secret"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/projects/{project}/secrets/{id}": {
-      "put": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_update_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretValue"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {}
-        }
-      },
-      "delete": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_delete_project",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {}
         }
       }
     },
@@ -11768,7 +11598,7 @@
         "tags": [
           "variables"
         ],
-        "summary": "The project's variables and its environments'.",
+        "summary": "What the project's checks read: its own variables, its environments'\nand the organization's, each marked with what hides it when a more\nspecific value of its name applies. With `environment`, only what that\nenvironment's checks read.",
         "operationId": "variables_list_project",
         "parameters": [
           {
@@ -11783,6 +11613,15 @@
             "name": "project",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "One of the project's environments, by name: only what its checks\nread, each name's hidden values marked with what hides them.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -11850,10 +11689,105 @@
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/variables/{id}": {
-      "put": {
+      "get": {
         "tags": [
           "variables"
         ],
+        "summary": "One of the project's or its environments' variables, with what reads it\nand its versions.",
+        "operationId": "variables_get_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Deletes one of the project's variables. Refused while checks read it and\nnothing broader defines its name; with a broader value, only with\n`fallback`.",
+        "operationId": "variables_delete_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fallback",
+            "in": "query",
+            "description": "Accept that the checks reading it read a broader value of its name\ninstead.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Checks read it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Gives one of the project's or its environments' variables a new value,\nand kind: a new version.",
         "operationId": "variables_update_project",
         "parameters": [
           {
@@ -11886,7 +11820,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VariableValue"
+                "$ref": "#/components/schemas/VariableChange"
               }
             }
           },
@@ -11903,12 +11837,15 @@
             }
           }
         }
-      },
-      "delete": {
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact": {
+      "get": {
         "tags": [
           "variables"
         ],
-        "operationId": "variables_delete_project",
+        "summary": "What deleting one of the project's variables would change.",
+        "operationId": "variables_impact_project",
         "parameters": [
           {
             "name": "org",
@@ -11937,7 +11874,15 @@
           }
         ],
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableImpact"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -13074,144 +13019,6 @@
         }
       }
     },
-    "/api/v1/orgs/{org}/secrets": {
-      "get": {
-        "tags": [
-          "secrets"
-        ],
-        "summary": "The organization's shared secrets, names only.",
-        "operationId": "secrets_list",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Secret"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_create",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Secret"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/orgs/{org}/secrets/{id}": {
-      "put": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_update",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretValue"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {}
-        }
-      },
-      "delete": {
-        "tags": [
-          "secrets"
-        ],
-        "operationId": "secrets_delete",
-        "parameters": [
-          {
-            "name": "org",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {}
-        }
-      }
-    },
     "/api/v1/orgs/{org}/sessions": {
       "get": {
         "tags": [
@@ -14029,7 +13836,7 @@
         "tags": [
           "variables"
         ],
-        "summary": "The organization's shared variables, which every project's checks read.",
+        "summary": "The organization's own variables and every reached project's and\nenvironment's, newest first. A guest, who reaches only projects, gets\nthe projects' alone, as does a list narrowed with `project`.",
         "operationId": "variables_list",
         "parameters": [
           {
@@ -14039,6 +13846,64 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only these projects', each by slug or id; repeat it for more than\none. A project the caller does not reach is not found.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only plain variables or only secrets.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/VariableKind"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Names containing this, in any case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Only the organization's own, only projects', or only environments'.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Level"
+            }
           }
         ],
         "responses": {
@@ -14046,10 +13911,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Variable"
-                  }
+                  "$ref": "#/components/schemas/Page_Variable"
                 }
               }
             }
@@ -14095,10 +13957,89 @@
       }
     },
     "/api/v1/orgs/{org}/variables/{id}": {
-      "put": {
+      "get": {
         "tags": [
           "variables"
         ],
+        "summary": "One of the organization's own variables, with what reads it and its\nversions.",
+        "operationId": "variables_get",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Deletes one of the organization's own variables. Refused while a check\nor location reads it.",
+        "operationId": "variables_delete",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fallback",
+            "in": "query",
+            "description": "Accept that the checks reading it read a broader value of its name\ninstead.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "409": {
+            "description": "Checks or locations read it"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "variables"
+        ],
+        "summary": "Gives one of the organization's own variables a new value, and kind:\na new version.",
         "operationId": "variables_update",
         "parameters": [
           {
@@ -14123,7 +14064,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VariableValue"
+                "$ref": "#/components/schemas/VariableChange"
               }
             }
           },
@@ -14140,12 +14081,15 @@
             }
           }
         }
-      },
-      "delete": {
+      }
+    },
+    "/api/v1/orgs/{org}/variables/{id}/impact": {
+      "get": {
         "tags": [
           "variables"
         ],
-        "operationId": "variables_delete",
+        "summary": "What deleting one of the organization's own variables would change.",
+        "operationId": "variables_impact",
         "parameters": [
           {
             "name": "org",
@@ -14166,7 +14110,15 @@
           }
         ],
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariableImpact"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -20110,6 +20062,39 @@
           "runner"
         ]
       },
+      "Fallback": {
+        "type": "object",
+        "description": "What a check falling back from a deleted variable reads instead.",
+        "required": [
+          "id",
+          "level",
+          "kind",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "level": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain fallback's value."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Figures": {
         "type": "object",
         "description": "Availability over a range, from the runs outside maintenance windows.",
@@ -20469,6 +20454,25 @@
           "overdueSince": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "Hidden": {
+        "type": "object",
+        "description": "The more specific variable of the same name that a check reads instead.",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `level` `environment`, its name."
           }
         }
       },
@@ -21562,6 +21566,15 @@
             "description": "Deliveries the platform lost or could not run; never billed."
           }
         }
+      },
+      "Level": {
+        "type": "string",
+        "description": "Where a variable is defined.",
+        "enum": [
+          "organization",
+          "project",
+          "environment"
+        ]
       },
       "Limits": {
         "type": "object",
@@ -23103,6 +23116,34 @@
               "null"
             ],
             "description": "Why, shown on the check while it is muted: a known flaky dependency,\na migration, who is fixing it."
+          }
+        }
+      },
+      "NamingSuiteRun": {
+        "type": "object",
+        "description": "A suite run that asked for a variable by name.",
+        "required": [
+          "id",
+          "projectSlug",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectSlug": {
+            "type": "string"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -24750,6 +24791,131 @@
                 "url": {
                   "type": "string",
                   "description": "The run's page in the web app."
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Page_Variable": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "version",
+                "level",
+                "usedBy",
+                "createdAt",
+                "updatedAt",
+                "can"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/VariableKind"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A plain variable's value; a secret's is never sent."
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "1 when created, one more on every change."
+                },
+                "level": {
+                  "$ref": "#/components/schemas/Level"
+                },
+                "projectId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "`null`: the organization's, read by every project."
+                },
+                "projectSlug": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environmentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "environment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The environment's name."
+                },
+                "usedBy": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Checks that read this value, in the projects the caller reaches."
+                },
+                "lastUsedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "When a job last received it."
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "hiddenBy": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Hidden",
+                      "description": "In a project's list: the more specific value of the name its checks\nread instead, when there is one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VariableAction"
+                  }
                 }
               }
             }
@@ -28418,83 +28584,6 @@
           "script"
         ]
       },
-      "Secret": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "`null`: shared by every project."
-          },
-          "environmentId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Set: only checks running in this environment of the project read it,\nover the project's own value."
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "SecretInput": {
-        "type": "object",
-        "required": [
-          "name",
-          "value"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "`UPPER_SNAKE_CASE`."
-          },
-          "value": {
-            "type": "string"
-          },
-          "environmentId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "In a project: one of its environments, whose checks read it over the\nproject's value."
-          }
-        }
-      },
-      "SecretValue": {
-        "type": "object",
-        "required": [
-          "value"
-        ],
-        "properties": {
-          "value": {
-            "type": "string"
-          }
-        }
-      },
       "SessionAction": {
         "type": "string",
         "description": "What a caller may do with a session now, by the rules its routes\nenforce: `drive` (take control of the live view, connect a client),\n`take_over` (take control from whoever holds it, a project admin's),\n`end`, `connect` (mint a connect URL for its CDP or MCP endpoint) and\n`save_state` (save its storage state as a browser file).",
@@ -32108,14 +32197,13 @@
           }
         }
       },
-      "Variable": {
+      "UsingCheck": {
         "type": "object",
+        "description": "A check that reads a variable.",
         "required": [
           "id",
           "name",
-          "value",
-          "createdAt",
-          "updatedAt"
+          "projectSlug"
         ],
         "properties": {
           "id": {
@@ -32125,8 +32213,72 @@
           "name": {
             "type": "string"
           },
-          "value": {
+          "projectSlug": {
             "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UsingLocation": {
+        "type": "object",
+        "description": "A private location whose TLS defaults name a variable.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Variable": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "version",
+          "level",
+          "usedBy",
+          "createdAt",
+          "updatedAt",
+          "can"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain variable's value; a secret's is never sent."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 when created, one more on every change."
+          },
+          "level": {
+            "$ref": "#/components/schemas/Level"
           },
           "projectId": {
             "type": [
@@ -32134,15 +32286,40 @@
               "null"
             ],
             "format": "uuid",
-            "description": "`null`: shared by every project."
+            "description": "`null`: the organization's, read by every project."
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "environmentId": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid",
-            "description": "Set: only checks running in this environment of the project read it,\nover the project's own value."
+            "format": "uuid"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment's name."
+          },
+          "usedBy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks that read this value, in the projects the caller reaches."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a job last received it."
           },
           "createdAt": {
             "type": "string",
@@ -32151,6 +32328,152 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "hiddenBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Hidden",
+                "description": "In a project's list: the more specific value of the name its checks\nread instead, when there is one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariableAction"
+            }
+          }
+        }
+      },
+      "VariableAction": {
+        "type": "string",
+        "enum": [
+          "edit"
+        ]
+      },
+      "VariableChange": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "The new value. A secret's is never shown, so changing a secret to\nplain takes its value typed again."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VariableKind",
+                "description": "Plain or secret; unchanged when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "VariableDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Variable"
+          },
+          {
+            "type": "object",
+            "required": [
+              "checks",
+              "locations",
+              "suiteRuns",
+              "versions"
+            ],
+            "properties": {
+              "checks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UsingCheck"
+                },
+                "description": "The checks that read it, in the projects the caller reaches."
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UsingLocation"
+                }
+              },
+              "suiteRuns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NamingSuiteRun"
+                },
+                "description": "Suite runs of the last 30 days that asked for its name, newest first."
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/VariableVersion"
+                },
+                "description": "Newest first."
+              }
+            }
+          }
+        ]
+      },
+      "VariableImpact": {
+        "type": "object",
+        "description": "What deleting a variable would change.",
+        "required": [
+          "checks",
+          "unreachedChecks",
+          "locations",
+          "suiteRuns"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingCheck"
+            },
+            "description": "Checks that read it now, in the projects the caller reaches."
+          },
+          "unreachedChecks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks that read it in projects the caller does not reach."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsingLocation"
+            }
+          },
+          "suiteRuns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamingSuiteRun"
+            },
+            "description": "Suite runs of the last 30 days that asked for its name; later runs\nthat do read `fallback`, or are refused without one."
+          },
+          "fallback": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fallback",
+                "description": "The broader value its checks would read instead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when it cannot be deleted at all, saying why."
           }
         }
       },
@@ -32158,12 +32481,16 @@
         "type": "object",
         "required": [
           "name",
+          "kind",
           "value"
         ],
         "properties": {
           "name": {
             "type": "string",
             "description": "`UPPER_SNAKE_CASE`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
           },
           "value": {
             "type": "string"
@@ -32178,14 +32505,53 @@
           }
         }
       },
-      "VariableValue": {
+      "VariableKind": {
+        "type": "string",
+        "enum": [
+          "plain",
+          "secret"
+        ]
+      },
+      "VariableVersion": {
         "type": "object",
         "required": [
-          "value"
+          "version",
+          "kind",
+          "setAt"
         ],
         "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind"
+          },
           "value": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plain version's value."
+          },
+          "setAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "setBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who set it: a person's name or an API key's."
+          },
+          "supersededAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the next version replaced it."
           }
         }
       },
@@ -33073,9 +33439,6 @@
     },
     {
       "name": "maintenance"
-    },
-    {
-      "name": "secrets"
     },
     {
       "name": "variables"

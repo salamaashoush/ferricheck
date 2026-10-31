@@ -336,7 +336,7 @@ test("each breadcrumb segment leads to the page it names, and the window title i
     details.tunnels![1]!,
     details.locations![1]!,
     details["status-pages"]![0]!,
-    `/${org}/web/variables/secrets`,
+    `/${org}/web/variables/environments`,
     `/${org}/alerts/escalation`,
     `/${org}/settings/members`,
   ];

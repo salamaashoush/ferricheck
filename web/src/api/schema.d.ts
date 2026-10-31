@@ -2247,8 +2247,9 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Deletes the environment with its variables and secrets. One that checks
-         *     still run in is refused: they would quietly lose its values.
+         * Deletes the environment with its variables. One that checks still run
+         *     in, or that a CI trust policy releases, is refused: they would quietly
+         *     lose its values.
          */
         delete: operations["environments_delete"];
         options?: never;
@@ -2731,39 +2732,6 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/secrets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The project's secrets and its environments', names only. */
-        get: operations["secrets_list_project"];
-        put?: never;
-        post: operations["secrets_create_project"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/projects/{project}/secrets/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["secrets_update_project"];
-        post?: never;
-        delete: operations["secrets_delete_project"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3655,7 +3623,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's variables and its environments'. */
+        /**
+         * What the project's checks read: its own variables, its environments'
+         *     and the organization's, each marked with what hides it when a more
+         *     specific value of its name applies. With `environment`, only what that
+         *     environment's checks read.
+         */
         get: operations["variables_list_project"];
         put?: never;
         post: operations["variables_create_project"];
@@ -3672,10 +3645,40 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put: operations["variables_update_project"];
+        /**
+         * One of the project's or its environments' variables, with what reads it
+         *     and its versions.
+         */
+        get: operations["variables_get_project"];
+        put?: never;
         post?: never;
+        /**
+         * Deletes one of the project's variables. Refused while checks read it and
+         *     nothing broader defines its name; with a broader value, only with
+         *     `fallback`.
+         */
         delete: operations["variables_delete_project"];
+        options?: never;
+        head?: never;
+        /**
+         * Gives one of the project's or its environments' variables a new value,
+         *     and kind: a new version.
+         */
+        patch: operations["variables_update_project"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What deleting one of the project's variables would change. */
+        get: operations["variables_impact_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4035,39 +4038,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/orgs/{org}/secrets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The organization's shared secrets, names only. */
-        get: operations["secrets_list"];
-        put?: never;
-        post: operations["secrets_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{org}/secrets/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["secrets_update"];
-        post?: never;
-        delete: operations["secrets_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/orgs/{org}/sessions": {
         parameters: {
             query?: never;
@@ -4291,7 +4261,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The organization's shared variables, which every project's checks read. */
+        /**
+         * The organization's own variables and every reached project's and
+         *     environment's, newest first. A guest, who reaches only projects, gets
+         *     the projects' alone, as does a list narrowed with `project`.
+         */
         get: operations["variables_list"];
         put?: never;
         post: operations["variables_create"];
@@ -4308,10 +4282,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put: operations["variables_update"];
+        /**
+         * One of the organization's own variables, with what reads it and its
+         *     versions.
+         */
+        get: operations["variables_get"];
+        put?: never;
         post?: never;
+        /**
+         * Deletes one of the organization's own variables. Refused while a check
+         *     or location reads it.
+         */
         delete: operations["variables_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Gives one of the organization's own variables a new value, and kind:
+         *     a new version.
+         */
+        patch: operations["variables_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/variables/{id}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What deleting one of the organization's own variables would change. */
+        get: operations["variables_impact"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6344,6 +6347,17 @@ export interface components {
         FailureCategory: "app_regression" | "check_drift" | "network" | "flaky" | "unknown";
         /** @enum {string} */
         FailureKind: "dns" | "connect" | "tls" | "timeout" | "http_status" | "assertion" | "element_not_found" | "navigation" | "script_error" | "page_crash" | "budget" | "heartbeat_missed" | "runner";
+        /** @description What a check falling back from a deleted variable reads instead. */
+        Fallback: {
+            /** Format: uuid */
+            id: string;
+            level: components["schemas"]["Level"];
+            kind: components["schemas"]["VariableKind"];
+            /** @description A plain fallback's value. */
+            value?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description Availability over a range, from the runs outside maintenance windows. */
         Figures: {
             /**
@@ -6500,6 +6514,12 @@ export interface components {
             graceSeconds: number;
             /** Format: date-time */
             overdueSince: string;
+        };
+        /** @description The more specific variable of the same name that a check reads instead. */
+        Hidden: {
+            level: components["schemas"]["Level"];
+            /** @description With `level` `environment`, its name. */
+            environment?: string | null;
         };
         HttpConfig: {
             method?: string;
@@ -6848,6 +6868,11 @@ export interface components {
              */
             platformJobs: number;
         };
+        /**
+         * @description Where a variable is defined.
+         * @enum {string}
+         */
+        Level: "organization" | "project" | "environment";
         Limits: {
             /** Format: int64 */
             maxChecks: number;
@@ -7518,6 +7543,15 @@ export interface components {
              */
             reason?: string | null;
         };
+        /** @description A suite run that asked for a variable by name. */
+        NamingSuiteRun: {
+            /** Format: uuid */
+            id: string;
+            projectSlug: string;
+            branch?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
         /**
          * @description The network a browser check's page is throttled to: a preset, or added
          *     latency and bandwidth caps.
@@ -8073,6 +8107,50 @@ export interface components {
                 createdBy?: string | null;
                 /** @description The run's page in the web app. */
                 url: string;
+            }[];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        Page_Variable: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                kind: components["schemas"]["VariableKind"];
+                /** @description A plain variable's value; a secret's is never sent. */
+                value?: string | null;
+                /**
+                 * Format: int32
+                 * @description 1 when created, one more on every change.
+                 */
+                version: number;
+                level: components["schemas"]["Level"];
+                /**
+                 * Format: uuid
+                 * @description `null`: the organization's, read by every project.
+                 */
+                projectId?: string | null;
+                projectSlug?: string | null;
+                /** Format: uuid */
+                environmentId?: string | null;
+                /** @description The environment's name. */
+                environment?: string | null;
+                /**
+                 * Format: int64
+                 * @description Checks that read this value, in the projects the caller reaches.
+                 */
+                usedBy: number;
+                /**
+                 * Format: date-time
+                 * @description When a job last received it.
+                 */
+                lastUsedAt?: string | null;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+                hiddenBy?: components["schemas"]["Hidden"] | null;
+                can: components["schemas"]["VariableAction"][];
             }[];
             /** Format: uuid */
             nextCursor?: string | null;
@@ -9377,40 +9455,6 @@ export interface components {
          * @enum {string}
          */
         ScriptStyle: "test" | "script";
-        Secret: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /**
-             * Format: uuid
-             * @description `null`: shared by every project.
-             */
-            projectId?: string | null;
-            /**
-             * Format: uuid
-             * @description Set: only checks running in this environment of the project read it,
-             *     over the project's own value.
-             */
-            environmentId?: string | null;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
-        SecretInput: {
-            /** @description `UPPER_SNAKE_CASE`. */
-            name: string;
-            value: string;
-            /**
-             * Format: uuid
-             * @description In a project: one of its environments, whose checks read it over the
-             *     project's value.
-             */
-            environmentId?: string | null;
-        };
-        SecretValue: {
-            value: string;
-        };
         /**
          * @description What a caller may do with a session now, by the rules its routes
          *     enforce: `drive` (take control of the live view, connect a client),
@@ -10833,30 +10877,102 @@ export interface components {
             providers: string[];
             preferences: components["schemas"]["Preferences"];
         };
+        /** @description A check that reads a variable. */
+        UsingCheck: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            projectSlug: string;
+            environment?: string | null;
+        };
+        /** @description A private location whose TLS defaults name a variable. */
+        UsingLocation: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         Variable: {
             /** Format: uuid */
             id: string;
             name: string;
-            value: string;
+            kind: components["schemas"]["VariableKind"];
+            /** @description A plain variable's value; a secret's is never sent. */
+            value?: string | null;
+            /**
+             * Format: int32
+             * @description 1 when created, one more on every change.
+             */
+            version: number;
+            level: components["schemas"]["Level"];
             /**
              * Format: uuid
-             * @description `null`: shared by every project.
+             * @description `null`: the organization's, read by every project.
              */
             projectId?: string | null;
-            /**
-             * Format: uuid
-             * @description Set: only checks running in this environment of the project read it,
-             *     over the project's own value.
-             */
+            projectSlug?: string | null;
+            /** Format: uuid */
             environmentId?: string | null;
+            /** @description The environment's name. */
+            environment?: string | null;
+            /**
+             * Format: int64
+             * @description Checks that read this value, in the projects the caller reaches.
+             */
+            usedBy: number;
+            /**
+             * Format: date-time
+             * @description When a job last received it.
+             */
+            lastUsedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            hiddenBy?: components["schemas"]["Hidden"] | null;
+            can: components["schemas"]["VariableAction"][];
+        };
+        /** @enum {string} */
+        VariableAction: "edit";
+        VariableChange: {
+            /**
+             * @description The new value. A secret's is never shown, so changing a secret to
+             *     plain takes its value typed again.
+             */
+            value: string;
+            kind?: components["schemas"]["VariableKind"] | null;
+        };
+        VariableDetail: components["schemas"]["Variable"] & {
+            /** @description The checks that read it, in the projects the caller reaches. */
+            checks: components["schemas"]["UsingCheck"][];
+            locations: components["schemas"]["UsingLocation"][];
+            /** @description Suite runs of the last 30 days that asked for its name, newest first. */
+            suiteRuns: components["schemas"]["NamingSuiteRun"][];
+            /** @description Newest first. */
+            versions: components["schemas"]["VariableVersion"][];
+        };
+        /** @description What deleting a variable would change. */
+        VariableImpact: {
+            /** @description Checks that read it now, in the projects the caller reaches. */
+            checks: components["schemas"]["UsingCheck"][];
+            /**
+             * Format: int64
+             * @description Checks that read it in projects the caller does not reach.
+             */
+            unreachedChecks: number;
+            locations: components["schemas"]["UsingLocation"][];
+            /**
+             * @description Suite runs of the last 30 days that asked for its name; later runs
+             *     that do read `fallback`, or are refused without one.
+             */
+            suiteRuns: components["schemas"]["NamingSuiteRun"][];
+            fallback?: components["schemas"]["Fallback"] | null;
+            /** @description Set when it cannot be deleted at all, saying why. */
+            refused?: string | null;
         };
         VariableInput: {
             /** @description `UPPER_SNAKE_CASE`. */
             name: string;
+            kind: components["schemas"]["VariableKind"];
             value: string;
             /**
              * Format: uuid
@@ -10865,8 +10981,23 @@ export interface components {
              */
             environmentId?: string | null;
         };
-        VariableValue: {
-            value: string;
+        /** @enum {string} */
+        VariableKind: "plain" | "secret";
+        VariableVersion: {
+            /** Format: int32 */
+            version: number;
+            kind: components["schemas"]["VariableKind"];
+            /** @description A plain version's value. */
+            value?: string | null;
+            /** Format: date-time */
+            setAt: string;
+            /** @description Who set it: a person's name or an API key's. */
+            setBy?: string | null;
+            /**
+             * Format: date-time
+             * @description When the next version replaced it.
+             */
+            supersededAt?: string | null;
         };
         /**
          * @description A deterministic reading of the evidence: the sentence a person reads
@@ -15326,7 +15457,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Checks still run in it */
+            /** @description Checks run in it, or a trust policy releases it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16166,100 +16297,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TunnelTraffic"];
                 };
-            };
-        };
-    };
-    secrets_list_project: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"][];
-                };
-            };
-        };
-    };
-    secrets_create_project: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SecretInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"];
-                };
-            };
-        };
-    };
-    secrets_update_project: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SecretValue"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    secrets_delete_project: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                project: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -17803,7 +17840,13 @@ export interface operations {
     };
     variables_list_project: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description One of the project's environments, by name: only what its checks
+                 *     read, each name's hidden values marked with what hides them.
+                 */
+                environment?: string;
+            };
             header?: never;
             path: {
                 org: string;
@@ -17849,7 +17892,7 @@ export interface operations {
             };
         };
     };
-    variables_update_project: {
+    variables_get_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -17860,25 +17903,27 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableValue"];
-            };
-        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Variable"];
+                    "application/json": components["schemas"]["VariableDetail"];
                 };
             };
         };
     };
     variables_delete_project: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Accept that the checks reading it read a broader value of its name
+                 *     instead.
+                 */
+                fallback?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -17894,6 +17939,63 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Checks read it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    variables_update_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VariableChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+        };
+    };
+    variables_impact_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariableImpact"];
+                };
             };
         };
     };
@@ -18493,96 +18595,6 @@ export interface operations {
             };
         };
     };
-    secrets_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"][];
-                };
-            };
-        };
-    };
-    secrets_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SecretInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Secret"];
-                };
-            };
-        };
-    };
-    secrets_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SecretValue"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    secrets_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     sessions_list_org: {
         parameters: {
             query?: {
@@ -19021,7 +19033,21 @@ export interface operations {
     };
     variables_list: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: string;
+                limit?: number;
+                /**
+                 * @description Only these projects', each by slug or id; repeat it for more than
+                 *     one. A project the caller does not reach is not found.
+                 */
+                project?: string[];
+                /** @description Only plain variables or only secrets. */
+                kind?: components["schemas"]["VariableKind"];
+                /** @description Names containing this, in any case. */
+                q?: string;
+                /** @description Only the organization's own, only projects', or only environments'. */
+                level?: components["schemas"]["Level"];
+            };
             header?: never;
             path: {
                 org: string;
@@ -19035,7 +19061,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Variable"][];
+                    "application/json": components["schemas"]["Page_Variable"];
                 };
             };
         };
@@ -19065,7 +19091,7 @@ export interface operations {
             };
         };
     };
-    variables_update: {
+    variables_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -19075,25 +19101,27 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VariableValue"];
-            };
-        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Variable"];
+                    "application/json": components["schemas"]["VariableDetail"];
                 };
             };
         };
     };
     variables_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Accept that the checks reading it read a broader value of its name
+                 *     instead.
+                 */
+                fallback?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -19108,6 +19136,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Checks or locations read it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    variables_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VariableChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Variable"];
+                };
+            };
+        };
+    };
+    variables_impact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VariableImpact"];
+                };
             };
         };
     };

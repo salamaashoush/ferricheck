@@ -739,24 +739,6 @@ export const observabilityQuery = (org: string) =>
       ),
   });
 
-/** The organization's shared secrets, or with `project` that project's own and its environments'. */
-export const secretsQuery = (org: string, project: string | null) =>
-  queryOptions({
-    queryKey: [...keys.org(org), "secrets", project ?? "org"],
-    queryFn: () =>
-      project
-        ? load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/secrets", {
-              params: { path: { org, project } },
-            }),
-          )
-        : load(
-            api.GET("/api/v1/orgs/{org}/secrets", {
-              params: { path: { org } },
-            }),
-          ),
-  });
-
 /** A project's storage states and HAR archives. */
 export const browserFilesQuery = (org: string, project: string) =>
   queryOptions({
@@ -769,22 +751,75 @@ export const browserFilesQuery = (org: string, project: string) =>
       ),
   });
 
-/** The organization's shared variables, or with `project` that project's own and its environments'. */
-export const variablesQuery = (org: string, project: string | null) =>
+/**
+ * What a project's checks read: its own variables, its environments' and the
+ * organization's, each with what hides it. With `environment` (a name), only
+ * what that environment's checks read.
+ */
+export const projectVariablesQuery = (org: string, project: string, environment?: string) =>
   queryOptions({
-    queryKey: [...keys.org(org), "variables", project ?? "org"],
+    queryKey: [...keys.org(org), "variables", project, environment ?? ""],
+    queryFn: () =>
+      load(
+        api.GET("/api/v1/orgs/{org}/projects/{project}/variables", {
+          params: { path: { org, project }, query: { environment } },
+        }),
+      ),
+  });
+
+export type VariableFilter = { kind?: Schemas["VariableKind"]; q?: string; level?: Schemas["Level"] };
+
+/** The organization's own variables and every reached project's, or of `projects`, newest first. */
+export const orgVariablesQuery = (org: string, projects: readonly string[] = [], filter: VariableFilter = {}) =>
+  infiniteQueryOptions({
+    queryKey: [...keys.org(org), "variables", "all", projects, filter],
+    queryFn: ({ pageParam }) =>
+      load(
+        api.GET("/api/v1/orgs/{org}/variables", {
+          params: {
+            path: { org },
+            query: {
+              before: pageParam,
+              limit: 50,
+              project: [...projects],
+              kind: filter.kind,
+              q: filter.q || undefined,
+              level: filter.level,
+            },
+          },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+/** One variable with what reads it and its versions: the organization's (`project` null) or a project's. */
+export const variableQuery = (org: string, project: string | null, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "one", id],
     queryFn: () =>
       project
         ? load(
-            api.GET("/api/v1/orgs/{org}/projects/{project}/variables", {
-              params: { path: { org, project } },
+            api.GET("/api/v1/orgs/{org}/projects/{project}/variables/{id}", {
+              params: { path: { org, project, id } },
             }),
           )
-        : load(
-            api.GET("/api/v1/orgs/{org}/variables", {
-              params: { path: { org } },
+        : load(api.GET("/api/v1/orgs/{org}/variables/{id}", { params: { path: { org, id } } })),
+  });
+
+/** What deleting a variable would change. */
+export const variableImpactQuery = (org: string, project: string | null, id: string) =>
+  queryOptions({
+    queryKey: [...keys.org(org), "variables", "impact", id],
+    queryFn: () =>
+      project
+        ? load(
+            api.GET("/api/v1/orgs/{org}/projects/{project}/variables/{id}/impact", {
+              params: { path: { org, project, id } },
             }),
-          ),
+          )
+        : load(api.GET("/api/v1/orgs/{org}/variables/{id}/impact", { params: { path: { org, id } } })),
+    staleTime: 0,
   });
 
 /** The environments of every project the caller reaches, or of `projects`, newest first. */
