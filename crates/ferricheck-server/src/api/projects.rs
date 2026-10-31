@@ -27,6 +27,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(resolve))
     .routes(routes!(list, create))
     .routes(routes!(get_project, update, delete))
+    .routes(routes!(visit))
     .routes(routes!(list_members, put_member))
     .routes(routes!(remove_member))
     .routes(routes!(create_key))
@@ -44,7 +45,10 @@ pub struct Project {
   pub role: ProjectRole,
   /// What the caller may do here.
   pub can: Vec<ProjectAction>,
+  pub status: ProjectStatus,
   pub counts: ProjectCounts,
+  /// When the caller last opened it, for a person who has.
+  pub visited_at: Option<DateTime<Utc>>,
   /// Its page in the web app.
   pub url: String,
   /// Who created it, when that person is still a user.
@@ -59,9 +63,47 @@ pub struct ProjectCounts {
   pub checks: i64,
   /// Enabled checks whose latest run failed somewhere.
   pub failing_checks: i64,
+  /// Enabled checks degraded somewhere and failing nowhere.
+  pub degraded_checks: i64,
+  pub paused_checks: i64,
   pub open_incidents: i64,
+  /// Suites (each a source) with a finished run on the project's default branch.
+  pub suites: i64,
+  /// Of those, the ones whose latest finished run there failed.
+  pub failing_suites: i64,
   pub environments: i64,
   pub tunnels: i64,
+}
+
+/// What the project's checks and suites say, worst first: an enabled check
+/// failing or a suite's latest run on the default branch failed; a check
+/// degraded or an incident open; nothing to monitor yet; every check
+/// paused; otherwise passing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectStatus {
+  Failing,
+  Degraded,
+  Empty,
+  Paused,
+  Passing,
+}
+
+impl ProjectCounts {
+  #[must_use]
+  pub const fn status(&self) -> ProjectStatus {
+    if self.failing_checks > 0 || self.failing_suites > 0 {
+      ProjectStatus::Failing
+    } else if self.degraded_checks > 0 || self.open_incidents > 0 {
+      ProjectStatus::Degraded
+    } else if self.checks == 0 && self.suites == 0 {
+      ProjectStatus::Empty
+    } else if self.paused_checks == self.checks && self.suites == 0 {
+      ProjectStatus::Paused
+    } else {
+      ProjectStatus::Passing
+    }
+  }
 }
 
 struct ProjectRow {
@@ -73,15 +115,31 @@ struct ProjectRow {
   created_by: Option<Uuid>,
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
+  visited_at: Option<DateTime<Utc>>,
   checks: i64,
   failing_checks: i64,
+  degraded_checks: i64,
+  paused_checks: i64,
   open_incidents: i64,
+  suites: i64,
+  failing_suites: i64,
   environments: i64,
   tunnels: i64,
 }
 
 impl ProjectRow {
   fn view(self, state: &AppState, org: &str, role: ProjectRole, can: Vec<ProjectAction>) -> ApiResult<Project> {
+    let counts = ProjectCounts {
+      checks: self.checks,
+      failing_checks: self.failing_checks,
+      degraded_checks: self.degraded_checks,
+      paused_checks: self.paused_checks,
+      open_incidents: self.open_incidents,
+      suites: self.suites,
+      failing_suites: self.failing_suites,
+      environments: self.environments,
+      tunnels: self.tunnels,
+    };
     Ok(Project {
       url: state.config.link(&format!("/{org}/{}", self.slug)),
       id: self.id,
@@ -91,13 +149,9 @@ impl ProjectRow {
       default_access: self.default_access.parse()?,
       role,
       can,
-      counts: ProjectCounts {
-        checks: self.checks,
-        failing_checks: self.failing_checks,
-        open_incidents: self.open_incidents,
-        environments: self.environments,
-        tunnels: self.tunnels,
-      },
+      status: counts.status(),
+      counts,
+      visited_at: self.visited_at,
       created_by: self.created_by,
       created_at: self.created_at,
       updated_at: self.updated_at,
@@ -108,6 +162,7 @@ impl ProjectRow {
 async fn rows(
   state: &AppState,
   org: Uuid,
+  user: Option<Uuid>,
   reachable: Option<&[Uuid]>,
   only: Option<Uuid>,
 ) -> ApiResult<Vec<ProjectRow>> {
@@ -115,20 +170,39 @@ async fn rows(
     sqlx::query_as!(
       ProjectRow,
       r#"SELECT p.id, p.slug, p.name, p.description, p.default_access, p.created_by, p.created_at, p.updated_at,
-                (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS "checks!",
-                (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.enabled AND EXISTS (
-                   SELECT 1 FROM check_state s WHERE s.check_id = c.id AND s.status IN ('failed', 'error')))
-                  AS "failing_checks!",
+                v.visited_at AS "visited_at?",
+                c.total AS "checks!", c.failing AS "failing_checks!", c.degraded AS "degraded_checks!",
+                c.paused AS "paused_checks!",
                 (SELECT count(*) FROM incidents i WHERE i.project_id = p.id AND i.status <> 'resolved')
                   AS "open_incidents!",
+                s.total AS "suites!", s.failing AS "failing_suites!",
                 (SELECT count(*) FROM environments e WHERE e.project_id = p.id) AS "environments!",
                 (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS "tunnels!"
          FROM projects p
+         LEFT JOIN project_visits v ON v.project_id = p.id AND v.user_id = $4
+         CROSS JOIN LATERAL (
+           SELECT count(*) AS total,
+                  count(*) FILTER (WHERE enabled AND failing) AS failing,
+                  count(*) FILTER (WHERE enabled AND NOT failing AND degraded) AS degraded,
+                  count(*) FILTER (WHERE NOT enabled) AS paused
+           FROM (SELECT ch.enabled,
+                        coalesce(bool_or(st.status IN ('failed', 'error')), false) AS failing,
+                        coalesce(bool_or(st.status = 'degraded'), false) AS degraded
+                 FROM checks ch LEFT JOIN check_state st ON st.check_id = ch.id
+                 WHERE ch.project_id = p.id GROUP BY ch.id) per_check
+         ) c
+         CROSS JOIN LATERAL (
+           SELECT count(*) AS total, count(*) FILTER (WHERE latest.status = 'failed') AS failing
+           FROM (SELECT DISTINCT ON (r.source) r.status FROM suite_runs r
+                 WHERE r.project_id = p.id AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')
+                 ORDER BY r.source, r.id DESC) latest
+         ) s
          WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR p.id = ANY($2)) AND ($3::uuid IS NULL OR p.id = $3)
          ORDER BY p.name"#,
       org,
       reachable,
       only,
+      user,
     )
     .fetch_all(&state.db)
     .await?,
@@ -137,18 +211,24 @@ async fn rows(
 
 /// One project as the caller sees it.
 pub(crate) async fn load(state: &AppState, access: &ProjectAccess) -> ApiResult<Project> {
-  rows(state, access.org_id, None, Some(access.project_id))
-    .await?
-    .pop()
-    .ok_or(ApiError::NotFound("project"))?
-    .view(state, &access.slug, access.role, access.can())
+  rows(
+    state,
+    access.org_id,
+    access.actor.user_id(),
+    None,
+    Some(access.project_id),
+  )
+  .await?
+  .pop()
+  .ok_or(ApiError::NotFound("project"))?
+  .view(state, &access.slug, access.role, access.can())
 }
 
 /// The projects the caller reaches, each with the caller's role and rights.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects", tag = "projects", params(("org" = String, Path)),
   responses((status = 200, body = Vec<Project>)))]
 async fn list(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Vec<Project>>> {
-  let projects = rows(&state, access.org_id, access.reachable(), None)
+  let projects = rows(&state, access.org_id, access.actor.user_id(), access.reachable(), None)
     .await?
     .into_iter()
     .filter_map(|row| {
@@ -197,8 +277,10 @@ async fn create(
     r#"INSERT INTO projects (org_id, slug, name, description, default_access, created_by)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,
-                 0::bigint AS "checks!", 0::bigint AS "failing_checks!", 0::bigint AS "open_incidents!",
-                 0::bigint AS "environments!", 0::bigint AS "tunnels!""#,
+                 NULL::timestamptz AS "visited_at?", 0::bigint AS "checks!", 0::bigint AS "failing_checks!",
+                 0::bigint AS "degraded_checks!", 0::bigint AS "paused_checks!", 0::bigint AS "open_incidents!",
+                 0::bigint AS "suites!", 0::bigint AS "failing_suites!", 0::bigint AS "environments!",
+                 0::bigint AS "tunnels!""#,
     access.org_id,
     slug,
     name,
@@ -207,13 +289,23 @@ async fn create(
     access.actor.user_id(),
   )
   .fetch_one(&mut *tx)
-  .await
-  .map_err(|error| match body.slug {
-    Some(_) => ApiError::from(error),
-    None => ApiError::from(error).derived("slug", "name", || {
-      format!("another project's name already makes the slug \"{slug}\"; choose another name")
-    }),
-  })?;
+  .await;
+  let row = match row {
+    Ok(row) => row,
+    Err(error) => {
+      let error = ApiError::from(error);
+      if !matches!(&error, ApiError::ConflictOn { field, .. } if field == "slug") {
+        return Err(error);
+      }
+      drop(tx);
+      let free = free_slug(&state, access.org_id, &slug).await?;
+      let field = if body.slug.is_some() { "slug" } else { "name" };
+      return Err(ApiError::conflict_on(
+        field,
+        format!("another project has the slug {slug}; {free} is free"),
+      ));
+    },
+  };
   if let Some(user) = access.actor.user_id() {
     grant(
       &mut tx,
@@ -396,6 +488,44 @@ pub(crate) fn project_slug(slug: Option<&str>, name: &str) -> ApiResult<String> 
     ));
   }
   Ok(made)
+}
+
+/// The first of `slug-2`, `slug-3` and so on that no project of `org` has.
+async fn free_slug(state: &AppState, org: Uuid, slug: &str) -> ApiResult<String> {
+  let taken: BTreeSet<String> = sqlx::query_scalar!(
+    "SELECT slug FROM projects WHERE org_id = $1 AND starts_with(slug, $2)",
+    org,
+    format!("{slug}-"),
+  )
+  .fetch_all(&state.db)
+  .await?
+  .into_iter()
+  .collect();
+  let mut n = 2;
+  while taken.contains(&format!("{slug}-{n}")) {
+    n += 1;
+  }
+  Ok(format!("{slug}-{n}"))
+}
+
+/// Records that the caller opened the project now, for the Recent list of
+/// their project switcher. Only a person has one.
+#[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/visit", tag = "projects",
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 204)))]
+async fn visit(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<StatusCode> {
+  let user = access
+    .actor
+    .user_id()
+    .ok_or(ApiError::Forbidden("only a person has recent projects"))?;
+  sqlx::query!(
+    "INSERT INTO project_visits (user_id, project_id) VALUES ($1, $2)
+     ON CONFLICT (user_id, project_id) DO UPDATE SET visited_at = now()",
+    user,
+    access.project_id,
+  )
+  .execute(&state.db)
+  .await?;
+  Ok(StatusCode::NO_CONTENT)
 }
 
 /// The organization pages beside its projects, whose names slugs cannot

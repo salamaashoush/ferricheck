@@ -1422,8 +1422,9 @@ async fn fixture(app: &TestApp, label: &str) -> (String, Fixture) {
   let comparison = comparison(app, acme, &project, suite_run).await;
   let (_, outsider) = join(app, &org, &format!("outsider-{label}@example.com"), "member").await;
   grant(app, &owner, &org, &project, json!({ "userId": outsider }), "viewer").await;
-  let membership: Uuid = sqlx::query_scalar("SELECT id FROM project_members WHERE user_id = $1")
+  let membership: Uuid = sqlx::query_scalar("SELECT id FROM project_members WHERE user_id = $1 AND project_id = $2")
     .bind(outsider)
+    .bind(project.parse::<Uuid>().unwrap())
     .fetch_one(&app.state.db)
     .await
     .unwrap();
@@ -1686,6 +1687,13 @@ const WINDOW: &str = r#"{"name": "Deploy", "startsAt": "2030-01-01T00:00:00Z", "
 /// to act on: reads, changes, then deletes, then the project itself.
 const ROWS: &[Row] = &[
   (None, "GET", "/projects/{project}", "/projects/{project}", None),
+  (
+    None,
+    "PUT",
+    "/projects/{project}/visit",
+    "/projects/{project}/visit",
+    None,
+  ),
   (
     None,
     "GET",
@@ -2347,7 +2355,7 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
   for rest in reads {
     let (status, _, body) = send(&app, Method::GET, &under(&fx.project, rest), &[&owner], None, None).await;
     assert!(status.is_success(), "GET {rest} in its own project: {status} {body}");
-    let (status, _, body) = send(&app, Method::GET, &under("default", rest), &[&owner], None, None).await;
+    let (status, _, body) = send(&app, Method::GET, &under(common::PROJECT, rest), &[&owner], None, None).await;
     assert_eq!(
       status,
       StatusCode::NOT_FOUND,
@@ -2356,7 +2364,15 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
   }
   for (method, rest, body) in writes {
     let body = (!body.is_null()).then_some(body);
-    let (status, _, answer) = send(&app, method.clone(), &under("default", rest), &[&owner], None, body).await;
+    let (status, _, answer) = send(
+      &app,
+      method.clone(),
+      &under(common::PROJECT, rest),
+      &[&owner],
+      None,
+      body,
+    )
+    .await;
     assert_eq!(
       status,
       StatusCode::NOT_FOUND,
@@ -2377,6 +2393,62 @@ async fn another_projects_object_is_not_found_under_this_one(pool: PgPool) {
     body["name"], "Checkout",
     "nothing written under the other project reached the check"
   );
+}
+
+/// `/resolve` answers the project each kind of object is in now, for a
+/// link that names another project or none, and not found to whoever does
+/// not reach that project.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn resolve_names_each_kind_of_objects_project(pool: PgPool) {
+  let app = TestApp::new(pool);
+  let (owner, fx) = fixture(&app, "resolve").await;
+  let test: Uuid = sqlx::query_scalar("SELECT test_id FROM visual_comparisons WHERE id = $1")
+    .bind(fx.comparison)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  let slug = app
+    .get(&format!("/api/v1/orgs/{}/projects/{}", fx.org, fx.project), &owner)
+    .await
+    .body["slug"]
+    .clone();
+  let kinds = [
+    ("check", fx.check.clone()),
+    ("run", fx.run.to_string()),
+    ("incident", fx.incident.to_string()),
+    ("suite_run", fx.suite_run.to_string()),
+    ("test", test.to_string()),
+    ("session", fx.session.clone()),
+    ("recording", fx.recording.clone()),
+    ("draft", fx.draft.to_string()),
+    ("tunnel", fx.tunnel.clone()),
+  ];
+  let resolve = |cookie: &str, kind: &str, id: &str| {
+    let (path, cookie) = (
+      format!("/api/v1/orgs/{}/resolve?kind={kind}&id={id}", fx.org),
+      cookie.to_owned(),
+    );
+    let app = &app;
+    async move { app.get(&path, &cookie).await }
+  };
+  for (kind, id) in &kinds {
+    let found = resolve(&owner, kind, id).await;
+    assert_eq!(found.status, StatusCode::OK, "{kind}: {}", found.body);
+    assert_eq!(found.body["projectId"], fx.project.as_str(), "{kind}");
+    assert_eq!(found.body["projectSlug"], slug, "{kind}");
+  }
+  let crossed = resolve(&owner, "recording", &fx.session).await;
+  assert_eq!(crossed.status, StatusCode::NOT_FOUND, "a session is not a recording");
+  let unknown = resolve(&owner, "check", &Uuid::now_v7().to_string()).await;
+  assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+
+  // The fixture's project is private: a member of the organization who
+  // holds no membership in it reaches none of it.
+  let (member, _) = join(&app, &fx.org, "member-resolve@example.com", "member").await;
+  for (kind, id) in &kinds {
+    let hidden = resolve(&member, kind, id).await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{kind}: {}", hidden.body);
+  }
 }
 
 /// `can` on a project names exactly what its handlers let the caller do,
@@ -3018,9 +3090,7 @@ async fn totp_guards_password_sign_in_and_refuses_replays(pool: PgPool) {
     )
     .await;
   assert_eq!(required.status, StatusCode::OK, "{}", required.body);
-  let blocked = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &dev)
-    .await;
+  let blocked = app.get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &dev).await;
   assert_eq!(blocked.status, StatusCode::FORBIDDEN);
   assert_eq!(blocked.body["error"]["code"], "mfa_required");
   assert_eq!(
@@ -3031,7 +3101,7 @@ async fn totp_guards_password_sign_in_and_refuses_replays(pool: PgPool) {
   enroll(&app, &dev).await;
   assert_eq!(
     app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &dev)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &dev)
       .await
       .status,
     StatusCode::OK
@@ -3766,7 +3836,7 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
     .await;
   assert_eq!(policy.status, StatusCode::OK, "{}", policy.body);
   assert_eq!(
-    app.get(&format!("{base}/projects/default/checks"), &dana).await.status,
+    app.get(&format!("{base}/projects/web/checks"), &dana).await.status,
     StatusCode::OK
   );
 
@@ -3983,10 +4053,7 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
     .unwrap()
     .to_owned();
   assert_eq!(
-    app
-      .get(&format!("{base}/projects/default/checks"), &kim_key)
-      .await
-      .status,
+    app.get(&format!("{base}/projects/web/checks"), &kim_key).await.status,
     StatusCode::OK
   );
 
@@ -4007,15 +4074,12 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
     StatusCode::UNAUTHORIZED
   );
   assert_eq!(
-    app
-      .get(&format!("{base}/projects/default/checks"), &kim_key)
-      .await
-      .status,
+    app.get(&format!("{base}/projects/web/checks"), &kim_key).await.status,
     StatusCode::UNAUTHORIZED
   );
   assert_eq!(
     app
-      .get(&format!("{base}/projects/default/checks"), &owners_key)
+      .get(&format!("{base}/projects/web/checks"), &owners_key)
       .await
       .status,
     StatusCode::OK,

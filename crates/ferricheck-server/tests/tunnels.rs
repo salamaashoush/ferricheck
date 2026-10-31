@@ -43,7 +43,7 @@ async fn key(app: &TestApp, org: &Org, name: &str, scopes: &[&str]) -> String {
 async fn tunnel(app: &TestApp, org: &Org, name: &str, allowlist: Value) -> (String, String) {
   let created = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/tunnels", org.slug),
+      &format!("/api/v1/orgs/{}/projects/web/tunnels", org.slug),
       &org.cookie,
       json!({ "name": name, "allowlist": allowlist }),
     )
@@ -134,7 +134,7 @@ async fn audit_actions(app: &TestApp, org: &Org) -> Vec<String> {
 async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
   let app = TestApp::new(pool);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let tunnels = format!("/api/v1/orgs/{}/projects/default/tunnels", acme.slug);
+  let tunnels = format!("/api/v1/orgs/{}/projects/web/tunnels", acme.slug);
   let created = app
     .post(
       &tunnels,
@@ -189,7 +189,7 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
   let other = org(&app, "other@example.com", "Globex").await;
   let hidden = app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/tunnels/{id}", other.slug),
+      &format!("/api/v1/orgs/{}/projects/web/tunnels/{id}", other.slug),
       &other.cookie,
     )
     .await;
@@ -221,7 +221,7 @@ async fn tunnels_are_made_changed_rotated_and_deleted(pool: PgPool) {
 async fn keys_need_tunnels_write_and_runs_open_their_own(pool: PgPool) {
   let app = TestApp::new(pool);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let tunnels = format!("/api/v1/orgs/{}/projects/default/tunnels", acme.slug);
+  let tunnels = format!("/api/v1/orgs/{}/projects/web/tunnels", acme.slug);
   let input = json!({ "name": "office", "allowlist": ["localhost:3000"] });
 
   let checks = key(&app, &acme, "checks", &["checks:write"]).await;
@@ -318,14 +318,14 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
   let ci = key(&app, &acme, "ci", &["suites:run"]).await;
   let ephemeral = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/tunnels/ephemeral", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/web/tunnels/ephemeral", acme.slug),
       &ci,
       json!({ "allowlist": ["localhost:3000"] }),
     )
     .await;
   let ephemeral = ephemeral.body["tunnel"]["id"].as_str().unwrap().to_owned();
 
-  let checks = format!("/api/v1/orgs/{}/projects/default/checks", acme.slug);
+  let checks = format!("/api/v1/orgs/{}/projects/web/checks", acme.slug);
   let check = |kind: &str, config: Value, tunnel: &str| {
     json!({ "name": format!("{kind} check"), "kind": kind, "config": config,
             "intervalSeconds": 3600, "locations": [location], "tunnelId": tunnel })
@@ -363,7 +363,7 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
 
   let exported = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/export", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/web/export", acme.slug),
       &acme.cookie,
       json!({}),
     )
@@ -371,7 +371,7 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
   assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
   assert_eq!(exported.body["checks"][0]["tunnel"], "office", "a declaration names it");
 
-  let tunnel_path = format!("/api/v1/orgs/{}/projects/default/tunnels/{office}", acme.slug);
+  let tunnel_path = format!("/api/v1/orgs/{}/projects/web/tunnels/{office}", acme.slug);
   let held = app
     .request(Method::DELETE, &tunnel_path, Some(&acme.cookie), None)
     .await;
@@ -389,7 +389,7 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
   assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
   assert!(moved.body["tunnelId"].is_null());
 
-  let sessions = format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug);
+  let sessions = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
   let refused = app
     .post(
       &sessions,
@@ -401,7 +401,7 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
   assert_eq!(refused.body["error"]["field"], "tunnelId");
   let recording = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/recordings", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/web/recordings", acme.slug),
       &acme.cookie,
       json!({ "locationId": location, "url": "https://intranet.example.com/",
               "tunnelId": elsewhere }),
@@ -427,7 +427,7 @@ async fn checks_sessions_and_runs_name_only_their_project_s_tunnels(pool: PgPool
 
   let run = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", acme.slug),
       &ci,
       json!({ "tunnel": "nowhere" }),
     )
@@ -470,7 +470,7 @@ async fn the_plan_caps_tunnels_connected_at_once(_: PgPoolOptions, connect: PgCo
     let ci = key(&app, &acme, "ci", &["suites:run"]).await;
     let refused = app
       .post(
-        &format!("/api/v1/orgs/{}/projects/default/tunnels/ephemeral", acme.slug),
+        &format!("/api/v1/orgs/{}/projects/web/tunnels/ephemeral", acme.slug),
         &ci,
         json!({ "allowlist": ["localhost:3000"] }),
       )
@@ -525,7 +525,7 @@ async fn agents_follow_their_tunnel(_: PgPoolOptions, connect: PgConnectOptions)
     let changed = app
       .request(
         Method::PATCH,
-        &format!("/api/v1/orgs/{}/projects/default/tunnels/{id}", acme.slug),
+        &format!("/api/v1/orgs/{}/projects/web/tunnels/{id}", acme.slug),
         Some(&acme.cookie),
         Some(json!({ "allowlist": [format!("127.0.0.1:{port}")] })),
       )
@@ -553,7 +553,7 @@ async fn agents_follow_their_tunnel(_: PgPoolOptions, connect: PgConnectOptions)
 
     let rotated = app
       .post(
-        &format!("/api/v1/orgs/{}/projects/default/tunnels/{id}/token", acme.slug),
+        &format!("/api/v1/orgs/{}/projects/web/tunnels/{id}/token", acme.slug),
         &acme.cookie,
         json!({}),
       )

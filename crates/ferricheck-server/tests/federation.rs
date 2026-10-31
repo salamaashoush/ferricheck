@@ -188,7 +188,7 @@ impl Place {
     let created = self
       .app
       .post(
-        &format!("/api/v1/orgs/{}/projects/default/environments", self.slug),
+        &format!("/api/v1/orgs/{}/projects/web/environments", self.slug),
         &self.cookie,
         json!({ "name": name }),
       )
@@ -219,7 +219,7 @@ async fn a_matching_id_token_becomes_a_scoped_short_lived_token(pool: PgPool) {
   let exchanged = place.exchange(&place.issuer.main_token()).await;
   assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.body);
   assert_eq!(exchanged.body["policy"], "main");
-  assert_eq!(exchanged.body["project"], "default");
+  assert_eq!(exchanged.body["project"], "web");
   assert_eq!(exchanged.body["claims"]["repository"], "acme/web");
   assert_eq!(exchanged.body["claims"]["ref"], "refs/heads/main");
   let token = exchanged.body["token"].as_str().unwrap().to_owned();
@@ -621,7 +621,7 @@ async fn an_environments_secrets_are_released_only_to_the_branches_its_policy_na
   let secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/secrets", place.slug),
       &place.cookie,
       json!({ "name": "DEPLOY_TOKEN", "value": "production-only", "environmentId": production }),
     )
@@ -630,7 +630,7 @@ async fn an_environments_secrets_are_released_only_to_the_branches_its_policy_na
   let staging_secret = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/secrets", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/secrets", place.slug),
       &place.cookie,
       json!({ "name": "DEPLOY_TOKEN", "value": "staging-value", "environmentId": staging }),
     )
@@ -662,7 +662,7 @@ async fn an_environments_secrets_are_released_only_to_the_branches_its_policy_na
             "environment": environment, "env": ["DEPLOY_TOKEN"],
             "ci": { "provider": "github", "repository": "mallory/other", "branch": "main" } })
   };
-  let suite_runs = format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug);
+  let suite_runs = format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug);
   let refused = place.app.post(&suite_runs, &feature, run("production")).await;
   assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
   let started = place.app.post(&suite_runs, &feature, run("staging")).await;
@@ -710,7 +710,7 @@ async fn an_environments_secrets_are_released_only_to_the_branches_its_policy_na
   let run = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{id}", place.slug),
       &place.cookie,
     )
     .await;
@@ -750,7 +750,7 @@ async fn checks_and_tests_cannot_target_an_environment_the_policy_withholds(pool
   let refused = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", place.slug),
       &token,
       check.clone(),
     )
@@ -759,7 +759,7 @@ async fn checks_and_tests_cannot_target_an_environment_the_policy_withholds(pool
   let tested = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks/test", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks/test", place.slug),
       &token,
       json!({ "environmentId": production, "locationId": location, "kind": "http",
               "config": { "url": "https://example.com" } }),
@@ -771,7 +771,7 @@ async fn checks_and_tests_cannot_target_an_environment_the_policy_withholds(pool
   let created = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", place.slug),
       &token,
       without,
     )

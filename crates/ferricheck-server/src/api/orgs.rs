@@ -40,7 +40,8 @@ pub struct OrgSummary {
   pub role: String,
 }
 
-/// Creates an organization owned by `owner` with one project, inside `tx`.
+/// Creates an organization owned by `owner`, inside `tx`. It has no
+/// project until its owner names the first one.
 pub async fn create_org(
   tx: &mut Transaction<'_, Postgres>,
   owner: Uuid,
@@ -82,12 +83,6 @@ pub async fn create_org(
     "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')",
     id,
     owner
-  )
-  .execute(&mut **tx)
-  .await?;
-  sqlx::query!(
-    "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'default', 'Default')",
-    id
   )
   .execute(&mut **tx)
   .await?;
@@ -535,8 +530,11 @@ async fn remove_member(
   Path(path): Path<(String, Uuid)>,
 ) -> ApiResult<StatusCode> {
   let (_, user) = path;
-  if access.actor.user_id() != Some(user) {
-    access.require(OrgAction::MembersManage)?;
+  access.require(OrgAction::MembersManage)?;
+  if access.actor.user_id() == Some(user) {
+    return Err(ApiError::Conflict(
+      "you cannot remove yourself; another admin can".to_owned(),
+    ));
   }
   let mut tx = state.db.begin().await?;
   let role: Role = sqlx::query_scalar!(

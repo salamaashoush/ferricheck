@@ -480,7 +480,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
   }
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
       json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
@@ -516,7 +516,7 @@ async fn a_cancel_reaches_the_runner_while_its_heartbeat_waits(_: PgPoolOptions,
     let deleted = app
       .request(
         Method::DELETE,
-        &format!("/api/v1/orgs/{}/projects/default/checks/{check}", p.slug),
+        &format!("/api/v1/orgs/{}/projects/web/checks/{check}", p.slug),
         Some(&p.cookie),
         None,
       )
@@ -567,7 +567,7 @@ async fn retrying(pool: PgPool) -> Retrying {
     .unwrap();
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", place.slug),
       &place.cookie,
       json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 1,
               "config": { "url": "https://example.com/health" }, "locations": [place.location, other] }),
@@ -972,7 +972,7 @@ async fn scheduled_runs_that_cannot_start_in_time_are_recorded_as_not_run(pool: 
   let app = &p.app;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
       json!({ "name": "Health", "kind": "http", "intervalSeconds": 60, "retries": 2,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),
@@ -1064,7 +1064,7 @@ async fn work_no_runner_can_run_is_settled_with_what_it_needs(pool: PgPool) {
   let firefox = trial(app, p.org, p.location, browser("firefox"), None).await;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
       json!({ "name": "Checkout", "kind": "browser", "intervalSeconds": 600,
               "config": { "script": "test('x', async () => {})", "browser": "webkit" }, "locations": [p.location] }),
@@ -1177,7 +1177,7 @@ async fn requirements_and_priority_follow_from_the_work(pool: PgPool) {
 
   let check = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/checks", p.slug),
+      &format!("/api/v1/orgs/{}/projects/web/checks", p.slug),
       &p.cookie,
       json!({ "name": "Health", "kind": "http", "intervalSeconds": 60,
               "config": { "url": "https://example.com/health" }, "locations": [p.location] }),

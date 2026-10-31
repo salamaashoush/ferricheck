@@ -32,7 +32,7 @@ async fn setup(pool: PgPool) -> Setup {
   let (location, _) = app.location(&cookie, &slug).await;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{slug}/projects/default/checks"),
+      &format!("/api/v1/orgs/{slug}/projects/web/checks"),
       &cookie,
       json!({ "name": "Shop", "kind": "browser", "intervalSeconds": 3600, "retries": 2,
               "config": { "script": "import { test } from '@ferridriver/test';" }, "locations": [location] }),
@@ -395,7 +395,7 @@ async fn a_check_deleted_takes_its_tests_and_results(pool: PgPool) {
     .app
     .request(
       Method::DELETE,
-      &format!("/api/v1/orgs/{}/projects/default/checks/{}", setup.slug, setup.check),
+      &format!("/api/v1/orgs/{}/projects/web/checks/{}", setup.slug, setup.check),
       Some(&setup.cookie),
       None,
     )

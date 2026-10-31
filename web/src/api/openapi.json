@@ -4282,6 +4282,91 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/audit/export": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "The project's entries as JSON Lines, as the organization's export writes them.",
+        "operationId": "audit_export_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "A user's or key's id, or `system`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "An action (`check.updated`), or every action under a prefix (`check.*`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "What was acted on: the entry's `target`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Entries at or after this time.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Entries before this time.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/batches": {
       "post": {
         "tags": [
@@ -9869,6 +9954,36 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/visit": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Records that the caller opened the project now, for the Recent list of\ntheir project switcher. Only a person has one.",
+        "operationId": "projects_visit",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20316,7 +20431,8 @@
           "last24h",
           "last7d",
           "recentIncidents",
-          "series"
+          "series",
+          "suiteRuns"
         ],
         "properties": {
           "checks": {
@@ -20344,6 +20460,10 @@
               "$ref": "#/components/schemas/Point"
             },
             "description": "Runs per hour over the last day."
+          },
+          "suiteRuns": {
+            "$ref": "#/components/schemas/SuiteRunCounts",
+            "description": "Suite runs on each project's default branch over the last 30 days."
           }
         }
       },
@@ -21837,6 +21957,7 @@
           "defaultAccess",
           "role",
           "can",
+          "status",
           "counts",
           "url",
           "createdAt",
@@ -21870,8 +21991,19 @@
             },
             "description": "What the caller may do here."
           },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          },
           "counts": {
             "$ref": "#/components/schemas/ProjectCounts"
+          },
+          "visitedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the caller last opened it, for a person who has."
           },
           "url": {
             "type": "string",
@@ -21919,7 +22051,11 @@
         "required": [
           "checks",
           "failingChecks",
+          "degradedChecks",
+          "pausedChecks",
           "openIncidents",
+          "suites",
+          "failingSuites",
           "environments",
           "tunnels"
         ],
@@ -21933,9 +22069,28 @@
             "format": "int64",
             "description": "Enabled checks whose latest run failed somewhere."
           },
+          "degradedChecks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Enabled checks degraded somewhere and failing nowhere."
+          },
+          "pausedChecks": {
+            "type": "integer",
+            "format": "int64"
+          },
           "openIncidents": {
             "type": "integer",
             "format": "int64"
+          },
+          "suites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Suites (each a source) with a finished run on the project's default branch."
+          },
+          "failingSuites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the ones whose latest finished run there failed."
           },
           "environments": {
             "type": "integer",
@@ -22097,6 +22252,17 @@
           "admin",
           "member",
           "viewer"
+        ]
+      },
+      "ProjectStatus": {
+        "type": "string",
+        "description": "What the project's checks and suites say, worst first: an enabled check\nfailing or a suite's latest run on the default branch failed; a check\ndegraded or an incident open; nothing to monitor yet; every check\npaused; otherwise passing.",
+        "enum": [
+          "failing",
+          "degraded",
+          "empty",
+          "paused",
+          "passing"
         ]
       },
       "Provider": {
@@ -25952,6 +26118,24 @@
             }
           }
         ]
+      },
+      "SuiteRunCounts": {
+        "type": "object",
+        "required": [
+          "finished",
+          "passed"
+        ],
+        "properties": {
+          "finished": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs that reached a verdict, passed or failed."
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "SuiteRunRequest": {
         "type": "object",

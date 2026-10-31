@@ -80,6 +80,7 @@ struct CheckFacts {
   plan: String,
   org_slug: String,
   project: String,
+  project_slug: String,
   otlp: bool,
   artifact_retention_days: Option<i32>,
   video_retention_days: Option<i32>,
@@ -127,7 +128,8 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     CheckFacts,
     r#"SELECT c.name, c.kind, c.project_id, c.retries, c.degraded_ms, c.failure_threshold, c.recovery_threshold,
               c.retry_delay_seconds, c.retry_backoff, c.retry_elsewhere, c.location_quorum, c.muted_until,
-              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, o.artifact_retention_days,
+              c.version, c.severity, o.plan, o.slug AS org_slug, p.name AS project, p.slug AS project_slug,
+              o.artifact_retention_days,
               o.video_retention_days,
               EXISTS (SELECT 1 FROM org_observability ob WHERE ob.org_id = c.org_id AND ob.otlp_endpoint IS NOT NULL)
                 AS "otlp!"
@@ -530,7 +532,9 @@ async fn export_span(
   let body = crate::notify::otlp::export_request(&crate::notify::otlp::RunSpan {
     organization: &check.org_slug,
     run_id,
-    run_url: state.config.link(&format!("/{}/runs/{run_id}", check.org_slug)),
+    run_url: state
+      .config
+      .link(&format!("/{}/{}/runs/{run_id}", check.org_slug, check.project_slug)),
     check_id: input.check_id,
     check_name: &check.name,
     check_kind: &check.kind,

@@ -308,7 +308,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
   let need = match segments {
     // The project itself: its name, access, keys, CI trust and visual settings.
     [] | ["api-keys"] | ["members" | "trust-policies", ..] | ["visual", "settings"] => pick(ChecksRead, Admin),
-    ["audit"] => Need::Scope(Admin),
+    ["audit", ..] => Need::Scope(Admin),
     ["checks", "{id}", "run"] | ["batches"] | ["jobs", "{id}", "cancel"] if !read => Need::Scope(RunsTrigger),
     ["runs", "{id}", "diagnose"] => Need::Scope(IncidentsWrite),
     ["suite-runs", ..] | ["tests", "{id}"] => pick(ChecksRead, SuitesRun),
@@ -324,7 +324,8 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["tunnels", ..] => pick(ChecksRead, TunnelsWrite),
     // Export also marks the project's checks as managed by deploy.
     ["checks" | "drafts" | "recordings", ..] | ["deploy" | "export"] => pick(ChecksRead, ChecksWrite),
-    ["runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
+    // Opening the project (`visit`) writes only to the caller's own Recent list.
+    ["visit" | "runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
     ["maintenance", ..] => pick(AlertingRead, AlertingWrite),

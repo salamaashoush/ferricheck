@@ -337,11 +337,11 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
     // query plan, which changes with the data.
     r#"SELECT i.id AS "id!", i.title AS "title!", i.severity AS "severity!", i.cause, i.opened_at AS "opened_at!",
               i.resolved_at, i.check_id, c.name AS "check_name?", p.name AS "project?",
-              o.name AS "organization!", o.slug AS "slug!", r.error AS "error?"
+              p.slug AS "project_slug!", o.name AS "organization!", o.slug AS "slug!", r.error AS "error?"
        FROM incidents i
        JOIN organizations o ON o.id = i.org_id
+       JOIN projects p ON p.id = i.project_id
        LEFT JOIN checks c ON c.id = i.check_id
-       LEFT JOIN projects p ON p.id = c.project_id
        LEFT JOIN runs r ON r.id = i.last_run_id
        WHERE i.id = $1"#,
     incident_id,
@@ -361,7 +361,9 @@ pub async fn build_message(state: &AppState, incident_id: Uuid, event: &str) -> 
     cause: row.cause,
     opened_at: row.opened_at,
     resolved_at: row.resolved_at,
-    url: state.config.link(&format!("/{}/incidents/{}", row.slug, row.id)),
+    url: state
+      .config
+      .link(&format!("/{}/{}/incidents/{}", row.slug, row.project_slug, row.id)),
     location: None,
     dedup_key: None,
   })

@@ -186,6 +186,7 @@ async fn project_commands_find_their_project_and_deploy_into_it(_: PgPoolOptions
   assert_eq!(created["slug"], "storefront", "{created}");
   assert_eq!(created["role"], "admin");
   cli.ok(&bare, None, &["projects", "create", "Payments"]).await;
+  cli.ok(&bare, None, &["projects", "create", "Web"]).await;
   let listed = cli.ok(&bare, None, &["projects", "list"]).await;
   let slugs: Vec<&str> = listed
     .as_array()
@@ -193,7 +194,7 @@ async fn project_commands_find_their_project_and_deploy_into_it(_: PgPoolOptions
     .iter()
     .map(|project| project["slug"].as_str().unwrap())
     .collect();
-  assert_eq!(slugs, ["default", "payments", "storefront"]);
+  assert_eq!(slugs, ["payments", "storefront", "web"]);
   let shown = cli.ok(&bare, None, &["projects", "show", "storefront"]).await;
   assert_eq!(shown["description"], "The shop");
   assert_eq!(shown["counts"]["checks"], 0);
@@ -222,11 +223,7 @@ async fn project_commands_find_their_project_and_deploy_into_it(_: PgPoolOptions
     message.contains("--project") && message.contains("FERRICHECK_PROJECT"),
     "{message}"
   );
-  assert_eq!(
-    none["data"]["projects"],
-    json!(["default", "pay", "storefront"]),
-    "{none}"
-  );
+  assert_eq!(none["data"]["projects"], json!(["pay", "storefront", "web"]), "{none}");
 
   // --project, then FERRICHECK_PROJECT, then the declaration in the
   // working directory.
@@ -252,8 +249,8 @@ async fn project_commands_find_their_project_and_deploy_into_it(_: PgPoolOptions
     "FERRICHECK_PROJECT over the file"
   );
   assert_eq!(
-    exported(declared.clone(), Some("storefront"), Some("default")).await,
-    "default",
+    exported(declared.clone(), Some("storefront"), Some("web")).await,
+    "web",
     "--project over both"
   );
   let (code, unknown) = cli.json(&bare, Some("nowhere"), &["export"]).await;

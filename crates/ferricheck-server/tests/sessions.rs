@@ -109,7 +109,7 @@ async fn sessions_need_their_scope_and_stay_with_their_creator(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let acme = org(&app, "salama@example.com", "Acme").await;
   advertise(&app, &acme.runner, 4).await;
-  let base = format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug);
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
 
   let writer = key(&app, &acme, "writer", &["checks:write"]).await;
   let refused = app.post(&base, &writer, input(&acme, "cdp")).await;
@@ -128,7 +128,7 @@ async fn sessions_need_their_scope_and_stay_with_their_creator(pool: PgPool) {
   let url = session["connect"]["url"].as_str().unwrap();
   assert!(
     url.starts_with(&format!(
-      "ws://localhost:3000/sockets/sessions/{}/default/{id}/cdp?token=fcb_",
+      "ws://localhost:3000/sockets/sessions/{}/web/{id}/cdp?token=fcb_",
       acme.slug
     )),
     "{url}"
@@ -260,7 +260,7 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
   let ci = key(&app, &acme, "ci", &["sessions:run"]).await;
   let created = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug),
       &ci,
       input(&acme, "mcp"),
     )
@@ -270,7 +270,7 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
   let url = created.body["connect"]["url"].as_str().unwrap();
   assert!(
     url.contains(&format!(
-      "/api/v1/orgs/{}/projects/default/sessions/{id}/mcp?token=",
+      "/api/v1/orgs/{}/projects/web/sessions/{id}/mcp?token=",
       acme.slug
     )),
     "{url}"
@@ -280,14 +280,14 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
   let theirs = key(&app, &globex, "theirs", &["sessions:run"]).await;
   // Their key on our organization, and on theirs with our session.
   for path in [
-    format!("/api/v1/orgs/{}/projects/default/sessions/{id}", acme.slug),
-    format!("/api/v1/orgs/{}/projects/default/sessions/{id}", globex.slug),
+    format!("/api/v1/orgs/{}/projects/web/sessions/{id}", acme.slug),
+    format!("/api/v1/orgs/{}/projects/web/sessions/{id}", globex.slug),
   ] {
     assert_eq!(app.get(&path, &theirs).await.status, StatusCode::NOT_FOUND, "{path}");
   }
   let end = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/sessions/{id}/end", globex.slug),
+      &format!("/api/v1/orgs/{}/projects/web/sessions/{id}/end", globex.slug),
       &theirs,
       json!({}),
     )
@@ -298,7 +298,7 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
     .request(
       Method::POST,
       &format!(
-        "/api/v1/orgs/{}/projects/default/sessions/{id}/mcp?token={token}",
+        "/api/v1/orgs/{}/projects/web/sessions/{id}/mcp?token={token}",
         globex.slug
       ),
       None,
@@ -309,7 +309,7 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
   // Nor does their location take our session.
   let elsewhere = app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug),
+      &format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug),
       &ci,
       json!({ "locationId": globex.location, "kind": "cdp" }),
     )
@@ -321,7 +321,7 @@ async fn another_organization_reaches_nothing(pool: PgPool) {
 async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let base = format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug);
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
 
   // No runner at the location has said it can host one.
   let started = std::time::Instant::now();
@@ -386,7 +386,7 @@ async fn the_control_plane_ends_what_its_runner_did_not(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let acme = org(&app, "salama@example.com", "Acme").await;
   advertise(&app, &acme.runner, 4).await;
-  let base = format!("/api/v1/orgs/{}/projects/default/sessions", acme.slug);
+  let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
   let created = app.post(&base, &acme.cookie, input(&acme, "cdp")).await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   let id = created.body["id"].as_str().unwrap();
@@ -430,7 +430,7 @@ async fn the_control_plane_ends_what_its_runner_did_not(pool: PgPool) {
 async fn a_recording_is_written_in_the_style_its_runner_records(pool: PgPool) {
   let app = TestApp::new(pool);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  let recordings = format!("/api/v1/orgs/{}/projects/default/recordings", acme.slug);
+  let recordings = format!("/api/v1/orgs/{}/projects/web/recordings", acme.slug);
   let mut styles = Vec::new();
   for plain_scripts in [false, true] {
     advertise(&app, &acme.runner, 4).await;

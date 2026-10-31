@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO project_visits (user_id, project_id) VALUES ($1, $2)\n     ON CONFLICT (user_id, project_id) DO UPDATE SET visited_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e74c76ac463707453952d274240f79d6c3e20656101fe37e7184b9af2b635e20"
+}

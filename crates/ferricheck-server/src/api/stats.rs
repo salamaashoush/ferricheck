@@ -479,6 +479,16 @@ pub struct Overview {
   pub recent_incidents: Vec<IncidentBrief>,
   /// Runs per hour over the last day.
   pub series: Vec<Point>,
+  /// Suite runs on each project's default branch over the last 30 days.
+  pub suite_runs: SuiteRunCounts,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteRunCounts {
+  /// Runs that reached a verdict, passed or failed.
+  pub finished: i64,
+  pub passed: i64,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -568,12 +578,25 @@ async fn overview(
     }
   }
   let (open_incidents, recent_incidents) = incidents_of(&state, access.org_id, projects).await?;
+  let suite_runs = sqlx::query_as!(
+    SuiteRunCounts,
+    r#"SELECT count(*) AS "finished!", count(*) FILTER (WHERE r.status = 'passed') AS "passed!"
+       FROM suite_runs r JOIN projects p ON p.id = r.project_id
+       WHERE r.org_id = $1 AND ($2::uuid[] IS NULL OR r.project_id = ANY($2))
+         AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')
+         AND r.created_at >= now() - interval '30 days'"#,
+    access.org_id,
+    projects,
+  )
+  .fetch_one(&state.db)
+  .await?;
   Ok(Json(Overview {
     checks,
     open_incidents,
     last_24h: day.finish(),
     last_7d: week.finish(),
     recent_incidents,
+    suite_runs,
     series: series
       .into_iter()
       .map(|(at, acc)| Point {

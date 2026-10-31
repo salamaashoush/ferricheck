@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"finished!\", count(*) FILTER (WHERE r.status = 'passed') AS \"passed!\"\n       FROM suite_runs r JOIN projects p ON p.id = r.project_id\n       WHERE r.org_id = $1 AND ($2::uuid[] IS NULL OR r.project_id = ANY($2))\n         AND r.branch = p.visual_branch AND r.status IN ('passed', 'failed')\n         AND r.created_at >= now() - interval '30 days'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "finished!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "passed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "bb3f128d4b744e6c940d6f22ce38f0d201cbfcbe08fccf0d3676c6970fc745ca"
+}

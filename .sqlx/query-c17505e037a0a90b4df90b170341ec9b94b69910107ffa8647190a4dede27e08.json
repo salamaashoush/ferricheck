@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id AS \"id!\", i.title AS \"title!\", i.severity AS \"severity!\", i.cause, i.opened_at AS \"opened_at!\",\n              i.resolved_at, i.check_id, c.name AS \"check_name?\", p.name AS \"project?\",\n              o.name AS \"organization!\", o.slug AS \"slug!\", r.error AS \"error?\"\n       FROM incidents i\n       JOIN organizations o ON o.id = i.org_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       LEFT JOIN projects p ON p.id = c.project_id\n       LEFT JOIN runs r ON r.id = i.last_run_id\n       WHERE i.id = $1",
+  "query": "SELECT i.id AS \"id!\", i.title AS \"title!\", i.severity AS \"severity!\", i.cause, i.opened_at AS \"opened_at!\",\n              i.resolved_at, i.check_id, c.name AS \"check_name?\", p.name AS \"project?\",\n              p.slug AS \"project_slug!\", o.name AS \"organization!\", o.slug AS \"slug!\", r.error AS \"error?\"\n       FROM incidents i\n       JOIN organizations o ON o.id = i.org_id\n       JOIN projects p ON p.id = i.project_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       LEFT JOIN runs r ON r.id = i.last_run_id\n       WHERE i.id = $1",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "project_slug!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "organization!",
         "type_info": "Text",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "slug!",
         "type_info": "Text",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "error?",
         "type_info": "Text",
         "origin": {
@@ -149,6 +160,7 @@
       false,
       true,
       true,
+      true,
       false,
       false,
       false,
@@ -156,5 +168,5 @@
       true
     ]
   },
-  "hash": "7068e5cedebf2068901255e677bb517fd66533444644a6499c0a01fccf29e78b"
+  "hash": "c17505e037a0a90b4df90b170341ec9b94b69910107ffa8647190a4dede27e08"
 }

@@ -131,7 +131,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
 
     let check = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Health", "kind": "http",
               "config": { "url": format!("http://{site}/health"), "assertions": [
@@ -166,7 +166,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     ));
 
     // The schedule's first run lands within a few seconds of creation.
-    let runs_url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
+    let runs_url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
     let first = eventually("the first scheduled run", || async {
       let runs = app.get(&runs_url, &cookie).await;
       runs.body["items"].as_array().and_then(|items| items.first().cloned())
@@ -176,10 +176,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     assert_eq!(first["trigger"], "schedule");
     let run = app
       .get(
-        &format!(
-          "/api/v1/orgs/{org}/projects/default/runs/{}",
-          first["id"].as_str().unwrap()
-        ),
+        &format!("/api/v1/orgs/{org}/projects/web/runs/{}", first["id"].as_str().unwrap()),
         &cookie,
       )
       .await;
@@ -190,7 +187,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     healthy.store(false, Ordering::SeqCst);
     let queued = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/run"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/{id}/run"),
         &cookie,
         json!({}),
       )
@@ -214,7 +211,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
 
     let incidents = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/incidents?status=open"),
+        &format!("/api/v1/orgs/{org}/projects/web/incidents?status=open"),
         &cookie,
       )
       .await;
@@ -228,7 +225,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
       "{incident}"
     );
     let detail = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/checks/{id}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}"), &cookie)
       .await;
     assert_eq!(detail.body["status"], "failing");
 
@@ -236,7 +233,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     healthy.store(true, Ordering::SeqCst);
     app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/run"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/{id}/run"),
         &cookie,
         json!({}),
       )
@@ -246,7 +243,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
     let incident_id = incident["id"].as_str().unwrap();
     let closed = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/incidents/{incident_id}"),
+        &format!("/api/v1/orgs/{org}/projects/web/incidents/{incident_id}"),
         &cookie,
       )
       .await;
@@ -261,7 +258,7 @@ async fn checks_run_open_incidents_and_alert(_: PgPoolOptions, connect: PgConnec
 
     let stats = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/stats?window=24h"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/{id}/stats?window=24h"),
         &cookie,
       )
       .await;
@@ -291,7 +288,7 @@ async fn heartbeats_pass_on_ping_and_fail_when_told(_: PgPoolOptions, connect: P
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let check = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Nightly backup", "kind": "heartbeat",
               "config": { "periodSeconds": 3600, "graceSeconds": 300 }, "intervalSeconds": 60 }),
@@ -309,10 +306,7 @@ async fn heartbeats_pass_on_ping_and_fail_when_told(_: PgPoolOptions, connect: P
     );
     let id = check.body["id"].as_str().unwrap();
     let runs = app
-      .get(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs"),
-        &cookie,
-      )
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs"), &cookie)
       .await;
     let statuses: Vec<&str> = runs.body["items"]
       .as_array()
@@ -339,10 +333,7 @@ async fn heartbeats_pass_on_ping_and_fail_when_told(_: PgPoolOptions, connect: P
       1
     );
     let runs = app
-      .get(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs"),
-        &cookie,
-      )
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs"), &cookie)
       .await;
     assert!(
       runs.body["items"][0]["error"]
@@ -469,7 +460,7 @@ test('signs up', async ({{ page }}) => {{
 "
       )
     };
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let create = |name: &str, script: String| {
       app.post(
         &checks,
@@ -485,7 +476,7 @@ test('signs up', async ({{ page }}) => {{
     assert_eq!(bad.status, StatusCode::CREATED, "{}", bad.body);
 
     let latest = |id: String| {
-      let url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
+      let url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
       let (app, cookie) = (&app, &cookie);
       async move {
         eventually("a browser run", || async {
@@ -502,7 +493,7 @@ test('signs up', async ({{ page }}) => {{
     let failed = latest(bad.body["id"].as_str().unwrap().to_owned()).await;
     assert_eq!(failed["status"], "failed", "{failed}");
     let id = failed["id"].as_str().unwrap();
-    let runs = format!("/api/v1/orgs/{org}/projects/default/runs/{id}");
+    let runs = format!("/api/v1/orgs/{org}/projects/web/runs/{id}");
     let run = app.get(&runs, &cookie).await;
     let detail = &run.body["detail"];
     assert_eq!(run.body["checkKind"], "browser");
@@ -756,7 +747,7 @@ test('records through the same API', async ({{ page }}) => {{
 }});
 "
     );
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let create = |name: &str, script: String, style: Option<&str>| {
       let mut config = json!({ "script": script, "capture": { "trace": "on_failure", "video": "on_failure" } });
       if let Some(style) = style {
@@ -794,7 +785,7 @@ test('records through the same API', async ({{ page }}) => {{
     );
 
     let latest = |id: String| {
-      let url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
+      let url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
       let (app, cookie, org) = (&app, &cookie, &org);
       async move {
         let run = eventually("a browser run", || async {
@@ -804,7 +795,7 @@ test('records through the same API', async ({{ page }}) => {{
         })
         .await;
         let id = run["id"].as_str().unwrap().to_owned();
-        let url = format!("/api/v1/orgs/{org}/projects/default/runs/{id}");
+        let url = format!("/api/v1/orgs/{org}/projects/web/runs/{id}");
         (url.clone(), app.get(&url, cookie).await.body)
       }
     };
@@ -1012,7 +1003,7 @@ test('feels the latency', async ({{ page }}) => {{
     );
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Slow", "kind": "browser", "intervalSeconds": 3600,
               "locations": [location],
@@ -1021,7 +1012,7 @@ test('feels the latency', async ({{ page }}) => {{
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let url = format!(
-      "/api/v1/orgs/{org}/projects/default/checks/{}/runs",
+      "/api/v1/orgs/{org}/projects/web/checks/{}/runs",
       created.body["id"].as_str().unwrap()
     );
     let run = eventually("a throttled run", || async {
@@ -1095,7 +1086,7 @@ test('carries the trace', async ({{ page }}) => {{
     );
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Traced", "kind": "browser", "intervalSeconds": 3600,
                 "locations": [location], "config": { "script": script, "traceHosts": ["127.0.0.1"] } }),
@@ -1103,7 +1094,7 @@ test('carries the trace', async ({{ page }}) => {{
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let url = format!(
-      "/api/v1/orgs/{org}/projects/default/checks/{}/runs",
+      "/api/v1/orgs/{org}/projects/web/checks/{}/runs",
       created.body["id"].as_str().unwrap()
     );
     let summary = eventually("a traced run", || async {
@@ -1116,7 +1107,7 @@ test('carries the trace', async ({{ page }}) => {{
     let run = app
       .get(
         &format!(
-          "/api/v1/orgs/{org}/projects/default/runs/{}",
+          "/api/v1/orgs/{org}/projects/web/runs/{}",
           summary["id"].as_str().unwrap()
         ),
         &cookie,
@@ -1204,7 +1195,7 @@ test.describe('checkout', () => {{
     );
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Shop", "kind": "browser", "intervalSeconds": 3600,
                 "retries": 1, "retryDelaySeconds": 0, "locations": [location],
@@ -1215,7 +1206,7 @@ test.describe('checkout', () => {{
     let check = created.body["id"].as_str().unwrap().to_owned();
 
     // The scheduled run fails on the cart, and its retry passes.
-    let url = format!("/api/v1/orgs/{org}/projects/default/checks/{check}/runs");
+    let url = format!("/api/v1/orgs/{org}/projects/web/checks/{check}/runs");
     let runs = eventually("a run and its retry", || async {
       let items = app.get(&url, &cookie).await.body["items"].as_array().cloned()?;
       (items.len() >= 2).then_some(Value::Array(items))
@@ -1234,7 +1225,7 @@ test.describe('checkout', () => {{
     let retry_id = retry["id"].as_str().unwrap();
     let tests = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/runs/{retry_id}/tests"),
+        &format!("/api/v1/orgs/{org}/projects/web/runs/{retry_id}/tests"),
         &cookie,
       )
       .await;
@@ -1269,7 +1260,7 @@ test.describe('checkout', () => {{
     let (status, _, bytes) = app
       .raw(
         &format!(
-          "/api/v1/orgs/{org}/projects/default/runs/{first_id}/artifacts/{}",
+          "/api/v1/orgs/{org}/projects/web/runs/{first_id}/artifacts/{}",
           kept["name"].as_str().unwrap()
         ),
         &cookie,
@@ -1299,7 +1290,7 @@ test.describe('checkout', () => {{
     // The test's page holds its history across the check's runs.
     let test_id = cart["testId"].as_str().unwrap();
     let detail = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/tests/{test_id}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/tests/{test_id}"), &cookie)
       .await;
     assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
     assert_eq!(detail.body["checkId"], check.as_str());
@@ -1377,7 +1368,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
 
     let draft = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/drafts"),
+        &format!("/api/v1/orgs/{org}/projects/web/drafts"),
         &cookie,
         json!({ "goal": "The home page welcomes visitors", "url": format!("http://{site}/"),
               "locationId": location }),
@@ -1385,7 +1376,7 @@ async fn drafts_explore_write_and_try_a_check(_: PgPoolOptions, connect: PgConne
       .await;
     assert_eq!(draft.status, StatusCode::ACCEPTED, "{}", draft.body);
     let url = format!(
-      "/api/v1/orgs/{org}/projects/default/drafts/{}",
+      "/api/v1/orgs/{org}/projects/web/drafts/{}",
       draft.body["id"].as_str().unwrap()
     );
     let settled = eventually("the draft to settle", || async {
@@ -1447,7 +1438,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
       shutdown.clone(),
     ));
 
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let create = |name: &str, budgets: Value| {
       app.post(
         &checks,
@@ -1467,7 +1458,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
     assert_eq!(strict.status, StatusCode::CREATED, "{}", strict.body);
 
     let latest = |id: String| {
-      let url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
+      let url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
       let (app, cookie) = (&app, &cookie);
       async move {
         eventually("a performance run", || async {
@@ -1483,7 +1474,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
     let run = app
       .get(
         &format!(
-          "/api/v1/orgs/{org}/projects/default/runs/{}",
+          "/api/v1/orgs/{org}/projects/web/runs/{}",
           passed["id"].as_str().unwrap()
         ),
         &cookie,
@@ -1509,7 +1500,7 @@ async fn performance_checks_measure_web_vitals(_: PgPoolOptions, connect: PgConn
     let history = app
       .get(
         &format!(
-          "/api/v1/orgs/{org}/projects/default/checks/{}/vitals?window=24h",
+          "/api/v1/orgs/{org}/projects/web/checks/{}/vitals?window=24h",
           fast.body["id"].as_str().unwrap()
         ),
         &cookie,
@@ -1565,7 +1556,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
       shutdown.clone(),
     ));
 
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let input = |name: &str, config: Value| {
       let mut config = config;
       config["url"] = json!(format!("http://{site}/"));
@@ -1604,7 +1595,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
     assert_eq!(strict.status, StatusCode::CREATED, "{}", strict.body);
 
     let runs_of = |id: String, count: usize| {
-      let url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
+      let url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
       let (app, cookie) = (&app, &cookie);
       async move {
         eventually("an accessibility run", || async {
@@ -1615,10 +1606,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
       }
     };
     let run_detail = |run: &Value| {
-      let url = format!(
-        "/api/v1/orgs/{org}/projects/default/runs/{}",
-        run["id"].as_str().unwrap()
-      );
+      let url = format!("/api/v1/orgs/{org}/projects/web/runs/{}", run["id"].as_str().unwrap());
       let (app, cookie) = (&app, &cookie);
       async move { app.get(&url, cookie).await.body }
     };
@@ -1704,7 +1692,7 @@ async fn accessibility_checks_judge_axe_violations(_: PgPoolOptions, connect: Pg
     let context = app
       .get(
         &format!(
-          "/api/v1/orgs/{org}/projects/default/runs/{}/context",
+          "/api/v1/orgs/{org}/projects/web/runs/{}/context",
           regressed["id"].as_str().unwrap()
         ),
         &cookie,
@@ -2052,15 +2040,11 @@ async fn multistep_and_ssl_checks_run_on_a_runner(_: PgPoolOptions, connect: PgC
         body["locationId"] = json!(location);
         body["projectId"] = json!(project);
         let created = app
-          .post(
-            &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
-            cookie,
-            body,
-          )
+          .post(&format!("/api/v1/orgs/{org}/projects/web/checks/test"), cookie, body)
           .await;
         assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
         let job = format!(
-          "/api/v1/orgs/{org}/projects/default/jobs/{}",
+          "/api/v1/orgs/{org}/projects/web/jobs/{}",
           created.body["id"].as_str().unwrap()
         );
         eventually("the test's result", || async {
@@ -2150,7 +2134,7 @@ async fn variables_reach_checks_in_clear_while_secrets_stay_redacted(_: PgPoolOp
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let (location, token) = app.location(&cookie, &org).await;
-    let base = format!("/api/v1/orgs/{org}/projects/default");
+    let base = format!("/api/v1/orgs/{org}/projects/web");
     let create = |path: &str, body: Value| {
       let (app, cookie) = (&app, &cookie);
       let path = format!("{base}/{path}");
@@ -2234,7 +2218,7 @@ test('signs up', async ({ page }) => {
         })
         .await;
         app
-          .get(&format!("/api/v1/orgs/{}/projects/default/runs/{}", url.split('/').nth(4).unwrap(), run["id"].as_str().unwrap()), cookie)
+          .get(&format!("/api/v1/orgs/{}/projects/web/runs/{}", url.split('/').nth(4).unwrap(), run["id"].as_str().unwrap()), cookie)
           .await
       }
     };
@@ -2310,7 +2294,7 @@ impl Viewer {
   async fn connect(base: SocketAddr, org: &str, recording: &str, cookie: &str, origin: &str) -> Self {
     Self::open(
       base,
-      &format!("/api/v1/orgs/{org}/projects/default/recordings/{recording}/socket"),
+      &format!("/api/v1/orgs/{org}/projects/web/recordings/{recording}/socket"),
       cookie,
       origin,
     )
@@ -2472,7 +2456,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
 
     let created = other
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/recordings"),
+        &format!("/api/v1/orgs/{org}/projects/web/recordings"),
         &cookie,
         json!({ "locationId": location, "url": format!("http://{site}/"),
                 "viewport": { "width": 800, "height": 600 } }),
@@ -2485,7 +2469,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     // A cross-site page riding the cookie gets no socket.
     let refused = reqwest::Client::new()
       .get(format!(
-        "http://{second}/api/v1/orgs/{org}/projects/default/recordings/{id}/socket"
+        "http://{second}/api/v1/orgs/{org}/projects/web/recordings/{id}/socket"
       ))
       .header("cookie", &cookie)
       .header("origin", "https://evil.example")
@@ -2506,7 +2490,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
       .await;
     assert_eq!(viewer.viewport, Some((800, 600)), "frames depict the chosen viewport");
     let row = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/recordings/{id}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/recordings/{id}"), &cookie)
       .await;
     assert_eq!(row.body["status"], "recording", "{}", row.body);
     let relayed_by: (Option<uuid::Uuid>,) =
@@ -2570,7 +2554,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     // the replica holding its socket, and the spec comes back.
     let stopped = other
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/recordings/{id}/stop"),
+        &format!("/api/v1/orgs/{org}/projects/web/recordings/{id}/stop"),
         &cookie,
         json!({}),
       )
@@ -2578,7 +2562,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     assert_eq!(stopped.status, StatusCode::OK, "{}", stopped.body);
     let finished = eventually("the spec", || async {
       let row = app
-        .get(&format!("/api/v1/orgs/{org}/projects/default/recordings/{id}"), &cookie)
+        .get(&format!("/api/v1/orgs/{org}/projects/web/recordings/{id}"), &cookie)
         .await;
       (row.body["status"] == "finished").then_some(row.body)
     })
@@ -2604,7 +2588,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     // The spec passes as a browser check.
     let trial = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
         &cookie,
         json!({ "locationId": location, "kind": "browser",
                 "config": { "script": spec, "style": finished["style"],
@@ -2615,7 +2599,7 @@ async fn recordings_relay_a_browser_across_replicas_and_become_checks(_: PgPoolO
     let job = app
       .get(
         &format!(
-          "/api/v1/orgs/{org}/projects/default/jobs/{}?waitSeconds=60",
+          "/api/v1/orgs/{org}/projects/web/jobs/{}?waitSeconds=60",
           trial.body["id"].as_str().unwrap()
         ),
         &cookie,
@@ -2673,7 +2657,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
       },
       shutdown.clone(),
     ));
-    let recordings = format!("/api/v1/orgs/{org}/projects/default/recordings");
+    let recordings = format!("/api/v1/orgs/{org}/projects/web/recordings");
     let start = || {
       app.post(
         &recordings,
@@ -2688,7 +2672,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
         async move {
           eventually(wanted, || async {
             let row = app
-              .get(&format!("/api/v1/orgs/{org}/projects/default/recordings/{id}"), cookie)
+              .get(&format!("/api/v1/orgs/{org}/projects/web/recordings/{id}"), cookie)
               .await;
             (row.body["status"] == wanted).then_some(row.body)
           })
@@ -2714,7 +2698,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     status(id.clone())("recording").await;
     let response = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/recordings/{id}/cancel"),
+        &format!("/api/v1/orgs/{org}/projects/web/recordings/{id}/cancel"),
         &cookie,
         json!({}),
       )
@@ -2724,7 +2708,7 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     assert!(response.body["spec"].is_null());
     let again = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/recordings/{id}/stop"),
+        &format!("/api/v1/orgs/{org}/projects/web/recordings/{id}/stop"),
         &cookie,
         json!({}),
       )
@@ -2737,14 +2721,14 @@ async fn recordings_end_when_idle_or_cancelled(_: PgPoolOptions, connect: PgConn
     status(third.clone())("recording").await;
     let response = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/recordings/{third}/cancel"),
+        &format!("/api/v1/orgs/{org}/projects/web/recordings/{third}/cancel"),
         &cookie,
         json!({}),
       )
       .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.body);
     let listed = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/recordings"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/recordings"), &cookie)
       .await;
     let statuses: Vec<&str> = listed.body["items"]
       .as_array()
@@ -2795,7 +2779,7 @@ async fn a_running_check_stops_as_soon_as_it_is_taken_away(_: PgPoolOptions, con
 
     let slow = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Slow", "kind": "browser", "intervalSeconds": 3600, "timeoutMs": 120_000,
                 "config": { "script": "import { test } from '@ferridriver/test';
@@ -2839,7 +2823,7 @@ test('waits', async ({ page }) => {
 
     let waiting = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
         &cookie,
         json!({ "locationId": location, "kind": "http",
                 "config": { "url": format!("http://{site}/health") } }),
@@ -2849,7 +2833,7 @@ test('waits', async ({ page }) => {
     let waiting = waiting.body["id"].as_str().unwrap().to_owned();
     tokio::time::sleep(Duration::from_secs(1)).await;
     let held = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/jobs/{waiting}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/jobs/{waiting}"), &cookie)
       .await;
     assert_eq!(
       held.body["status"], "queued",
@@ -2861,7 +2845,7 @@ test('waits', async ({ page }) => {
     let deleted = app
       .request(
         Method::DELETE,
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{slow}"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/{slow}"),
         Some(&cookie),
         None,
       )
@@ -2869,7 +2853,7 @@ test('waits', async ({ page }) => {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
     let job = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/jobs/{waiting}?waitSeconds=25"),
+        &format!("/api/v1/orgs/{org}/projects/web/jobs/{waiting}?waitSeconds=25"),
         &cookie,
       )
       .await;
@@ -2903,7 +2887,7 @@ fn on_replica(url: &str, replica: SocketAddr) -> String {
 
 /// A session waited for until it is no longer queued or starting.
 async fn settled(app: &TestApp, org: &str, id: &str, auth: &str) -> Value {
-  let path = format!("/api/v1/orgs/{org}/projects/default/sessions/{id}?waitSeconds=25");
+  let path = format!("/api/v1/orgs/{org}/projects/web/sessions/{id}?waitSeconds=25");
   eventually("the session to start", || async {
     let session = app.get(&path, auth).await.body;
     (!matches!(session["status"].as_str(), Some("queued" | "starting"))).then_some(session)
@@ -2913,7 +2897,7 @@ async fn settled(app: &TestApp, org: &str, id: &str, auth: &str) -> Value {
 
 /// A session waited for until it has ended.
 async fn ended(app: &TestApp, org: &str, id: &str, auth: &str) -> Value {
-  let path = format!("/api/v1/orgs/{org}/projects/default/sessions/{id}");
+  let path = format!("/api/v1/orgs/{org}/projects/web/sessions/{id}");
   let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
   loop {
     let session = app.get(&path, auth).await.body;
@@ -3065,7 +3049,7 @@ async fn sessions_relay_cdp_and_mcp_across_replicas(_: PgPoolOptions, connect: P
       },
       shutdown.clone(),
     ));
-    let sessions = format!("/api/v1/orgs/{org}/projects/default/sessions");
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
 
     // A CDP session, asked for on the replica without the runner.
     let created = other
@@ -3289,7 +3273,7 @@ async fn sessions_end_when_unused_or_at_their_limit(_: PgPoolOptions, connect: P
       },
       shutdown.clone(),
     ));
-    let sessions = format!("/api/v1/orgs/{org}/projects/default/sessions");
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let open = |idle: u32, max: u32| {
       app.post(
         &sessions,
@@ -3401,7 +3385,7 @@ async fn start_agent(
 
 /// The latest run of a check, waited for.
 async fn latest_run(app: &TestApp, org: &str, check: &str, cookie: &str) -> Value {
-  let url = format!("/api/v1/orgs/{org}/projects/default/checks/{check}/runs");
+  let url = format!("/api/v1/orgs/{org}/projects/web/checks/{check}/runs");
   eventually("a run", || async {
     app.get(&url, cookie).await.body["items"]
       .as_array()
@@ -3418,7 +3402,7 @@ async fn streams_until(
   cookie: &str,
   found: impl Fn(&Value) -> bool,
 ) -> Vec<Value> {
-  let url = format!("/api/v1/orgs/{org}/projects/default/tunnels/{tunnel}/streams");
+  let url = format!("/api/v1/orgs/{org}/projects/web/tunnels/{tunnel}/streams");
   let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
   loop {
     let streams = app.get(&url, cookie).await.body.as_array().cloned().unwrap_or_default();
@@ -3515,7 +3499,7 @@ test('reaches the office', async ({{ page, request }}) => {{
 "
       )
     };
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let create = |name: &str, target: SocketAddr, tunnel: Option<&str>| {
       app.post(
         &checks,
@@ -3572,7 +3556,7 @@ test('reaches the office', async ({{ page, request }}) => {{
     );
 
     let tunnels = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/tunnels"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/tunnels"), &cookie)
       .await;
     let listed = &tunnels.body[0];
     assert_eq!(listed["connected"], true, "{listed}");
@@ -3625,7 +3609,7 @@ async fn sessions_reach_private_hosts_through_their_tunnel(_: PgPoolOptions, con
       },
       shutdown.clone(),
     ));
-    let sessions = format!("/api/v1/orgs/{org}/projects/default/sessions");
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let open = |kind: &str, url: Option<String>| {
       app.post(
         &sessions,
@@ -4032,7 +4016,7 @@ async fn sandboxed_pool(
 
 /// The latest run of a check, waited for as long as a sandbox may take.
 async fn sandboxed_run(app: &TestApp, org: &str, check: &str, cookie: &str) -> Value {
-  let url = format!("/api/v1/orgs/{org}/projects/default/checks/{check}/runs");
+  let url = format!("/api/v1/orgs/{org}/projects/web/checks/{check}/runs");
   let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
   loop {
     if let Some(run) = app.get(&url, cookie).await.body["items"]
@@ -4172,7 +4156,7 @@ test('leaves only through its proxy', async ({{ page }}) => {{
     );
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Sandboxed", "kind": "browser",
                 "config": { "script": script, "capture": { "trace": "always" } },
@@ -4184,7 +4168,7 @@ test('leaves only through its proxy', async ({{ page }}) => {{
     assert_eq!(run["status"], "passed", "{run}");
     let id = run["id"].as_str().unwrap();
     let detail = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/runs/{id}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/runs/{id}"), &cookie)
       .await;
     let console = detail.body["detail"]["console"].to_string();
     assert!(console.contains(&format!("not reached: http://{site}/")), "{console}");
@@ -4254,7 +4238,7 @@ check.metric('visits', 1);
     );
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Sandboxed script", "kind": "browser",
                 "config": { "script": script, "style": "script" },
@@ -4266,7 +4250,7 @@ check.metric('visits', 1);
     assert_eq!(run["status"], "passed", "{run}");
     let id = run["id"].as_str().unwrap();
     let detail = app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/runs/{id}"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/runs/{id}"), &cookie)
       .await
       .body;
     let steps: Vec<(&str, u64)> = detail["detail"]["steps"]
@@ -4318,7 +4302,7 @@ async fn sandboxed_jobs_are_refused_private_hosts_and_killed_at_their_deadline(
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let shutdown = CancellationToken::new();
     let (location, runner) = sandboxed_pool(&app, &cookie, &org, plane, false, 2, &shutdown).await;
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let create = |name: &str, script: String, timeout_ms: u32| {
       app.post(
         &checks,
@@ -4393,7 +4377,7 @@ async fn sessions_run_in_a_sandbox(_: PgPoolOptions, connect: PgConnectOptions) 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     let shutdown = CancellationToken::new();
     let (location, runner) = sandboxed_pool(&app, &cookie, &org, plane, true, 60, &shutdown).await;
-    let sessions = format!("/api/v1/orgs/{org}/projects/default/sessions");
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let open = |kind: &str, url: Option<String>| {
       app.post(
         &sessions,
@@ -4603,7 +4587,7 @@ async fn ship_suite(app: &TestApp, org: &str, key: &str, dir: &std::path::Path) 
 async fn suite_verdict(app: &TestApp, org: &str, key: &str, cookie: &str, suite: &(String, String)) -> Value {
   let started = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/suite-runs"),
+      &format!("/api/v1/orgs/{org}/projects/web/suite-runs"),
       key,
       json!({ "manifest": suite.0, "listing": suite.1, "location": "office",
               "ci": { "branch": "main", "buildId": uuid::Uuid::now_v7().to_string() } }),
@@ -4615,7 +4599,7 @@ async fn suite_verdict(app: &TestApp, org: &str, key: &str, cookie: &str, suite:
   loop {
     let run = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/suite-runs/{id}?waitSeconds=20"),
+        &format!("/api/v1/orgs/{org}/projects/web/suite-runs/{id}?waitSeconds=20"),
         cookie,
       )
       .await;
@@ -4634,7 +4618,7 @@ async fn suite_verdict(app: &TestApp, org: &str, key: &str, cookie: &str, suite:
 async fn comparisons_of(app: &TestApp, org: &str, cookie: &str, query: &str) -> Value {
   let response = app
     .get(
-      &format!("/api/v1/orgs/{org}/projects/default/visual/comparisons?{query}"),
+      &format!("/api/v1/orgs/{org}/projects/web/visual/comparisons?{query}"),
       cookie,
     )
     .await;
@@ -4645,7 +4629,7 @@ async fn comparisons_of(app: &TestApp, org: &str, cookie: &str, query: &str) -> 
 async fn approve(app: &TestApp, org: &str, cookie: &str, id: &Value) {
   let approved = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/visual/review"),
+      &format!("/api/v1/orgs/{org}/projects/web/visual/review"),
       cookie,
       json!({ "comparisons": [id], "decision": "approve" }),
     )
@@ -4723,7 +4707,7 @@ test('home looks right', async ({{ page }}) => {{
     );
     assert_eq!(shot["name"], "banner.png");
     let image = format!(
-      "/api/v1/orgs/{org}/projects/default/visual/comparisons/{}/images/actual",
+      "/api/v1/orgs/{org}/projects/web/visual/comparisons/{}/images/actual",
       shot["id"].as_str().unwrap()
     );
     let (status, headers, bytes) = app.raw(&image, &cookie, None).await;
@@ -4776,7 +4760,7 @@ test('home looks right', async ({{ page }}) => {{
 async fn run_now(app: &TestApp, org: &str, cookie: &str, check: &str) -> Value {
   let triggered = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/{check}/run"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/{check}/run"),
       cookie,
       json!({}),
     )
@@ -4787,7 +4771,7 @@ async fn run_now(app: &TestApp, org: &str, cookie: &str, check: &str) -> Value {
   let run = loop {
     let view = app
       .get(
-        &format!("/api/v1/orgs/{org}/projects/default/jobs/{job}?waitSeconds=20"),
+        &format!("/api/v1/orgs/{org}/projects/web/jobs/{job}?waitSeconds=20"),
         cookie,
       )
       .await;
@@ -4802,7 +4786,7 @@ async fn run_now(app: &TestApp, org: &str, cookie: &str, check: &str) -> Value {
     );
   };
   app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/runs/{run}"), cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/runs/{run}"), cookie)
     .await
     .body
 }
@@ -4835,7 +4819,7 @@ test('home looks right', async ({{ page }}) => {{
     };
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Home", "kind": "browser", "intervalSeconds": 86400,
                 "locations": [location], "config": config("record") }),
@@ -4874,7 +4858,7 @@ test('home looks right', async ({{ page }}) => {{
     let updated = app
       .request(
         Method::PUT,
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{check}"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks/{check}"),
         Some(&cookie),
         Some(json!({ "name": "Home", "kind": "browser", "intervalSeconds": 86400,
                      "locations": [location], "config": config("alert") })),
@@ -4945,7 +4929,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
       .await
       .unwrap();
     let (location, token) = app.location(&cookie, &org).await;
-    let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+    let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let busy = app
       .post(
         &checks,
@@ -5137,7 +5121,7 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
       },
       shutdown.clone(),
     ));
-    let sessions = format!("/api/v1/orgs/{org}/projects/default/sessions");
+    let sessions = format!("/api/v1/orgs/{org}/projects/web/sessions");
     let (org_ref, project_ref, location_ref) = (&org, &project, &location);
     let open = |extra: Value| {
       let (app, cookie, sessions, org) = (&app, &cookie, &sessions, org_ref);
@@ -5384,7 +5368,7 @@ async fn every_runner_process_with_a_key_is_a_runner_of_its_own(_: PgPoolOptions
     ));
     let check = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Health", "kind": "http",
               "config": { "url": format!("http://{site}/health") },
@@ -5395,10 +5379,7 @@ async fn every_runner_process_with_a_key_is_a_runner_of_its_own(_: PgPoolOptions
     let id = check.body["id"].as_str().unwrap();
     let run = eventually("a run by the runner added by hand", || async {
       let runs = app
-        .get(
-          &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs"),
-          &cookie,
-        )
+        .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs"), &cookie)
         .await;
       runs.body["items"].as_array().and_then(|items| items.first().cloned())
     })
@@ -5442,7 +5423,7 @@ async fn a_drained_runner_finishes_its_job_and_stops(_: PgPoolOptions, connect: 
 
     let check = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Slow", "kind": "http",
               "config": { "url": format!("http://{slow}/slow") },
@@ -5477,10 +5458,7 @@ async fn a_drained_runner_finishes_its_job_and_stops(_: PgPoolOptions, connect: 
       .unwrap()
       .expect("a drained runner stops cleanly");
     let runs = app
-      .get(
-        &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs"),
-        &cookie,
-      )
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs"), &cookie)
       .await;
     assert_eq!(runs.body["items"][0]["status"], "passed", "{}", runs.body);
     let left = app
@@ -5518,7 +5496,7 @@ async fn a_check_requiring_a_label_runs_only_on_the_runner_carrying_it(_: PgPool
     let site = target(Arc::new(AtomicBool::new(true))).await;
     let check = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": "Inside subnet a", "kind": "http",
                 "config": { "url": format!("http://{site}/health") }, "intervalSeconds": 3600,
@@ -5530,7 +5508,7 @@ async fn a_check_requiring_a_label_runs_only_on_the_runner_carrying_it(_: PgPool
     for _ in 0..5 {
       let ran = app
         .post(
-          &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/run"),
+          &format!("/api/v1/orgs/{org}/projects/web/checks/{id}/run"),
           &cookie,
           json!({}),
         )
@@ -5541,10 +5519,7 @@ async fn a_check_requiring_a_label_runs_only_on_the_runner_carrying_it(_: PgPool
     // only the five asked for are certain.
     let runs = eventually("the five runs asked for", || async {
       let runs = app
-        .get(
-          &format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs"),
-          &cookie,
-        )
+        .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs"), &cookie)
         .await;
       runs.body["items"]
         .as_array()
@@ -5556,10 +5531,7 @@ async fn a_check_requiring_a_label_runs_only_on_the_runner_carrying_it(_: PgPool
       assert_eq!(run["status"], "passed", "{run}");
       let detail = app
         .get(
-          &format!(
-            "/api/v1/orgs/{org}/projects/default/runs/{}",
-            run["id"].as_str().unwrap()
-          ),
+          &format!("/api/v1/orgs/{org}/projects/web/runs/{}", run["id"].as_str().unwrap()),
           &cookie,
         )
         .await;

@@ -35,12 +35,15 @@ const IN_PROJECT: [&str; 16] = [
   "incidents",
 ];
 
-/// `rest` under the organization `org`, inside the project every signup
-/// starts with when it is something a project holds.
+/// The project [`TestApp::signup`] names first in each organization.
+pub const PROJECT: &str = "web";
+
+/// `rest` under the organization `org`, inside its first project when it is
+/// something a project holds.
 pub fn org_path(org: &str, rest: &str) -> String {
   let first = rest.split(['/', '?']).next().unwrap_or_default();
   if IN_PROJECT.contains(&first) {
-    format!("/api/v1/orgs/{org}/projects/default/{rest}")
+    format!("/api/v1/orgs/{org}/projects/{PROJECT}/{rest}")
   } else {
     format!("/api/v1/orgs/{org}/{rest}")
   }
@@ -155,10 +158,10 @@ impl TestApp {
     body: Option<Value>,
     headers: &[(&str, &str)],
   ) -> Response {
-    let mut builder = Request::builder()
-      .method(method)
-      .uri(path)
-      .header(header::ORIGIN, ORIGIN);
+    let mut builder = Request::builder().method(method).uri(path);
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("origin")) {
+      builder = builder.header(header::ORIGIN, ORIGIN);
+    }
     for (name, value) in headers {
       builder = builder.header(*name, *value);
     }
@@ -266,7 +269,8 @@ impl TestApp {
     self.request(Method::POST, path, Some(auth), Some(body)).await
   }
 
-  /// Signs up and returns the session cookie and the new organization's slug.
+  /// Signs up, names the organization's first project [`PROJECT`], and
+  /// returns the session cookie and the new organization's slug.
   pub async fn signup(&self, email: &str, org: &str) -> (String, String) {
     let response = self
       .request(
@@ -278,7 +282,20 @@ impl TestApp {
       .await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
     let slug = response.body["organizations"][0]["slug"].as_str().unwrap().to_owned();
-    (response.set_cookie.unwrap(), slug)
+    let cookie = response.set_cookie.unwrap();
+    // From the server's own origin, which a test may have moved off ORIGIN.
+    let origin = self.state.config.public_url.origin().ascii_serialization();
+    let project = self
+      .request_with(
+        Method::POST,
+        &format!("/api/v1/orgs/{slug}/projects"),
+        Some(&cookie),
+        Some(json!({ "name": "Web", "slug": PROJECT })),
+        &[("origin", &origin)],
+      )
+      .await;
+    assert_eq!(project.status, StatusCode::CREATED, "{}", project.body);
+    (cookie, slug)
   }
 
   pub async fn project(&self, cookie: &str, org: &str) -> String {

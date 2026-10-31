@@ -130,7 +130,7 @@ async fn start(place: &Place, body: Value) -> common::Response {
   place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
       &place.key,
       body,
     )
@@ -245,7 +245,7 @@ async fn run(place: &Place, id: &str) -> Value {
   let run = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{id}", place.slug),
       &place.cookie,
     )
     .await;
@@ -401,7 +401,7 @@ async fn a_build_gets_one_run(pool: PgPool) {
   );
 
   // Without a build, the idempotency key keeps a retried request to one run.
-  let path = format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug);
+  let path = format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug);
   let body = run_body(&manifest, &listed, &json!({}));
   let keyed = |key: &'static str| {
     let (place, path, body) = (&place, &path, body.clone());
@@ -438,7 +438,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let refused = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
       &reader,
       run_body(&manifest, &listed, &json!({})),
     )
@@ -461,7 +461,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let read = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{id}", place.slug),
       &reader,
     )
     .await;
@@ -488,7 +488,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let hidden = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{id}", place.slug),
       &limited,
     )
     .await;
@@ -496,7 +496,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let listed_runs = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
       &limited,
     )
     .await;
@@ -504,7 +504,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let elsewhere = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
       &limited,
       run_body(&manifest, &listed, &json!({})),
     )
@@ -513,7 +513,7 @@ async fn suite_runs_keep_to_scopes_and_projects(pool: PgPool) {
   let cancel = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}/cancel", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{id}/cancel", place.slug),
       &limited,
       json!({}),
     )
@@ -639,7 +639,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
     .app
     .get(
       &format!(
-        "/api/v1/orgs/{}/projects/default/suite-runs/{id}/tests?outcome=failed,flaky",
+        "/api/v1/orgs/{}/projects/web/suite-runs/{id}/tests?outcome=failed,flaky",
         place.slug
       ),
       &place.cookie,
@@ -668,7 +668,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
       .app
       .get(
         &format!(
-          "/api/v1/orgs/{}/projects/default/suite-runs/{id}/results?after={after}&limit=3",
+          "/api/v1/orgs/{}/projects/web/suite-runs/{id}/results?after={after}&limit=3",
           place.slug
         ),
         &place.cookie,
@@ -689,7 +689,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
     .app
     .raw(
       &format!(
-        "/api/v1/orgs/{}/projects/default/suite-runs/{id}/units/{unit}/events",
+        "/api/v1/orgs/{}/projects/web/suite-runs/{id}/units/{unit}/events",
         place.slug
       ),
       &place.cookie,
@@ -705,7 +705,7 @@ async fn units_run_and_fold_into_a_verdict(pool: PgPool) {
   let history = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/tests/{flaky}", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/tests/{flaky}", place.slug),
       &place.cookie,
     )
     .await;
@@ -894,7 +894,7 @@ async fn failing_fast_stops_the_other_units(pool: PgPool) {
   let cancelled = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{id}/cancel", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{id}/cancel", place.slug),
       &place.key,
       json!({}),
     )

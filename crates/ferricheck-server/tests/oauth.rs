@@ -397,7 +397,7 @@ async fn an_authorized_agent_calls_tools_as_its_person(pool: PgPool) {
   // A write through the agent is the person's, by way of the client.
   let incident = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/incidents"),
+      &format!("/api/v1/orgs/{org}/projects/web/incidents"),
       &owner,
       json!({ "title": "Checkout is slow" }),
     )
@@ -408,7 +408,7 @@ async fn an_authorized_agent_calls_tools_as_its_person(pool: PgPool) {
     &app,
     &agent.access,
     "acknowledge_incident",
-    json!({ "project": "default", "id": id }),
+    json!({ "project": "web", "id": id }),
   )
   .await;
   assert_eq!(acknowledged.body["result"]["isError"], false, "{}", acknowledged.body);
@@ -891,7 +891,7 @@ async fn an_agent_stays_in_the_organization_it_was_granted(pool: PgPool) {
   let (other_owner, other) = app.signup("someone@example.com", "Globex").await;
   let incident = app
     .post(
-      &format!("/api/v1/orgs/{other}/projects/default/incidents"),
+      &format!("/api/v1/orgs/{other}/projects/web/incidents"),
       &other_owner,
       json!({ "title": "Globex is down" }),
     )
@@ -909,7 +909,7 @@ async fn an_agent_stays_in_the_organization_it_was_granted(pool: PgPool) {
     &app,
     &agent.access,
     "get_incident",
-    json!({ "project": "default", "id": foreign }),
+    json!({ "project": "web", "id": foreign }),
   )
   .await;
   assert_eq!(reached.body["result"]["isError"], true, "{}", reached.body);
@@ -921,7 +921,7 @@ async fn an_agent_stays_in_the_organization_it_was_granted(pool: PgPool) {
     &app,
     &agent.access,
     "acknowledge_incident",
-    json!({ "project": "default", "id": foreign }),
+    json!({ "project": "web", "id": foreign }),
   )
   .await;
   assert_eq!(acknowledged.body["result"]["isError"], true);

@@ -83,7 +83,7 @@ async fn organizations_cannot_see_each_other(pool: PgPool) {
   let (location, _) = app.location(&alice, &acme).await;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{acme}/projects/default/checks"),
+      &format!("/api/v1/orgs/{acme}/projects/web/checks"),
       &alice,
       json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
               "intervalSeconds": 60, "locations": [location] }),
@@ -94,14 +94,14 @@ async fn organizations_cannot_see_each_other(pool: PgPool) {
 
   assert_eq!(
     app
-      .get(&format!("/api/v1/orgs/{acme}/projects/default/checks"), &bob)
+      .get(&format!("/api/v1/orgs/{acme}/projects/web/checks"), &bob)
       .await
       .status,
     StatusCode::NOT_FOUND
   );
   assert_eq!(
     app
-      .get(&format!("/api/v1/orgs/{globex}/projects/default/checks/{id}"), &bob)
+      .get(&format!("/api/v1/orgs/{globex}/projects/web/checks/{id}"), &bob)
       .await
       .status,
     StatusCode::NOT_FOUND
@@ -110,7 +110,7 @@ async fn organizations_cannot_see_each_other(pool: PgPool) {
   let bob_project = app.project(&bob, &globex).await;
   let stolen = app
     .post(
-      &format!("/api/v1/orgs/{globex}/projects/default/checks"),
+      &format!("/api/v1/orgs/{globex}/projects/web/checks"),
       &bob,
       json!({ "projectId": bob_project, "name": "x", "kind": "http", "config": { "url": "https://example.com" },
               "intervalSeconds": 60, "locations": [location] }),
@@ -135,14 +135,14 @@ async fn roles_limit_what_keys_and_members_do(pool: PgPool) {
 
   assert_eq!(
     app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &token)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &token)
       .await
       .status,
     StatusCode::OK
   );
   let denied = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &token,
       json!({ "name": "x", "kind": "tcp", "config": { "host": "example.com", "port": 443 },
               "intervalSeconds": 60, "locations": [] }),
@@ -169,7 +169,7 @@ async fn roles_limit_what_keys_and_members_do(pool: PgPool) {
   assert_eq!(revoke.status, StatusCode::NO_CONTENT);
   assert_eq!(
     app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &token)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &token)
       .await
       .status,
     StatusCode::UNAUTHORIZED
@@ -193,7 +193,7 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
-  let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
   let create = |body: serde_json::Value| app.post(&checks, &cookie, body);
 
   let too_often = create(
@@ -227,7 +227,7 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
   let renamed = app
     .request(
       Method::PUT,
-      &format!("/api/v1/orgs/{org}/projects/default/checks/{id}"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/{id}"),
       Some(&cookie),
       Some(json!({ "name": "API v2", "kind": "http", "enabled": false,
                    "config": { "url": "https://example.com/health" }, "intervalSeconds": 120, "locations": [location] })),
@@ -245,7 +245,7 @@ async fn checks_validate_and_respect_the_plan(pool: PgPool) {
 
   let filtered = app
     .get(
-      &format!("/api/v1/orgs/{org}/projects/default/checks?status=paused&q=v2"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks?status=paused&q=v2"),
       &cookie,
     )
     .await;
@@ -257,7 +257,7 @@ async fn check_errors_name_their_field_and_edits_do_not_collide(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
-  let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
   let check = |config: serde_json::Value| json!({ "name": "API", "intervalSeconds": 120, "locations": [location], "kind": "http", "config": config });
 
   let unknown = app
@@ -322,7 +322,7 @@ async fn check_errors_name_their_field_and_edits_do_not_collide(pool: PgPool) {
   assert!(created.body["deployKey"].is_null());
 
   let id = created.body["id"].as_str().unwrap();
-  let path = format!("/api/v1/orgs/{org}/projects/default/checks/{id}");
+  let path = format!("/api/v1/orgs/{org}/projects/web/checks/{id}");
   let mut edit = check(json!({ "url": "https://example.com/{{API_TOKEN}}/v2" }));
   edit["version"] = json!(1);
   let first = app.request(Method::PUT, &path, Some(&cookie), Some(edit.clone())).await;
@@ -345,7 +345,7 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
 
   let first = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
       &cookie,
       trial("https://example.com/a"),
     )
@@ -355,21 +355,21 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
   let cancelled = app
     .request(
       Method::POST,
-      &format!("/api/v1/orgs/{org}/projects/default/jobs/{job}/cancel"),
+      &format!("/api/v1/orgs/{org}/projects/web/jobs/{job}/cancel"),
       Some(&cookie),
       None,
     )
     .await;
   assert_eq!(cancelled.status, StatusCode::NO_CONTENT);
   let view = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/jobs/{job}"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/jobs/{job}"), &cookie)
     .await;
   assert_eq!(view.body["status"], "cancelled");
   assert_eq!(view.body["result"]["status"], "error");
   let again = app
     .request(
       Method::POST,
-      &format!("/api/v1/orgs/{org}/projects/default/jobs/{job}/cancel"),
+      &format!("/api/v1/orgs/{org}/projects/web/jobs/{job}/cancel"),
       Some(&cookie),
       None,
     )
@@ -378,7 +378,7 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
 
   let second = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
       &cookie,
       trial("https://example.com/b"),
     )
@@ -391,7 +391,7 @@ async fn tests_nobody_runs_end_with_a_reason(pool: PgPool) {
     .unwrap();
   ferricheck_server::engine::scheduler::reap(&app.state).await.unwrap();
   let view = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/jobs/{job}"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/jobs/{job}"), &cookie)
     .await;
   assert_eq!(view.body["status"], "cancelled");
   assert!(
@@ -421,7 +421,7 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
 
   let unknown = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
       &cookie,
       trial(json!([])),
     )
@@ -429,7 +429,7 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
   assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", unknown.body);
   let twice = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
       &cookie,
       trial(json!([{ "name": "STAGING_HOST", "value": "a" }, { "name": "STAGING_HOST", "value": "b" }])),
     )
@@ -438,7 +438,7 @@ async fn tests_take_their_own_values_for_secrets(pool: PgPool) {
 
   let queued = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
       &cookie,
       trial(json!([{ "name": "STAGING_HOST", "value": "staging.example.com" },
                    { "name": "API_TOKEN", "value": "ci-only-token" }])),
@@ -497,7 +497,7 @@ async fn checks_change_in_part_in_bulk_and_keep_their_history(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
-  let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
   let mut ids = Vec::new();
   for name in ["Home", "Checkout"] {
     let created = app
@@ -676,6 +676,17 @@ async fn members_invite_and_keep_an_owner(pool: PgPool) {
     )
     .await;
   assert_eq!(demote.status, StatusCode::CONFLICT, "the last owner cannot step down");
+  let removed = app
+    .request(
+      Method::DELETE,
+      &format!("/api/v1/orgs/{org}/members/{owner_id}"),
+      Some(&owner),
+      None,
+    )
+    .await;
+  assert_eq!(removed.status, StatusCode::CONFLICT, "no one removes themselves");
+  let members = app.get(&format!("/api/v1/orgs/{org}/members"), &owner).await;
+  assert_eq!(members.body.as_array().unwrap().len(), 1);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -696,7 +707,7 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
     async move {
       app
         .post(
-          &format!("/api/v1/orgs/{org}/projects/default/deploy"),
+          &format!("/api/v1/orgs/{org}/projects/web/deploy"),
           &token,
           json!({ "checks": checks, "dryRun": dry_run }),
         )
@@ -714,7 +725,7 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   assert_eq!(planned.status, StatusCode::OK, "{}", planned.body);
   assert_eq!(planned.body["created"], json!(["home", "api"]));
   let none = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
   assert_eq!(none.body.as_array().unwrap().len(), 0, "a dry run changes nothing");
 
@@ -726,7 +737,7 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   // A check made by hand is not the declaration's to delete.
   let manual = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "Manual", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
     )
@@ -739,7 +750,7 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   let confirmation = held.body["error"]["confirmation"]["token"].as_str().unwrap();
   let changed = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/deploy"),
+      &format!("/api/v1/orgs/{org}/projects/web/deploy"),
       &token,
       json!({ "checks": [home("https://example.com/v2")], "confirmation": confirmation }),
     )
@@ -748,7 +759,7 @@ async fn deploy_syncs_declared_checks(pool: PgPool) {
   assert_eq!(changed.body["updated"], json!(["home"]));
   assert_eq!(changed.body["deleted"], json!(["api"]));
   let checks = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
   let names: Vec<&str> = checks
     .body
@@ -786,7 +797,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
   let token = key.body["token"].as_str().unwrap().to_owned();
   let deployed = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/deploy"),
+      &format!("/api/v1/orgs/{org}/projects/web/deploy"),
       &token,
       json!({ "checks": [{ "key": "home", "name": "Home", "kind": "http",
               "config": { "url": "https://example.com/" }, "intervalSeconds": 300, "locations": ["office"] }] }),
@@ -816,7 +827,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
     let mut check = check;
     check["projectId"] = json!(project);
     let created = app
-      .post(&format!("/api/v1/orgs/{org}/projects/default/checks"), &cookie, check)
+      .post(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie, check)
       .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   }
@@ -830,16 +841,16 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
   };
   let before = versions(
     &app
-      .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &cookie)
+      .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
       .await
       .body,
   );
 
-  let export_path = format!("/api/v1/orgs/{org}/projects/default/export");
+  let export_path = format!("/api/v1/orgs/{org}/projects/web/export");
   let export = || app.post(&export_path, &token, json!({}));
   let exported = export().await;
   assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
-  assert_eq!(exported.body["project"], "default");
+  assert_eq!(exported.body["project"], "web");
   let mut keys: Vec<&str> = exported.body["checks"]
     .as_array()
     .unwrap()
@@ -864,11 +875,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
   let mut declaration = exported.body.clone();
   declaration["dryRun"] = json!(false);
   let redeployed = app
-    .post(
-      &format!("/api/v1/orgs/{org}/projects/default/deploy"),
-      &token,
-      declaration,
-    )
+    .post(&format!("/api/v1/orgs/{org}/projects/web/deploy"), &token, declaration)
     .await;
   assert_eq!(redeployed.status, StatusCode::OK, "{}", redeployed.body);
   assert_eq!(redeployed.body["created"], json!([]), "{}", redeployed.body);
@@ -876,7 +883,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
   assert_eq!(redeployed.body["deleted"], json!([]), "{}", redeployed.body);
   assert_eq!(redeployed.body["unchanged"].as_array().unwrap().len(), 5);
   let after = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
   assert_eq!(versions(&after.body), before, "nothing was rewritten");
   assert!(
@@ -898,7 +905,7 @@ async fn export_round_trips_through_deploy(pool: PgPool) {
     .await;
   let refused = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/export"),
+      &format!("/api/v1/orgs/{org}/projects/web/export"),
       viewer.body["token"].as_str().unwrap(),
       json!({}),
     )
@@ -928,7 +935,7 @@ async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
   ] {
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": name, "kind": "http", "config": { "url": "https://example.com" },
                 "intervalSeconds": 300, "locations": [location], "tags": tags, "enabled": enabled }),
@@ -937,7 +944,7 @@ async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     ids.insert(name, created.body["id"].as_str().unwrap().to_owned());
   }
-  let batches = format!("/api/v1/orgs/{org}/projects/default/batches");
+  let batches = format!("/api/v1/orgs/{org}/projects/web/batches");
 
   let queued = app.post(&batches, &token, json!({ "tags": ["Smoke"] })).await;
   assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
@@ -1001,7 +1008,7 @@ async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
   let run = app
     .get(
       &format!(
-        "/api/v1/orgs/{org}/projects/default/runs/{}",
+        "/api/v1/orgs/{org}/projects/web/runs/{}",
         login["runId"].as_str().unwrap()
       ),
       &cookie,
@@ -1049,7 +1056,7 @@ async fn batches_run_tagged_checks_and_settle_once(pool: PgPool) {
   }
   let nowhere = app
     .post(
-      &batches.replace("/projects/default/", "/projects/nope/"),
+      &batches.replace("/projects/web/", "/projects/nope/"),
       &token,
       json!({ "all": true }),
     )
@@ -1133,7 +1140,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let project = app.project(&cookie, &org).await;
   let created = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "Backups", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
     )
@@ -1253,10 +1260,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   );
 
   let viewer = Agent::open(&app, &token, &tools).await;
-  let listed = viewer
-    .call("list_checks", json!({ "project": "default" }))
-    .await
-    .unwrap();
+  let listed = viewer.call("list_checks", json!({ "project": "web" })).await.unwrap();
   assert_eq!(listed["items"][0]["name"], "Backups", "{listed}");
 
   // A viewer key cannot run checks through MCP either, and hears why as a
@@ -1266,7 +1270,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
     &app,
     &token,
     None,
-    json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "run_check", "arguments": { "project": "default", "id": id } } }),
+    json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "run_check", "arguments": { "project": "web", "id": id } } }),
   )
   .await;
   assert!(denied["error"].is_null(), "{denied}");
@@ -1278,7 +1282,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let text = denied["result"]["content"][0]["text"].as_str().unwrap();
   assert!(text.contains("lacks the runs:trigger scope"), "{text}");
   let missing = viewer
-    .call("get_run", json!({ "project": "default", "id": uuid::Uuid::now_v7() }))
+    .call("get_run", json!({ "project": "web", "id": uuid::Uuid::now_v7() }))
     .await
     .unwrap_err();
   assert!(missing.contains("not found") && missing.contains("list_"), "{missing}");
@@ -1305,24 +1309,21 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let check = agent
     .call(
       "create_check",
-      json!({ "project": "default", "check": definition, "idempotency_key": "create-home-1" }),
+      json!({ "project": "web", "check": definition, "idempotency_key": "create-home-1" }),
     )
     .await
     .unwrap();
   let retried = agent
     .call(
       "create_check",
-      json!({ "project": "default", "check": definition, "idempotency_key": "create-home-1" }),
+      json!({ "project": "web", "check": definition, "idempotency_key": "create-home-1" }),
     )
     .await
     .unwrap();
   assert_eq!(retried["id"], check["id"], "a retried create returns the first check");
   let id = check["id"].as_str().unwrap().to_owned();
   let invalid = agent
-    .call(
-      "update_check",
-      json!({ "project": "default", "id": id, "timeout_ms": 10 }),
-    )
+    .call("update_check", json!({ "project": "web", "id": id, "timeout_ms": 10 }))
     .await
     .unwrap_err();
   assert!(
@@ -1332,7 +1333,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let updated = agent
     .call(
       "update_check",
-      json!({ "project": "default", "id": id, "version": 1, "name": "Home page", "config": { "url": "https://example.com/v2" } }),
+      json!({ "project": "web", "id": id, "version": 1, "name": "Home page", "config": { "url": "https://example.com/v2" } }),
     )
     .await
     .unwrap();
@@ -1354,20 +1355,20 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let relabelled = agent
     .call(
       "update_check",
-      json!({ "project": "default", "id": id, "runner_labels": ["gpu", "region:eu"] }),
+      json!({ "project": "web", "id": id, "runner_labels": ["gpu", "region:eu"] }),
     )
     .await
     .unwrap();
   assert_eq!(relabelled["runnerLabels"], json!(["gpu", "region:eu"]), "{relabelled}");
   let read = agent
-    .call("get_check", json!({ "project": "default", "id": id }))
+    .call("get_check", json!({ "project": "web", "id": id }))
     .await
     .unwrap();
   assert_eq!(read["check"]["runnerLabels"], json!(["gpu", "region:eu"]), "{read}");
   let unlabelled = agent
     .call(
       "update_check",
-      json!({ "project": "default", "id": id, "runner_labels": [] }),
+      json!({ "project": "web", "id": id, "runner_labels": [] }),
     )
     .await
     .unwrap();
@@ -1375,33 +1376,33 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let stale = agent
     .call(
       "update_check",
-      json!({ "project": "default", "id": id, "version": 1, "name": "Stale" }),
+      json!({ "project": "web", "id": id, "version": 1, "name": "Stale" }),
     )
     .await
     .unwrap_err();
   assert!(stale.contains("changed since"), "{stale}");
 
   let paused = agent
-    .call("pause_check", json!({ "project": "default", "id": id }))
+    .call("pause_check", json!({ "project": "web", "id": id }))
     .await
     .unwrap();
   assert_eq!(paused["status"], "paused");
   let resumed = agent
-    .call("resume_check", json!({ "project": "default", "id": id }))
+    .call("resume_check", json!({ "project": "web", "id": id }))
     .await
     .unwrap();
   assert_eq!(resumed["enabled"], true);
   let muted = agent
-    .call("mute_check", json!({ "project": "default", "id": id, "minutes": 30 }))
+    .call("mute_check", json!({ "project": "web", "id": id, "minutes": 30 }))
     .await
     .unwrap();
   assert!(muted["mutedUntil"].is_string());
   let stored = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/checks/{id}"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/checks/{id}"), &cookie)
     .await;
   assert!(stored.body["mutedUntil"].is_string());
   let overview = agent
-    .call("get_check", json!({ "project": "default", "id": id }))
+    .call("get_check", json!({ "project": "web", "id": id }))
     .await
     .unwrap();
   assert_eq!(overview["check"]["id"], id.as_str());
@@ -1411,14 +1412,14 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let trial = agent
     .call(
       "test_check",
-      json!({ "project": "default", "definition": { "kind": "http", "config": { "url": "https://example.com/" } }, "location_id": location,
-              "project": "default" }),
+      json!({ "project": "web", "definition": { "kind": "http", "config": { "url": "https://example.com/" } }, "location_id": location,
+              "project": "web" }),
     )
     .await
     .unwrap();
   let job = trial["jobId"].as_str().unwrap().to_owned();
   let queued = agent
-    .call("get_job", json!({ "project": "default", "id": job }))
+    .call("get_job", json!({ "project": "web", "id": job }))
     .await
     .unwrap();
   assert_eq!(
@@ -1436,7 +1437,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let (finished, links) = agent
     .call_with_links(
       "wait_for_job",
-      json!({ "project": "default", "id": job, "timeout_seconds": 20 }),
+      json!({ "project": "web", "id": job, "timeout_seconds": 20 }),
     )
     .await
     .unwrap();
@@ -1449,7 +1450,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   );
   let trace = &finished["result"]["artifacts"][0];
   let url = format!(
-    "{}/api/v1/orgs/{org}/projects/default/jobs/{job}/artifacts/trace.zip",
+    "{}/api/v1/orgs/{org}/projects/web/jobs/{job}/artifacts/trace.zip",
     common::ORIGIN
   );
   assert_eq!(trace["url"], url.as_str(), "{finished}");
@@ -1465,7 +1466,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let batch = agent
     .call(
       "trigger_checks",
-      json!({ "project": "default", "tags": ["smoke"], "idempotency_key": "smoke-after-release-42" }),
+      json!({ "project": "web", "tags": ["smoke"], "idempotency_key": "smoke-after-release-42" }),
     )
     .await
     .unwrap();
@@ -1473,7 +1474,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let again = agent
     .call(
       "trigger_checks",
-      json!({ "project": "default", "tags": ["smoke"], "idempotency_key": "smoke-after-release-42" }),
+      json!({ "project": "web", "tags": ["smoke"], "idempotency_key": "smoke-after-release-42" }),
     )
     .await
     .unwrap();
@@ -1489,7 +1490,7 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   let settled = agent
     .call(
       "wait_for_batch",
-      json!({ "project": "default", "id": batch["id"], "timeout_seconds": 20 }),
+      json!({ "project": "web", "id": batch["id"], "timeout_seconds": 20 }),
     )
     .await
     .unwrap();
@@ -1497,20 +1498,20 @@ async fn agents_reach_checks_over_mcp(pool: PgPool) {
   assert_eq!(settled["status"], "failed", "{settled}");
   let run = settled["runs"][0]["runId"].as_str().unwrap();
   let (detail, links) = agent
-    .call_with_links("get_run", json!({ "project": "default", "id": run }))
+    .call_with_links("get_run", json!({ "project": "web", "id": run }))
     .await
     .unwrap();
   assert_eq!(detail["status"], "failed");
   assert!(links.is_empty(), "a run without artifacts links to nothing");
 
   let open = agent
-    .call("list_incidents", json!({ "project": "default", "status": "open" }))
+    .call("list_incidents", json!({ "project": "web", "status": "open" }))
     .await
     .unwrap();
   let resolved = agent
     .call(
       "resolve_incident",
-      json!({ "project": "default", "id": open["items"][0]["id"], "note": "Rolled back the release" }),
+      json!({ "project": "web", "id": open["items"][0]["id"], "note": "Rolled back the release" }),
     )
     .await
     .unwrap();
@@ -1678,7 +1679,7 @@ async fn any_replica_answers_any_mcp_call(pool: PgPool) {
   )
   .await;
   assert_eq!(
-    listed["result"]["structuredContent"]["items"][0]["slug"], "default",
+    listed["result"]["structuredContent"]["items"][0]["slug"], "web",
     "{listed}"
   );
 
@@ -1780,7 +1781,7 @@ async fn weekly_digests_go_out_once(pool: PgPool) {
   app.signup("bob@example.com", "Globex").await;
   app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "Backups", "kind": "heartbeat", "config": { "periodSeconds": 3600 }, "intervalSeconds": 60 }),
     )
@@ -1997,7 +1998,7 @@ async fn api_keys_expire(pool: PgPool) {
   let token = key.body["token"].as_str().unwrap().to_owned();
   let listed = app.get(&keys, &cookie).await;
   assert!(listed.body[0]["expiresAt"].is_string(), "{}", listed.body);
-  let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
   assert_eq!(app.get(&checks, &token).await.status, StatusCode::OK);
 
   sqlx::query("UPDATE api_keys SET expires_at = now() - interval '1 second'")
@@ -2071,7 +2072,7 @@ async fn failed_drafts_retry_from_the_page(pool: PgPool) {
   let (location, _) = app.location(&cookie, &org).await;
   let draft = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/drafts"),
+      &format!("/api/v1/orgs/{org}/projects/web/drafts"),
       &cookie,
       json!({ "goal": "The home page welcomes visitors", "url": "https://example.com/",
               "locationId": location, "browser": "firefox" }),
@@ -2079,7 +2080,7 @@ async fn failed_drafts_retry_from_the_page(pool: PgPool) {
     .await;
   assert_eq!(draft.status, StatusCode::ACCEPTED, "{}", draft.body);
   let id = draft.body["id"].as_str().unwrap();
-  let retry = format!("/api/v1/orgs/{org}/projects/default/drafts/{id}/retry");
+  let retry = format!("/api/v1/orgs/{org}/projects/web/drafts/{id}/retry");
 
   let early = app.post(&retry, &cookie, json!({})).await;
   assert_eq!(
@@ -2143,8 +2144,8 @@ async fn idempotency_keys_replay_the_first_answer(pool: PgPool) {
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
   let token = api_key(&app, &cookie, &org, "member").await;
-  let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
-  let batches = format!("/api/v1/orgs/{org}/projects/default/batches");
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
+  let batches = format!("/api/v1/orgs/{org}/projects/web/batches");
   let home = json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
                      "intervalSeconds": 300, "locations": [location], "tags": ["smoke"] });
   let post = |path: &str, body: serde_json::Value, key: &str| {
@@ -2286,7 +2287,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
   let token = api_key(&app, &cookie, &org, "member").await;
-  let deploy_path = format!("/api/v1/orgs/{org}/projects/default/deploy");
+  let deploy_path = format!("/api/v1/orgs/{org}/projects/web/deploy");
   let declared = |key: &str| {
     json!({ "key": key, "name": key, "kind": "http", "config": { "url": "https://example.com" },
             "intervalSeconds": 300, "locations": ["office"] })
@@ -2308,7 +2309,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
   assert_eq!(error["confirmation"]["plan"]["deleted"], json!(["api"]));
   assert!(error["message"].as_str().unwrap().contains("api"), "{error}");
   let checks = app
-    .get(&format!("/api/v1/orgs/{org}/projects/default/checks"), &cookie)
+    .get(&format!("/api/v1/orgs/{org}/projects/web/checks"), &cookie)
     .await;
   assert_eq!(checks.body.as_array().unwrap().len(), 2, "nothing was deleted");
   let confirmation = error["confirmation"]["token"].as_str().unwrap().to_owned();
@@ -2343,7 +2344,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
   for n in 0..11 {
     let created = app
       .post(
-        &format!("/api/v1/orgs/{org}/projects/default/checks"),
+        &format!("/api/v1/orgs/{org}/projects/web/checks"),
         &cookie,
         json!({ "name": format!("Check {n:02}"), "kind": "http",
                 "config": { "url": "https://example.com" }, "intervalSeconds": 300, "locations": [location] }),
@@ -2351,7 +2352,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
       .await;
     ids.push(created.body["id"].as_str().unwrap().to_owned());
   }
-  let bulk = format!("/api/v1/orgs/{org}/projects/default/checks/bulk");
+  let bulk = format!("/api/v1/orgs/{org}/projects/web/checks/bulk");
   let few = app
     .post(&bulk, &token, json!({ "ids": &ids[..3], "action": "pause" }))
     .await;
@@ -2400,13 +2401,13 @@ async fn waits_answer_when_work_settles(pool: PgPool) {
   let token = api_key(&app, &cookie, &org, "member").await;
   let trial = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks/test"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks/test"),
       &token,
       json!({ "kind": "http", "config": { "url": "https://example.com" }, "locationId": location }),
     )
     .await;
   let job = trial.body["id"].as_str().unwrap().to_owned();
-  let path = format!("/api/v1/orgs/{org}/projects/default/jobs/{job}");
+  let path = format!("/api/v1/orgs/{org}/projects/web/jobs/{job}");
 
   let started = std::time::Instant::now();
   let at_once = app.get(&path, &token).await;
@@ -2437,7 +2438,7 @@ async fn waits_answer_when_work_settles(pool: PgPool) {
 
   app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "Home", "kind": "http", "config": { "url": "https://example.com" },
               "intervalSeconds": 300, "locations": [location], "tags": ["smoke"] }),
@@ -2445,7 +2446,7 @@ async fn waits_answer_when_work_settles(pool: PgPool) {
     .await;
   let batch = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/batches"),
+      &format!("/api/v1/orgs/{org}/projects/web/batches"),
       &token,
       json!({ "tags": ["smoke"] }),
     )
@@ -2462,7 +2463,7 @@ async fn waits_answer_when_work_settles(pool: PgPool) {
   let settled = app
     .get(
       &format!(
-        "/api/v1/orgs/{org}/projects/default/batches/{}?waitSeconds=20",
+        "/api/v1/orgs/{org}/projects/web/batches/{}?waitSeconds=20",
         batch.body["id"].as_str().unwrap()
       ),
       &token,
@@ -2495,7 +2496,7 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
     )
     .await;
   assert_eq!(advertised.status, StatusCode::OK, "{}", advertised.body);
-  let base = format!("/api/v1/orgs/{org}/projects/default/recordings");
+  let base = format!("/api/v1/orgs/{org}/projects/web/recordings");
   let input = |extra: serde_json::Value| {
     let mut body = json!({ "locationId": location, "url": "https://shop.example.com/" });
     body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -2647,7 +2648,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
   let app = TestApp::new(pool.clone());
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let (location, _) = app.location(&cookie, &org).await;
-  let files = format!("/api/v1/orgs/{org}/projects/default/browser-files");
+  let files = format!("/api/v1/orgs/{org}/projects/web/browser-files");
   let state = json!({ "cookies": [{ "name": "session", "value": "s3cret-session-cookie", "domain": ".shop.example.com", "path": "/" }],
                       "origins": [] })
   .to_string();
@@ -2684,7 +2685,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
     "sealed at rest"
   );
 
-  let checks = format!("/api/v1/orgs/{org}/projects/default/checks");
+  let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
   let check = |context: serde_json::Value| {
     app.post(
       &checks,
@@ -2717,7 +2718,7 @@ async fn browser_files_are_sealed_summarized_and_held_by_their_checks(pool: PgPo
   assert_eq!(firefox_dark.body["error"]["field"], "config.context.colorScheme");
   let tunnel = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/tunnels"),
+      &format!("/api/v1/orgs/{org}/projects/web/tunnels"),
       &cookie,
       json!({ "name": "office", "allowlist": ["*.internal.example.com:443"] }),
     )
@@ -2968,7 +2969,7 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
     "name",
   );
 
-  let environments = format!("{base}/projects/default/environments");
+  let environments = format!("{base}/projects/web/environments");
   refused(
     &twice(environments.clone(), json!({ "name": "staging" })).await,
     StatusCode::CONFLICT,
@@ -2988,7 +2989,7 @@ async fn refusals_name_the_field_at_fault(pool: PgPool) {
 
   refused(
     &twice(
-      format!("{base}/projects/default/browser-files"),
+      format!("{base}/projects/web/browser-files"),
       json!({ "kind": "storage_state", "name": "signed-in",
               "content": r#"{"cookies":[],"origins":[]}"# }),
     )

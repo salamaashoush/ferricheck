@@ -28,6 +28,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list))
     .routes(routes!(export))
     .routes(routes!(list_project))
+    .routes(routes!(export_project))
 }
 
 /// Who an entry names, and how they reached the API.
@@ -407,12 +408,43 @@ async fn export(
   Query(filter): Query<AuditFilter>,
 ) -> ApiResult<Response> {
   access.require(OrgAction::AuditRead)?;
+  let filename = format!("audit-{}-{}.jsonl", access.slug, Utc::now().format("%Y%m%d"));
+  export_lines(&state, &access, None, filter, filename).await
+}
+
+/// The project's entries as JSON Lines, as the organization's export writes them.
+#[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/audit/export", tag = "audit",
+  params(("org" = String, Path), ("project" = String, Path), AuditFilter),
+  responses((status = 200, content_type = "application/x-ndjson", body = String)))]
+async fn export_project(
+  State(state): State<AppState>,
+  access: ProjectAccess,
+  Query(filter): Query<AuditFilter>,
+) -> ApiResult<Response> {
+  access.allow(ProjectAction::AuditRead)?;
+  let filename = format!(
+    "audit-{}-{}-{}.jsonl",
+    access.slug,
+    access.project_slug,
+    Utc::now().format("%Y%m%d")
+  );
+  export_lines(&state, &access, Some(access.project_id), filter, filename).await
+}
+
+async fn export_lines(
+  state: &AppState,
+  access: &impl Recorder,
+  project: Option<Uuid>,
+  filter: AuditFilter,
+  filename: String,
+) -> ApiResult<Response> {
   let described = json!({ "actor": filter.actor, "action": filter.action, "target": filter.target,
                           "from": filter.from, "to": filter.to });
   let f = filter.bind()?;
-  record(&state.db, &access, "audit.exported", &access.slug, described).await?;
+  let org = access.org_access();
+  record(&state.db, access, "audit.exported", &org.slug, described).await?;
   let db = state.db.clone();
-  let org = access.org_id;
+  let org = org.org_id;
   let lines = async_stream::try_stream! {
     let mut rows = sqlx::query_scalar!(
       r#"SELECT audit_entry_json(a)::text AS "line!" FROM audit_log a
@@ -424,6 +456,7 @@ async fn export(
            AND ($6::text IS NULL OR a.target = $6)
            AND ($7::timestamptz IS NULL OR (a.id >= uuid_floor($7) AND a.created_at >= $7))
            AND ($8::timestamptz IS NULL OR (a.id < uuid_floor($8 + interval '1 millisecond') AND a.created_at < $8))
+           AND ($9::uuid IS NULL OR a.project_id = $9)
          ORDER BY a.id"#,
       org,
       f.actor,
@@ -433,13 +466,13 @@ async fn export(
       f.target,
       f.from,
       f.to,
+      project,
     )
     .fetch(&db);
     while let Some(line) = rows.try_next().await? {
       yield line;
     }
   };
-  let filename = format!("audit-{}-{}.jsonl", access.slug, Utc::now().format("%Y%m%d"));
   Ok(json_lines(&filename, lines))
 }
 

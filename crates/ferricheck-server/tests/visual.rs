@@ -157,7 +157,7 @@ async fn run_on(place: &Place, suite: &(String, String), branch: &str) -> (Strin
   let started = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs", place.slug),
       &place.key,
       json!({ "manifest": suite.0, "listing": suite.1, "location": "office",
               "ci": { "branch": branch, "buildId": Uuid::now_v7().to_string() } }),
@@ -300,10 +300,7 @@ async fn comparisons(place: &Place, query: &str) -> Value {
   let response = place
     .app
     .get(
-      &format!(
-        "/api/v1/orgs/{}/projects/default/visual/comparisons?{query}",
-        place.slug
-      ),
+      &format!("/api/v1/orgs/{}/projects/web/visual/comparisons?{query}", place.slug),
       &place.cookie,
     )
     .await;
@@ -315,7 +312,7 @@ async fn review(place: &Place, auth: &str, ids: &[&str], decision: &str) -> comm
   place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/visual/review", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/visual/review", place.slug),
       auth,
       json!({ "comparisons": ids, "decision": decision }),
     )
@@ -327,7 +324,7 @@ async fn baselines_on(place: &Place, branch: &str) -> Value {
     .app
     .get(
       &format!(
-        "/api/v1/orgs/{}/projects/default/visual/baselines?project=default&branch={branch}",
+        "/api/v1/orgs/{}/projects/web/visual/baselines?branch={branch}",
         place.slug
       ),
       &place.cookie,
@@ -386,7 +383,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
   let run = place
     .app
     .get(
-      &format!("/api/v1/orgs/{}/projects/default/suite-runs/{first_run}", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/suite-runs/{first_run}", place.slug),
       &place.cookie,
     )
     .await;
@@ -396,7 +393,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
   // The image, by content, cached for good.
   let id = item["id"].as_str().unwrap().to_owned();
   let image_path = format!(
-    "/api/v1/orgs/{}/projects/default/visual/comparisons/{id}/images/actual",
+    "/api/v1/orgs/{}/projects/web/visual/comparisons/{id}/images/actual",
     place.slug
   );
   let (status, headers, bytes) = place.app.raw(&image_path, &place.cookie, None).await;
@@ -407,7 +404,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
     .app
     .raw(
       &format!(
-        "/api/v1/orgs/{}/projects/default/visual/comparisons/{id}/images/diff",
+        "/api/v1/orgs/{}/projects/web/visual/comparisons/{id}/images/diff",
         place.slug
       ),
       &place.cookie,
@@ -450,7 +447,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
   let merged = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/visual/merge", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/visual/merge", place.slug),
       &place.cookie,
       json!({ "branch": "feature/hero", "dryRun": true }),
     )
@@ -464,7 +461,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
   let merged = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/visual/merge", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/visual/merge", place.slug),
       &place.cookie,
       json!({ "branch": "feature/hero" }),
     )
@@ -475,7 +472,7 @@ async fn managed_baselines_are_approved_per_branch_and_merged(pool: PgPool) {
   let into_itself = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/visual/merge", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/visual/merge", place.slug),
       &place.cookie,
       json!({ "branch": "main" }),
     )
@@ -624,7 +621,7 @@ async fn approving_takes_its_scope_and_wide_changes_confirm(pool: PgPool) {
   let confirmed = place
     .app
     .post(
-      &format!("/api/v1/orgs/{}/projects/default/visual/review", place.slug),
+      &format!("/api/v1/orgs/{}/projects/web/visual/review", place.slug),
       &approver,
       json!({ "comparisons": &ids[1..], "decision": "approve", "confirmation": confirmation["token"] }),
     )
@@ -657,7 +654,7 @@ async fn a_monitor_adopts_its_first_screenshot_and_its_images_outlive_the_sweep(
   let (location, _) = app.location(&cookie, &slug).await;
   let check = app
     .post(
-      &format!("/api/v1/orgs/{slug}/projects/default/checks"),
+      &format!("/api/v1/orgs/{slug}/projects/web/checks"),
       &cookie,
       json!({ "name": "Home", "kind": "browser", "intervalSeconds": 3600,
               "config": { "script": "import { test } from '@ferridriver/test';",
@@ -674,7 +671,7 @@ async fn a_monitor_adopts_its_first_screenshot_and_its_images_outlive_the_sweep(
   );
   let bad = app
     .post(
-      &format!("/api/v1/orgs/{slug}/projects/default/checks"),
+      &format!("/api/v1/orgs/{slug}/projects/web/checks"),
       &cookie,
       json!({ "name": "Bad", "kind": "browser", "intervalSeconds": 3600,
               "config": { "script": "x", "visual": { "threshold": 3 } }, "locations": [location] }),
@@ -760,7 +757,7 @@ async fn a_monitor_adopts_its_first_screenshot_and_its_images_outlive_the_sweep(
     async move {
       let response = app
         .get(
-          &format!("/api/v1/orgs/{slug}/projects/default/visual/comparisons?{query}"),
+          &format!("/api/v1/orgs/{slug}/projects/web/visual/comparisons?{query}"),
           cookie,
         )
         .await;
@@ -895,7 +892,7 @@ async fn agents_list_changes_and_approve_them_only_once_confirmed(pool: PgPool) 
     &place.app,
     &member,
     json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": { "name": "list_visual_changes", "arguments": { "project": "default", "suite_run_id": run } } }),
+            "params": { "name": "list_visual_changes", "arguments": { "project": "web", "suite_run_id": run } } }),
   )
   .await;
   let found = &changes["result"]["structuredContent"];
@@ -910,7 +907,7 @@ async fn agents_list_changes_and_approve_them_only_once_confirmed(pool: PgPool) 
   let call = |confirmation: Option<&str>| {
     json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": { "name": "review_visual_changes",
-                        "arguments": { "project": "default", "comparisons": [id], "decision": "approve",
+                        "arguments": { "project": "web", "comparisons": [id], "decision": "approve",
                                        "confirmation": confirmation } } })
   };
   let held = mcp(&place.app, &member, call(None)).await;

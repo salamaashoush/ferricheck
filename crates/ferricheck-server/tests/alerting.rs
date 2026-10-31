@@ -417,7 +417,7 @@ async fn sla_reports_leave_out_maintenance_and_group_by_tag(pool: PgPool) {
   assert!(lines[0].starts_with("type,name,project,kind,tags,runs,failures,maintenance_runs,availability_percent"));
   assert_eq!(lines.len(), 1 + 3 + 2 + 1, "checks, then tags, then overall");
   assert!(
-    lines[1].starts_with("check,\"Checkout, EU\",Default,http,payments,1000,1,60,99.9000,"),
+    lines[1].starts_with("check,\"Checkout, EU\",Web,http,payments,1000,1,60,99.9000,"),
     "{}",
     lines[1]
   );

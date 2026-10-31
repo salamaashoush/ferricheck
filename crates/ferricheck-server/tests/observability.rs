@@ -85,7 +85,7 @@ async fn setup(pool: PgPool, kind: &str, config: Value, secrets: &[(&str, &str)]
   }
   let created = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "API health", "kind": kind, "config": config,
               "intervalSeconds": 300, "locations": [location] }),
@@ -109,7 +109,7 @@ impl Setup {
     let batch = self
       .app
       .post(
-        &format!("/api/v1/orgs/{}/projects/default/batches", self.org),
+        &format!("/api/v1/orgs/{}/projects/web/batches", self.org),
         &self.cookie,
         json!({ "checks": [self.check] }),
       )
@@ -149,7 +149,7 @@ impl Setup {
     let run = self
       .app
       .get(
-        &format!("/api/v1/orgs/{}/projects/default/runs/{}", self.org, run.0),
+        &format!("/api/v1/orgs/{}/projects/web/runs/{}", self.org, run.0),
         &self.cookie,
       )
       .await;
@@ -236,7 +236,7 @@ async fn runs_keep_what_ran_them_and_link_their_trace(pool: PgPool) {
     .app
     .get(
       &format!(
-        "/api/v1/orgs/{}/projects/default/runs/{}",
+        "/api/v1/orgs/{}/projects/web/runs/{}",
         s.org,
         run["id"].as_str().unwrap()
       ),
@@ -578,7 +578,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
 
   let check = app
     .post(
-      &format!("/api/v1/orgs/{org}/projects/default/checks"),
+      &format!("/api/v1/orgs/{org}/projects/web/checks"),
       &cookie,
       json!({ "name": "Health", "kind": "http",
               "config": { "url": format!("http://{site}/health") },
@@ -587,7 +587,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
     .await;
   assert_eq!(check.status, StatusCode::CREATED, "{}", check.body);
   let id = check.body["id"].as_str().unwrap().to_owned();
-  let runs_url = format!("/api/v1/orgs/{org}/projects/default/checks/{id}/runs");
+  let runs_url = format!("/api/v1/orgs/{org}/projects/web/checks/{id}/runs");
   let first = eventually("the first run", || async {
     let runs = app.get(&runs_url, &cookie).await;
     runs.body["items"].as_array().and_then(|items| items.first().cloned())
@@ -596,10 +596,7 @@ async fn runs_carry_traces_and_provenance_and_the_runner_reports_health(pool: Pg
   assert_eq!(first["status"], "passed", "{first}");
   let run = app
     .get(
-      &format!(
-        "/api/v1/orgs/{org}/projects/default/runs/{}",
-        first["id"].as_str().unwrap()
-      ),
+      &format!("/api/v1/orgs/{org}/projects/web/runs/{}", first["id"].as_str().unwrap()),
       &cookie,
     )
     .await

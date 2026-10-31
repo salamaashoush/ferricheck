@@ -149,7 +149,7 @@ struct Ran {
 async fn export(base: &str, org: &str, env: &[(&str, String)]) -> Ran {
   let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"));
   command
-    .args(["export", "--project", "default"])
+    .args(["export", "--project", "web"])
     .env("FERRICHECK_URL", base)
     .env("FERRICHECK_ORG", org)
     .env_remove("FERRICHECK_API_KEY")
@@ -210,16 +210,18 @@ async fn commands_without_a_key_exchange_the_ci_jobs_id_token(_: PgPoolOptions, 
     .as_str()
     .unwrap()
     .to_owned();
-  let projects: Value = http
-    .get(format!("{base}/api/v1/orgs/{org}/projects"))
+  let created: Value = http
+    .post(format!("{base}/api/v1/orgs/{org}/projects"))
+    .header("origin", ORIGIN)
     .header("cookie", &cookie)
+    .json(&json!({ "name": "Web" }))
     .send()
     .await
     .unwrap()
     .json()
     .await
     .unwrap();
-  let project = projects[0]["id"].as_str().unwrap();
+  let project = created["id"].as_str().unwrap();
   let policy = http
     .post(format!("{base}/api/v1/orgs/{org}/projects/{project}/trust-policies"))
     .header("origin", ORIGIN)
@@ -245,7 +247,7 @@ async fn commands_without_a_key_exchange_the_ci_jobs_id_token(_: PgPoolOptions, 
   ];
   let ran = export(&base, &org, &github).await;
   assert_eq!(ran.code, 0, "{}\n{}", ran.stdout, ran.stderr);
-  assert!(ran.stdout.contains("project = \"default\""), "{}", ran.stdout);
+  assert!(ran.stdout.contains("project = \"web\""), "{}", ran.stdout);
   assert_eq!(
     *provider.audiences.lock().unwrap(),
     vec![base.clone()],

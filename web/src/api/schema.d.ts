@@ -1571,6 +1571,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org}/projects/{project}/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's entries as JSON Lines, as the organization's export writes them. */
+        get: operations["audit_export_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{org}/projects/{project}/batches": {
         parameters: {
             query?: never;
@@ -3074,6 +3091,26 @@ export interface paths {
         put: operations["variables_update_project"];
         post?: never;
         delete: operations["variables_delete_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/projects/{project}/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Records that the caller opened the project now, for the Recent list of
+         *     their project switcher. Only a person has one.
+         */
+        put: operations["projects_visit"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6678,6 +6715,8 @@ export interface components {
             recentIncidents: components["schemas"]["IncidentBrief"][];
             /** @description Runs per hour over the last day. */
             series: components["schemas"]["Point"][];
+            /** @description Suite runs on each project's default branch over the last 30 days. */
+            suiteRuns: components["schemas"]["SuiteRunCounts"];
         };
         /**
          * @description An assertion about the page itself rather than an element on it.
@@ -7199,7 +7238,13 @@ export interface components {
             role: components["schemas"]["ProjectRole"];
             /** @description What the caller may do here. */
             can: components["schemas"]["ProjectAction"][];
+            status: components["schemas"]["ProjectStatus"];
             counts: components["schemas"]["ProjectCounts"];
+            /**
+             * Format: date-time
+             * @description When the caller last opened it, for a person who has.
+             */
+            visitedAt?: string | null;
             /** @description Its page in the web app. */
             url: string;
             /**
@@ -7225,8 +7270,25 @@ export interface components {
              * @description Enabled checks whose latest run failed somewhere.
              */
             failingChecks: number;
+            /**
+             * Format: int64
+             * @description Enabled checks degraded somewhere and failing nowhere.
+             */
+            degradedChecks: number;
+            /** Format: int64 */
+            pausedChecks: number;
             /** Format: int64 */
             openIncidents: number;
+            /**
+             * Format: int64
+             * @description Suites (each a source) with a finished run on the project's default branch.
+             */
+            suites: number;
+            /**
+             * Format: int64
+             * @description Of those, the ones whose latest finished run there failed.
+             */
+            failingSuites: number;
             /** Format: int64 */
             environments: number;
             /** Format: int64 */
@@ -7278,6 +7340,14 @@ export interface components {
          * @enum {string}
          */
         ProjectRole: "admin" | "member" | "viewer";
+        /**
+         * @description What the project's checks and suites say, worst first: an enabled check
+         *     failing or a suite's latest run on the default branch failed; a check
+         *     degraded or an incident open; nothing to monitor yet; every check
+         *     paused; otherwise passing.
+         * @enum {string}
+         */
+        ProjectStatus: "failing" | "degraded" | "empty" | "paused" | "passing";
         /** @enum {string} */
         Provider: "github" | "google";
         /** @description A provider as the web app offers it. */
@@ -8609,6 +8679,15 @@ export interface components {
             visual?: components["schemas"]["VisualSummary"] | null;
             /** @description The page reviewing them in the web app. */
             visualUrl: string;
+        };
+        SuiteRunCounts: {
+            /**
+             * Format: int64
+             * @description Runs that reached a verdict, passed or failed.
+             */
+            finished: number;
+            /** Format: int64 */
+            passed: number;
         };
         SuiteRunRequest: {
             /**
@@ -12427,6 +12506,39 @@ export interface operations {
             };
         };
     };
+    audit_export_project: {
+        parameters: {
+            query?: {
+                /** @description A user's or key's id, or `system`. */
+                actor?: string;
+                /** @description An action (`check.updated`), or every action under a prefix (`check.*`). */
+                action?: string;
+                /** @description What was acted on: the entry's `target`. */
+                target?: string;
+                /** @description Entries at or after this time. */
+                from?: string;
+                /** @description Entries before this time. */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+        };
+    };
     runs_create_batch: {
         parameters: {
             query?: never;
@@ -15261,6 +15373,26 @@ export interface operations {
                 org: string;
                 project: string;
                 id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects_visit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
             };
             cookie?: never;
         };

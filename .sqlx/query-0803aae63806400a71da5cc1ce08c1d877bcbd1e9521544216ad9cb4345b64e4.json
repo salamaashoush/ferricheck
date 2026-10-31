@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.slug, p.name, p.description, p.default_access, p.created_by, p.created_at, p.updated_at,\n                (SELECT count(*) FROM checks c WHERE c.project_id = p.id) AS \"checks!\",\n                (SELECT count(*) FROM checks c WHERE c.project_id = p.id AND c.enabled AND EXISTS (\n                   SELECT 1 FROM check_state s WHERE s.check_id = c.id AND s.status IN ('failed', 'error')))\n                  AS \"failing_checks!\",\n                (SELECT count(*) FROM incidents i WHERE i.project_id = p.id AND i.status <> 'resolved')\n                  AS \"open_incidents!\",\n                (SELECT count(*) FROM environments e WHERE e.project_id = p.id) AS \"environments!\",\n                (SELECT count(*) FROM tunnels t WHERE t.project_id = p.id) AS \"tunnels!\"\n         FROM projects p\n         WHERE p.org_id = $1 AND ($2::uuid[] IS NULL OR p.id = ANY($2)) AND ($3::uuid IS NULL OR p.id = $3)\n         ORDER BY p.name",
+  "query": "INSERT INTO projects (org_id, slug, name, description, default_access, created_by)\n       VALUES ($1, $2, $3, $4, $5, $6)\n       RETURNING id, slug, name, description, default_access, created_by, created_at, updated_at,\n                 NULL::timestamptz AS \"visited_at?\", 0::bigint AS \"checks!\", 0::bigint AS \"failing_checks!\",\n                 0::bigint AS \"degraded_checks!\", 0::bigint AS \"paused_checks!\", 0::bigint AS \"open_incidents!\",\n                 0::bigint AS \"suites!\", 0::bigint AS \"failing_suites!\", 0::bigint AS \"environments!\",\n                 0::bigint AS \"tunnels!\"",
   "describe": {
     "columns": [
       {
@@ -93,30 +93,60 @@
       },
       {
         "ordinal": 8,
+        "name": "visited_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
         "name": "checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "failing_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
-        "name": "open_incidents!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
         "ordinal": 11,
-        "name": "environments!",
+        "name": "degraded_checks!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 12,
+        "name": "paused_checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "open_incidents!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "suites!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "failing_suites!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "environments!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
         "name": "tunnels!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -125,7 +155,10 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "UuidArray",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
         "Uuid"
       ]
     },
@@ -142,8 +175,13 @@
       null,
       null,
       null,
+      null,
+      null,
+      null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "a74a293c8ff80c0cb97a36dfdb649c0ef166f191278b6d04627b6b03176ff886"
+  "hash": "0803aae63806400a71da5cc1ce08c1d877bcbd1e9521544216ad9cb4345b64e4"
 }

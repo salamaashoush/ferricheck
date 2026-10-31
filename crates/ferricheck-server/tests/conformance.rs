@@ -819,7 +819,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
       &stack.app,
       &token,
       json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_browser_files",
-              "arguments": { "project": "default" } } }),
+              "arguments": { "project": "web" } } }),
     )
     .await;
     assert_eq!(
@@ -831,7 +831,7 @@ async fn deploys_and_agents_set_the_same_options(_: PgPoolOptions, connect: PgCo
       &stack.app,
       &token,
       json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "create_check", "arguments": {
-              "project": "default", "check": { "name": "From an agent", "kind": "browser", "intervalSeconds": 3600,
+              "project": "web", "check": { "name": "From an agent", "kind": "browser", "intervalSeconds": 3600,
                    "locations": [stack.location], "config": config } } } }),
     )
     .await;
