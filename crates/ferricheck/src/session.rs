@@ -10,6 +10,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::output::{Failure, Output};
+use crate::projects::{self, ProjectArg};
 use crate::remote::Remote;
 use crate::trigger::LONG_POLL_SECONDS;
 
@@ -65,10 +66,8 @@ struct OpenArgs {
   /// Where the browser runs: a location's slug or id.
   #[arg(long)]
   location: String,
-  /// The project the session belongs to, by slug or id; the organization's
-  /// first project when left out.
-  #[arg(long)]
-  project: Option<String>,
+  #[command(flatten)]
+  project: ProjectArg,
   /// The page the browser opens on.
   #[arg(long)]
   start_url: Option<String>,
@@ -100,6 +99,8 @@ struct CloseArgs {
   /// The session's id, as `open` printed it.
   id: uuid::Uuid,
   #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
   remote: Remote,
 }
 
@@ -107,9 +108,14 @@ pub async fn run(args: SessionArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     SessionCommand::Open(args) => open(args, out).await,
     SessionCommand::Close(args) => {
+      let project = args.project.resolve(&args.remote).await?;
       let ended = args
         .remote
-        .send(Method::POST, &format!("sessions/{}/end", args.id), Some(&json!({})))
+        .send(
+          Method::POST,
+          &projects::path(&project, &format!("sessions/{}/end", args.id)),
+          Some(&json!({})),
+        )
         .await?;
       out.line(format!("session {} is ending", args.id));
       Ok(ended)
@@ -126,25 +132,18 @@ async fn resolve(remote: &Remote, listing: &str, wanted: &str, what: &str) -> an
     .flatten()
     .find(|entry| entry["slug"] == wanted || entry["id"] == wanted)
     .map(|entry| entry["id"].clone())
-    .with_context(|| format!("there is no {what} `{wanted}`"))
+    .with_context(|| format!("there is no {what} {wanted}"))
 }
 
 async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   let remote = &args.remote;
+  let project = args.project.resolve(remote).await?;
   let location = resolve(remote, "locations", &args.location, "location").await?;
-  let project = match &args.project {
-    Some(project) => resolve(remote, "projects", project, "project").await?,
-    None => remote
-      .send(Method::GET, "projects", None)
-      .await?
-      .get(0)
-      .map(|project| project["id"].clone())
-      .context("the organization has no project")?,
-  };
   let tunnel = match &args.tunnel {
     Some(tunnel) => {
-      let listing = format!("tunnels?project={}", project.as_str().unwrap_or_default());
-      let all = remote.send(Method::GET, &listing, None).await?;
+      let all = remote
+        .send(Method::GET, &projects::path(&project, "tunnels"), None)
+        .await?;
       Some(
         all
           .as_array()
@@ -152,20 +151,22 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
           .flatten()
           .find(|entry| entry["name"] == tunnel.as_str() || entry["id"] == tunnel.as_str())
           .map(|entry| entry["id"].clone())
-          .with_context(|| format!("the project has no tunnel `{tunnel}`"))?,
+          .with_context(|| format!("project {project} has no tunnel {tunnel}"))?,
       )
     },
     None => None,
   };
-  let body = json!({ "kind": args.kind.as_str(), "locationId": location, "projectId": project, "url": args.start_url,
+  let body = json!({ "kind": args.kind.as_str(), "locationId": location, "url": args.start_url,
                      "name": args.name.as_deref().unwrap_or("ferricheck session open"),
                      "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds, "tunnelId": tunnel });
-  let created = remote.send(Method::POST, "sessions", Some(&body)).await?;
+  let created = remote
+    .send(Method::POST, &projects::path(&project, "sessions"), Some(&body))
+    .await?;
   let id = created["id"]
     .as_str()
     .context("the control plane returned no session")?
     .to_owned();
-  let session = ready(remote, &id, Duration::from_secs(args.timeout)).await?;
+  let session = ready(remote, &project, &id, Duration::from_secs(args.timeout)).await?;
   let url = created["connect"]["url"].as_str().map(str::to_owned);
   match &url {
     // On stdout alone and at once, for a script reading the first line
@@ -174,7 +175,7 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
     _ => {},
   }
   eprintln!(
-    "session {id} is ready ({}); end it with `ferricheck session close {id}`",
+    "session {id} in {project} is ready ({}); end it with `ferricheck session close {id} --project {project}`",
     args.kind.as_str()
   );
   let mut answer = session;
@@ -182,17 +183,17 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   if args.detach {
     return Ok(answer);
   }
-  keep(remote, &id, &answer).await
+  keep(remote, &project, &id, &answer).await
 }
 
 /// Waits for the session's browser, failing with why it did not start.
-async fn ready(remote: &Remote, id: &str, timeout: Duration) -> anyhow::Result<Value> {
+async fn ready(remote: &Remote, project: &str, id: &str, timeout: Duration) -> anyhow::Result<Value> {
   let deadline = tokio::time::Instant::now() + timeout;
   loop {
     let session = remote
       .send(
         Method::GET,
-        &format!("sessions/{id}?waitSeconds={LONG_POLL_SECONDS}"),
+        &projects::path(project, &format!("sessions/{id}?waitSeconds={LONG_POLL_SECONDS}")),
         None,
       )
       .await?;
@@ -201,7 +202,11 @@ async fn ready(remote: &Remote, id: &str, timeout: Duration) -> anyhow::Result<V
       Some("queued" | "starting") if tokio::time::Instant::now() < deadline => {},
       Some("queued" | "starting") => {
         let _ = remote
-          .send(Method::POST, &format!("sessions/{id}/end"), Some(&json!({})))
+          .send(
+            Method::POST,
+            &projects::path(project, &format!("sessions/{id}/end")),
+            Some(&json!({})),
+          )
           .await;
         return Err(Failure::new("timeout", "the session's browser did not start in time").into());
       },
@@ -215,7 +220,8 @@ async fn ready(remote: &Remote, id: &str, timeout: Duration) -> anyhow::Result<V
 
 /// Keeps the session from ending idle until this process is told to stop,
 /// then ends it. Fails if the session ends first.
-async fn keep(remote: &Remote, id: &str, session: &Value) -> anyhow::Result<Value> {
+async fn keep(remote: &Remote, project: &str, id: &str, session: &Value) -> anyhow::Result<Value> {
+  let path = |rest: &str| projects::path(project, &format!("sessions/{id}{rest}"));
   let idle = session["idleSeconds"].as_u64().unwrap_or(300);
   let mut every = tokio::time::interval(Duration::from_secs((idle / 3).clamp(5, 60)));
   every.tick().await;
@@ -225,8 +231,8 @@ async fn keep(remote: &Remote, id: &str, session: &Value) -> anyhow::Result<Valu
     tokio::select! {
       () = &mut stop => break,
       _ = every.tick() => {
-        if let Err(error) = remote.send(Method::POST, &format!("sessions/{id}/keepalive"), Some(&json!({}))).await {
-          let ended = remote.send(Method::GET, &format!("sessions/{id}"), None).await.ok();
+        if let Err(error) = remote.send(Method::POST, &path("/keepalive"), Some(&json!({}))).await {
+          let ended = remote.send(Method::GET, &path(""), None).await.ok();
           let reason = ended
             .as_ref()
             .and_then(|session| session["endedReason"].as_str())
@@ -238,9 +244,7 @@ async fn keep(remote: &Remote, id: &str, session: &Value) -> anyhow::Result<Valu
       },
     }
   }
-  remote
-    .send(Method::POST, &format!("sessions/{id}/end"), Some(&json!({})))
-    .await
+  remote.send(Method::POST, &path("/end"), Some(&json!({}))).await
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::output::Output;
+use crate::projects::{self, ProjectArg};
 use crate::remote::Remote;
 
 #[derive(Debug, clap::Args)]
@@ -26,9 +27,8 @@ enum VisualCommand {
 
 #[derive(Debug, clap::Args)]
 struct MergeArgs {
-  /// The project, by slug or id.
-  #[arg(long, env = "FERRICHECK_PROJECT")]
-  project: String,
+  #[command(flatten)]
+  project: ProjectArg,
   /// The branch whose baselines move.
   #[arg(long)]
   branch: String,
@@ -46,12 +46,13 @@ pub async fn run(args: VisualArgs, out: Output) -> anyhow::Result<Value> {
 }
 
 async fn merge(args: MergeArgs, out: Output) -> anyhow::Result<Value> {
-  let body = json!({ "project": args.project, "branch": args.branch, "dryRun": args.dry_run });
+  let project = args.project.resolve(&args.remote).await?;
+  let body = json!({ "branch": args.branch, "dryRun": args.dry_run });
   let merged = args
     .remote
-    .send(Method::POST, "visual/baselines/merge", Some(&body))
+    .send(Method::POST, &projects::path(&project, "visual/merge"), Some(&body))
     .await?;
-  out.line(merge_line(&merged));
+  out.line(format!("{} in {project}", merge_line(&merged)));
   Ok(merged)
 }
 

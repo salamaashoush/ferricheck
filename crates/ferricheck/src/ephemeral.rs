@@ -242,6 +242,7 @@ async fn start_server(server: &WebServer, dir: &Path, out: Output) -> anyhow::Re
 /// A tunnel open for this run, its agent connected, its web servers up.
 pub struct Ephemeral {
   remote: Remote,
+  project: String,
   pub id: String,
   pub name: String,
   pub skips_web_servers: bool,
@@ -256,8 +257,8 @@ pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out:
   let created = remote
     .send(
       Method::POST,
-      "tunnels/ephemeral",
-      Some(&json!({ "projectId": project, "allowlist": scope.entries })),
+      &crate::projects::path(project, "tunnels/ephemeral"),
+      Some(&json!({ "allowlist": scope.entries })),
     )
     .await
     .context("opening a tunnel for the run")?;
@@ -270,6 +271,7 @@ pub async fn open(remote: &Remote, project: &str, scope: Scope, dir: &Path, out:
   let stop = CancellationToken::new();
   let mut ephemeral = Ephemeral {
     remote: remote.clone(),
+    project: project.to_owned(),
     id,
     name: name.clone(),
     skips_web_servers: !scope.servers.is_empty(),
@@ -319,7 +321,11 @@ impl Ephemeral {
   pub async fn close(self) {
     if let Err(error) = self
       .remote
-      .send(Method::DELETE, &format!("tunnels/ephemeral/{}", self.id), None)
+      .send(
+        Method::DELETE,
+        &crate::projects::path(&self.project, &format!("tunnels/ephemeral/{}", self.id)),
+        None,
+      )
       .await
     {
       tracing::warn!(error = %format!("{error:#}"), "could not close the run's tunnel; it closes itself within the hour");

@@ -188,8 +188,8 @@ pub async fn set_up(
   let allowlist: Vec<String> = targets.iter().map(ToString::to_string).collect();
   let tunnel = org
     .post(
-      "tunnels",
-      json!({ "projectId": org.project, "name": name, "allowlist": allowlist }),
+      &org.in_project("tunnels"),
+      json!({ "name": name, "allowlist": allowlist }),
     )
     .await?
     .ok("creating a tunnel")?;
@@ -209,8 +209,8 @@ pub async fn set_up(
   let target = targets.first().context("a target")?;
   org
     .post(
-      "checks",
-      json!({ "projectId": org.project, "name": format!("through {name}"), "kind": "tcp",
+      &org.in_project("checks"),
+      json!({ "name": format!("through {name}"), "kind": "tcp",
               "config": { "host": target.ip().to_string(), "port": target.port() },
               "intervalSeconds": 3600, "locations": [location], "tunnelId": tunnel["tunnel"]["id"] }),
     )

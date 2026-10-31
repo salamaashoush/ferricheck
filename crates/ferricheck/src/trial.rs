@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::deploy::{Declaration, Declared, read};
 use crate::output::{Failure, Output};
+use crate::projects::{self, ProjectArg};
 use crate::remote::{Idempotency, Remote};
 use crate::trigger::{LONG_POLL_SECONDS, MIN_POLL};
 
@@ -54,6 +55,8 @@ pub struct TestArgs {
   timeout: u64,
   #[command(flatten)]
   remote: Remote,
+  #[command(flatten)]
+  project: ProjectArg,
   #[command(flatten)]
   idempotency: Idempotency,
 }
@@ -120,6 +123,7 @@ const SKIPPED: &str = "skipped";
 
 pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
   let declaration = read(&args.file)?;
+  args.project.agrees(&args.file, &declaration.project)?;
   let selected: Vec<&Declared> = declaration
     .checks
     .iter()
@@ -130,7 +134,7 @@ pub async fn run(args: TestArgs, out: Output) -> anyhow::Result<Value> {
   }
   let started = Instant::now();
   let mut tests = queue(&args, out, &declaration, &selected).await?;
-  wait(&args, out, &mut tests).await?;
+  wait(&args, &declaration.project, out, &mut tests).await?;
 
   let elapsed = started.elapsed();
   let report = to_json(&tests);
@@ -185,10 +189,10 @@ async fn queue(
   declaration: &Declaration,
   selected: &[&Declared],
 ) -> anyhow::Result<Vec<Test>> {
-  let project = project_id(&args.remote, &declaration.project).await?;
+  let project = declaration.project.as_str();
   let environment = args.environment.as_deref().or(declaration.environment.as_deref());
   let environment_id = match environment {
-    Some(name) => environment_id(&args.remote, &project, name, declaration).await?,
+    Some(name) => environment_id(&args.remote, name, declaration).await?,
     None => Value::Null,
   };
   let from_file = declaration.variables_for(environment);
@@ -237,7 +241,6 @@ async fn queue(
           "kind": check["kind"],
           "config": check["config"],
           "locationId": location,
-          "projectId": project,
           "environmentId": environment_id,
           "variables": variables,
           "timeoutMs": check["timeoutMs"],
@@ -245,7 +248,11 @@ async fn queue(
           "runnerLabels": check.get("runnerLabels").cloned().unwrap_or_else(|| json!([])),
         });
         let key = format!("{invocation}:{}:{}", test.key, test.location);
-        match args.remote.send_keyed(Method::POST, "checks/test", &body, &key).await {
+        match args
+          .remote
+          .send_keyed(Method::POST, &projects::path(project, "checks/test"), &body, &key)
+          .await
+        {
           Ok(queued) => test.job = queued["id"].as_str().map(str::to_owned),
           Err(error) => test.outcome = Some(Outcome::not_run("error", format!("{error:#}"))),
         }
@@ -260,12 +267,13 @@ async fn queue(
 /// Reads every queued test, then waits on the first still running (the
 /// control plane answers the moment it finishes), until all have settled
 /// or `--timeout` runs out.
-async fn wait(args: &TestArgs, out: Output, tests: &mut [Test]) -> anyhow::Result<()> {
+async fn wait(args: &TestArgs, project: &str, out: Output, tests: &mut [Test]) -> anyhow::Result<()> {
+  let job_path = |job: &str, rest: &str| projects::path(project, &format!("jobs/{job}{rest}"));
   let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
   loop {
     for test in tests.iter_mut().filter(|test| test.outcome.is_none()) {
       let Some(job) = &test.job else { continue };
-      let view = args.remote.send(Method::GET, &format!("jobs/{job}"), None).await?;
+      let view = args.remote.send(Method::GET, &job_path(job, ""), None).await?;
       if let Some(outcome) = settled(&view) {
         test.outcome = Some(outcome);
         show(args, out, test);
@@ -282,7 +290,7 @@ async fn wait(args: &TestArgs, out: Output, tests: &mut [Test]) -> anyhow::Resul
       let seconds = (deadline - now).as_secs().clamp(1, LONG_POLL_SECONDS);
       let view = args
         .remote
-        .send(Method::GET, &format!("jobs/{job}?waitSeconds={seconds}"), None)
+        .send(Method::GET, &job_path(&job, &format!("?waitSeconds={seconds}")), None)
         .await?;
       if let Some(outcome) = settled(&view) {
         test.outcome = Some(outcome);
@@ -297,7 +305,7 @@ async fn wait(args: &TestArgs, out: Output, tests: &mut [Test]) -> anyhow::Resul
         // Withdraws a test still queued; one already running finishes unseen.
         args
           .remote
-          .send(Method::POST, &format!("jobs/{job}/cancel"), None)
+          .send(Method::POST, &job_path(job, "/cancel"), None)
           .await
           .ok();
       }
@@ -360,32 +368,18 @@ fn strings(value: &Value) -> Vec<String> {
     .collect()
 }
 
-async fn project_id(remote: &Remote, slug: &str) -> anyhow::Result<Value> {
-  let projects = remote.send(Method::GET, "projects", None).await?;
-  projects
-    .as_array()
-    .into_iter()
-    .flatten()
-    .find(|project| project["slug"] == slug)
-    .map(|project| project["id"].clone())
-    .with_context(|| format!("there is no project `{slug}`"))
-}
-
 /// The id of the project's environment `name`. One the file declares but
 /// the control plane does not have yet has none: its checks run with the
 /// file's values for it alone.
-async fn environment_id(
-  remote: &Remote,
-  project: &Value,
-  name: &str,
-  declaration: &Declaration,
-) -> anyhow::Result<Value> {
-  let environments = remote.send(Method::GET, "environments", None).await?;
+async fn environment_id(remote: &Remote, name: &str, declaration: &Declaration) -> anyhow::Result<Value> {
+  let environments = remote
+    .send(Method::GET, &projects::path(&declaration.project, "environments"), None)
+    .await?;
   let found = environments
     .as_array()
     .into_iter()
     .flatten()
-    .find(|environment| environment["projectId"] == *project && environment["name"] == name)
+    .find(|environment| environment["name"] == name)
     .map(|environment| environment["id"].clone());
   let declared = declaration
     .environments
@@ -395,7 +389,7 @@ async fn environment_id(
     Some(id) => Ok(id),
     None if declared => Ok(Value::Null),
     None => bail!(
-      "project `{}` has no environment `{name}`; declare it under [environments.{name}]",
+      "project {} has no environment {name}; declare it under [environments.{name}]",
       declaration.project
     ),
   }

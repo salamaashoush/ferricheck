@@ -19,6 +19,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::output::{Failure, NOT_JUDGED_EXIT, Output};
+use crate::projects::{self, ProjectArg};
 use crate::remote::{Idempotency, Remote};
 use crate::trigger::{LONG_POLL_SECONDS, MIN_POLL};
 
@@ -39,9 +40,8 @@ const CONFIG_NAMES: &[&str] = &[
 
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
-  /// The ferricheck project the run belongs to, by slug or id.
-  #[arg(long, env = "FERRICHECK_PROJECT")]
-  project: String,
+  #[command(flatten)]
+  project: ProjectArg,
   /// One of the project's environments, whose secrets and variables come
   /// before the project's.
   #[arg(long, env = "FERRICHECK_ENVIRONMENT")]
@@ -121,7 +121,7 @@ pub struct RunArgs {
   #[arg(long, env = "FERRICHECK_FERRIDRIVER", default_value = "ferridriver")]
   ferridriver: PathBuf,
   /// Selects tests as `ferridriver test --list` would: files, `--grep`,
-  /// `--tag`, `--project`, `--tags` for features.
+  /// `--tag`, `--project` (ferridriver's), `--tags` for features.
   #[arg(last = true, value_name = "FILTER")]
   filter: Vec<String>,
   #[command(flatten)]
@@ -464,6 +464,7 @@ async fn ship(
 /// the run it started.
 async fn start(
   args: &RunArgs,
+  project: &str,
   dir: &Path,
   config: Option<&Path>,
   mode: SuiteMode,
@@ -479,7 +480,6 @@ async fn start(
     .and_then(|path| path.strip_prefix(dir).ok())
     .map(|relative| relative.to_string_lossy().replace('\\', "/"));
   let body = json!({
-    "project": args.project,
     "environment": args.environment,
     "manifest": shipped.manifest,
     "listing": shipped.listing,
@@ -501,7 +501,12 @@ async fn start(
   });
   args
     .remote
-    .send_keyed(Method::POST, "suite-runs", &body, &args.idempotency.key())
+    .send_keyed(
+      Method::POST,
+      &projects::path(project, "suite-runs"),
+      &body,
+      &args.idempotency.key(),
+    )
     .await
 }
 
@@ -520,17 +525,18 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
       "a run's own tunnel closes when this command ends; leave out --no-wait, or name one of the project's tunnels"
     );
   }
+  let project = args.project.resolve(&args.remote).await?;
   let (mode, listing_bytes, listing) = listed(&args, &dir, out).await?;
   let shipped = ship(&args, &dir, config.as_deref(), &listing, listing_bytes, out).await?;
   let ephemeral = match args.tunnel.as_deref() {
     Some("") => {
       let scope = crate::ephemeral::scope(&args.ferridriver, &dir, config.as_deref(), &args.tunnel_allow).await?;
-      let project = project_id(&args.remote, &args.project).await?;
       Some(crate::ephemeral::open(&args.remote, &project, scope, &dir, out).await?)
     },
     _ => None,
   };
   let suite = Suite {
+    project: &project,
     dir: &dir,
     config: config.as_deref(),
     mode,
@@ -544,21 +550,9 @@ pub async fn run(args: RunArgs, out: Output) -> anyhow::Result<Value> {
   result
 }
 
-/// The project's id, from its slug or id.
-async fn project_id(remote: &Remote, project: &str) -> anyhow::Result<String> {
-  remote
-    .send(Method::GET, "projects", None)
-    .await?
-    .as_array()
-    .into_iter()
-    .flatten()
-    .find(|entry| entry["slug"] == project || entry["id"] == project)
-    .and_then(|entry| entry["id"].as_str().map(str::to_owned))
-    .with_context(|| format!("there is no project `{project}`"))
-}
-
 /// A listed and shipped suite, ready to start.
 struct Suite<'a> {
+  project: &'a str,
   dir: &'a Path,
   config: Option<&'a Path>,
   mode: SuiteMode,
@@ -572,14 +566,24 @@ async fn start_and_follow(
   ephemeral: Option<&crate::ephemeral::Ephemeral>,
   out: Output,
 ) -> anyhow::Result<Value> {
-  let started = start(args, suite.dir, suite.config, suite.mode, suite.shipped, ephemeral).await?;
+  let project = suite.project;
+  let started = start(
+    args,
+    project,
+    suite.dir,
+    suite.config,
+    suite.mode,
+    suite.shipped,
+    ephemeral,
+  )
+  .await?;
   let id = started["id"]
     .as_str()
     .context("the control plane returned no suite run")?
     .to_owned();
   let units = started["units"].as_array().map_or(0, Vec::len) as u64;
   out.line(format!(
-    "suite run {id}: {} in {} on {}",
+    "suite run {id} in {project}: {} in {} on {}",
     plural(started["counts"]["total"].as_u64().unwrap_or(0), "test"),
     plural(units, "unit"),
     started["location"].as_str().unwrap_or("?"),
@@ -591,19 +595,25 @@ async fn start_and_follow(
     return Ok(started);
   }
   let followed = tokio::select! {
-    followed = follow(&args.remote, &id, args.timeout, out) => followed?,
+    followed = follow(&args.remote, project, &id, args.timeout, out) => followed?,
     _ = tokio::signal::ctrl_c() => {
       out.line("interrupted; cancelling the run");
-      let cancelled = args.remote.send(Method::POST, &format!("suite-runs/{id}/cancel"), None).await;
+      let cancelled = args
+        .remote
+        .send(Method::POST, &projects::path(project, &format!("suite-runs/{id}/cancel")), None)
+        .await;
       let failure = Failure::new("interrupted", "interrupted; the run was cancelled").with_data(cancelled.unwrap_or(Value::Null));
       return Err(Failure { exit: NOT_JUDGED_EXIT, ..failure }.into());
     },
   };
-  let run = args.remote.send(Method::GET, &format!("suite-runs/{id}"), None).await?;
+  let run = args
+    .remote
+    .send(Method::GET, &projects::path(project, &format!("suite-runs/{id}")), None)
+    .await?;
   if !suite.reports.is_empty() {
-    write_reports(args, &id, &run, suite.reports, out).await?;
+    write_reports(args, project, &id, &run, suite.reports, out).await?;
   }
-  let visual = visual(&args.remote, &id, &run, args.visual_changes).await?;
+  let visual = visual(&args.remote, project, &id, &run, args.visual_changes).await?;
   if let Some(visual) = &visual {
     out.line(&visual.line);
   }
@@ -613,7 +623,13 @@ async fn start_and_follow(
 /// The run's screenshot comparisons, when it made any: what is left to
 /// review, where, and with `--visual-changes pass`, whether its failures
 /// were screenshot comparisons alone.
-async fn visual(remote: &Remote, id: &str, run: &Value, mode: VisualChanges) -> anyhow::Result<Option<Visual>> {
+async fn visual(
+  remote: &Remote,
+  project: &str,
+  id: &str,
+  run: &Value,
+  mode: VisualChanges,
+) -> anyhow::Result<Option<Visual>> {
   let summary = &run["visual"];
   if !summary.is_object() {
     return Ok(None);
@@ -646,12 +662,19 @@ async fn visual(remote: &Remote, id: &str, run: &Value, mode: VisualChanges) -> 
     let comparisons = remote
       .send(
         Method::GET,
-        &format!("visual/comparisons?suiteRun={id}&status=changed,new,missing"),
+        &projects::path(
+          project,
+          &format!("visual/comparisons?suiteRun={id}&status=changed,new,missing"),
+        ),
         None,
       )
       .await?;
     let failing = remote
-      .send(Method::GET, &format!("suite-runs/{id}/tests?outcome=failed"), None)
+      .send(
+        Method::GET,
+        &projects::path(project, &format!("suite-runs/{id}/tests?outcome=failed")),
+        None,
+      )
       .await?;
     visual.only_screenshots_failed = screenshots_alone(&comparisons, &failing);
   }
@@ -682,7 +705,7 @@ fn screenshots_alone(comparisons: &Value, failing: &Value) -> bool {
 
 /// Prints results as they are recorded until the run has a verdict.
 /// Returns whether it ended before the timeout.
-async fn follow(remote: &Remote, id: &str, timeout: u64, out: Output) -> anyhow::Result<bool> {
+async fn follow(remote: &Remote, project: &str, id: &str, timeout: u64, out: Output) -> anyhow::Result<bool> {
   let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
   let mut after = 0i64;
   let mut failed_before: HashSet<String> = HashSet::new();
@@ -695,7 +718,10 @@ async fn follow(remote: &Remote, id: &str, timeout: u64, out: Output) -> anyhow:
     let page = remote
       .send(
         Method::GET,
-        &format!("suite-runs/{id}/results?after={after}&waitSeconds={seconds}"),
+        &projects::path(
+          project,
+          &format!("suite-runs/{id}/results?after={after}&waitSeconds={seconds}"),
+        ),
         None,
       )
       .await?;
@@ -834,7 +860,14 @@ fn verdict(
 /// Writes the requested reports from every unit's events through
 /// `ferridriver merge-reports`, which folds each test's attempts across
 /// units into one result, so a report reads as the suite run locally would.
-async fn write_reports(args: &RunArgs, id: &str, run: &Value, reports: &[Report], out: Output) -> anyhow::Result<()> {
+async fn write_reports(
+  args: &RunArgs,
+  project: &str,
+  id: &str,
+  run: &Value,
+  reports: &[Report],
+  out: Output,
+) -> anyhow::Result<()> {
   let dir = std::env::temp_dir().join(format!("ferricheck-run-{id}"));
   let _ = tokio::fs::remove_dir_all(&dir).await;
   tokio::fs::create_dir_all(&dir).await?;
@@ -844,7 +877,10 @@ async fn write_reports(args: &RunArgs, id: &str, run: &Value, reports: &[Report]
     };
     let lines = args
       .remote
-      .text(&format!("suite-runs/{id}/units/{unit_id}/events"))
+      .text(&projects::path(
+        project,
+        &format!("suite-runs/{id}/units/{unit_id}/events"),
+      ))
       .await?;
     if !lines.trim().is_empty() {
       tokio::fs::write(dir.join(format!("unit-{ordinal}.jsonl")), local_lines(&lines)).await?;

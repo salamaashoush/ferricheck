@@ -82,8 +82,8 @@ pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
       async move {
         org
           .post(
-            "checks",
-            json!({ "projectId": org.project, "name": format!("monitor {n}"), "kind": "http",
+            &org.in_project("checks"),
+            json!({ "name": format!("monitor {n}"), "kind": "http",
                     "config": { "url": format!("http://{address}/{n}") },
                     "intervalSeconds": args.monitor_interval, "locations": [location] }),
           )

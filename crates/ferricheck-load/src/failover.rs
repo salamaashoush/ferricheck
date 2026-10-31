@@ -53,7 +53,10 @@ async fn sessions_moved(
 
 /// Results the run has, by number: one per test once it is over.
 async fn progress(org: &Org, run: &str) -> anyhow::Result<(i64, String)> {
-  let summary = org.get(&format!("suite-runs/{run}")).await?.ok("run")?;
+  let summary = org
+    .get(&org.in_project(&format!("suite-runs/{run}")))
+    .await?
+    .ok("run")?;
   let counts = &summary["counts"];
   let done = counts["total"].as_i64().unwrap_or(0) - counts["pending"].as_i64().unwrap_or(0);
   Ok((done, summary["status"].as_str().unwrap_or_default().to_owned()))
@@ -110,8 +113,13 @@ pub async fn run(_args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let moved = sessions_moved(&pool, &ids, stack.replicas[1].url().as_ref(), killed_at).await?;
   let mut relayed = Vec::new();
   for session in &sessions {
-    let (mut socket, _) =
-      crate::sessions::connect(stack.replicas[1].port, &org.slug, &session.id, &session.token).await?;
+    let (mut socket, _) = crate::sessions::connect(
+      stack.replicas[1].port,
+      &format!("{}/projects/{}", org.slug, org.project),
+      &session.id,
+      &session.token,
+    )
+    .await?;
     relayed.push(crate::sessions::round_trip(&mut socket, 1).await?);
   }
   // A connection through the tunnel opens again once its agent and the
@@ -134,7 +142,10 @@ pub async fn run(_args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
 
   let (finished, _) = crate::suite::follow(&org, &run, Instant::now(), Duration::from_mins(20)).await?;
   let took = since.elapsed();
-  let detail = org.get(&format!("suite-runs/{run}")).await?.ok("run")?;
+  let detail = org
+    .get(&org.in_project(&format!("suite-runs/{run}")))
+    .await?
+    .ok("run")?;
   let units = detail["units"].as_array().cloned().unwrap_or_default();
   let results = sqlx::query!(
     r#"SELECT count(*) FILTER (WHERE r.final) AS "finals!", count(DISTINCT r.test_id) FILTER (WHERE r.final) AS "tests!",

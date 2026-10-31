@@ -96,7 +96,7 @@ pub async fn follow(org: &Org, run: &str, since: Instant, limit: Duration) -> an
   let deadline = since + limit;
   loop {
     let page = org
-      .get(&format!("suite-runs/{run}/results?after={seq}&waitSeconds=10"))
+      .get(&org.in_project(&format!("suite-runs/{run}/results?after={seq}&waitSeconds=10")))
       .await?
       .ok("following results")?;
     let items = page["items"].as_array().map_or(0, Vec::len);
@@ -122,7 +122,7 @@ async fn page_queries(org: &Org, run: &str, times: usize) -> anyhow::Result<Valu
     let mut samples = Vec::with_capacity(times);
     for _ in 0..times {
       let started = Instant::now();
-      org.get(&path).await?.ok(name)?;
+      org.get(&org.in_project(&path)).await?.ok(name)?;
       samples.push(started.elapsed());
     }
     timings.insert(name.to_owned(), summary(&samples));
@@ -132,7 +132,7 @@ async fn page_queries(org: &Org, run: &str, times: usize) -> anyhow::Result<Valu
   let mut pages = 0;
   loop {
     let page = org
-      .get(&format!("suite-runs/{run}/results?after={seq}"))
+      .get(&org.in_project(&format!("suite-runs/{run}/results?after={seq}")))
       .await?
       .ok("paging")?;
     pages += 1;
@@ -180,7 +180,7 @@ pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let (id, shipped) = ship(stack, &replica, &suite, &slug, &[]).await?;
   let since = Instant::now();
   let (last, arrivals) = follow(&org, &id, since, Duration::from_mins(30)).await?;
-  let detail = org.get(&format!("suite-runs/{id}")).await?.ok("run")?;
+  let detail = org.get(&org.in_project(&format!("suite-runs/{id}"))).await?.ok("run")?;
   let units = detail["units"].as_array().cloned().unwrap_or_default();
   let first = arrivals.first().copied().unwrap_or_default();
   let ended = arrivals.last().copied().unwrap_or_default();

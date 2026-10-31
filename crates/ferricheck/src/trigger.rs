@@ -10,19 +10,23 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::output::{Failure, Output};
+use crate::projects::{self, ProjectArg};
 use crate::remote::{Idempotency, Remote};
 
 #[derive(Debug, clap::Args)]
 pub struct TriggerArgs {
-  /// Run the checks carrying this tag; repeat it to require several tags.
+  /// Run the project's checks carrying this tag; repeat it to require
+  /// several tags.
   #[arg(long = "tag", value_name = "TAG")]
   tags: Vec<String>,
   /// Also run this check, by id; repeat for more.
   #[arg(long = "check", value_name = "ID")]
   checks: Vec<uuid::Uuid>,
-  /// Only checks in this project, by slug.
+  /// Run every check of the project.
   #[arg(long)]
-  project: Option<String>,
+  all: bool,
+  #[command(flatten)]
+  project: ProjectArg,
   /// Run only from this location, by slug; repeat for more.
   #[arg(long = "location", value_name = "SLUG")]
   locations: Vec<String>,
@@ -46,22 +50,31 @@ pub const LONG_POLL_SECONDS: u64 = 25;
 pub const MIN_POLL: Duration = Duration::from_secs(1);
 
 pub async fn run(args: TriggerArgs, out: Output) -> anyhow::Result<Value> {
+  let project = args.project.resolve(&args.remote).await?;
   let body = json!({
     "tags": args.tags,
     "checks": args.checks,
-    "project": args.project,
+    "all": args.all,
     "locations": args.locations,
   });
   let mut batch = args
     .remote
-    .send_keyed(Method::POST, "batches", &body, &args.idempotency.key())
+    .send_keyed(
+      Method::POST,
+      &projects::path(&project, "batches"),
+      &body,
+      &args.idempotency.key(),
+    )
     .await?;
   let id = batch["id"]
     .as_str()
     .context("the control plane returned no batch")?
     .to_owned();
   let total = runs(&batch).len();
-  out.line(format!("batch {id}: {total} {} queued", plural(total, "run")));
+  out.line(format!(
+    "batch {id} in {project}: {total} {} queued",
+    plural(total, "run")
+  ));
   if !args.wait {
     return Ok(batch);
   }
@@ -100,7 +113,11 @@ pub async fn run(args: TriggerArgs, out: Output) -> anyhow::Result<Value> {
     let seconds = (deadline - now).as_secs().clamp(1, LONG_POLL_SECONDS);
     batch = args
       .remote
-      .send(Method::GET, &format!("batches/{id}?waitSeconds={seconds}"), None)
+      .send(
+        Method::GET,
+        &projects::path(&project, &format!("batches/{id}?waitSeconds={seconds}")),
+        None,
+      )
       .await?;
     if now.elapsed() < MIN_POLL && batch["status"] == "pending" {
       tokio::time::sleep(MIN_POLL).await;

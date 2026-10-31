@@ -7,6 +7,7 @@ mod files;
 mod locations;
 mod oidc;
 mod output;
+mod projects;
 mod remote;
 mod run;
 mod runners;
@@ -94,7 +95,7 @@ enum Command {
   Deploy(deploy::DeployArgs),
   /// Print a project's checks as a file `deploy` takes.
   #[command(after_help = "Examples:
-  ferricheck export --project default > ferricheck.toml")]
+  ferricheck export --project storefront > ferricheck.toml")]
   Export(deploy::ExportArgs),
   /// Run the checks a declaration describes once, without deploying them;
   /// fail when any fails.
@@ -118,18 +119,25 @@ enum Command {
   /// browser for a suite run where CI runs (`ferridriver test --connect`),
   /// or for an agent.
   #[command(after_help = "Examples:
-  ferricheck session open --kind cdp --location eu-west
-  ferricheck session close 0192a3b4-0000-7000-8000-000000000000")]
+  ferricheck session open --project storefront --kind cdp --location eu-west
+  ferricheck session close 0192a3b4-0000-7000-8000-000000000000 --project storefront")]
   Session(session::SessionArgs),
-  /// Run checks now, by tag or id; with `--wait`, fail when any run fails.
+  /// Run a project's checks now, by tag, by id or all of them; with
+  /// `--wait`, fail when any run fails.
   #[command(after_help = "Examples:
-  ferricheck trigger --tag smoke --wait --timeout 300
-  ferricheck trigger --check 0192a3b4-0000-7000-8000-000000000000 --location eu-west")]
+  ferricheck trigger --project storefront --tag smoke --wait --timeout 300
+  ferricheck trigger --check 0192a3b4-0000-7000-8000-000000000000 --location eu-west
+  ferricheck trigger --all --wait")]
   Trigger(trigger::TriggerArgs),
   /// Manage the baselines ferricheck keeps for a project's screenshots.
   #[command(after_help = "Examples:
-  ferricheck visual merge --project web --branch feature/checkout")]
+  ferricheck visual merge --project storefront --branch feature/checkout")]
   Visual(visual::VisualArgs),
+  /// List, show, create and rename projects.
+  #[command(after_help = "Examples:
+  ferricheck projects list
+  ferricheck projects create Storefront --slug storefront")]
+  Projects(projects::ProjectsArgs),
   /// List locations, and manage the keys runners join a private one with.
   #[command(after_help = "Examples:
   ferricheck locations list
@@ -257,6 +265,7 @@ async fn run(command: Command, out: Output) -> anyhow::Result<Value> {
     Command::Run(args) => run::run(*args, out).await,
     Command::Session(args) => session::run(args, out).await,
     Command::Visual(args) => visual::run(args, out).await,
+    Command::Projects(args) => projects::run(args, out).await,
     Command::Locations(args) => locations::run(args, out).await,
     Command::Runners(args) => runners::run(args, out).await,
     Command::Openapi => {

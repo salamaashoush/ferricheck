@@ -215,7 +215,7 @@ fn run_id(ran: &Ran) -> String {
     .lines()
     .find(|line| line.starts_with("suite run "))
     .unwrap_or_else(|| panic!("no suite run in:\n{}\n{}", ran.stdout, ran.stderr));
-  line["suite run ".len()..].split(':').next().unwrap().to_owned()
+  line["suite run ".len()..].split([' ', ':']).next().unwrap().to_owned()
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -382,13 +382,13 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
       ran.stdout
     );
     let id = run_id(&ran);
-    let run = get(api(&format!("/orgs/{org}/suite-runs/{id}"))).await;
+    let run = get(api(&format!("/orgs/{org}/projects/default/suite-runs/{id}"))).await;
     assert_eq!(run["status"], "passed", "{run}");
     let units = run["units"].as_array().unwrap();
     assert_eq!(units.len(), 4, "three tests alone and the serial group whole: {run}");
     assert!(units.iter().all(|unit| unit["status"] == "passed"), "{run}");
     assert!(units.iter().any(|unit| unit["tests"] == 2));
-    let tests = get(api(&format!("/orgs/{org}/suite-runs/{id}/tests"))).await;
+    let tests = get(api(&format!("/orgs/{org}/projects/default/suite-runs/{id}/tests"))).await;
     let flaky: Vec<&Value> = tests
       .as_array()
       .unwrap()
@@ -408,7 +408,7 @@ async fn suites_run_on_the_grid_through_the_cli(_: PgPoolOptions, connect: PgCon
     for unit in units {
       let lines = http
         .get(api(&format!(
-          "/orgs/{org}/suite-runs/{id}/units/{}/events",
+          "/orgs/{org}/projects/default/suite-runs/{id}/units/{}/events",
           unit["id"].as_str().unwrap()
         )))
         .header("cookie", &cookie)
@@ -687,7 +687,7 @@ test('reaches the app on the laptop', async ({{ page }}) => {{
     assert!(visits.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the page came from the laptop");
 
     let id = run_id(&ran);
-    let tunnels = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/tunnels?closed=true")), &cookie, None).await;
+    let tunnels = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/projects/default/tunnels?closed=true")), &cookie, None).await;
     let tunnel = tunnels
       .as_array()
       .unwrap()
@@ -697,7 +697,7 @@ test('reaches the app on the laptop', async ({{ page }}) => {{
     assert!(tunnel["closedAt"].is_string(), "closed with the run: {tunnel}");
     assert_eq!(tunnel["allowlist"], json!([format!("localhost:{}", app.port())]));
     // Streams are written a few seconds after they end.
-    let streams_url = api(&format!("/orgs/{org}/tunnels/{}/streams", tunnel["id"].as_str().unwrap()));
+    let streams_url = api(&format!("/orgs/{org}/projects/default/tunnels/{}/streams", tunnel["id"].as_str().unwrap()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
       let streams = as_owner(&http, reqwest::Method::GET, streams_url.clone(), &cookie, None).await;
@@ -876,14 +876,14 @@ test('reads its secret', async () => {{
     assert!(visits.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the page came from the laptop");
 
     let id = run_id(&ran);
-    let run = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/suite-runs/{id}")), &cookie, None).await;
+    let run = as_owner(&http, reqwest::Method::GET, api(&format!("/orgs/{org}/projects/default/suite-runs/{id}")), &cookie, None).await;
     let units = run["units"].as_array().unwrap();
     assert_eq!(units.len(), 2, "{run}");
     let mut events = String::new();
     for unit in units {
       let lines = http
         .get(api(&format!(
-          "/orgs/{org}/suite-runs/{id}/units/{}/events",
+          "/orgs/{org}/projects/default/suite-runs/{id}/units/{}/events",
           unit["id"].as_str().unwrap()
         )))
         .header("cookie", &cookie)
@@ -1028,7 +1028,7 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
       .to_owned();
     send(
       reqwest::Method::PUT,
-      api(&format!("/orgs/{org}/projects/{project}/visual")),
+      api(&format!("/orgs/{org}/projects/{project}/visual/settings")),
       Some(json!({ "baselines": "managed", "branch": "main", "missing": "new" })),
     )
     .await;
@@ -1082,7 +1082,7 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
     let ran = cli.run(&suite, &args).await;
     assert_eq!(ran.code, 1, "stdout:\n{}\nstderr:\n{}", ran.stdout, ran.stderr);
     let id = run_id(&ran);
-    let review = format!("{ORIGIN}/{org}/suites/{id}/visual");
+    let review = format!("{ORIGIN}/{org}/default/suites/{id}/visual");
     assert!(
       ran
         .stdout
@@ -1104,12 +1104,14 @@ async fn screenshots_left_to_review_gate_the_run(_: PgPoolOptions, connect: PgCo
     let latest = run_id(&lenient);
     let shots = send(
       reqwest::Method::GET,
-      api(&format!("/orgs/{org}/visual/comparisons?suiteRun={latest}")),
+      api(&format!(
+        "/orgs/{org}/projects/default/visual/comparisons?suiteRun={latest}"
+      )),
       None,
     )
     .await;
     post(
-      api(&format!("/orgs/{org}/visual/review")),
+      api(&format!("/orgs/{org}/projects/default/visual/review")),
       json!({ "comparisons": [shots["items"][0]["id"]], "decision": "approve" }),
     )
     .await;

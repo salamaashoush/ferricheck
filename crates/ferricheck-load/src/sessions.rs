@@ -29,8 +29,8 @@ pub async fn open(org: &Org, location: &str, name: &str, page: &str) -> anyhow::
   loop {
     let answer = org
       .post(
-        "sessions",
-        json!({ "projectId": org.project, "locationId": location, "kind": "cdp", "name": name,
+        &org.in_project("sessions"),
+        json!({ "locationId": location, "kind": "cdp", "name": name,
                 "url": page, "idleSeconds": 600 }),
       )
       .await?;
@@ -66,7 +66,10 @@ pub async fn open(org: &Org, location: &str, name: &str, page: &str) -> anyhow::
 pub async fn active(org: &Org, id: &str) -> anyhow::Result<Duration> {
   let started = Instant::now();
   loop {
-    let session = org.get(&format!("sessions/{id}?waitSeconds=20")).await?.ok("session")?;
+    let session = org
+      .get(&org.in_project(&format!("sessions/{id}?waitSeconds=20")))
+      .await?
+      .ok("session")?;
     match session["status"].as_str() {
       Some("active") => return Ok(started.elapsed()),
       Some("queued" | "starting") => {},
@@ -79,11 +82,11 @@ pub async fn active(org: &Org, id: &str) -> anyhow::Result<Duration> {
 pub type Cdp = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
 /// A CDP client of the session through `replica`'s own endpoint.
-pub async fn connect(port: u16, org: &str, id: &str, token: &str) -> anyhow::Result<(Cdp, Duration)> {
+pub async fn connect(port: u16, place: &str, id: &str, token: &str) -> anyhow::Result<(Cdp, Duration)> {
   let started = Instant::now();
   let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
   stream.set_nodelay(true)?;
-  let url = format!("ws://127.0.0.1:{port}/api/v1/orgs/{org}/sessions/{id}/cdp?token={token}");
+  let url = format!("ws://127.0.0.1:{port}/api/v1/orgs/{place}/sessions/{id}/cdp?token={token}");
   let (socket, _) = tokio_tungstenite::client_async(url, stream)
     .await
     .with_context(|| format!("connecting to session {id}"))?;
@@ -151,7 +154,13 @@ pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   let mut clients = Vec::with_capacity(opened.len());
   let mut handshakes = Vec::with_capacity(opened.len());
   for session in &opened {
-    let (socket, took) = connect(port, &org.slug, &session.id, &session.token).await?;
+    let (socket, took) = connect(
+      port,
+      &format!("{}/projects/{}", org.slug, org.project),
+      &session.id,
+      &session.token,
+    )
+    .await?;
     clients.push(socket);
     handshakes.push(took);
   }
@@ -170,7 +179,11 @@ pub async fn run(args: &Args, stack: &mut Stack) -> anyhow::Result<Value> {
   futures::stream::iter(&opened)
     .map(|session| {
       let org = &org;
-      async move { org.post(&format!("sessions/{}/end", session.id), json!({})).await }
+      async move {
+        org
+          .post(&org.in_project(&format!("sessions/{}/end", session.id)), json!({}))
+          .await
+      }
     })
     .buffer_unordered(25)
     .collect::<Vec<_>>()

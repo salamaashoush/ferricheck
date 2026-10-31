@@ -93,7 +93,7 @@ impl Org {
       project: String::new(),
     };
     let projects = org.get("projects").await?.ok("projects")?;
-    projects[0]["id"]
+    projects[0]["slug"]
       .as_str()
       .context("no project")?
       .clone_into(&mut org.project);
@@ -106,6 +106,11 @@ impl Org {
       base: base.clone(),
       ..self.clone()
     }
+  }
+
+  /// `rest` inside the organization's project.
+  pub fn in_project(&self, rest: &str) -> String {
+    format!("projects/{}/{rest}", self.project)
   }
 
   pub fn path(&self, path: &str) -> String {

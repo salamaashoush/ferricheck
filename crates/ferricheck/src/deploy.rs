@@ -3,7 +3,7 @@
 //! The file is TOML in the API's own shape, so nothing is translated:
 //!
 //! ```toml
-//! project = "default"
+//! project = "storefront"
 //!
 //! [[check]]
 //! key = "home"
@@ -21,6 +21,10 @@
 //! locations = ["local"]
 //! config = { scriptFile = "checks/signup.test.ts" }
 //! ```
+//!
+//! `project` is required: the file is that project's configuration. A
+//! `--project` or `FERRICHECK_PROJECT` given beside it must name the same
+//! one.
 //!
 //! A browser check's `scriptFile` is read relative to the declaration and
 //! sent as `script`. `ferricheck export` writes this file from a project, and
@@ -47,6 +51,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::output::{CONFIRMATION_EXIT, Failure, Output};
+use crate::projects::{self, ProjectArg};
 use crate::remote::{ApiFailure, Idempotency, Remote};
 
 #[derive(Debug, clap::Args)]
@@ -56,6 +61,8 @@ pub struct DeployArgs {
   file: PathBuf,
   #[command(flatten)]
   remote: Remote,
+  #[command(flatten)]
+  project: ProjectArg,
   /// Show what would change without changing it.
   #[arg(long)]
   dry_run: bool,
@@ -139,11 +146,22 @@ pub fn read(file: &Path) -> anyhow::Result<Declaration> {
     }
     resolved.push(Declared { check, script_file });
   }
-  let project = declaration
-    .get("project")
-    .and_then(Value::as_str)
-    .unwrap_or("default")
-    .to_owned();
+  let project = match declaration.get("project") {
+    Some(Value::String(project)) if !project.trim().is_empty() => project.trim().to_owned(),
+    Some(_) => anyhow::bail!("{}: project is a project's slug", file.display()),
+    None => {
+      return Err(
+        Failure::new(
+          "invalid",
+          format!(
+            "{} names no project; add project = \"<slug>\" at its top (ferricheck projects list shows them)",
+            file.display()
+          ),
+        )
+        .into(),
+      );
+    },
+  };
   let environment = match declaration.get("environment") {
     None => None,
     Some(name) => Some(name.as_str().context("environment must be a name")?.to_owned()),
@@ -176,6 +194,13 @@ pub fn load(file: &Path) -> anyhow::Result<Value> {
 
 pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   let mut body = load(&args.file)?;
+  let project = body
+    .as_object_mut()
+    .and_then(|body| body.remove("project"))
+    .and_then(|project| project.as_str().map(str::to_owned))
+    .unwrap_or_default();
+  args.project.agrees(&args.file, &project)?;
+  let path = projects::path(&project, "deploy");
   if let Some(environment) = &args.environment {
     body["environment"] = Value::String(environment.clone());
   }
@@ -185,14 +210,14 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   // what the key covers, so a rerun after the deploy went through gets its
   // answer back instead of a new plan.
   let key = args.idempotency.key();
-  let result = match args.remote.send_keyed(Method::POST, "deploy", &body, &key).await {
+  let result = match args.remote.send_keyed(Method::POST, &path, &body, &key).await {
     Err(error) if confirmation(&error).is_some() => {
       let confirmation = confirmation(&error).cloned().unwrap_or_default();
       if !args.yes {
         return Err(held(&confirmation, out).into());
       }
       body["confirmation"] = confirmation["token"].clone();
-      args.remote.send_keyed(Method::POST, "deploy", &body, &key).await?
+      args.remote.send_keyed(Method::POST, &path, &body, &key).await?
     },
     other => other?,
   };
@@ -219,8 +244,14 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   let (created, updated, deleted) = (list("created").len(), list("updated").len(), list("deleted").len());
   let verb = if args.dry_run { "would change" } else { "changed" };
   out.line(format!(
-    "{verb}: {created} created, {updated} updated, {deleted} deleted"
+    "{verb} in {project}: {created} created, {updated} updated, {deleted} deleted"
   ));
+  if out.human()
+    && let Ok(described) = args.remote.send(Method::GET, &projects::path(&project, ""), None).await
+    && let Some(url) = described["url"].as_str()
+  {
+    out.line(format!("{url}/checks"));
+  }
   Ok(result)
 }
 
@@ -287,9 +318,8 @@ fn confirm_command(args: impl Iterator<Item = String>) -> String {
 
 #[derive(Debug, clap::Args)]
 pub struct ExportArgs {
-  /// The project's slug.
-  #[arg(long, default_value = "default")]
-  project: String,
+  #[command(flatten)]
+  project: ProjectArg,
   /// The checks of this environment of the project; without it, the checks
   /// that run in none.
   #[arg(long, value_name = "NAME")]
@@ -301,8 +331,12 @@ pub struct ExportArgs {
 /// Prints the project's checks as a declaration. The control plane gives
 /// every check a key on the way out, so deploying the file changes nothing.
 pub async fn export(args: ExportArgs, out: Output) -> anyhow::Result<Value> {
-  let body = serde_json::json!({ "project": args.project, "environment": args.environment });
-  let declaration = args.remote.send(Method::POST, "export", Some(&body)).await?;
+  let project = args.project.resolve(&args.remote).await?;
+  let body = serde_json::json!({ "environment": args.environment });
+  let declaration = args
+    .remote
+    .send(Method::POST, &projects::path(&project, "export"), Some(&body))
+    .await?;
   if out.human() {
     print!("{}", to_toml(&declaration)?);
   }

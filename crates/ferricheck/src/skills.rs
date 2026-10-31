@@ -51,6 +51,15 @@ it with the CLI from a repository or CI, or with the MCP server at `/mcp`.
   token under one of the project's trust policies.
 - `ferricheck openapi` prints the HTTP API's OpenAPI document, including the full check schema.
 
+## Projects
+
+- Everything a team monitors lives in a project: checks, runs, incidents, suites, sessions, drafts, values.
+  Every project command names it with `--project <slug>`, else `FERRICHECK_PROJECT`, else `project` in the
+  working directory's `ferricheck.toml`; with none it fails and lists the projects the key reaches.
+  `ferricheck projects list` shows them. A declaration (`deploy`, `test`) must name its `project`.
+- Every MCP tool for something in a project takes `project`, a slug from `list_projects`.
+- Over HTTP, project routes are under `/api/v1/orgs/{org}/projects/{project}/...`.
+
 ## Rules every command and tool follows
 
 - Output: with `--output json` every command prints one document on stdout,
@@ -90,7 +99,7 @@ const WORKFLOWS: &str = "\
 
 ### Write a check through MCP
 
-1. `list_projects` and `list_locations` give the ids a check needs.
+1. `list_projects` gives the project's slug and `list_locations` the location ids a check needs.
 2. `test_check` runs the definition once without saving it; `wait_for_job` returns its result.
 3. `create_check` saves it, with an `idempotency_key` in case the call has to be retried; `update_check`
    changes it later.
