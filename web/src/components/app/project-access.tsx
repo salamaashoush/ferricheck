@@ -3,7 +3,7 @@ import { useState } from "react";
 import { KeyRound, Trash2, UserPlus, Users } from "lucide-react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, orgQuery, projectAccessQuery } from "#/api/queries";
+import { keys, meQuery, orgQuery, projectAccessQuery } from "#/api/queries";
 import { DataTable } from "#/components/app/data-table";
 import { DialogField, FormDialog, KEEP_OPEN } from "#/components/app/dialog";
 import { EmptyState } from "#/components/app/empty-state";
@@ -160,7 +160,11 @@ function PeopleCard({
   managing: boolean;
 }) {
   const { data: organization } = useSuspenseQuery(orgQuery(org));
+  const { data: me } = useSuspenseQuery(meQuery);
   const { change, remove } = useMembership(org, project);
+  // Nobody changes or removes their own membership here: doing so could take
+  // away the access they manage the project with.
+  const own = (row: Row) => row.kind === "person" && row.person.userId === me.user.id;
   const [adding, setAdding] = useState(false);
   const reached = access.people.filter((p) => p.role || p.membership);
   const rows: Row[] = [
@@ -252,7 +256,7 @@ function PeopleCard({
                   const membership = row.kind === "person" ? row.person.membership : row.group.membership;
                   if (!membership) return <span className="text-faint">None</span>;
                   const subject = row.kind === "person" ? row.person.name : row.group.name;
-                  if (!managing)
+                  if (!managing || own(row))
                     return <span className="text-muted-foreground">{projectRoleText(membership.role)}</span>;
                   return (
                     <InlineSelect
@@ -281,7 +285,8 @@ function PeopleCard({
                         const membership = row.kind === "person" ? row.person.membership : row.group.membership;
                         const subject = row.kind === "person" ? row.person.name : row.group.name;
                         return (
-                          membership && (
+                          membership &&
+                          !own(row) && (
                             <Button
                               variant="ghost"
                               size="icon-sm"

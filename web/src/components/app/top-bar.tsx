@@ -63,6 +63,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "#/components/ui/popover";
 import { SidebarTrigger } from "#/components/ui/sidebar";
+import { FindIconButton } from "#/components/app/command-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 import { useRights } from "#/hooks/use-rights";
 import type { ProjectAction } from "#/hooks/use-rights";
@@ -549,6 +550,7 @@ export function TopBar({ org, project, live }: { org: string; project?: Schemas[
             {live ? "Results update as they arrive." : "Waiting for the event stream; data refreshes on navigation."}
           </TooltipContent>
         </Tooltip>
+        <FindIconButton />
         <CreateMenu org={org} project={project?.slug} />
       </div>
     </header>

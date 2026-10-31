@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Schemas } from "#/api/client";
 import { AppSidebar } from "#/components/app/app-sidebar";
+import { CommandMenu, FindProvider } from "#/components/app/command-menu";
 import { ArchivedBanner } from "#/components/app/project-lifecycle";
 import { ThemeSync } from "#/components/app/theme";
 import { TopBar } from "#/components/app/top-bar";
@@ -45,23 +46,26 @@ export function AppShell({
   const live = useLiveEvents(org);
   useRememberPage(me.user.id);
   return (
-    <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "15rem" } as CSSProperties}>
-      <ThemeSync saved={me.user.preferences.theme} />
-      <CloseSheetOnNavigate />
-      <a
-        href="#main"
-        className="sr-only z-(--z-toast) rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring"
-      >
-        Skip to content
-      </a>
-      <AppSidebar me={me} org={org} project={project} />
-      <SidebarInset className="min-w-0">
-        <TopBar org={org} project={project} live={live} />
-        {project?.archivedAt && <ArchivedBanner org={org} project={project} />}
-        <div id="main" tabIndex={-1} className="flex-1 outline-none">
-          {children}
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+    <FindProvider>
+      <SidebarProvider defaultOpen={sidebarOpen} style={{ "--sidebar-width": "15rem" } as CSSProperties}>
+        <ThemeSync saved={me.user.preferences.theme} />
+        <CloseSheetOnNavigate />
+        <a
+          href="#main"
+          className="sr-only z-(--z-toast) rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-2 focus:ring-ring"
+        >
+          Skip to content
+        </a>
+        <AppSidebar me={me} org={org} project={project} />
+        <SidebarInset className="min-w-0">
+          <TopBar org={org} project={project} live={live} />
+          {project?.archivedAt && <ArchivedBanner org={org} project={project} />}
+          <div id="main" tabIndex={-1} className="flex-1 outline-none">
+            {children}
+          </div>
+        </SidebarInset>
+        <CommandMenu org={org} project={project} />
+      </SidebarProvider>
+    </FindProvider>
   );
 }

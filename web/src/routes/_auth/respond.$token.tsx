@@ -6,6 +6,7 @@ import { api, errorMessage, unwrap } from "#/api/client";
 import { meQuery, respondQuery } from "#/api/queries";
 import { AuthHeader } from "#/components/app/auth-header";
 import { EmptyState } from "#/components/app/empty-state";
+import { Hydrated } from "#/components/app/hydrated";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { StatusBadge } from "#/components/app/status";
 import { Timestamp } from "#/components/app/time";
@@ -19,11 +20,14 @@ export const Route = createFileRoute("/_auth/respond/$token")({
   head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.title ?? "Respond"} · ferricheck` }] }),
   component: Respond,
   notFoundComponent: () => (
-    <EmptyState
-      icon={LinkIcon}
-      title="This link no longer works"
-      description="It expired, or was replaced by a newer page. Open the incident in ferricheck to respond."
-    />
+    <>
+      <Hydrated />
+      <EmptyState
+        icon={LinkIcon}
+        title="This link no longer works"
+        description="It expired, or was replaced by a newer page. Open the incident in ferricheck to respond."
+      />
+    </>
   ),
 });
 

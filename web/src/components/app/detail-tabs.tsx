@@ -130,8 +130,15 @@ export function DetailTabs({
       </div>
       {/* At least a viewport tall, so switching from a long panel to a short one
           can still leave the bar stuck with the new panel at its top. Table
-          headers stick under the bar instead of the top bar alone. */}
-      <div className="min-h-[calc(100svh-6.25rem)] pt-6 [--sticky-top:6.25rem]">{children}</div>
+          headers stick under the bar instead of the top bar alone. A detail
+          page whose rail stacks below on a narrow screen sets the variable
+          to nothing, or the rail would sit a screen below a short panel. */}
+      <div
+        data-slot="detail-panel"
+        className="min-h-[var(--detail-panel-min,calc(100svh-6.25rem))] pt-6 [--sticky-top:6.25rem]"
+      >
+        {children}
+      </div>
     </>
   );
 }

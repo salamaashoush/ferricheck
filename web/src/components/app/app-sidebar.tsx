@@ -5,7 +5,7 @@ import { Fragment } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { orgQuery, projectsQuery } from "#/api/queries";
-import { CommandMenu } from "#/components/app/command-menu";
+import { FindButton } from "#/components/app/command-menu";
 import { initials, sectionIcon } from "#/components/app/nav";
 import { THEMES, useThemePreference } from "#/components/app/theme";
 import type { ThemeChoice } from "#/components/app/theme";
@@ -274,7 +274,7 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
         <SidebarGroup className="pb-1">
           <SidebarMenu>
             <SidebarMenuItem>
-              <CommandMenu org={org} project={project} />
+              <FindButton />
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>

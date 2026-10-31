@@ -316,6 +316,9 @@ declares.
   organization switcher (its mark and name; the person's organizations and
   New organization).
 - Find opens the command menu (⌘K on a Mac, Ctrl K elsewhere).
+  On a phone, where the sidebar is a closed sheet, a search button in the
+  top bar opens it too; Find's state sits above the sidebar, so closing the
+  sheet never takes an open Find with it.
 - **One list, the same at both levels**: Projects (Overview inside a
   project), then Checks, Runs, Incidents, Maintenance, Alerts; Suites,
   Sessions, AI drafts; Variables, Tunnels, Locations; Status pages,

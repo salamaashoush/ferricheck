@@ -125,6 +125,12 @@ test("a project admin changes its default access and adds someone", async ({ pag
   const ben = people.getByRole("row", { name: /Ben Example/ });
   await expect(ben.getByText("Member here")).toBeVisible();
   await expect(ben.getByRole("combobox", { name: "Membership of Ben Example" })).toHaveText(/Viewer/);
+  await expect(ben.getByRole("button", { name: "Remove Ben Example's membership" })).toBeVisible();
+  // Nobody removes or changes their own membership: it is the access they manage the project with.
+  const ada = people.getByRole("row", { name: /Ada Example/ });
+  await expect(ada.getByText("Admin").first()).toBeVisible();
+  await expect(ada.getByRole("button", { name: /Remove/ })).toHaveCount(0);
+  await expect(ada.getByRole("combobox")).toHaveCount(0);
 
   await open(member.page, `/${org}/${storefront.slug}/settings/access`);
   await expect(member.page.getByRole("heading", { level: 1, name: "Access" })).toBeVisible();

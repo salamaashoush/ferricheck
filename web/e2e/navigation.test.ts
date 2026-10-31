@@ -575,6 +575,24 @@ test("on a phone the sheet closes after a choice, and the top bar names the proj
   await expect(trail.locator('[aria-current="page"]')).toBeVisible();
 });
 
+test("on a phone Find opens from the top bar and from the sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const org = await signUp(page, "Phone find");
+  await open(page, `/${org}/web`);
+  await page.getByRole("banner").getByRole("button", { name: "Find", exact: true }).click();
+  const find = page.getByRole("dialog").filter({ has: page.getByPlaceholder(/^Find a check/) });
+  await expect(find).toBeVisible();
+  await find.getByPlaceholder(/^Find a check/).fill("Incidents");
+  await find.getByRole("option", { name: "Incidents" }).first().click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/web/incidents(\\?|$)`));
+  await expect(find).toBeHidden();
+
+  await page.getByRole("banner").getByRole("button", { name: "Toggle Sidebar" }).click();
+  const sheet = page.getByRole("dialog", { name: "Sidebar" });
+  await sheet.getByRole("button", { name: /^Find/ }).click();
+  await expect(find).toBeVisible();
+});
+
 test("rights: a viewer's Find lists no setting they may not read", async ({ page, browser, baseURL }) => {
   const org = await signUp(page, "Rights");
   const viewer = await invited(page, browser, baseURL, org, "viewer");

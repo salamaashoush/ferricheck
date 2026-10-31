@@ -102,7 +102,11 @@ export function Section({
 
 /** Detail pages: the story in the main column, the object's metadata in a rail at `lg`. */
 export function DetailLayout({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_300px]">{children}</div>;
+  return (
+    <div className="grid grid-cols-1 gap-x-10 gap-y-8 max-lg:[--detail-panel-min:0px] lg:grid-cols-[minmax(0,1fr)_300px]">
+      {children}
+    </div>
+  );
 }
 
 export function DetailMain({ children }: { children: ReactNode }) {

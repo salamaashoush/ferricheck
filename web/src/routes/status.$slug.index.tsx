@@ -5,6 +5,7 @@ import { z } from "zod";
 import { publicStatusQuery } from "#/api/queries";
 import { UptimeBars } from "#/components/app/charts";
 import { EmptyState } from "#/components/app/empty-state";
+import { Hydrated } from "#/components/app/hydrated";
 import { Panel } from "#/components/app/page";
 import { PastReport, PublicFrame, ReportCard, StatusBanner } from "#/components/app/public-status";
 import { StatusDot, TEXT, statusLabel, toneOf } from "#/components/app/status";
@@ -36,6 +37,7 @@ export const Route = createFileRoute("/status/$slug/")({
   component: PublicStatus,
   notFoundComponent: () => (
     <div className="mx-auto flex min-h-svh max-w-[720px] items-center px-4">
+      <Hydrated />
       <EmptyState
         icon={SearchX}
         title="This status page does not exist"

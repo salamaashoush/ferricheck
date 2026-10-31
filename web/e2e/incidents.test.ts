@@ -520,3 +520,28 @@ test("a maintenance window is announced on a status page, shown scheduled, and s
     await expect(page.getByRole("article", { name: "Database upgrade" })).toHaveCount(0, { timeout: 1000 });
   }).toPass();
 });
+
+test("on a phone an incident's details follow its panel, with no screen of space between", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const org = await signUp(page, "Rail");
+  const incident = await send(page, "post", `/api/v1/orgs/${org}/projects/web/incidents`, {
+    title: "Checkout slow for some shoppers",
+    severity: "major",
+  });
+  await open(page, `/${org}/web/incidents/${incident.id}`);
+  const rail = page.getByRole("complementary", { name: "Details" });
+  await expect(rail).toBeVisible();
+  // The tab panel ends where its content does, so the rail stacked under it
+  // follows at once rather than a screen further down.
+  const gap = await page.locator("[data-slot=detail-panel]").evaluate((panel: Element) => {
+    const content = panel.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+    return panel.getBoundingClientRect().bottom - content;
+  });
+  expect(gap).toBeLessThan(100);
+});
+
+test("an unknown status page says so and is ready to use", async ({ page }) => {
+  const response = await open(page, "/status/no-such-page");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByText("This status page does not exist")).toBeVisible();
+});

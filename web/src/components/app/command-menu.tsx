@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { BellRing, Bot, CalendarDays, CircleAlert, FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
 import {
@@ -26,6 +27,7 @@ import {
   CommandItem,
   CommandList,
 } from "#/components/ui/command";
+import { Button } from "#/components/ui/button";
 import { Kbd } from "#/components/ui/kbd";
 import { SidebarMenuButton } from "#/components/ui/sidebar";
 import { useGateRights } from "#/hooks/use-rights";
@@ -38,6 +40,47 @@ function useShortcut() {
   return mac ? "⌘K" : "Ctrl K";
 }
 
+type FindState = { open: boolean; setOpen: (open: boolean | ((open: boolean) => boolean)) => void };
+
+const FindContext = createContext<FindState>({ open: false, setOpen: () => {} });
+
+/**
+ * Whether Find is open, held above the sidebar: on a phone the sidebar is a
+ * sheet that unmounts as it closes, which would take an open Find with it.
+ */
+export function FindProvider({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <FindContext value={{ open, setOpen }}>{children}</FindContext>;
+}
+
+/** The sidebar's way into Find, with its shortcut. */
+export function FindButton() {
+  const { setOpen } = useContext(FindContext);
+  const shortcut = useShortcut();
+  return (
+    <SidebarMenuButton
+      variant="outline"
+      tooltip={`Find (${shortcut})`}
+      className="h-9 text-muted-foreground"
+      onClick={() => setOpen(true)}
+    >
+      <Search />
+      <span className="flex-1">Find…</span>
+      <Kbd className="group-data-[collapsible=icon]:hidden max-md:hidden">{shortcut}</Kbd>
+    </SidebarMenuButton>
+  );
+}
+
+/** The top bar's way into Find on a phone, where the sidebar is closed. */
+export function FindIconButton() {
+  const { setOpen } = useContext(FindContext);
+  return (
+    <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Find" onClick={() => setOpen(true)}>
+      <Search />
+    </Button>
+  );
+}
+
 /**
  * Find (⌘K or Ctrl K): the checks of the level the page is at, the
  * projects (an archived one only when searched for), Connect an agent,
@@ -47,10 +90,9 @@ function useShortcut() {
  * load only once Find opens.
  */
 export function CommandMenu({ org, project }: { org: string; project?: Schemas["Project"] }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useContext(FindContext);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
-  const shortcut = useShortcut();
   const connectAgent = useConnectAgent();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: organization } = useSuspenseQuery(orgQuery(org));
@@ -74,7 +116,7 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [setOpen]);
   const go = (to: string, search?: Record<string, unknown>) => {
     setOpen(false);
     void navigate({ to, search });
@@ -88,16 +130,6 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const names = new Map(projects.map((p) => [p.slug, p.name]));
   return (
     <>
-      <SidebarMenuButton
-        variant="outline"
-        tooltip={`Find (${shortcut})`}
-        className="h-9 text-muted-foreground"
-        onClick={() => setOpen(true)}
-      >
-        <Search />
-        <span className="flex-1">Find…</span>
-        <Kbd className="group-data-[collapsible=icon]:hidden max-md:hidden">{shortcut}</Kbd>
-      </SidebarMenuButton>
       <CommandDialog
         open={open}
         onOpenChange={(next) => {

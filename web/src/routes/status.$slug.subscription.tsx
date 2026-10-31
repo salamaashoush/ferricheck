@@ -6,6 +6,7 @@ import { z } from "zod";
 import { api, unwrap } from "#/api/client";
 import { subscriptionQuery } from "#/api/queries";
 import { EmptyState } from "#/components/app/empty-state";
+import { Hydrated } from "#/components/app/hydrated";
 import { InlineAlert } from "#/components/app/inline-alert";
 import { PublicFrame } from "#/components/app/public-status";
 import { useAction } from "#/hooks/use-action";
@@ -26,6 +27,7 @@ export const Route = createFileRoute("/status/$slug/subscription")({
 function Gone() {
   return (
     <div className="mx-auto flex min-h-svh max-w-[720px] items-center px-4">
+      <Hydrated />
       <EmptyState
         icon={SearchX}
         title="No subscription here"
