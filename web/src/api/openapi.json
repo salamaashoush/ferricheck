@@ -4680,7 +4680,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Window"
+                    "$ref": "#/components/schemas/MaintenanceWindow"
                   }
                 }
               }
@@ -4718,7 +4718,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Window"
+                  "$ref": "#/components/schemas/MaintenanceWindow"
                 }
               }
             }
@@ -4756,7 +4756,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Window"
+                  "$ref": "#/components/schemas/MaintenanceWindow"
                 }
               }
             }
@@ -4802,7 +4802,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Window"
+                  "$ref": "#/components/schemas/MaintenanceWindow"
                 }
               }
             }
@@ -9256,7 +9256,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Window"
+                    "$ref": "#/components/schemas/MaintenanceWindow"
                   }
                 }
               }
@@ -9303,7 +9303,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Window"
+                  "$ref": "#/components/schemas/MaintenanceWindow"
                 }
               }
             }
@@ -9350,7 +9350,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Window"
+                  "$ref": "#/components/schemas/MaintenanceWindow"
                 }
               }
             }
@@ -9404,7 +9404,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Window"
+                  "$ref": "#/components/schemas/MaintenanceWindow"
                 }
               }
             }
@@ -28353,6 +28353,88 @@
           }
         }
       },
+      "MaintenanceWindow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "startsAt",
+          "endsAt",
+          "everyCheck",
+          "checkIds",
+          "tags",
+          "recurrence",
+          "timezone",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
+          },
+          "projectSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The first occurrence."
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "everyCheck": {
+            "type": "boolean",
+            "description": "Covers every check it reaches, ignoring `checkIds` and `tags`."
+          },
+          "checkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Covers every check carrying any of these."
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA name; recurring windows repeat at the same local time in it."
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of a window a deploy file declares: the next deploy replaces\nit, or removes it once the file no longer does."
+          }
+        }
+      },
       "Manifest": {
         "type": "object",
         "description": "A file tree by content: every path a run needs and the blob it holds.",
@@ -43273,88 +43355,6 @@
           },
           "email": {
             "type": "string"
-          }
-        }
-      },
-      "Window": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "startsAt",
-          "endsAt",
-          "everyCheck",
-          "checkIds",
-          "tags",
-          "recurrence",
-          "timezone",
-          "active"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The project whose checks it covers; `null` for the organization's,\nwhich cover every project's."
-          },
-          "projectSlug": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "startsAt": {
-            "type": "string",
-            "format": "date-time",
-            "description": "The first occurrence."
-          },
-          "endsAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "everyCheck": {
-            "type": "boolean",
-            "description": "Covers every check it reaches, ignoring `checkIds` and `tags`."
-          },
-          "checkIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Covers every check carrying any of these."
-          },
-          "recurrence": {
-            "$ref": "#/components/schemas/Recurrence"
-          },
-          "timezone": {
-            "type": "string",
-            "description": "IANA name; recurring windows repeat at the same local time in it."
-          },
-          "active": {
-            "type": "boolean"
-          },
-          "key": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The key of a window a deploy file declares: the next deploy replaces\nit, or removes it once the file no longer does."
           }
         }
       },

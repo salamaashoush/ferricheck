@@ -4218,7 +4218,7 @@ impl Mcp {
 
   #[tool(
     description = "A project's maintenance windows, then the organization's (projectId null), which silence every project and change only on the organization's page. During one, checks run and record but alert nobody.",
-    output_schema = output_items("Window"),
+    output_schema = output_items("MaintenanceWindow"),
     annotations(read_only_hint = true, open_world_hint = false)
   )]
   async fn list_maintenance_windows(
@@ -4240,7 +4240,7 @@ impl Mcp {
 
   #[tool(
     description = "Schedule a maintenance window in a project, once or repeating daily or weekly, over every check in it, its checks with some tags, or the checks named. Needs a project admin.",
-    output_schema = output("Window"),
+    output_schema = output("MaintenanceWindow"),
     annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
   )]
   async fn create_maintenance_window(
@@ -4266,7 +4266,7 @@ impl Mcp {
 
   #[tool(
     description = "Replace one of a project's maintenance windows.",
-    output_schema = output("Window"),
+    output_schema = output("MaintenanceWindow"),
     annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
   )]
   async fn update_maintenance_window(

@@ -60,7 +60,7 @@ export function newWindow(timezone: string, now = Date.now()): WindowValues {
   };
 }
 
-export function fromWindow(window: Schemas["Window"]): WindowValues {
+export function fromWindow(window: Schemas["MaintenanceWindow"]): WindowValues {
   return {
     name: window.name,
     startsAt: toZonedInput(window.startsAt, window.timezone),
@@ -108,7 +108,7 @@ const weekday = (local: string) =>
 const clockOf = (local: string) => local.slice(11, 16);
 
 /** When a window applies, in its own time zone: "Daily, 02:00 to 04:00 Europe/Berlin". */
-export function describeWhen(window: Schemas["Window"]): string {
+export function describeWhen(window: Schemas["MaintenanceWindow"]): string {
   const start = toZonedInput(window.startsAt, window.timezone);
   const end = toZonedInput(window.endsAt, window.timezone);
   if (window.recurrence === "daily") return `Daily, ${clockOf(start)} to ${clockOf(end)} ${window.timezone}`;
@@ -122,7 +122,7 @@ export function describeWhen(window: Schemas["Window"]): string {
   return `${format.format(new Date(window.startsAt))} to ${format.format(new Date(window.endsAt))} ${window.timezone}`;
 }
 
-export function WindowStatus({ window }: { window: Schemas["Window"] }) {
+export function WindowStatus({ window }: { window: Schemas["MaintenanceWindow"] }) {
   if (window.active) return <StatusBadge status="active" label="Active" />;
   if (window.recurrence === "none" && new Date(window.endsAt) < new Date())
     return <StatusBadge status="none" label="Ended" />;
@@ -130,7 +130,7 @@ export function WindowStatus({ window }: { window: Schemas["Window"] }) {
 }
 
 /** Which checks a window covers, in a few words. */
-export function describeScope(window: Schemas["Window"], checkName: (id: string) => string): string {
+export function describeScope(window: Schemas["MaintenanceWindow"], checkName: (id: string) => string): string {
   if (window.tags.length === 0 && window.checkIds.length === 0) return "Every check";
   const parts = [];
   if (window.tags.length) parts.push(`Tagged ${window.tags.join(", ")}`);
@@ -393,8 +393,8 @@ export function MaintenanceForm({
   /** The project whose window this is; null for an organization-wide one, which picks checks by tag. */
   project: string | null;
   initial: WindowValues;
-  window?: Schemas["Window"];
-  onSaved: (saved: Schemas["Window"]) => void;
+  window?: Schemas["MaintenanceWindow"];
+  onSaved: (saved: Schemas["MaintenanceWindow"]) => void;
   onCancel?: () => void;
 }) {
   const queryClient = useQueryClient();

@@ -26,7 +26,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { duration } from "#/lib/format";
 
-type Window = Schemas["Window"];
+type Window = Schemas["MaintenanceWindow"];
 
 /** Where a window is edited: its project's pages, or the organization's for an organization-wide one. */
 function windowLink(org: string, window: Window) {

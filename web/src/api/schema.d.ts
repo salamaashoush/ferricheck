@@ -9221,6 +9221,39 @@ export interface components {
             email: string;
             password: string;
         };
+        MaintenanceWindow: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The project whose checks it covers; `null` for the organization's,
+             *     which cover every project's.
+             */
+            projectId?: string | null;
+            projectSlug?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description The first occurrence.
+             */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description Covers every check it reaches, ignoring `checkIds` and `tags`. */
+            everyCheck: boolean;
+            checkIds: string[];
+            /** @description Covers every check carrying any of these. */
+            tags: string[];
+            recurrence: components["schemas"]["Recurrence"];
+            /** @description IANA name; recurring windows repeat at the same local time in it. */
+            timezone: string;
+            active: boolean;
+            /**
+             * @description The key of a window a deploy file declares: the next deploy replaces
+             *     it, or removes it once the file no longer does.
+             */
+            key?: string | null;
+        };
         /** @description A file tree by content: every path a run needs and the blob it holds. */
         Manifest: {
             files: components["schemas"]["ManifestFile"][];
@@ -14622,39 +14655,6 @@ export interface components {
             name: string;
             email: string;
         };
-        Window: {
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: uuid
-             * @description The project whose checks it covers; `null` for the organization's,
-             *     which cover every project's.
-             */
-            projectId?: string | null;
-            projectSlug?: string | null;
-            name: string;
-            /**
-             * Format: date-time
-             * @description The first occurrence.
-             */
-            startsAt: string;
-            /** Format: date-time */
-            endsAt: string;
-            /** @description Covers every check it reaches, ignoring `checkIds` and `tags`. */
-            everyCheck: boolean;
-            checkIds: string[];
-            /** @description Covers every check carrying any of these. */
-            tags: string[];
-            recurrence: components["schemas"]["Recurrence"];
-            /** @description IANA name; recurring windows repeat at the same local time in it. */
-            timezone: string;
-            active: boolean;
-            /**
-             * @description The key of a window a deploy file declares: the next deploy replaces
-             *     it, or removes it once the file no longer does.
-             */
-            key?: string | null;
-        };
         WindowInput: {
             name: string;
             /** Format: date-time */
@@ -17742,7 +17742,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"][];
+                    "application/json": components["schemas"]["MaintenanceWindow"][];
                 };
             };
         };
@@ -17767,7 +17767,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"];
+                    "application/json": components["schemas"]["MaintenanceWindow"];
                 };
             };
         };
@@ -17789,7 +17789,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"];
+                    "application/json": components["schemas"]["MaintenanceWindow"];
                 };
             };
         };
@@ -17815,7 +17815,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"];
+                    "application/json": components["schemas"]["MaintenanceWindow"];
                 };
             };
         };
@@ -20039,7 +20039,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"][];
+                    "application/json": components["schemas"]["MaintenanceWindow"][];
                 };
             };
         };
@@ -20065,7 +20065,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"];
+                    "application/json": components["schemas"]["MaintenanceWindow"];
                 };
             };
         };
@@ -20088,7 +20088,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"];
+                    "application/json": components["schemas"]["MaintenanceWindow"];
                 };
             };
         };
@@ -20115,7 +20115,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Window"];
+                    "application/json": components["schemas"]["MaintenanceWindow"];
                 };
             };
         };

@@ -47,7 +47,7 @@ impl Recurrence {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Window {
+pub struct MaintenanceWindow {
   pub id: Uuid,
   /// The project whose checks it covers; `null` for the organization's,
   /// which cover every project's.
@@ -79,10 +79,10 @@ pub(crate) async fn windows(
   org: Uuid,
   project: Option<Uuid>,
   id: Option<Uuid>,
-) -> ApiResult<Vec<Window>> {
+) -> ApiResult<Vec<MaintenanceWindow>> {
   Ok(
     sqlx::query_as!(
-      Window,
+      MaintenanceWindow,
       r#"SELECT w.id, w.project_id, p.slug AS "project_slug?", w.name, w.starts_at, w.ends_at, w.every_check,
                 maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone,
                 maintenance_active(w, now()) AS "active!", w.key
@@ -104,16 +104,16 @@ pub(crate) async fn windows(
 /// windows of every project the caller reaches, or of those `project`
 /// names.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path), ProjectFacet),
-  responses((status = 200, body = Vec<Window>)))]
+  responses((status = 200, body = Vec<MaintenanceWindow>)))]
 async fn list(
   State(state): State<AppState>,
   access: OrgAccess,
   axum_extra::extract::Query(facet): axum_extra::extract::Query<ProjectFacet>,
-) -> ApiResult<Json<Vec<Window>>> {
+) -> ApiResult<Json<Vec<MaintenanceWindow>>> {
   let within = Within::reached(&state, &access, &facet.project).await?;
   Ok(Json(
     sqlx::query_as!(
-      Window,
+      MaintenanceWindow,
       r#"SELECT w.id, w.project_id, p.slug AS "project_slug?", w.name, w.starts_at, w.ends_at, w.every_check,
                 maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone,
                 maintenance_active(w, now()) AS "active!", w.key
@@ -133,15 +133,15 @@ async fn list(
 
 /// The project's windows, then the organization's, which cover it too.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
-  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<Window>)))]
-async fn list_project(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<Window>>> {
+  params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, body = Vec<MaintenanceWindow>)))]
+async fn list_project(State(state): State<AppState>, access: ProjectAccess) -> ApiResult<Json<Vec<MaintenanceWindow>>> {
   Ok(Json(
     windows(&state, access.org_id, Some(access.project_id), None).await?,
   ))
 }
 
 /// One of the owner's own windows.
-async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Window> {
+async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<MaintenanceWindow> {
   windows(state, owner.org().org_id, owner.project(), Some(id))
     .await?
     .pop()
@@ -150,24 +150,24 @@ async fn own(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<Window> 
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Window)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = MaintenanceWindow)))]
 async fn get_window(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<Window>> {
+) -> ApiResult<Json<MaintenanceWindow>> {
   let id = path.1;
   Ok(Json(own(&state, Owner::Org(&access), id).await?))
 }
 
 /// One of the project's windows.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
-  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Window)))]
+  params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = MaintenanceWindow)))]
 async fn get_project_window(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
-) -> ApiResult<Json<Window>> {
+) -> ApiResult<Json<MaintenanceWindow>> {
   let id = path.2;
   Ok(Json(own(&state, Owner::Project(&access), id).await?))
 }
@@ -272,28 +272,32 @@ async fn set_checks(
 }
 
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/maintenance", tag = "maintenance", params(("org" = String, Path)),
-  request_body = WindowInput, responses((status = 201, body = Window)))]
+  request_body = WindowInput, responses((status = 201, body = MaintenanceWindow)))]
 async fn create(
   State(state): State<AppState>,
   access: OrgAccess,
   Json(input): Json<WindowInput>,
-) -> ApiResult<(StatusCode, Json<Window>)> {
+) -> ApiResult<(StatusCode, Json<MaintenanceWindow>)> {
   create_at(&state, Owner::Org(&access), input).await
 }
 
 /// A window of the project, covering the project's checks it names.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/maintenance", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path)), request_body = WindowInput,
-  responses((status = 201, body = Window)))]
+  responses((status = 201, body = MaintenanceWindow)))]
 async fn create_project(
   State(state): State<AppState>,
   access: ProjectAccess,
   Json(input): Json<WindowInput>,
-) -> ApiResult<(StatusCode, Json<Window>)> {
+) -> ApiResult<(StatusCode, Json<MaintenanceWindow>)> {
   create_at(&state, Owner::Project(&access), input).await
 }
 
-async fn create_at(state: &AppState, owner: Owner<'_>, input: WindowInput) -> ApiResult<(StatusCode, Json<Window>)> {
+async fn create_at(
+  state: &AppState,
+  owner: Owner<'_>,
+  input: WindowInput,
+) -> ApiResult<(StatusCode, Json<MaintenanceWindow>)> {
   owner.manage()?;
   let valid = check_window(state, owner, &input).await?;
   let mut tx = state.db.begin().await?;
@@ -369,31 +373,36 @@ pub(crate) async fn replace(
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = WindowInput, responses((status = 200, body = Window)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = WindowInput, responses((status = 200, body = MaintenanceWindow)))]
 async fn update(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
   Json(input): Json<WindowInput>,
-) -> ApiResult<Json<Window>> {
+) -> ApiResult<Json<MaintenanceWindow>> {
   let id = path.1;
   update_at(&state, Owner::Org(&access), id, input).await
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/projects/{project}/maintenance/{id}", tag = "maintenance",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path)), request_body = WindowInput,
-  responses((status = 200, body = Window)))]
+  responses((status = 200, body = MaintenanceWindow)))]
 async fn update_project(
   State(state): State<AppState>,
   access: ProjectAccess,
   Path(path): Path<(String, String, Uuid)>,
   Json(input): Json<WindowInput>,
-) -> ApiResult<Json<Window>> {
+) -> ApiResult<Json<MaintenanceWindow>> {
   let id = path.2;
   update_at(&state, Owner::Project(&access), id, input).await
 }
 
-async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: WindowInput) -> ApiResult<Json<Window>> {
+async fn update_at(
+  state: &AppState,
+  owner: Owner<'_>,
+  id: Uuid,
+  input: WindowInput,
+) -> ApiResult<Json<MaintenanceWindow>> {
   owner.manage()?;
   let valid = check_window(state, owner, &input).await?;
   let mut tx = state.db.begin().await?;

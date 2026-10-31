@@ -25,7 +25,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, utoipa::ToSchema)]
-pub enum Window {
+pub enum StatsWindow {
   #[serde(rename = "24h")]
   #[default]
   Day,
@@ -37,7 +37,7 @@ pub enum Window {
   Quarter,
 }
 
-impl Window {
+impl StatsWindow {
   const fn span(self) -> Duration {
     match self {
       Self::Day => Duration::hours(24),
@@ -62,7 +62,7 @@ pub struct WindowQuery {
   /// `24h`, `7d`, `30d` or `90d`.
   #[serde(default)]
   #[param(value_type = Option<String>)]
-  pub window: Window,
+  pub window: StatsWindow,
 }
 
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]

@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 import { Textarea } from "#/components/ui/textarea";
 import { when } from "#/lib/format";
 
-type Window = Schemas["Window"];
+type Window = Schemas["MaintenanceWindow"];
 
 /** "Nov 2, 2026, 2:00 AM to 3:00 AM": when a window's first occurrence runs. */
 export const windowSpan = (window: { startsAt: string; endsAt: string }) =>
