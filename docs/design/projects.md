@@ -162,17 +162,24 @@ with Settings current (DESIGN.md, Settings page):
 - **Access**: the cards below.
 - **Audit log**: the organization's log, its entries about this project,
   for the project's admins, with an export of its own.
-- **Environments**: each environment and its values.
-- **Variables and secrets**: the project's values, then the organization's
-  shared values read-only, "Overridden here" on a name the project sets.
-- **Browser files** and **CI** (trust policies).
-- **Alert routes**: the project's alert routes (every check, its checks with a
-  tag, or one check), changed by its admins, then "From Acme": the
-  organization's routes, which cover every project, read-only and linked to
-  organization settings. A route a deploy file declares says "Managed by
-  deploy".
+- **CI** (trust policies).
 
-Locations and Tunnels are sections of the project, not settings. Its
+What the project works with day to day is in the sidebar, not its
+settings (DESIGN.md, Section page):
+
+- **Alerts**: Routes, the project's alert routes (every check, its checks
+  with a tag, or one check), changed by its admins, then "From Acme": the
+  organization's routes, which cover every project, read-only and linked to
+  the organization's Alerts. A route a deploy file declares says "Managed
+  by deploy". Channels and Escalation policies are the organization's,
+  read-only here.
+- **Variables**: Variables and Secrets, the project's values (each for
+  every environment or one) then the organization's shared values
+  read-only, "Overridden here" on a name the project sets; Environments;
+  Files (storage states and HAR archives).
+- **Usage**: the project's share of the organization's usage this month.
+
+Locations and Tunnels are sections of the project too, not settings. Its
 Locations lists, read-only, the private locations that run the project's
 work and the shared ones, each linked to its page, a limited one saying
 whether it was chosen for this project alone or with others.
@@ -296,7 +303,7 @@ Routes
 | From Acme                                                          |
 | Operations                       Every project's checks  Opened    |
 |--------------------------------------------------------------------|
-| Read-only here. Change them in organization settings.              |
+| Read-only here. Change them in Acme's Alerts.                      |
 +--------------------------------------------------------------------+
 ```
 

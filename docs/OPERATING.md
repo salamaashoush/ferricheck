@@ -764,10 +764,11 @@ result; a variable is shown in the app and API and in results as it is, so
 use variables for base URLs, account names and feature flags, and secrets
 for anything that grants access.
 
-Both can be defined for the whole organization (organization settings,
-Shared variables or Shared secrets), for a project (its settings, Variables
-and secrets), or for one of the project's environments (its settings,
-Environments). An environment such as `staging`
+Both can be defined for the whole organization (Variables at organization
+level, its Variables and Secrets tabs), for a project (the project's
+Variables), or for one of the project's environments (the same tabs with
+an environment chosen; Environments lists them). An environment such as
+`staging`
 holds its own values over the project's, and a check targets one
 environment or none; a check can also carry variable values of its own.
 A check reads each name from its own values first, then its environment,
@@ -783,6 +784,8 @@ deleted; move or delete those checks first.
 The API is `/api/v1/orgs/{org}/variables` and `/environments` beside
 `/secrets` (each with an optional `projectId` and `environmentId`), and
 the MCP tools `list_variables`, `set_variable` and `list_environments`.
+`GET /api/v1/orgs/{org}/environments` and `/browser-files` list every
+reached project's, paged and narrowed by `?project=`.
 
 ## Monitoring as code
 
@@ -1708,8 +1711,10 @@ The provider's documentation for its claims: GitHub
 
 ## Usage and metering
 
-Organization settings, Usage and billing, shows this month's metered work beside the plan's limits
-(`GET /api/v1/orgs/{org}/usage/metered?from=YYYY-MM-DD&to=YYYY-MM-DD`):
+Usage, in the sidebar, shows this month's metered work and each project's
+share (`GET /api/v1/orgs/{org}/usage/metered?from=YYYY-MM-DD&to=YYYY-MM-DD`
+and `/usage/projects`; inside a project, `.../projects/{project}/usage`);
+Settings, Billing shows the plan and its limits:
 
 - Worker time on ferricheck's locations, by kind of work and browser: from
   the moment a runner started a job to its end. When a runner is lost and

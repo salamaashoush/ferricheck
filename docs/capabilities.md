@@ -99,8 +99,8 @@ user agent and the proxy may name secrets as `{{NAME}}`.
 | Replay responses from a HAR archive | Starting state, Replay recorded responses | `config.context.har` | `context.routeFromHAR()` in the spec | all | same test |
 | Record a run's traffic as a HAR archive | Evidence, Keep a HAR archive | `config.capture.har` | `routeFromHAR(path, { update: true })` | all | same test |
 
-Storage states and HAR archives are project files: Browser files in the
-project's settings, or `POST /api/v1/orgs/{org}/projects/{project}/browser-files`
+Storage states and HAR archives are project files: Variables, Files in the
+project, or `POST /api/v1/orgs/{org}/projects/{project}/browser-files`
 with the file's content. They are sealed under `FERRICHECK_SECRET_KEY` like secrets, shown
 only by what they hold (cookies, origins, hosts, responses), and opened into
 the job of a check that names them and nothing else; every cookie and local
@@ -212,8 +212,8 @@ seconds.
 
 | Capability | Where it is set | API | Test |
 |---|---|---|---|
-| A project's alert routes, beside the organization's it inherits | Project settings, Routes; `[[alerts.route]]` in a deploy file; `ferricheck routes`; the MCP tools `list_alert_routes`, `create_alert_route`, `update_alert_route`, `delete_alert_route` | `.../projects/{project}/alert-routes` | `inheritance.rs` `an_incident_notifies_its_projects_routes_and_the_organizations`, `project_admins_edit_their_projects_routes_and_windows_only`, `web/e2e/inheritance.test.ts` |
-| Routes for every project | Organization settings, Alerts, Routes | `/orgs/{org}/alert-routes` | same tests |
+| A project's alert routes, beside the organization's it inherits | The project's Alerts, Routes; `[[alerts.route]]` in a deploy file; `ferricheck routes`; the MCP tools `list_alert_routes`, `create_alert_route`, `update_alert_route`, `delete_alert_route` | `.../projects/{project}/alert-routes` | `inheritance.rs` `an_incident_notifies_its_projects_routes_and_the_organizations`, `project_admins_edit_their_projects_routes_and_windows_only`, `web/e2e/inheritance.test.ts` |
+| Routes for every project, and every reached project's | Alerts, Routes, at organization level | `/orgs/{org}/alert-routes` (`?project=`) | same tests, `sections.rs` `sections_list_the_projects_the_caller_reaches` |
 | A project's maintenance windows, beside the organization's | Project, Maintenance; `[[maintenance]]` in a deploy file; `ferricheck maintenance`; the MCP tools `list_maintenance_windows` and the rest | `.../projects/{project}/maintenance` | `inheritance.rs` `an_organization_window_silences_every_project_and_a_projects_only_its_own`, `web/e2e/inheritance.test.ts` |
 | Routes and windows as code, idempotent and exported | `ferricheck deploy`, `ferricheck export` | `.../deploy`, `.../export` | `inheritance.rs` `deploying_routes_and_windows_is_idempotent_and_prunes`, `crates/ferricheck/src/deploy.rs` `routes_and_windows_read_back_as_they_were` |
 | The incidents inbox across projects | All incidents, Project facet; `ferricheck incidents list`; the MCP tool `list_org_incidents` | `GET /orgs/{org}/incidents?project=` | `inheritance.rs` `the_inbox_lists_the_projects_each_person_reaches`, `web/e2e/inheritance.test.ts` |

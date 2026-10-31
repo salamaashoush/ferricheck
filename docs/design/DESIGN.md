@@ -274,17 +274,20 @@ Organization level ("All projects")          Inside a project
 |  Runs        |  Status  Name   Project  …     |  Runs        |
 |  Incidents 4 |                                |  Incidents 2 |
 |  Maintenance |                                |  Maintenance |
+|  Alerts      |                                |  Alerts      |
 |  ----------  |                                |  ----------  |
 |  Suites      |                                |  Suites      |
 |  Sessions    |                                |  Sessions    |
 |  AI drafts   |                                |  AI drafts   |
 |  ----------  |                                |  ----------  |
+|  Variables   |                                |  Variables   |
 |  Tunnels     |                                |  Tunnels     |
 |  Locations   |                                |  Locations   |
 |  ----------  |                                |  ----------  |
 |  Status pages|                                |  Status pages|
 |  Reports     |                                |  Reports     |
 |              |                                |              |
+|  Usage       |                                |  Usage       |
 |  Settings    |                                |  Settings    |
 |--------------|                                |--------------|
 | (SA) Name <> |                                | (SA) Name <> |
@@ -292,8 +295,9 @@ Organization level ("All projects")          Inside a project
 ```
 
 Everything below reads one declaration, `web/src/lib/navigation.ts`: the
-sidebar's entries, each settings menu, the gate (right) each needs,
-`switchedPath` and the window title. It imports nothing, so the end-to-end
+sidebar's entries and the routed tabs of a section page, each settings
+menu, the gate (right) each needs, Find, `switchedPath` and the window
+title. It imports nothing, so the end-to-end
 specs (`web/e2e/navigation.test.ts`) load it too and cover every entry it
 declares.
 
@@ -305,16 +309,18 @@ declares.
   New organization).
 - Find opens the command menu (⌘K on a Mac, Ctrl K elsewhere).
 - **One list, the same at both levels**: Projects (Overview inside a
-  project), then Checks, Runs, Incidents, Maintenance; Suites, Sessions, AI
-  drafts; Tunnels, Locations; Status pages, Reports. Groups are quiet
+  project), then Checks, Runs, Incidents, Maintenance, Alerts; Suites,
+  Sessions, AI drafts; Variables, Tunnels, Locations; Status pages,
+  Reports. What people work with day to day is here; Settings holds only
+  how the organization or project is configured. Groups are quiet
   separators, never labels: nothing in the sidebar is named after the
   project or the organization, which the top bar names. Every entry keeps
   its place and label at both levels; only the first switches. At
   organization level each shows every project the person reaches; inside a
   project, that project's.
-- Settings sits at the foot: organization settings at organization level,
-  project settings inside a project. It is one entry, current on every
-  settings page. The sidebar never changes shape; settings never replace
+- Usage, then Settings, sit at the foot: the organization's usage and
+  settings at organization level, the project's inside a project.
+  Settings is one entry, current on every settings page. The sidebar never changes shape; settings never replace
   it, and there is no Back row.
 - The current entry is the section the deepest loaded route declares in
   `staticData.section`, never a URL prefix: a check's tabs, a run, a
@@ -324,10 +330,12 @@ declares.
   declaration). The Incidents count shows only when non-zero, in
   `bad-foreground`, with its meaning for screen readers: the project's open
   incidents inside one, every reached project's at organization level.
-- Items are 32px, `rounded-md`, `muted-foreground` at rest, `accent` fill
-  with `foreground` and 500 weight when current. Both levels fit at
-  1280x720 without the list scrolling (`navigation.test.ts` measures it). A
-  new entry must keep that or replace one.
+- Items are 32px, `rounded-md`, touching with no gap between them, and
+  the separators have 2px above and below; `muted-foreground` at rest,
+  `accent` fill with `foreground` and 500 weight when current. Both levels
+  fit at 1280x720 without the list scrolling (`navigation.test.ts`
+  measures it), with 4px to spare. A new entry must keep that or replace
+  one.
 - Footer, above a line: the user menu (avatar initials, name, email):
   Account settings (`/account`), Theme, Admin for staff, API reference,
   Sign out.
@@ -384,7 +392,9 @@ sub-page.
   real name. It stops at the first route that did not load, so a page that
   is not found shows only the segments that resolved.
 - Labels are the sidebar's and the settings menus' word for word
-  ("Incidents", "Maintenance", "Usage and billing", "Alert routes"). Each
+  ("Incidents", "Alerts", "Usage", "Billing"). A section page's tab is not
+  a segment: the trail ends at the section, as it ends at the object on a
+  detail page. Each
   segment links except the last; Settings opens General, the first
   settings page.
 - Ancestors are links in `muted-foreground`, at most 192px and truncated;
@@ -403,8 +413,14 @@ the person may make anything. It makes things in the scope the page is in:
 
 - Monitoring: New check, New incident…, New maintenance window (the
   project's form inside a project, the organization-wide one at
-  organization level).
+  organization level), New alert route… (inside a project the project's;
+  at organization level its dialog asks whether it covers every project or
+  one), New channel…, New escalation policy… (the organization's at both
+  levels).
 - Testing: New session…, New recording…, New AI draft…, New tunnel….
+- Configuration: New variable…, New secret… (the project's inside a
+  project, the organization's shared one at organization level), New
+  environment…, Upload file….
 - Organization: New project… (the dialog, in place), New status page…, New
   location…, Invite member…, New API key….
 - At organization level an item that belongs to a project asks which, in a
@@ -412,10 +428,14 @@ the person may make anything. It makes things in the scope the page is in:
   same for a page's own "New" button). An item that opens a page goes
   there; one that opens a dialog goes to its list with `?create=true`.
 
-**Command menu.** Find lists the current project's checks, the projects
-(recent first, an archived one only when searched for), the pages of the
-level the page is at, and the settings the person may read: a viewer is
-offered no Members, API keys or Single sign-on.
+**Command menu.** Find lists the checks of the level the page is at: the
+project's, or every reached project's with the project's name beside
+each. Then the projects, recent first, an archived one only when searched
+for. Then every section of the level and each of its tabs ("Alerts /
+Channels"), the locations and the status pages. Last come the settings the
+person may read: a viewer is offered no Members, API keys or Single
+sign-on. The objects load only once Find opens; sections, tabs and
+settings come from `navigation.ts`, never a second list.
 
 **Project banner** (`ArchivedBanner` in `project-lifecycle.tsx`). A
 condition of the whole project, true on every one of its pages, is a strip
@@ -433,12 +453,31 @@ Each section at organization level is the same page as inside a project
 Project facet kept in the URL, and rows that open the object at its
 project's URL. The lists come from the organization routes
 (`/api/v1/orgs/{org}/checks`, `/runs`, `/suite-runs`, `/sessions`,
-`/drafts`, `/tunnels`, `/maintenance`, `/incidents`), which hold only the
+`/drafts`, `/tunnels`, `/maintenance`, `/incidents`, `/alert-routes`,
+`/environments`, `/browser-files`, `/usage/projects`), which hold only the
 projects the person reaches and take `?project=` repeated.
 
 - Organization-owned sections inside a project show what concerns it:
   Locations, the locations it may use; Status pages, the pages that show
-  its checks; Reports, its checks.
+  its checks; Reports, its checks; Usage, its share of the organization's.
+- **Alerts** is how people get told. Routes (the default tab), Channels,
+  Escalation policies and, at organization level, Deliveries. At
+  organization level Routes lists the organization's own (Project "Every
+  project", in muted text) and every reached project's; inside a project,
+  its own, then "From Acme" read-only. Channels and policies are the
+  organization's: editable at organization level, read-only inside a
+  project with a sentence linking to them.
+- **Variables** is what checks and suites read. Variables (the default
+  tab), Secrets, Environments and Files. At organization level Variables
+  and Secrets are the organization's shared values, Environments and Files
+  every reached project's; inside a project, its own values (each for
+  every environment or one, with an Environment facet), then the
+  organization's read-only, a name the project sets marked "Overridden
+  here". An environment's row links to its values, the Variables tab
+  narrowed to it.
+- **Usage** is what was used this month: at organization level the
+  metered work, runs by day and each project's share; inside a project,
+  that project's. The plan and its limits are Billing, in settings.
 - Locations live at `/$org/locations/...`, Tunnels at
   `/$org/$project/tunnels/...`; neither is a setting.
 - `/$org` is the Projects page, the organization's home: search (`/`
@@ -464,8 +503,12 @@ columns, not wider cards.
 Settings pages and full-page forms run to the same end edge: settings
 beside their 200px menu, forms under their header, and every card, table
 and SettingsCard fills its column. What stays narrow is text and fields,
-never a container: descriptions and help stop at 72 characters, and a
-form's fields at 42rem inside their full-width card.
+never a container: descriptions and help stop at 72 characters (PageHeader,
+Section, SettingsCard and, by one base rule in `styles.css`, every
+FieldDescription), and a form's fields at 42rem inside their full-width
+card. `navigation.test.ts` measures every page the declaration names at
+1280 and 2560: one `Page` (marked `data-page`), its content 32px from the
+sidebar and 32px from the window's edge, nothing overflowing.
 
 ## Page templates
 
@@ -490,8 +533,29 @@ page title as a table title).
 - Creating opens the page's FormDialog or links to the page's `/new`
   route; never a form above or below the table.
 - Empty: the DataTable's `empty` slot holds an EmptyState whose action is
-  the same create action. Filtered empty: quote the filter, offer "Clear
-  filters". Loading and error states are the DataTable's own.
+  the same create action, and while the list is empty that is its only
+  home: the header, toolbar or card header shows it once rows exist.
+  Filtered empty: quote the filter, offer "Clear filters" (outline). Loading
+  and error states are the DataTable's own.
+
+### Section page
+
+A sidebar section that holds several kinds of thing (Alerts, Variables):
+`SectionPage` renders the section's PageHeader (its title and one
+sentence, no actions), then DetailTabs over the tabs `navigation.ts`
+declares for the level and the person's rights, then the active tab's
+panel. It is a detail page's tabs without the object: each tab is a child
+route (`/alerts` is Routes, `/alerts/channels` Channels), an unknown tab
+or one the level lacks is not found inside the panel, and switching
+project keeps the tab where the other level has it.
+
+- The trail and the H1 name the section; the window title names the tab
+  first ("Channels · Alerts · Acme").
+- Each panel opens with PanelToolbar: its sentence, then its filters (a
+  Project or Environment facet) and its create action as the panel's one
+  `sm` primary. A list is a DataTable straight in the panel; what is
+  inherited follows in a Section of its own ("From Acme").
+- With one tab left (a guest without Deliveries, say) there is no bar.
 
 ### Dashboard
 
@@ -753,6 +817,15 @@ beside the settings column, which runs to the page's end edge. Below `lg` the me
 scrolls sideways above the column. `/settings` is General; one LeaveGuard
 covers the page.
 
+Settings are how the organization or project itself is configured, never
+what people work with day to day (that is a sidebar section):
+
+- Organization settings: Organization (General, Members, Billing,
+  Observability, Data) and Security (API keys, Connected agents, Single
+  sign-on, Audit log). Billing is the plan and the limits it sets; what
+  was used is Usage.
+- Project settings: General, Access, Audit log, CI.
+
 ```
 Members                                              (type-title)
 Owners manage owners and billing; …                  (type-prose)
@@ -786,18 +859,19 @@ Owners manage owners and billing; …                  (type-prose)
 - A boolean that takes effect at once (require two-factor authentication,
   the weekly digest) is a Switch that saves on change and confirms with a
   toast; its card has no Save.
-- A list (members, keys, secrets, domains) is a card whose `list` is a
-  `bare` DataTable, with its create action in `headerActions` ("Invite
-  member", "Create key", "Add secret") opening a FormDialog, and a count or
-  rule in the footer hint.
+- A list (members, keys, domains) is a card whose `list` is a `bare`
+  DataTable, with its create action, an `sm` primary, in `headerActions`
+  ("Invite member", "Create key", "Add domain") opening a FormDialog, and a
+  count or rule in the footer hint. While the list is empty the action is
+  the empty state's, not the header's.
 - Read-only cards explain why in the hint ("Only owners and admins can
   change this.") and render their controls disabled (`readOnly`).
 - **Inherited from the organization**: a project page listing what the
   organization holds for every project (its routes, its maintenance
   windows) shows the project's own first, then a card or Section titled
   "From Acme" with the organization's, rows without actions, and a sentence
-  linking to where they change ("Read-only here. Change them in
-  organization settings."). The two never share one table: an inherited
+  linking to where they change ("Read-only here. Change them in Acme's
+  Alerts."). The two never share one table: an inherited
   row with an edit menu would offer what the API refuses.
 - **Managed by deploy**: a check, route or window a deploy file declares
   carries an outline Badge "Managed by deploy" beside its name in every
@@ -914,7 +988,8 @@ none does, so their inputs and help text line up.
 - **A region with nothing yet** shows an EmptyState: a 20px icon in a 40px
   bordered tile, a title that says what is missing ("No API keys yet"),
   one sentence on what it is for, and one action that creates the first
-  one.
+  one: the list's create action, which then shows nowhere else on the
+  page.
 - **A page with nothing at all** (the overview before the first check) is a
   single EmptyState holding the quick start, nothing else.
 - **A secondary list inside a card** uses the `inline` EmptyState, one
@@ -952,12 +1027,14 @@ Decide by the size of the input and what it changes:
    few fields (up to about six, no repeating rows), the person stays where
    they were, and the result appears in the list behind it:
    - create an API key (the key is then revealed in the same modal);
-   - add a variable, a secret, a domain, a group role, a SCIM token;
+   - add a variable or a secret (one dialog, the environment chosen in it
+     inside a project), a domain, a group role, a SCIM token;
    - invite a member, set a member's project access;
    - add an environment, rename one; add a private location, rename a
      runner, create a location key (revealed in the same modal), add a
      warm-floor window;
-   - add a browser file, replace a secret's value;
+   - upload a browser file or replace its content, replace a secret's
+     value;
    - add or edit an alert channel, a route, an escalation policy;
    - create a project, a tunnel, a status page (which then opens its editor);
    - open an incident, start an AI draft or a recording (which then open
@@ -1631,6 +1708,7 @@ Before merging a change to a route:
    labels are a verb and an object.
 7. Status colours come only from `status.tsx`; no raw palette classes, no
    arbitrary text sizes, no `max-w-*` or page padding in route files.
+   Every page fills the box `navigation.test.ts` measures.
 8. Every list has empty, filtered-empty, loading and error states; every
    route with a loader has a `pendingComponent`.
 9. Screenshots in dark and light at 1280 and 1600 look right: aligned edges,
@@ -1673,3 +1751,9 @@ Before merging a change to a route:
     title names the tab.
 28. A panel opens with PanelToolbar, never a heading repeating its tab,
     and shows its own empty and pending states.
+29. A list's create action has one home at a time: the empty state while
+    the list is empty, the header, toolbar or card header once it has
+    rows. Every empty state says what the thing is for and offers it.
+30. A section's tabs, like its sidebar entry and settings menus, are
+    declared in `navigation.ts`, so the sidebar, Find, the project
+    switcher and the specs all know them.

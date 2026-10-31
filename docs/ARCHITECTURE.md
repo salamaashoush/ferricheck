@@ -1430,3 +1430,8 @@ the project's rows (`docs/design/projects.md`, Lifecycle).
   `--output json`.
 
 The web app (`web/`) is TanStack Start with shadcn/ui, talking to `/api/v1`.
+Its navigation is one declaration, `web/src/lib/navigation.ts`: the
+sidebar's sections (with the routed tabs of Alerts and Variables), Usage
+and Settings at its foot, and the settings menus, which hold only how the
+organization or project is configured. The sidebar, Find, the project
+switcher and the end-to-end specs all read it (docs/design/DESIGN.md).
