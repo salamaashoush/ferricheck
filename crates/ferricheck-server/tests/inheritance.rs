@@ -230,11 +230,11 @@ async fn project_admins_edit_their_projects_routes_and_windows_only(pool: PgPool
       &admin,
       Method::PUT,
       &route,
-      Some(json!({ "channelId": channel, "remindMinutes": 30 })),
+      Some(json!({ "channelId": channel, "events": ["opened", "acknowledged", "resolved"] })),
     )
     .await;
   assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
-  assert_eq!(changed.body["remindMinutes"], 30);
+  assert_eq!(changed.body["events"], json!(["opened", "acknowledged", "resolved"]));
   let window = format!("projects/storefront/maintenance/{}", our_window["id"].as_str().unwrap());
   let moved = org
     .send(&admin, Method::PUT, &window, Some(now_window("Longer deploy")))
@@ -673,7 +673,7 @@ async fn deploying_routes_and_windows_is_idempotent_and_prunes(pool: PgPool) {
   org
     .created(
       "escalation-policies",
-      json!({ "name": "Primary on call", "steps": [{ "delayMinutes": 0, "channelIds": [org.channel("Pager").await] }] }),
+      json!({ "name": "Primary on call", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": org.channel("Pager").await }] }] }),
     )
     .await;
   let web_made = org
@@ -684,7 +684,7 @@ async fn deploying_routes_and_windows_is_idempotent_and_prunes(pool: PgPool) {
     .await;
   let routes = json!([
     { "key": "team", "channel": "#storefront" },
-    { "key": "on-call", "policy": "Primary on call", "tags": ["Checkout"], "remindMinutes": 30 },
+    { "key": "on-call", "policy": "Primary on call", "tags": ["Checkout"] },
   ]);
   let windows = json!([
     { "key": "weekly-deploy", "name": "Weekly deploy", "startsAt": "2030-01-07T22:00:00Z",

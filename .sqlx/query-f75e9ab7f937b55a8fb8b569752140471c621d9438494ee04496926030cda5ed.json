@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.name AS \"project?\", c.name AS \"check_name?\", r.tags\n       FROM alert_routes r\n       LEFT JOIN projects p ON p.id = r.project_id\n       LEFT JOIN checks c ON c.id = r.check_id\n       WHERE r.org_id = $1 AND (r.channel_id = $2 OR r.policy_id = $3)\n       ORDER BY r.project_id IS NOT NULL, p.name, r.created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "check_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "tags"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f75e9ab7f937b55a8fb8b569752140471c621d9438494ee04496926030cda5ed"
+}

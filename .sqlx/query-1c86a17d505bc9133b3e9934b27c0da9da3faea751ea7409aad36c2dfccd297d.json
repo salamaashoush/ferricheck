@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (org_id, channel_id, event, payload)\n       SELECT $1, ch.id, $2, jsonb_build_object('type', $2::text, 'timestamp', now(), 'data', $3::jsonb)\n       FROM alert_channels ch\n       WHERE ch.org_id = $1 AND ch.enabled AND ch.deleted_at IS NULL AND ch.kind = 'webhook' AND $2 = ANY(ch.events)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1c86a17d505bc9133b3e9934b27c0da9da3faea751ea7409aad36c2dfccd297d"
+}

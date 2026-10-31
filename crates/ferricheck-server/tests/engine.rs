@@ -605,8 +605,8 @@ async fn two_step_policy(setup: &Setup) {
       &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
       &setup.cookie,
       json!({ "name": "Payments on call", "steps": [
-        { "delayMinutes": 0, "channelIds": [first] },
-        { "delayMinutes": 10, "channelIds": [second] },
+        { "delayMinutes": 0, "targets": [{ "channel": first }] },
+        { "delayMinutes": 10, "targets": [{ "channel": second }] },
       ] }),
     )
     .await;
@@ -646,8 +646,8 @@ async fn age(setup: &Setup, incident: Uuid, minutes: i32) {
     .await
     .unwrap();
   sqlx::query(
-    "UPDATE incident_alerts SET step_at = step_at - make_interval(mins => $2),
-       remind_at = remind_at - make_interval(mins => $2) WHERE incident_id = $1",
+    "UPDATE escalation_runs SET due_at = due_at - make_interval(mins => $2),
+       acknowledged_at = acknowledged_at - make_interval(mins => $2) WHERE incident_id = $1",
   )
   .bind(incident)
   .bind(minutes)
@@ -737,11 +737,17 @@ async fn acknowledging_stops_the_escalation(pool: PgPool) {
 async fn reminders_repeat_until_someone_acknowledges(pool: PgPool) {
   let setup = setup(pool, json!({})).await;
   let ops = channel(&setup, "Ops room").await;
-  route(
-    &setup,
-    json!({ "channelId": ops, "events": ["opened"], "remindMinutes": 30 }),
-  )
-  .await;
+  let policy = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Remind the ops room", "repeat": 9, "repeatAfterMinutes": 30,
+              "steps": [{ "delayMinutes": 0, "targets": [{ "channel": ops }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  route(&setup, json!({ "policyId": policy.body["id"], "events": ["opened"] })).await;
   let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
   age(&setup, incident, 20).await;
   escalate_due(&setup.app.state).await.unwrap();
@@ -778,6 +784,136 @@ async fn reminders_repeat_until_someone_acknowledges(pool: PgPool) {
   age(&setup, incident, 120).await;
   escalate_due(&setup.app.state).await.unwrap();
   assert_eq!(outbox(&setup).await.len(), 2, "an acknowledged incident reminds no one");
+}
+
+async fn mute(setup: &Setup) {
+  let muted = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/projects/web/checks/{}/mute", setup.slug, setup.check),
+      &setup.cookie,
+      json!({ "until": Utc::now() + chrono::Duration::hours(1) }),
+    )
+    .await;
+  assert_eq!(muted.status, StatusCode::NO_CONTENT, "{}", muted.body);
+}
+
+async fn unmute(setup: &Setup) {
+  sqlx::query("UPDATE checks SET muted_until = NULL WHERE id = $1")
+    .bind(setup.check)
+    .execute(&setup.app.state.db)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_incident_opened_while_muted_pages_once_the_mute_ends(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  mute(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[]),
+    "nobody is paged while the check is muted"
+  );
+
+  unmute(&setup).await;
+  age(&setup, incident, 2).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[("First line", "opened")]),
+    "the held page goes out once the mute ends"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn changing_routes_mid_incident_changes_neither_its_paging_nor_who_hears_it_end(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  two_step_policy(&setup).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  let routes = setup
+    .app
+    .get(&format!("/api/v1/orgs/{}/alert-routes", setup.slug), &setup.cookie)
+    .await;
+  let route = routes.body[0]["id"].as_str().unwrap().to_owned();
+  let elsewhere = channel(&setup, "Elsewhere").await;
+  let moved = setup
+    .app
+    .request(
+      axum::http::Method::PUT,
+      &format!("/api/v1/orgs/{}/alert-routes/{route}", setup.slug),
+      Some(&setup.cookie),
+      Some(json!({ "channelId": elsewhere })),
+    )
+    .await;
+  assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+
+  age(&setup, incident, 11).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  let deleted = setup
+    .app
+    .request(
+      axum::http::Method::DELETE,
+      &format!("/api/v1/orgs/{}/alert-routes/{route}", setup.slug),
+      Some(&setup.cookie),
+      None,
+    )
+    .await;
+  assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+  incident_post(&setup, incident, "resolve").await;
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[
+      ("First line", "opened"),
+      ("Second line", "escalated"),
+      ("First line", "resolved"),
+      ("Second line", "resolved"),
+    ]),
+    "the open incident keeps the policy it started with, and everyone paged hears it end"
+  );
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn an_acknowledgement_that_times_out_pages_again(pool: PgPool) {
+  let setup = setup(pool, json!({})).await;
+  let ops = channel(&setup, "Ops room").await;
+  let policy = setup
+    .app
+    .post(
+      &format!("/api/v1/orgs/{}/escalation-policies", setup.slug),
+      &setup.cookie,
+      json!({ "name": "Ops", "ackTimeoutMinutes": 60,
+              "steps": [{ "delayMinutes": 0, "targets": [{ "channel": ops }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  route(&setup, json!({ "policyId": policy.body["id"], "events": ["opened"] })).await;
+  let incident = fail_at(&setup, setup.locations[0]).await.unwrap();
+  incident_post(&setup, incident, "acknowledge").await;
+  age(&setup, incident, 30).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await.len(),
+    1,
+    "within the timeout the acknowledgement holds"
+  );
+
+  age(&setup, incident, 31).await;
+  escalate_due(&setup.app.state).await.unwrap();
+  assert_eq!(
+    outbox(&setup).await,
+    sent(&[("Ops room", "opened"), ("Ops room", "reminder")])
+  );
+  let status: String = sqlx::query_scalar("SELECT status FROM incidents WHERE id = $1")
+    .bind(incident)
+    .fetch_one(&setup.app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(status, "open", "so whoever is paged can acknowledge it again");
+  incident_post(&setup, incident, "acknowledge").await;
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]

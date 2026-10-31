@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE escalation_runs SET held = true, round = $2, next_step = $3, acknowledged_at = NULL,\n              due_at = now() + interval '1 minute'\n       WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d4cd8e726e0bcb7216e9caa9e54e16791537ce5c7377fec4cc554b72d1ac4dcf"
+}

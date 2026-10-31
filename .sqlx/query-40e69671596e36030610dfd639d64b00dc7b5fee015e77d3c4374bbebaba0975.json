@@ -1,0 +1,145 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE alert_routes SET channel_id = $4, policy_id = $5, check_id = $6, tags = $7, events = $8\n     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3\n     RETURNING id, project_id, (SELECT slug FROM projects WHERE id = project_id) AS project_slug, channel_id,\n               policy_id, coalesce((SELECT name FROM alert_channels WHERE id = channel_id),\n                                   (SELECT name FROM escalation_policies WHERE id = policy_id)) AS \"target_name!\",\n               check_id, tags, events, key, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "policy_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "policy_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target_name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "events",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "events"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      true,
+      true,
+      null,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "40e69671596e36030610dfd639d64b00dc7b5fee015e77d3c4374bbebaba0975"
+}

@@ -484,6 +484,10 @@ pub enum OrgAction {
   /// Variables and secrets every project reads.
   #[serde(rename = "values.edit")]
   ValuesEdit,
+  /// Read the organization's channels, escalation policies and
+  /// deliveries: everyone but a guest.
+  #[serde(rename = "alerts.read")]
+  AlertsRead,
   /// Alert channels, and replaying what they sent.
   #[serde(rename = "channels.edit")]
   ChannelsEdit,
@@ -513,6 +517,7 @@ impl OrgAction {
     Self::BillingManage,
     Self::LocationsManage,
     Self::ValuesEdit,
+    Self::AlertsRead,
     Self::ChannelsEdit,
     Self::AlertsEdit,
     Self::StatusPagesEdit,
@@ -533,6 +538,7 @@ impl OrgAction {
       Self::BillingManage => "billing.manage",
       Self::LocationsManage => "locations.manage",
       Self::ValuesEdit => "values.edit",
+      Self::AlertsRead => "alerts.read",
       Self::ChannelsEdit => "channels.edit",
       Self::AlertsEdit => "alerts.edit",
       Self::StatusPagesEdit => "status_pages.edit",
@@ -550,6 +556,7 @@ impl OrgAction {
     match self {
       Self::ProjectsCreate if members_create_projects => Role::Member,
       Self::NoticesPost => Role::Member,
+      Self::AlertsRead => Role::Viewer,
       Self::OrganizationDelete | Self::OwnersManage | Self::BillingManage => Role::Owner,
       Self::ProjectsCreate
       | Self::OrganizationEdit
@@ -569,6 +576,7 @@ impl OrgAction {
   pub const fn scope(self) -> Scope {
     match self {
       Self::ValuesEdit => Scope::SecretsWrite,
+      Self::AlertsRead => Scope::AlertingRead,
       Self::ChannelsEdit | Self::AlertsEdit => Scope::AlertingWrite,
       Self::StatusPagesEdit | Self::NoticesPost => Scope::StatusPagesWrite,
       Self::ProjectsCreate

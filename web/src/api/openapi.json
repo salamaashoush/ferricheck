@@ -1901,6 +1901,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "description": "The deleted channels that can still be restored, instead of the rest.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1997,6 +2006,7 @@
         "tags": [
           "alerting"
         ],
+        "summary": "Refused while a route, an escalation step, the location alerts or an\nopen incident it was paged for uses the channel, naming them. Otherwise\nthe channel is deleted softly: out of every list and sending nothing,\nits deliveries kept, restorable for 30 days.",
         "operationId": "alerting_delete",
         "parameters": [
           {
@@ -2018,7 +2028,8 @@
           }
         ],
         "responses": {
-          "204": {}
+          "204": {},
+          "409": {}
         }
       },
       "patch": {
@@ -2065,6 +2076,46 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/channels/{id}/restore": {
+      "post": {
+        "tags": [
+          "alerting"
+        ],
+        "summary": "Brings back a channel deleted in the last 30 days, switched off until\nsomeone turns it on.",
+        "operationId": "alerting_restore",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            }
+          },
+          "409": {}
         }
       }
     },
@@ -2802,7 +2853,7 @@
         "tags": [
           "alerting"
         ],
-        "summary": "Replaces the policy's name and steps. Open incidents carry on from the\nstep they reached.",
+        "summary": "Replaces the policy. Open incidents keep paging by the policy as it was\nwhen they opened.",
         "operationId": "alerting_update_policy",
         "parameters": [
           {
@@ -2849,6 +2900,7 @@
         "tags": [
           "alerting"
         ],
+        "summary": "Refused while a route sends to the policy. Open incidents it is paging\ncarry on by their copy of it.",
         "operationId": "alerting_delete_policy",
         "parameters": [
           {
@@ -2870,7 +2922,8 @@
           }
         ],
         "responses": {
-          "204": {}
+          "204": {},
+          "409": {}
         }
       }
     },
@@ -16308,7 +16361,8 @@
           "summary",
           "enabled",
           "events",
-          "createdAt"
+          "createdAt",
+          "can"
         ],
         "properties": {
           "id": {
@@ -16345,6 +16399,20 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was deleted; it can be restored until it is purged 30 days on."
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            }
           }
         }
       },
@@ -19199,14 +19267,6 @@
               "type": "string"
             },
             "description": "Defaults to `opened` and `resolved`."
-          },
-          "remindMinutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "minimum": 0
           }
         }
       },
@@ -19868,7 +19928,11 @@
           "id",
           "name",
           "steps",
-          "createdAt"
+          "repeat",
+          "repeatAfterMinutes",
+          "routes",
+          "createdAt",
+          "can"
         ],
         "properties": {
           "id": {
@@ -19885,9 +19949,41 @@
             },
             "description": "In order; acknowledging the incident stops the steps not yet reached."
           },
+          "repeat": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times the steps start again from the first while nobody\nacknowledges.",
+            "minimum": 0
+          },
+          "repeatAfterMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes after the last step before starting again.",
+            "minimum": 0
+          },
+          "ackTimeoutMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pages again from the first step when an acknowledged incident is\nstill open this long after it was acknowledged.",
+            "minimum": 0
+          },
+          "routes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many routes send to it."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "can": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgAction"
+            }
           }
         }
       },
@@ -19906,6 +20002,30 @@
             "items": {
               "$ref": "#/components/schemas/EscalationStep"
             }
+          },
+          "repeat": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 to 9; none unless given.",
+            "minimum": 0
+          },
+          "repeatAfterMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 1440; 30 unless given.",
+            "minimum": 0
+          },
+          "ackTimeoutMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "30 to 4320, or none.",
+            "minimum": 0
           }
         }
       },
@@ -19913,20 +20033,19 @@
         "type": "object",
         "required": [
           "delayMinutes",
-          "channelIds"
+          "targets"
         ],
         "properties": {
           "delayMinutes": {
             "type": "integer",
             "format": "int32",
-            "description": "Minutes after the incident opens; never less than the step before.",
+            "description": "Minutes after the step before it; the first step's, after the\nincident opens.",
             "minimum": 0
           },
-          "channelIds": {
+          "targets": {
             "type": "array",
             "items": {
-              "type": "string",
-              "format": "uuid"
+              "$ref": "#/components/schemas/Target"
             }
           }
         }
@@ -21105,7 +21224,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`, `resolved`."
+            "description": "`opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,\n`unacknowledged` (still open past the policy's acknowledgement timeout),\n`assigned` (body: the assignee's name, empty when unassigned),\n`severity` (body: the new severity), `renamed`, `comment`, `resolved`."
           },
           "body": {
             "type": "string"
@@ -23472,6 +23591,7 @@
           "billing.manage",
           "locations.manage",
           "values.edit",
+          "alerts.read",
           "channels.edit",
           "alerts.edit",
           "status_pages.edit",
@@ -27038,6 +27158,7 @@
         "type": "object",
         "required": [
           "id",
+          "targetName",
           "tags",
           "events",
           "createdAt"
@@ -27076,6 +27197,10 @@
             ],
             "format": "uuid"
           },
+          "targetName": {
+            "type": "string",
+            "description": "The channel's or the policy's name, readable by anyone who reads the\nroute."
+          },
           "checkId": {
             "type": [
               "string",
@@ -27097,14 +27222,6 @@
               "type": "string"
             },
             "description": "Any of `opened`, `acknowledged`, `resolved`."
-          },
-          "remindMinutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Repeats the alert this often while the incident stays open and\nunacknowledged."
           },
           "key": {
             "type": [
@@ -27160,14 +27277,6 @@
               "type": "string"
             },
             "description": "Defaults to `opened` and `resolved`."
-          },
-          "remindMinutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "minimum": 0
           }
         }
       },
@@ -30305,6 +30414,25 @@
             }
           }
         ]
+      },
+      "Target": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "One of the organization's channels.",
+            "required": [
+              "channel"
+            ],
+            "properties": {
+              "channel": {
+                "type": "string",
+                "format": "uuid",
+                "description": "One of the organization's channels."
+              }
+            }
+          }
+        ],
+        "description": "Who a step pages."
       },
       "TcpConfig": {
         "type": "object",

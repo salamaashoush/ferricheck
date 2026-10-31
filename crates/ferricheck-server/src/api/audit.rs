@@ -176,7 +176,7 @@ where
                      ELSE e.data || jsonb_build_object($13::text, e.target, 'actor', e.entry->'actor') END)
        FROM entry e
        CROSS JOIN LATERAL (VALUES ('audit.recorded'), ($12::text)) AS ev(kind)
-       JOIN alert_channels ch ON ch.org_id = e.org_id AND ch.enabled AND ch.kind = 'webhook'
+       JOIN alert_channels ch ON ch.org_id = e.org_id AND ch.enabled AND ch.deleted_at IS NULL AND ch.kind = 'webhook'
                              AND ev.kind = ANY(ch.events)
        WHERE ev.kind IS NOT NULL"#,
     org,

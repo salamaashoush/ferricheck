@@ -227,7 +227,7 @@ async fn put_settings(
   channels.sort_unstable();
   channels.dedup();
   let owned = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "count!" FROM alert_channels WHERE org_id = $1 AND id = ANY($2)"#,
+    r#"SELECT count(*) AS "count!" FROM alert_channels WHERE org_id = $1 AND id = ANY($2) AND deleted_at IS NULL"#,
     access.org_id,
     &channels,
   )

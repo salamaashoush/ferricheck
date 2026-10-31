@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO escalation_steps (policy_id, position, delay_minutes) VALUES ($1, $2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7ab6bf5036e5042ab7b25bb9cc093e590fdd91b597d69cbeeeb23bae1114305e"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notifications SET status = 'failed', last_error = 'the channel was deleted'\n     WHERE channel_id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a27f309c51d9c7889ad139d8eeeb67e2d71a788f856a8a9f65ab1e9fa4291965"
+}

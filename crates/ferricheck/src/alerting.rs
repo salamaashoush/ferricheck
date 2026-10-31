@@ -27,7 +27,7 @@ enum RoutesCommand {
   /// policy: for every check, the checks with some tags, or one check.
   #[command(after_help = "Examples:
   ferricheck routes add --channel '#storefront' --tag checkout
-  ferricheck routes add --policy 'Primary on call' --remind 30")]
+  ferricheck routes add --policy 'Primary on call' --tag checkout")]
   Add(AddRoute),
   /// Remove one of the project's routes, by id.
   #[command(after_help = "Examples:
@@ -60,9 +60,6 @@ struct AddRoute {
   /// Which incident events it sends: opened, acknowledged, resolved.
   #[arg(long, value_delimiter = ',', default_value = "opened,resolved")]
   events: Vec<String>,
-  /// Repeat the alert this many minutes apart while nobody acknowledges.
-  #[arg(long, value_name = "MINUTES")]
-  remind: Option<u32>,
   #[command(flatten)]
   project: ProjectArg,
   #[command(flatten)]
@@ -298,7 +295,6 @@ async fn add_route(args: AddRoute, out: Output) -> anyhow::Result<Value> {
     "checkId": args.check,
     "tags": args.tags,
     "events": args.events,
-    "remindMinutes": args.remind,
   });
   let route = args
     .remote

@@ -232,7 +232,7 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
            FROM alert_routes r WHERE r.org_id = $1
            UNION ALL
            SELECT (jsonb_build_object('type', 'escalation_policy', 'steps',
-                     (SELECT coalesce(jsonb_agg(to_jsonb(s) - 'policy_id' ORDER BY s.position), '[]')
+                     (SELECT coalesce(jsonb_agg((to_jsonb(s) - 'policy_id') || jsonb_build_object('targets', (SELECT coalesce(jsonb_agg(jsonb_build_object('channel', t.channel_id) ORDER BY t.ordinal), '[]') FROM escalation_targets t WHERE t.policy_id = s.policy_id AND t.position = s.position)) ORDER BY s.position), '[]')
                       FROM escalation_steps s WHERE s.policy_id = p.id))
                    || (to_jsonb(p) - 'org_id'))::text
            FROM escalation_policies p WHERE p.org_id = $1

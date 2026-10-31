@@ -191,9 +191,6 @@ pub struct RouteFields {
   /// Any of `opened`, `acknowledged`, `resolved`; `opened` and `resolved`
   /// when omitted.
   pub events: Option<Vec<String>>,
-  /// Repeat the alert this often, 5 to 1440 minutes, while nobody
-  /// acknowledges the incident.
-  pub remind_minutes: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -2966,7 +2963,6 @@ impl Mcp {
       "checkId": route.check_id,
       "tags": route.tags,
       "events": route.events,
-      "remindMinutes": route.remind_minutes,
     }))
   }
 }

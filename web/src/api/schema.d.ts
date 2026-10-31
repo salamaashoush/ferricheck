@@ -893,10 +893,36 @@ export interface paths {
         get: operations["alerting_get_channel"];
         put?: never;
         post?: never;
+        /**
+         * Refused while a route, an escalation step, the location alerts or an
+         *     open incident it was paged for uses the channel, naming them. Otherwise
+         *     the channel is deleted softly: out of every list and sending nothing,
+         *     its deliveries kept, restorable for 30 days.
+         */
         delete: operations["alerting_delete"];
         options?: never;
         head?: never;
         patch: operations["alerting_update"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{org}/channels/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Brings back a channel deleted in the last 30 days, switched off until
+         *     someone turns it on.
+         */
+        post: operations["alerting_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{org}/channels/{id}/rotate-secret": {
@@ -1160,11 +1186,15 @@ export interface paths {
         };
         get: operations["alerting_get_policy"];
         /**
-         * Replaces the policy's name and steps. Open incidents carry on from the
-         *     step they reached.
+         * Replaces the policy. Open incidents keep paging by the policy as it was
+         *     when they opened.
          */
         put: operations["alerting_update_policy"];
         post?: never;
+        /**
+         * Refused while a route sends to the policy. Open incidents it is paging
+         *     carry on by their copy of it.
+         */
         delete: operations["alerting_delete_policy"];
         options?: never;
         head?: never;
@@ -5115,6 +5145,12 @@ export interface components {
             disabledReason?: string | null;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was deleted; it can be restored until it is purged 30 days on.
+             */
+            deletedAt?: string | null;
+            can: components["schemas"]["OrgAction"][];
         };
         /** @description The secret half of a channel, stored encrypted. */
         ChannelConfig: {
@@ -6013,8 +6049,6 @@ export interface components {
             tags?: string[];
             /** @description Defaults to `opened` and `resolved`. */
             events?: string[] | null;
-            /** Format: int32 */
-            remindMinutes?: number | null;
         };
         /** @description A maintenance window of the project: `[[maintenance]]`. */
         DeployWindow: {
@@ -6262,20 +6296,59 @@ export interface components {
             name: string;
             /** @description In order; acknowledging the incident stops the steps not yet reached. */
             steps: components["schemas"]["EscalationStep"][];
+            /**
+             * Format: int32
+             * @description How many times the steps start again from the first while nobody
+             *     acknowledges.
+             */
+            repeat: number;
+            /**
+             * Format: int32
+             * @description Minutes after the last step before starting again.
+             */
+            repeatAfterMinutes: number;
+            /**
+             * Format: int32
+             * @description Pages again from the first step when an acknowledged incident is
+             *     still open this long after it was acknowledged.
+             */
+            ackTimeoutMinutes?: number | null;
+            /**
+             * Format: int64
+             * @description How many routes send to it.
+             */
+            routes: number;
             /** Format: date-time */
             createdAt: string;
+            can: components["schemas"]["OrgAction"][];
         };
         EscalationPolicyInput: {
             name: string;
             steps: components["schemas"]["EscalationStep"][];
+            /**
+             * Format: int32
+             * @description 0 to 9; none unless given.
+             */
+            repeat?: number;
+            /**
+             * Format: int32
+             * @description 1 to 1440; 30 unless given.
+             */
+            repeatAfterMinutes?: number | null;
+            /**
+             * Format: int32
+             * @description 30 to 4320, or none.
+             */
+            ackTimeoutMinutes?: number | null;
         };
         EscalationStep: {
             /**
              * Format: int32
-             * @description Minutes after the incident opens; never less than the step before.
+             * @description Minutes after the step before it; the first step's, after the
+             *     incident opens.
              */
             delayMinutes: number;
-            channelIds: string[];
+            targets: components["schemas"]["Target"][];
         };
         ExchangeRequest: {
             /** @description The organization's slug. */
@@ -6691,6 +6764,7 @@ export interface components {
             id: string;
             /**
              * @description `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
+             *     `unacknowledged` (still open past the policy's acknowledgement timeout),
              *     `assigned` (body: the assignee's name, empty when unassigned),
              *     `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
              */
@@ -7640,7 +7714,7 @@ export interface components {
          * @description Something a caller may do across the organization.
          * @enum {string}
          */
-        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
+        OrgAction: "projects.create" | "organization.edit" | "organization.delete" | "members.manage" | "owners.manage" | "keys.manage" | "sso.manage" | "billing.manage" | "locations.manage" | "values.edit" | "alerts.read" | "channels.edit" | "alerts.edit" | "status_pages.edit" | "notices.post" | "audit.read";
         OrgRow: {
             /** Format: uuid */
             id: string;
@@ -8936,6 +9010,11 @@ export interface components {
             /** Format: uuid */
             policyId?: string | null;
             /**
+             * @description The channel's or the policy's name, readable by anyone who reads the
+             *     route.
+             */
+            targetName: string;
+            /**
              * Format: uuid
              * @description One check of the project. With neither it nor `tags`, the route
              *     covers every check it reaches.
@@ -8945,12 +9024,6 @@ export interface components {
             tags: string[];
             /** @description Any of `opened`, `acknowledged`, `resolved`. */
             events: string[];
-            /**
-             * Format: int32
-             * @description Repeats the alert this often while the incident stays open and
-             *     unacknowledged.
-             */
-            remindMinutes?: number | null;
             /**
              * @description The key of a route a deploy file declares: the next deploy replaces
              *     it, or removes it once the file no longer does.
@@ -8973,8 +9046,6 @@ export interface components {
             tags?: string[];
             /** @description Defaults to `opened` and `resolved`. */
             events?: string[] | null;
-            /** Format: int32 */
-            remindMinutes?: number | null;
         };
         Run: components["schemas"]["RunSummary"] & {
             checkKind: string;
@@ -10088,6 +10159,14 @@ export interface components {
             tag: string;
             /** @description Checks carrying the tag, with runs in the range or not. */
             checks: number;
+        };
+        /** @description Who a step pages. */
+        Target: {
+            /**
+             * Format: uuid
+             * @description One of the organization's channels.
+             */
+            channel: string;
         };
         /**
          * @description Opens a TCP connection, optionally writes a payload, and judges what the
@@ -12552,7 +12631,10 @@ export interface operations {
     };
     alerting_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The deleted channels that can still be restored, instead of the rest. */
+                deleted?: boolean;
+            };
             header?: never;
             path: {
                 org: string;
@@ -12636,6 +12718,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     alerting_update: {
@@ -12661,6 +12749,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Channel"];
                 };
+            };
+        };
+    };
+    alerting_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channel"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -13127,6 +13243,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

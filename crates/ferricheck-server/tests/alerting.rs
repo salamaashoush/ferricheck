@@ -78,7 +78,7 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   let policy = org
     .post(
       "escalation-policies",
-      json!({ "name": "On call", "steps": [{ "delayMinutes": 0, "channelIds": [channel] }] }),
+      json!({ "name": "On call", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": channel }] }] }),
     )
     .await;
   assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
@@ -88,14 +88,6 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
     (json!({ "channelId": channel, "policyId": policy }), Some("channelId")),
     (json!({}), Some("channelId")),
     (json!({ "policyId": policy, "events": ["resolved"] }), Some("events")),
-    (
-      json!({ "channelId": channel, "remindMinutes": 2 }),
-      Some("remindMinutes"),
-    ),
-    (
-      json!({ "channelId": channel, "events": ["resolved"], "remindMinutes": 30 }),
-      Some("remindMinutes"),
-    ),
     (
       json!({ "channelId": channel, "checkId": org.check("Checkout", &[]).await, "tags": ["db"] }),
       Some("checkId"),
@@ -130,12 +122,12 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   let created = org
     .post(
       "alert-routes",
-      json!({ "policyId": policy, "tags": [" Payments", "payments", "billing"], "remindMinutes": 15 }),
+      json!({ "policyId": policy, "tags": [" Payments", "payments", "billing"] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   assert_eq!(created.body["tags"], json!(["billing", "payments"]));
-  assert_eq!(created.body["remindMinutes"], 15);
+  assert_eq!(created.body["policyId"], policy.as_str());
   assert_eq!(created.body["channelId"], Value::Null);
 
   let id = created.body["id"].as_str().unwrap();
@@ -149,7 +141,6 @@ async fn routes_send_to_one_target_and_cover_one_scope(pool: PgPool) {
   assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
   assert_eq!(moved.body["policyId"], Value::Null);
   assert_eq!(moved.body["tags"], json!([]));
-  assert_eq!(moved.body["remindMinutes"], Value::Null);
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -158,63 +149,137 @@ async fn escalation_policies_keep_their_steps_in_order(pool: PgPool) {
   let first = org.channel("First line").await;
   let second = org.channel("Second line").await;
 
-  let backwards = org
+  let slow = org
     .post(
       "escalation-policies",
-      json!({ "name": "Backwards", "steps": [
-        { "delayMinutes": 15, "channelIds": [first] },
-        { "delayMinutes": 5, "channelIds": [second] },
+      json!({ "name": "Slow", "steps": [
+        { "delayMinutes": 15, "targets": [{ "channel": first }] },
+        { "delayMinutes": 1441, "targets": [{ "channel": second }] },
       ] }),
     )
     .await;
-  assert_eq!(backwards.status, StatusCode::UNPROCESSABLE_ENTITY);
-  assert_eq!(backwards.body["error"]["field"], "steps.1.delayMinutes");
+  assert_eq!(slow.status, StatusCode::UNPROCESSABLE_ENTITY);
+  assert_eq!(slow.body["error"]["field"], "steps.1.delayMinutes");
 
   let stranger = org
     .post(
       "escalation-policies",
-      json!({ "name": "Stranger", "steps": [{ "delayMinutes": 0, "channelIds": [Uuid::now_v7()] }] }),
+      json!({ "name": "Stranger", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": Uuid::now_v7() }] }] }),
     )
     .await;
   assert_eq!(stranger.status, StatusCode::UNPROCESSABLE_ENTITY);
-  assert_eq!(stranger.body["error"]["field"], "steps.0.channelIds");
+  assert_eq!(stranger.body["error"]["field"], "steps.0.targets");
+
+  for (body, field) in [
+    (json!({ "repeat": 10 }), "repeat"),
+    (json!({ "repeatAfterMinutes": 0 }), "repeatAfterMinutes"),
+    (json!({ "ackTimeoutMinutes": 10 }), "ackTimeoutMinutes"),
+  ] {
+    let mut policy =
+      json!({ "name": "Out of range", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": first }] }] });
+    policy
+      .as_object_mut()
+      .unwrap()
+      .extend(body.as_object().unwrap().clone());
+    let refused = org.post("escalation-policies", policy).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(refused.body["error"]["field"], field, "{body}");
+  }
 
   let created = org
     .post(
       "escalation-policies",
-      json!({ "name": "Payments on call", "steps": [
-        { "delayMinutes": 0, "channelIds": [first, first] },
-        { "delayMinutes": 15, "channelIds": [second, first] },
+      json!({ "name": "Payments on call", "repeat": 2, "repeatAfterMinutes": 20, "steps": [
+        { "delayMinutes": 0, "targets": [{ "channel": first }, { "channel": first }] },
+        { "delayMinutes": 15, "targets": [{ "channel": second }, { "channel": first }] },
       ] }),
     )
     .await;
   assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
   let id = created.body["id"].as_str().unwrap().to_owned();
-  assert_eq!(created.body["steps"][0]["channelIds"], json!([first]), "duplicates go");
+  assert_eq!(
+    created.body["steps"][0]["targets"],
+    json!([{ "channel": first }]),
+    "duplicates go"
+  );
   assert_eq!(created.body["steps"][1]["delayMinutes"], 15);
+  assert_eq!(
+    created.body["steps"][1]["targets"],
+    json!([{ "channel": second }, { "channel": first }]),
+    "targets keep their order"
+  );
+  assert_eq!(created.body["repeat"], 2);
+  assert_eq!(created.body["repeatAfterMinutes"], 20);
+
+  let taken = org
+    .post(
+      "escalation-policies",
+      json!({ "name": "payments ON CALL", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": first }] }] }),
+    )
+    .await;
+  assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+  assert_eq!(taken.body["error"]["field"], "name");
 
   let deleted = org
     .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
     .await;
-  assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-  let policy = org.get(&format!("escalation-policies/{id}")).await;
+  assert_eq!(deleted.status, StatusCode::CONFLICT, "{}", deleted.body);
   assert_eq!(
-    policy.body["steps"][0]["channelIds"],
-    json!([]),
-    "a deleted channel leaves its steps"
+    deleted.body["error"]["message"],
+    "First line is used by the escalation policy Payments on call; send them elsewhere first",
+    "a channel a step pages is never quietly taken out of it"
   );
-  assert_eq!(policy.body["steps"][1]["channelIds"], json!([second]));
+  let policy = org.get(&format!("escalation-policies/{id}")).await;
+  assert_eq!(policy.body["steps"][0]["targets"], json!([{ "channel": first }]));
+
+  org
+    .post("alert-routes", json!({ "policyId": id, "tags": ["payments"] }))
+    .await;
+  let in_use = org
+    .send(
+      axum::http::Method::DELETE,
+      &format!("escalation-policies/{id}"),
+      Value::Null,
+    )
+    .await;
+  assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.body);
+  assert_eq!(
+    in_use.body["error"]["message"],
+    "Payments on call is used by the route for incidents tagged payments in every project; send it elsewhere first"
+  );
 
   let renamed = org
     .send(
       axum::http::Method::PUT,
       &format!("escalation-policies/{id}"),
-      json!({ "name": "Payments", "steps": [{ "delayMinutes": 5, "channelIds": [second] }] }),
+      json!({ "name": "Payments", "steps": [{ "delayMinutes": 5, "targets": [{ "channel": second }] }] }),
     )
     .await;
   assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
   assert_eq!(renamed.body["steps"].as_array().unwrap().len(), 1);
+  assert_eq!(
+    renamed.body["repeat"], 0,
+    "a replaced policy repeats only if it says so"
+  );
   assert_eq!(org.get("escalation-policies").await.body[0]["name"], "Payments");
+
+  let unused = org
+    .send(axum::http::Method::DELETE, &format!("channels/{first}"), Value::Null)
+    .await;
+  assert_eq!(unused.status, StatusCode::NO_CONTENT, "{}", unused.body);
+  assert_eq!(
+    org.get("channels").await.body.as_array().unwrap().len(),
+    1,
+    "a deleted channel leaves the list"
+  );
+  let deleted = org.get("channels?deleted=true").await;
+  assert_eq!(deleted.body[0]["name"], "First line");
+  let restored = org.post(&format!("channels/{first}/restore"), json!({})).await;
+  assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+  assert_eq!(
+    restored.body["enabled"], false,
+    "a restored channel waits to be turned on"
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -774,4 +839,57 @@ async fn windows_and_routes_naming_checks_move_to_their_projects(pool: PgPool) {
     .execute(&pool)
     .await;
   assert!(other_project.is_err(), "a route's check is its project's");
+}
+
+/// Someone else in the organization with `role`, signed in.
+async fn member(org: &Org, email: &str, role: &str) -> String {
+  let (cookie, _) = org.app.signup(email, &format!("{email} own")).await;
+  sqlx::query(
+    "INSERT INTO memberships (org_id, user_id, role)
+     SELECT o.id, u.id, $3 FROM organizations o, users u WHERE o.slug = $1 AND u.email = $2",
+  )
+  .bind(&org.slug)
+  .bind(email)
+  .bind(role)
+  .execute(&org.app.state.db)
+  .await
+  .unwrap();
+  cookie
+}
+
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn viewers_read_channels_and_policies_and_guests_do_not(pool: PgPool) {
+  let org = Org::new(pool).await;
+  let channel = org.channel("Ops").await;
+  let policy = org
+    .post(
+      "escalation-policies",
+      json!({ "name": "On call", "steps": [{ "delayMinutes": 0, "targets": [{ "channel": channel }] }] }),
+    )
+    .await;
+  assert_eq!(policy.status, StatusCode::CREATED, "{}", policy.body);
+  assert_eq!(policy.body["can"], json!(["alerts.edit"]));
+
+  let viewer = member(&org, "viewer@example.com", "viewer").await;
+  let guest = member(&org, "guest@example.com", "guest").await;
+  for rest in ["channels", "escalation-policies", &format!("channels/{channel}")] {
+    let read = org.app.get(&org.path(rest), &viewer).await;
+    assert_eq!(read.status, StatusCode::OK, "{rest}: {}", read.body);
+    let refused = org.app.get(&org.path(rest), &guest).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{rest}: {}", refused.body);
+  }
+  let deliveries = org.app.get(&org.path("notifications"), &guest).await;
+  assert_eq!(
+    deliveries.status,
+    StatusCode::OK,
+    "a guest reads the deliveries of the projects it reaches"
+  );
+  let listed = org.app.get(&org.path("channels"), &viewer).await;
+  assert_eq!(listed.body[0]["can"], json!([]), "a viewer reads but changes nothing");
+  let me = org.app.get(&format!("/api/v1/orgs/{}", org.slug), &viewer).await;
+  assert!(
+    me.body["can"].as_array().unwrap().contains(&json!("alerts.read")),
+    "{}",
+    me.body
+  );
 }

@@ -223,9 +223,9 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> anyhow::Result
     && failures >= i32::from(check.failure_threshold)
     && quorum_reached(&mut tx, &input, &check).await?
   {
-    outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id, silenced).await?;
+    outcome.opened_incident = open_or_extend(&mut tx, &input, &check, run_id).await?;
   } else if !status.is_failure() && passes >= i32::from(check.recovery_threshold) {
-    outcome.resolved_incident = recover(&mut tx, &input, check.project_id, run_id, silenced).await?;
+    outcome.resolved_incident = recover(&mut tx, &input, check.project_id, run_id).await?;
   }
 
   export_span(&mut tx, state, &input, &check, run_id, status).await?;
@@ -817,7 +817,6 @@ async fn open_or_extend(
   input: &RunInput,
   check: &CheckFacts,
   run_id: Uuid,
-  silenced: bool,
 ) -> anyhow::Result<Option<Uuid>> {
   let existing = sqlx::query!(
     r#"WITH current AS (
@@ -880,9 +879,7 @@ async fn open_or_extend(
   )
   .execute(&mut **tx)
   .await?;
-  if !silenced {
-    alerts::enqueue(tx, incident, "opened").await?;
-  }
+  alerts::incident_opened(tx, incident).await?;
   publish(
     &mut **tx,
     input.org_id,
@@ -903,7 +900,6 @@ async fn recover(
   input: &RunInput,
   project: Uuid,
   run_id: Uuid,
-  silenced: bool,
 ) -> anyhow::Result<Option<Uuid>> {
   let Some(row) = sqlx::query!(
     r#"UPDATE incidents SET
@@ -934,10 +930,7 @@ async fn recover(
   )
   .execute(&mut **tx)
   .await?;
-  if !silenced {
-    alerts::enqueue(tx, row.id, "resolved").await?;
-  }
-  alerts::stop(tx, row.id, true).await?;
+  alerts::incident_resolved(tx, row.id).await?;
   publish(
     &mut **tx,
     input.org_id,

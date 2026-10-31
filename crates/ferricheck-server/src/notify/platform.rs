@@ -59,7 +59,7 @@ pub async fn enqueue(
   let payload = serde_json::to_value(alert)?;
   let channels = sqlx::query_scalar!(
     r#"SELECT ch.id FROM org_observability ob
-       JOIN alert_channels ch ON ch.id = ANY(ob.platform_alert_channel_ids) AND ch.org_id = ob.org_id AND ch.enabled
+       JOIN alert_channels ch ON ch.id = ANY(ob.platform_alert_channel_ids) AND ch.org_id = ob.org_id AND ch.enabled AND ch.deleted_at IS NULL
        WHERE ob.org_id = $1"#,
     org,
   )

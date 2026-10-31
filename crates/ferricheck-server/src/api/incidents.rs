@@ -161,6 +161,7 @@ async fn page(
 pub struct IncidentEvent {
   pub id: Uuid,
   /// `opened`, `location_failing`, `escalated`, `reminded`, `acknowledged`,
+  /// `unacknowledged` (still open past the policy's acknowledgement timeout),
   /// `assigned` (body: the assignee's name, empty when unassigned),
   /// `severity` (body: the new severity), `renamed`, `comment`, `resolved`.
   pub kind: String,
@@ -335,7 +336,7 @@ async fn create(
     .execute(&mut *tx)
     .await?;
   }
-  alerts::enqueue(&mut tx, id, "opened").await?;
+  alerts::incident_opened(&mut tx, id).await?;
   audit::record(
     &mut *tx,
     &access,
@@ -497,8 +498,7 @@ async fn acknowledge(
   )
   .execute(&mut *tx)
   .await?;
-  alerts::enqueue(&mut tx, id, "acknowledged").await?;
-  alerts::stop(&mut tx, id, false).await?;
+  alerts::incident_acknowledged(&mut tx, id).await?;
   audit::record(&mut *tx, &access, "incident.acknowledged", id, json!({})).await?;
   publish(
     &mut *tx,
@@ -570,8 +570,7 @@ async fn resolve(
   )
   .execute(&mut *tx)
   .await?;
-  alerts::enqueue(&mut tx, id, "resolved").await?;
-  alerts::stop(&mut tx, id, true).await?;
+  alerts::incident_resolved(&mut tx, id).await?;
   audit::record(&mut *tx, &access, "incident.resolved", id, json!({})).await?;
   publish(
     &mut *tx,

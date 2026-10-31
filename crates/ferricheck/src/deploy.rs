@@ -55,7 +55,6 @@
 //! key = "on-call"
 //! policy = "Primary on call"
 //! tags = ["checkout"]
-//! remindMinutes = 30
 //!
 //! [[maintenance]]
 //! key = "weekly-deploy"
@@ -641,7 +640,6 @@ proxy = { server = "http://proxy.example.com:3128", username = "acme", password 
 key = "on-call"
 policy = "Primary on call"
 tags = ["checkout"]
-remindMinutes = 30
 
 [[alerts.route]]
 key = "team"

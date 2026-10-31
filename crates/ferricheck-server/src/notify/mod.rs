@@ -54,7 +54,7 @@ where
     r#"INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT $1, ch.id, $2, jsonb_build_object('type', $2::text, 'timestamp', now(), 'data', $3::jsonb)
        FROM alert_channels ch
-       WHERE ch.org_id = $1 AND ch.enabled AND ch.kind = 'webhook' AND $2 = ANY(ch.events)"#,
+       WHERE ch.org_id = $1 AND ch.enabled AND ch.deleted_at IS NULL AND ch.kind = 'webhook' AND $2 = ANY(ch.events)"#,
     org,
     event.as_str(),
     data,
@@ -198,7 +198,7 @@ async fn disable_gone(tx: &mut sqlx::Transaction<'_, Postgres>, row: &Claimed) -
     &mut **tx,
     row.org_id,
     None,
-    "channel.updated",
+    "alerting.updated",
     json!({ "channelId": channel_id }),
   )
   .await
@@ -219,11 +219,14 @@ async fn send_one(state: &AppState, row: &Claimed) -> Result<Receipt, Failure> {
   }
   let config: ChannelConfig = match row.channel_id {
     Some(channel_id) => {
-      let channel = sqlx::query!("SELECT config, enabled FROM alert_channels WHERE id = $1", channel_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| failed(&e))?
-        .ok_or_else(|| failed(&"channel deleted"))?;
+      let channel = sqlx::query!(
+        "SELECT config, enabled AND deleted_at IS NULL AS \"enabled!\" FROM alert_channels WHERE id = $1",
+        channel_id
+      )
+      .fetch_optional(&state.db)
+      .await
+      .map_err(|e| failed(&e))?
+      .ok_or_else(|| failed(&"channel deleted"))?;
       if !channel.enabled {
         return Ok(Receipt {
           excerpt: Some("not sent: the channel is off".to_owned()),
