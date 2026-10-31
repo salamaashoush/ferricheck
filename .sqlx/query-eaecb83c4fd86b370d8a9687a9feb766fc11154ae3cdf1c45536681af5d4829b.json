@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(DISTINCT id) AS \"n!\" FROM checks WHERE org_id = $1 AND id = ANY($2)",
+  "query": "SELECT count(*) AS \"n!\" FROM alert_routes WHERE check_id = $1 AND project_id = $2",
   "describe": {
     "columns": [
       {
@@ -13,12 +13,12 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "UuidArray"
+        "Uuid"
       ]
     },
     "nullable": [
       null
     ]
   },
-  "hash": "00d4b825aaeb85f80fc9d460b335dd377b5455153741f3ae65ce006bb8a2e80d"
+  "hash": "eaecb83c4fd86b370d8a9687a9feb766fc11154ae3cdf1c45536681af5d4829b"
 }

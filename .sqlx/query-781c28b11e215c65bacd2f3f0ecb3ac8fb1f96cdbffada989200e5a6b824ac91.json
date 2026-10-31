@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id AS check_id, c.name, c.kind, c.project_id, p.name AS project, p.slug AS project_slug, c.tags,\n              coalesce(sum(h.runs), 0)::bigint AS \"runs!\", coalesce(sum(h.failures), 0)::bigint AS \"failures!\",\n              coalesce(sum(h.maintenance_runs), 0)::bigint AS \"maintenance_runs!\",\n              coalesce(sum(h.maintenance_failures), 0)::bigint AS \"maintenance_failures!\"\n       FROM checks c\n       JOIN projects p ON p.id = c.project_id\n       LEFT JOIN check_stats_hourly h ON h.check_id = c.id AND h.hour > $2::timestamptz - interval '1 hour' AND h.hour < $3\n       WHERE c.org_id = $1 AND ($4::uuid IS NULL OR c.project_id = $4) AND ($5::text IS NULL OR $5 = ANY(c.tags))\n         AND ($6::uuid[] IS NULL OR c.project_id = ANY($6))\n       GROUP BY c.id, p.name, p.slug\n       ORDER BY c.name, c.id",
+  "query": "SELECT c.id AS check_id, c.name, c.kind, c.project_id, p.name AS project, p.slug AS project_slug, c.tags,\n              coalesce(sum(h.runs), 0)::bigint AS \"runs!\", coalesce(sum(h.failures), 0)::bigint AS \"failures!\",\n              coalesce(sum(h.maintenance_runs), 0)::bigint AS \"maintenance_runs!\",\n              coalesce(sum(h.maintenance_failures), 0)::bigint AS \"maintenance_failures!\"\n       FROM checks c\n       JOIN projects p ON p.id = c.project_id\n       LEFT JOIN check_stats_hourly h ON h.check_id = c.id AND h.hour > $2::timestamptz - interval '1 hour' AND h.hour < $3\n       WHERE c.org_id = $1 AND ($4::text IS NULL OR $4 = ANY(c.tags)) AND ($5::uuid[] IS NULL OR c.project_id = ANY($5))\n       GROUP BY c.id, p.name, p.slug\n       ORDER BY c.name, c.id",
   "describe": {
     "columns": [
       {
@@ -110,7 +110,6 @@
         "Uuid",
         "Timestamptz",
         "Timestamptz",
-        "Uuid",
         "Text",
         "UuidArray"
       ]
@@ -129,5 +128,5 @@
       null
     ]
   },
-  "hash": "414e36f3c6893ddc677d1ccc6f764443e7c76de0b15a8b04b9825f3829e48df3"
+  "hash": "781c28b11e215c65bacd2f3f0ecb3ac8fb1f96cdbffada989200e5a6b824ac91"
 }

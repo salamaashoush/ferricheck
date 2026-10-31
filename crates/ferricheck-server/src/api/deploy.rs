@@ -4,6 +4,9 @@
 //! project matches the declaration. Checks made in the web app have no key
 //! and are never touched, until an export hands them to code.
 //!
+//! The file is the project's configuration as code: its checks, values,
+//! environments, alert routes and maintenance windows (`deploy_alerts`).
+//!
 //! A deploy manages the checks of one project and environment. The same
 //! declaration deployed with `environment = "staging"` and then
 //! `"production"` keeps one set of checks in each, reading each
@@ -23,6 +26,7 @@ use uuid::Uuid;
 use crate::access::ProjectAction;
 use crate::api::check_edits::record_version;
 use crate::api::checks::{CheckFilter, CheckInput, Declared, FirstRun, Validated, fetch, store, validate_with};
+use crate::api::deploy_alerts::{self, Changes, DeployAlerts, DeployWindow};
 use crate::api::variables::{self, Scope};
 use crate::api::{audit, confirm};
 use crate::auth::ProjectAccess;
@@ -105,10 +109,18 @@ pub struct DeployRequest {
   #[serde(default)]
   pub environments: BTreeMap<String, EnvironmentOverlay>,
   pub checks: Vec<DeployCheck>,
+  /// The project's alert routes. Each one listed is created or updated by
+  /// key; with `prune`, the project's keyed routes not listed are removed.
+  #[serde(default)]
+  pub alerts: DeployAlerts,
+  /// The project's maintenance windows, by key as `alerts` are.
+  #[serde(default)]
+  pub maintenance: Vec<DeployWindow>,
   /// Report what would change without changing it.
   #[serde(default)]
   pub dry_run: bool,
-  /// Delete key-managed checks the declaration no longer lists.
+  /// Delete key-managed checks, routes and windows the declaration no
+  /// longer lists.
   #[serde(default = "yes")]
   pub prune: bool,
   /// The token from a `confirmation_required` answer. A deploy made with an
@@ -128,10 +140,14 @@ pub struct DeployResult {
   /// Variables it created or changed: `NAME` for the project's,
   /// `environment/NAME` for an environment's.
   pub variables: Vec<String>,
+  /// The project's alert routes, by key.
+  pub routes: Changes,
+  /// The project's maintenance windows, by key.
+  pub maintenance: Changes,
   pub dry_run: bool,
 }
 
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
   let mut chars = key.chars();
   chars
     .next()
@@ -445,6 +461,8 @@ async fn deploy(
     "variables": request.variables,
     "environments": serde_json::to_value(&request.environments).map_err(anyhow::Error::from)?,
     "checks": serde_json::to_value(&request.checks).map_err(anyhow::Error::from)?,
+    "alerts": serde_json::to_value(&request.alerts).map_err(anyhow::Error::from)?,
+    "maintenance": serde_json::to_value(&request.maintenance).map_err(anyhow::Error::from)?,
     "prune": request.prune,
   });
   access.allow(ProjectAction::ChecksEdit)?;
@@ -457,6 +475,7 @@ async fn deploy(
     existing,
     validated,
   } = prepare(&state, access.org_id, project, &configuration, request.checks).await?;
+  let alerting = deploy_alerts::prepare(&state, &access, &request.alerts, &request.maintenance).await?;
 
   let mut result = DeployResult {
     dry_run: request.dry_run,
@@ -470,6 +489,7 @@ async fn deploy(
   } else {
     Vec::new()
   };
+  (result.routes, result.maintenance) = deploy_alerts::apply(&mut tx, &access, &alerting, request.prune).await?;
 
   within_plan(&mut tx, access.org_id).await?;
 
@@ -513,7 +533,8 @@ async fn deploy(
     "checks.deployed",
     &access.project_slug,
     json!({ "environment": request.environment, "created": result.created, "updated": result.updated,
-            "deleted": result.deleted, "environments": result.environments, "variables": result.variables }),
+            "deleted": result.deleted, "environments": result.environments, "variables": result.variables,
+            "routes": result.routes, "maintenance": result.maintenance }),
   )
   .await?;
   tx.commit().await?;
@@ -619,10 +640,19 @@ pub struct Declaration {
   #[serde(skip_serializing_if = "BTreeMap::is_empty")]
   pub environments: BTreeMap<String, EnvironmentOverlay>,
   pub checks: Vec<DeployCheck>,
+  #[serde(skip_serializing_if = "DeployAlerts::is_empty")]
+  pub alerts: DeployAlerts,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub maintenance: Vec<DeployWindow>,
 }
 
 /// `Checkout API` becomes `checkout-api`, numbered when that is taken.
 fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
+  key_from(name, "check", taken)
+}
+
+/// A key from `name`, or `fallback` for a name with no letters or digits.
+pub(crate) fn key_from(name: &str, fallback: &str, taken: &BTreeSet<String>) -> String {
   let mut base = String::new();
   for c in name.chars() {
     if c.is_ascii_alphanumeric() {
@@ -634,7 +664,7 @@ fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
   // Leaves room for a `-NN` suffix inside the 63 characters a key may have.
   base.truncate(58);
   let base = match base.trim_end_matches('-') {
-    "" => "check",
+    "" => fallback,
     trimmed => trimmed,
   };
   let mut key = base.to_owned();
@@ -647,8 +677,9 @@ fn key_from_name(name: &str, taken: &BTreeSet<String>) -> String {
 }
 
 /// A project's checks in one environment exactly as `deploy` takes them,
-/// with the project's variables and every environment's, so what was built
-/// in the web app can move into a repository. Exporting hands those checks
+/// with the project's variables and every environment's, alert routes and
+/// maintenance windows, so what was built in the web app can move into a
+/// repository. Exporting hands those checks
 /// to code: a check without a key gets one derived from its name, and from
 /// then on a deploy that leaves it out deletes it.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/export", tag = "checks", params(("org" = String, Path), ("project" = String, Path)),
@@ -706,13 +737,14 @@ async fn export(
     taken.insert(key.clone());
     adopted.push(key);
   }
-  if !adopted.is_empty() {
+  let (alerts, maintenance, alerting) = deploy_alerts::export(&mut tx, &access).await?;
+  if !adopted.is_empty() || !alerting.is_empty() {
     audit::record(
       &mut *tx,
       &access,
       "checks.exported",
       &access.project_slug,
-      json!({ "environment": request.environment, "adopted": adopted }),
+      json!({ "environment": request.environment, "adopted": adopted, "alerting": alerting }),
     )
     .await?;
   }
@@ -730,6 +762,8 @@ async fn export(
     variables,
     environments,
     checks,
+    alerts,
+    maintenance,
   }))
 }
 

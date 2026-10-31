@@ -48,7 +48,8 @@ pub struct Event {
   /// verdict), `visual.updated` (screenshot comparisons were approved or
   /// rejected, or a branch's baselines merged), `project.updated` (a
   /// project was created, changed or deleted), `access.updated` (who
-  /// reaches a project, or a member's role, changed).
+  /// reaches a project, or a member's role, changed), `alerting.updated`
+  /// (an alert route or maintenance window was added, changed or removed).
   #[serde(rename = "type")]
   pub kind: String,
   pub data: serde_json::Value,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT w.id, w.project_id, w.name, w.starts_at, w.ends_at, w.every_check,\n                maintenance_check_ids(w) AS \"check_ids!\", w.tags, w.recurrence, w.timezone, maintenance_active(w, now()) AS \"active!\"\n         FROM maintenance_windows w\n         WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)\n           AND ($3::uuid IS NULL OR w.id = $3)\n           AND ($3::uuid IS NOT NULL OR w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')\n         ORDER BY w.project_id IS NULL, w.starts_at DESC",
+  "query": "SELECT w.id, w.project_id, w.name, w.starts_at, w.ends_at, w.every_check,\n                maintenance_check_ids(w) AS \"check_ids!\", w.tags, w.recurrence, w.timezone,\n                maintenance_active(w, now()) AS \"active!\", w.key\n         FROM maintenance_windows w\n         WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)\n           AND ($3::uuid IS NULL OR w.id = $3)\n           AND ($3::uuid IS NOT NULL OR w.recurrence <> 'none' OR w.ends_at > now() - interval '30 days')\n         ORDER BY w.project_id IS NULL, w.starts_at DESC",
   "describe": {
     "columns": [
       {
@@ -113,6 +113,17 @@
         "name": "active!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maintenance_windows",
+            "name": "key"
+          }
+        }
       }
     ],
     "parameters": {
@@ -133,8 +144,9 @@
       false,
       false,
       false,
-      null
+      null,
+      true
     ]
   },
-  "hash": "0e643b157b452fdb6d71cbb69101e9d73ea5972bb931274a65a7a2a9d89e9fe4"
+  "hash": "ef834e0a1fe9bb0d89ecb724fadffa50a9eea14ea73c3a1ff85a89706aee26ca"
 }

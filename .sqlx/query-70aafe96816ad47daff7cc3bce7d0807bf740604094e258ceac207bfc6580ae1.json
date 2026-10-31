@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO maintenance_window_checks (window_id, project_id, check_id) SELECT $1, $2, unnest($3::uuid[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70aafe96816ad47daff7cc3bce7d0807bf740604094e258ceac207bfc6580ae1"
+}

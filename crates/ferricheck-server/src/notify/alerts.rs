@@ -1,6 +1,7 @@
-//! Who hears about an incident, and when. A route covers an incident's check
-//! by organization, project, check or tag, and sends to a channel or starts
-//! an escalation policy. Escalation steps and reminders that come due later
+//! Who hears about an incident, and when. An incident's routes are its
+//! project's and the organization's, each covering every check in its
+//! reach, those with its tags, or (a project's) one check; a route sends to
+//! a channel or starts an escalation policy. Escalation steps and reminders that come due later
 //! are paged by `run_escalations`.
 
 use std::time::Duration;
@@ -32,8 +33,9 @@ pub async fn enqueue(tx: &mut Transaction<'_, Postgres>, incident: Uuid, event: 
        JOIN alert_routes r ON r.org_id = i.org_id
        LEFT JOIN checks c ON c.id = i.check_id
        WHERE i.id = $1 AND $2 = ANY(r.events)
-         AND ((r.project_id IS NULL AND r.check_id IS NULL AND cardinality(r.tags) = 0)
-              OR r.check_id = c.id OR r.project_id = i.project_id OR r.tags && c.tags)"#,
+         AND (r.project_id IS NULL OR r.project_id = i.project_id)
+         AND (r.check_id IS NULL OR r.check_id = c.id)
+         AND (cardinality(r.tags) = 0 OR r.tags && c.tags)"#,
     incident,
     event,
   )

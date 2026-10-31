@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO maintenance_windows (org_id, project_id, name, starts_at, ends_at, every_check, tags, recurrence,\n                                        timezone)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n       RETURNING id",
+  "query": "INSERT INTO maintenance_windows (org_id, project_id, name, starts_at, ends_at, every_check, tags, recurrence,\n                                        timezone, key)\n       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n       RETURNING id",
   "describe": {
     "columns": [
       {
@@ -25,6 +25,7 @@
         "Bool",
         "TextArray",
         "Text",
+        "Text",
         "Text"
       ]
     },
@@ -32,5 +33,5 @@
       false
     ]
   },
-  "hash": "11c2429ac7eda8295bff5751079e981ece2659996e334bdb9aa4b482446ba985"
+  "hash": "1405f6716564f16e2913a8e07711936a2ec480ff56185e31ff8d543d12ff2fbb"
 }

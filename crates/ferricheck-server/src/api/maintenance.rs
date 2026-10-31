@@ -8,9 +8,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::access::{OrgAction, ProjectAction};
-use crate::api::audit;
 use crate::api::checks::normalize_tags;
+use crate::api::owner::Owner;
 use crate::api::types::required;
 use crate::auth::{OrgAccess, ProjectAccess};
 use crate::error::{ApiError, ApiResult};
@@ -37,7 +36,7 @@ pub enum Recurrence {
 }
 
 impl Recurrence {
-  const fn as_str(self) -> &'static str {
+  pub(crate) const fn as_str(self) -> &'static str {
     match self {
       Self::None => "none",
       Self::Daily => "daily",
@@ -67,57 +66,25 @@ pub struct Window {
   /// IANA name; recurring windows repeat at the same local time in it.
   pub timezone: String,
   pub active: bool,
-}
-
-/// Whose windows a request is about: the organization's own, or one
-/// project's.
-#[derive(Clone, Copy)]
-enum Owner<'a> {
-  Org(&'a OrgAccess),
-  Project(&'a ProjectAccess),
-}
-
-impl Owner<'_> {
-  fn org(&self) -> &OrgAccess {
-    match self {
-      Self::Org(access) => access,
-      Self::Project(access) => &access.org,
-    }
-  }
-
-  fn project(&self) -> Option<Uuid> {
-    match self {
-      Self::Org(_) => None,
-      Self::Project(access) => Some(access.project_id),
-    }
-  }
-
-  fn manage(&self) -> ApiResult<()> {
-    match self {
-      Self::Org(access) => access.require(OrgAction::AlertsEdit),
-      Self::Project(access) => access.allow(ProjectAction::AlertsEdit),
-    }
-  }
-
-  async fn record<'e, E>(&self, executor: E, action: &str, target: Uuid, data: serde_json::Value) -> sqlx::Result<()>
-  where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-  {
-    match self {
-      Self::Org(access) => audit::record(executor, *access, action, target, data).await,
-      Self::Project(access) => audit::record(executor, *access, action, target, data).await,
-    }
-  }
+  /// The key of a window a deploy file declares: the next deploy replaces
+  /// it, or removes it once the file no longer does.
+  pub key: Option<String>,
 }
 
 /// The windows of the organization, or of a project with the
 /// organization's after them, which cover it too.
-async fn windows(state: &AppState, org: Uuid, project: Option<Uuid>, id: Option<Uuid>) -> ApiResult<Vec<Window>> {
+pub(crate) async fn windows(
+  state: &AppState,
+  org: Uuid,
+  project: Option<Uuid>,
+  id: Option<Uuid>,
+) -> ApiResult<Vec<Window>> {
   Ok(
     sqlx::query_as!(
       Window,
       r#"SELECT w.id, w.project_id, w.name, w.starts_at, w.ends_at, w.every_check,
-                maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone, maintenance_active(w, now()) AS "active!"
+                maintenance_check_ids(w) AS "check_ids!", w.tags, w.recurrence, w.timezone,
+                maintenance_active(w, now()) AS "active!", w.key
          FROM maintenance_windows w
          WHERE w.org_id = $1 AND (w.project_id IS NULL OR w.project_id = $2)
            AND ($3::uuid IS NULL OR w.id = $3)
@@ -186,6 +153,7 @@ pub struct WindowInput {
   pub name: String,
   pub starts_at: DateTime<Utc>,
   pub ends_at: DateTime<Utc>,
+  /// The project's checks it covers; only a project's window names any.
   /// With `tags` empty too, the window covers every check it reaches: the
   /// project's, or for the organization's every project's.
   #[serde(default)]
@@ -198,14 +166,14 @@ pub struct WindowInput {
   pub timezone: Option<String>,
 }
 
-struct Valid {
-  name: String,
-  tags: Vec<String>,
-  timezone: String,
-  checks: Vec<Uuid>,
+pub(crate) struct Valid {
+  pub name: String,
+  pub tags: Vec<String>,
+  pub timezone: String,
+  pub checks: Vec<Uuid>,
 }
 
-async fn check_window(state: &AppState, owner: Owner<'_>, input: &WindowInput) -> ApiResult<Valid> {
+pub(crate) async fn check_window(state: &AppState, owner: Owner<'_>, input: &WindowInput) -> ApiResult<Valid> {
   let name = required("name", &input.name, 120)?;
   if input.ends_at <= input.starts_at {
     return Err(ApiError::invalid("endsAt", "a window ends after it starts"));
@@ -237,14 +205,17 @@ async fn check_window(state: &AppState, owner: Owner<'_>, input: &WindowInput) -
   let mut checks = input.check_ids.clone();
   checks.sort_unstable();
   checks.dedup();
+  if !checks.is_empty() && owner.project().is_none() {
+    return Err(ApiError::invalid(
+      "checkIds",
+      "an organization-wide window covers every project's checks, or those with its tags; schedule one for \
+       some checks in their project",
+    ));
+  }
   let found = sqlx::query_scalar!(
-    r#"SELECT count(*) AS "n!" FROM checks
-       WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid IS NULL OR project_id = $3)
-         AND ($4::uuid[] IS NULL OR project_id = ANY($4))"#,
-    owner.org().org_id,
+    r#"SELECT count(*) AS "n!" FROM checks WHERE id = ANY($1) AND project_id = $2"#,
     &checks,
     owner.project(),
-    owner.org().reachable(),
   )
   .fetch_one(&state.db)
   .await?;
@@ -259,17 +230,25 @@ async fn check_window(state: &AppState, owner: Owner<'_>, input: &WindowInput) -
   })
 }
 
-async fn set_checks(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, window: Uuid, checks: &[Uuid]) -> sqlx::Result<()> {
+async fn set_checks(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  window: Uuid,
+  project: Option<Uuid>,
+  checks: &[Uuid],
+) -> sqlx::Result<()> {
   sqlx::query!("DELETE FROM maintenance_window_checks WHERE window_id = $1", window)
     .execute(&mut **tx)
     .await?;
-  sqlx::query!(
-    "INSERT INTO maintenance_window_checks (window_id, check_id) SELECT $1, unnest($2::uuid[])",
-    window,
-    checks
-  )
-  .execute(&mut **tx)
-  .await?;
+  if let Some(project) = project {
+    sqlx::query!(
+      "INSERT INTO maintenance_window_checks (window_id, project_id, check_id) SELECT $1, $2, unnest($3::uuid[])",
+      window,
+      project,
+      checks
+    )
+    .execute(&mut **tx)
+    .await?;
+  }
   Ok(())
 }
 
@@ -299,10 +278,26 @@ async fn create_at(state: &AppState, owner: Owner<'_>, input: WindowInput) -> Ap
   owner.manage()?;
   let valid = check_window(state, owner, &input).await?;
   let mut tx = state.db.begin().await?;
+  let id = insert(&mut tx, owner, &input, &valid, None).await?;
+  owner
+    .record(&mut *tx, "maintenance.created", id, json!({ "name": valid.name }))
+    .await?;
+  owner.changed(&mut *tx).await?;
+  tx.commit().await?;
+  Ok((StatusCode::CREATED, Json(own(state, owner, id).await?)))
+}
+
+pub(crate) async fn insert(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  owner: Owner<'_>,
+  input: &WindowInput,
+  valid: &Valid,
+  key: Option<&str>,
+) -> sqlx::Result<Uuid> {
   let id = sqlx::query_scalar!(
     r#"INSERT INTO maintenance_windows (org_id, project_id, name, starts_at, ends_at, every_check, tags, recurrence,
-                                        timezone)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                        timezone, key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id"#,
     owner.org().org_id,
     owner.project(),
@@ -313,15 +308,45 @@ async fn create_at(state: &AppState, owner: Owner<'_>, input: WindowInput) -> Ap
     &valid.tags,
     input.recurrence.as_str(),
     valid.timezone,
+    key,
   )
-  .fetch_one(&mut *tx)
+  .fetch_one(&mut **tx)
   .await?;
-  set_checks(&mut tx, id, &valid.checks).await?;
-  owner
-    .record(&mut *tx, "maintenance.created", id, json!({ "name": valid.name }))
-    .await?;
-  tx.commit().await?;
-  Ok((StatusCode::CREATED, Json(own(state, owner, id).await?)))
+  set_checks(tx, id, owner.project(), &valid.checks).await?;
+  Ok(id)
+}
+
+/// Replaces one of the owner's windows, keeping its key. Answers whether
+/// there was one.
+pub(crate) async fn replace(
+  tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+  owner: Owner<'_>,
+  id: Uuid,
+  input: &WindowInput,
+  valid: &Valid,
+) -> sqlx::Result<bool> {
+  let found = sqlx::query_scalar!(
+    "UPDATE maintenance_windows w SET name = $4, starts_at = $5, ends_at = $6, every_check = $7, tags = $8,
+            recurrence = $9, timezone = $10
+     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3
+     RETURNING id",
+    id,
+    owner.org().org_id,
+    owner.project(),
+    valid.name,
+    input.starts_at,
+    input.ends_at,
+    valid.checks.is_empty() && valid.tags.is_empty(),
+    &valid.tags,
+    input.recurrence.as_str(),
+    valid.timezone,
+  )
+  .fetch_optional(&mut **tx)
+  .await?;
+  if found.is_some() {
+    set_checks(tx, id, owner.project(), &valid.checks).await?;
+  }
+  Ok(found.is_some())
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/maintenance/{id}", tag = "maintenance",
@@ -353,29 +378,13 @@ async fn update_at(state: &AppState, owner: Owner<'_>, id: Uuid, input: WindowIn
   owner.manage()?;
   let valid = check_window(state, owner, &input).await?;
   let mut tx = state.db.begin().await?;
-  sqlx::query_scalar!(
-    "UPDATE maintenance_windows w SET name = $4, starts_at = $5, ends_at = $6, every_check = $7, tags = $8,
-            recurrence = $9, timezone = $10
-     WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM $3
-     RETURNING id",
-    id,
-    owner.org().org_id,
-    owner.project(),
-    valid.name,
-    input.starts_at,
-    input.ends_at,
-    valid.checks.is_empty() && valid.tags.is_empty(),
-    &valid.tags,
-    input.recurrence.as_str(),
-    valid.timezone,
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("maintenance window"))?;
-  set_checks(&mut tx, id, &valid.checks).await?;
+  if !replace(&mut tx, owner, id, &input, &valid).await? {
+    return Err(ApiError::NotFound("maintenance window"));
+  }
   owner
     .record(&mut *tx, "maintenance.updated", id, json!({ "name": valid.name }))
     .await?;
+  owner.changed(&mut *tx).await?;
   tx.commit().await?;
   Ok(Json(own(state, owner, id).await?))
 }
@@ -413,9 +422,11 @@ async fn delete_at(state: &AppState, owner: Owner<'_>, id: Uuid) -> ApiResult<St
   )
   .execute(&mut *tx)
   .await?;
-  if deleted.rows_affected() > 0 {
-    owner.record(&mut *tx, "maintenance.deleted", id, json!({})).await?;
+  if deleted.rows_affected() == 0 {
+    return Err(ApiError::NotFound("maintenance window"));
   }
+  owner.record(&mut *tx, "maintenance.deleted", id, json!({})).await?;
+  owner.changed(&mut *tx).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }

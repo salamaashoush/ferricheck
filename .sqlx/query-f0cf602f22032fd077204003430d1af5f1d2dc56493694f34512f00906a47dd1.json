@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"n!\" FROM checks\n       WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid IS NULL OR project_id = $3)\n         AND ($4::uuid[] IS NULL OR project_id = ANY($4))",
+  "query": "SELECT count(DISTINCT id) AS \"n!\" FROM checks\n       WHERE org_id = $1 AND id = ANY($2) AND ($3::uuid[] IS NULL OR project_id = ANY($3))",
   "describe": {
     "columns": [
       {
@@ -14,7 +14,6 @@
       "Left": [
         "Uuid",
         "UuidArray",
-        "Uuid",
         "UuidArray"
       ]
     },
@@ -22,5 +21,5 @@
       null
     ]
   },
-  "hash": "f0ae9e54664113f9effab8b592b6802a0511e6bea278c0986a9b0c93d1e58dd1"
+  "hash": "f0cf602f22032fd077204003430d1af5f1d2dc56493694f34512f00906a47dd1"
 }

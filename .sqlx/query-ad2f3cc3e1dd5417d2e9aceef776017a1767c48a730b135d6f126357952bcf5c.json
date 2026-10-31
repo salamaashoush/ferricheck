@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.action, a.target, a.data,\n              CASE WHEN a.actor_key IS NOT NULL THEN 'api_key' WHEN a.actor_user IS NOT NULL THEN 'user'\n                   ELSE 'system' END AS \"actor_kind!\",\n              coalesce(a.actor_key, a.actor_user) AS actor_id,\n              coalesce(a.actor_name, a.actor_key_name) AS actor_name, a.actor_email, a.actor_key_name AS actor_key,\n              a.auth_method, a.mcp_client, host(a.ip) AS ip, a.user_agent, a.project_id,\n              p.slug AS \"project_slug?\", a.created_at\n       FROM audit_log a\n       LEFT JOIN projects p ON p.id = a.project_id\n       WHERE a.org_id = $1 AND a.id < $2\n         AND ($4::uuid IS NULL OR coalesce(a.actor_user, a.actor_key) = $4)\n         AND (NOT $5 OR (a.actor_user IS NULL AND a.actor_key IS NULL))\n         AND ($6::text IS NULL OR a.action = $6)\n         AND ($7::text IS NULL OR starts_with(a.action, $7))\n         AND ($8::text IS NULL OR a.target = $8)\n         AND ($9::timestamptz IS NULL OR (a.id >= uuid_floor($9) AND a.created_at >= $9))\n         AND ($10::timestamptz IS NULL OR (a.id < uuid_floor($10 + interval '1 millisecond') AND a.created_at < $10))\n         AND ($11::uuid IS NULL OR a.project_id = $11)\n       ORDER BY a.id DESC LIMIT $3",
+  "query": "SELECT a.id, a.action, a.target, a.data,\n              CASE WHEN a.actor_key IS NOT NULL THEN 'api_key' WHEN a.actor_user IS NOT NULL THEN 'user'\n                   ELSE 'system' END AS \"actor_kind!\",\n              coalesce(a.actor_key, a.actor_user) AS actor_id,\n              coalesce(a.actor_name, a.actor_key_name) AS actor_name, a.actor_email, a.actor_key_name AS actor_key,\n              a.auth_method, a.mcp_client, host(a.ip) AS ip, a.user_agent, a.project_id,\n              p.slug AS \"project_slug?\", a.created_at\n       FROM audit_log a\n       LEFT JOIN projects p ON p.id = a.project_id\n       WHERE a.org_id = $1 AND a.id < $2\n         AND ($4::uuid IS NULL OR coalesce(a.actor_user, a.actor_key) = $4)\n         AND (NOT $5 OR (a.actor_user IS NULL AND a.actor_key IS NULL))\n         AND ($6::text IS NULL OR a.action = $6)\n         AND ($7::text IS NULL OR starts_with(a.action, $7))\n         AND ($8::text IS NULL OR a.target = $8)\n         AND ($9::timestamptz IS NULL OR (a.id >= uuid_floor($9) AND a.created_at >= $9))\n         AND ($10::timestamptz IS NULL OR (a.id < uuid_floor($10 + interval '1 millisecond') AND a.created_at < $10))\n         AND ($11::uuid[] IS NULL OR a.project_id = ANY($11))\n       ORDER BY a.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -172,7 +172,7 @@
         "Text",
         "Timestamptz",
         "Timestamptz",
-        "Uuid"
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -194,5 +194,5 @@
       false
     ]
   },
-  "hash": "1bdf4b9643f5df3146542c300d2d167cd475622e0a20ee558629c3c040193fd0"
+  "hash": "ad2f3cc3e1dd5417d2e9aceef776017a1767c48a730b135d6f126357952bcf5c"
 }

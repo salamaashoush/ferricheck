@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod agents;
+pub mod alert_routes;
 pub mod audit;
 pub mod auth;
 pub mod authorize;
@@ -17,6 +18,7 @@ pub mod checks;
 pub mod confirm;
 pub mod data;
 pub mod deploy;
+pub mod deploy_alerts;
 pub mod drafts;
 pub mod editor;
 pub mod environments;
@@ -34,6 +36,7 @@ pub mod mfa;
 pub mod oauth;
 pub mod observability;
 pub mod orgs;
+pub mod owner;
 pub mod ping;
 pub mod projects;
 pub mod recordings;
@@ -162,6 +165,7 @@ fn request_router() -> OpenApiRouter<AppState> {
     .merge(reports::router())
     .merge(incidents::router())
     .merge(channels::router())
+    .merge(alert_routes::router())
     .merge(escalation::router())
     .merge(maintenance::router())
     .merge(secrets::router())

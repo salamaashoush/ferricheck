@@ -362,13 +362,26 @@ async fn warn(
       "it leaves {windows} of this project's maintenance windows that name it"
     ));
   }
+  let routes = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "n!" FROM alert_routes WHERE check_id = $1 AND project_id = $2"#,
+    plan.check.id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
+  if routes > 0 {
+    plan.warnings.push(format!(
+      "{routes} of this project's alert routes name it and are removed"
+    ));
+  }
   Ok(())
 }
 
 /// The alert routes that stop and start applying.
 async fn notes(state: &AppState, access: &ProjectAccess, target: Uuid, target_name: &str) -> ApiResult<Vec<String>> {
   let routes = sqlx::query!(
-    r#"SELECT count(*) FILTER (WHERE project_id = $1) AS "ours!", count(*) FILTER (WHERE project_id = $2) AS "theirs!"
+    r#"SELECT count(*) FILTER (WHERE project_id = $1 AND check_id IS NULL) AS "ours!",
+              count(*) FILTER (WHERE project_id = $2 AND check_id IS NULL) AS "theirs!"
        FROM alert_routes WHERE org_id = $3"#,
     access.project_id,
     target,
@@ -397,6 +410,23 @@ async fn apply(
   let mut tx = state.db.begin().await?;
   for plan in planned {
     let id = plan.check.id;
+    sqlx::query!(
+      "DELETE FROM maintenance_window_checks WHERE check_id = $1 AND project_id = $2",
+      id,
+      source
+    )
+    .execute(&mut *tx)
+    .await?;
+    let routes = sqlx::query!(
+      "DELETE FROM alert_routes WHERE check_id = $1 AND project_id = $2",
+      id,
+      source
+    )
+    .execute(&mut *tx)
+    .await?;
+    if routes.rows_affected() > 0 {
+      publish(&mut *tx, access.org_id, Some(source), "alerting.updated", json!({})).await?;
+    }
     let moved = sqlx::query_scalar!(
       "UPDATE checks SET project_id = $3, environment_id = $4, tunnel_id = $5, version = version + 1, updated_at = now()
        WHERE id = $1 AND project_id = $2 RETURNING id",
@@ -436,14 +466,6 @@ async fn apply(
       "UPDATE visual_comparisons SET project_id = $2 WHERE check_id = $1",
       id,
       target
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query!(
-      "DELETE FROM maintenance_window_checks m USING maintenance_windows w
-       WHERE m.window_id = w.id AND m.check_id = $1 AND w.project_id = $2",
-      id,
-      source,
     )
     .execute(&mut *tx)
     .await?;

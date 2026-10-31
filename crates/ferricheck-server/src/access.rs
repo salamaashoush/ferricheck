@@ -335,7 +335,7 @@ pub enum ProjectAction {
   /// Create tunnels, change their allowlists, rotate and delete them.
   #[serde(rename = "tunnels.edit")]
   TunnelsEdit,
-  /// The project's maintenance windows.
+  /// The project's alert routes and maintenance windows.
   #[serde(rename = "alerts.edit")]
   AlertsEdit,
   /// Rename the project; its default access, visual settings and CI trust.
@@ -486,7 +486,8 @@ pub enum OrgAction {
   /// Alert channels, and replaying what they sent.
   #[serde(rename = "channels.edit")]
   ChannelsEdit,
-  /// Alert routes, escalation policies and maintenance windows.
+  /// Organization-wide alert routes and maintenance windows, which cover
+  /// every project, and escalation policies.
   #[serde(rename = "alerts.edit")]
   AlertsEdit,
   /// Create, lay out and delete status pages.
@@ -547,7 +548,7 @@ impl OrgAction {
   pub const fn role(self, members_create_projects: bool) -> Role {
     match self {
       Self::ProjectsCreate if members_create_projects => Role::Member,
-      Self::AlertsEdit | Self::NoticesPost => Role::Member,
+      Self::NoticesPost => Role::Member,
       Self::OrganizationDelete | Self::OwnersManage | Self::BillingManage => Role::Owner,
       Self::ProjectsCreate
       | Self::OrganizationEdit
@@ -557,6 +558,7 @@ impl OrgAction {
       | Self::LocationsManage
       | Self::ValuesEdit
       | Self::ChannelsEdit
+      | Self::AlertsEdit
       | Self::StatusPagesEdit
       | Self::AuditRead => Role::Admin,
     }

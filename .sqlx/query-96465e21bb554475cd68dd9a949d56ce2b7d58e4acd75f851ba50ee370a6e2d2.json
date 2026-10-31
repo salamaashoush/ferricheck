@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO alert_routes (org_id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n     RETURNING id, channel_id, policy_id, project_id, check_id, tags, events, remind_minutes",
+  "query": "SELECT id, key AS \"key!\", channel_id, policy_id, check_id, tags, events, remind_minutes FROM alert_routes\n       WHERE project_id = $1 AND key IS NOT NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "channel_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,24 +37,13 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "policy_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "alert_routes",
             "name": "policy_id"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
-        "name": "project_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "alert_routes",
-            "name": "project_id"
           }
         }
       },
@@ -94,14 +94,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "Uuid",
-        "TextArray",
-        "TextArray",
-        "Int4"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -115,5 +108,5 @@
       true
     ]
   },
-  "hash": "cd88c2e2c03dc0f8d5a79e365da17ebb44f80053d38662c448398f3738cdb160"
+  "hash": "96465e21bb554475cd68dd9a949d56ce2b7d58e4acd75f851ba50ee370a6e2d2"
 }

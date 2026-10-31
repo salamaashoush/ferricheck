@@ -329,7 +329,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     ["visit" | "runs"] | ["runs" | "batches" | "jobs", "{id}", ..] => Need::Scope(ChecksRead),
     ["secrets" | "variables" | "environments" | "browser-files", ..] => pick(ChecksRead, SecretsWrite),
     ["incidents", ..] => pick(IncidentsRead, IncidentsWrite),
-    ["maintenance", ..] => pick(AlertingRead, AlertingWrite),
+    ["maintenance" | "alert-routes", ..] => pick(AlertingRead, AlertingWrite),
     _ => return None,
   };
   Some(need)
