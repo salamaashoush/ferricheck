@@ -66,6 +66,49 @@ enum IncidentsCommand {
   ferricheck incidents status-update 42 --state identified \\
     --message 'Our card acquirer has an outage; we are moving traffic.'")]
   StatusUpdate(StatusUpdateArgs),
+  /// Show an incident's postmortem, or write it: `--edit` opens it in
+  /// $EDITOR and saves it; `--state` moves it on.
+  #[command(after_help = "Examples:
+  ferricheck incidents postmortem 42
+  ferricheck incidents postmortem 42 --edit
+  ferricheck incidents postmortem 42 --state completed")]
+  Postmortem(PostmortemArgs),
+  /// The follow-ups of every incident: open ones first, soonest due first.
+  #[command(
+    name = "follow-ups",
+    after_help = "Examples:
+  ferricheck incidents follow-ups
+  ferricheck incidents follow-ups --state done --project payments"
+  )]
+  FollowUps(FollowUpsArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct PostmortemArgs {
+  /// The incident's number (`42`, `INC-42`), or its id with `--project`.
+  incident: String,
+  /// Write it in $EDITOR, starting from what is saved or the template.
+  #[arg(long)]
+  edit: bool,
+  /// `draft`, `in_review` or `completed`.
+  #[arg(long)]
+  state: Option<String>,
+  #[command(flatten)]
+  project: ProjectArg,
+  #[command(flatten)]
+  remote: Remote,
+}
+
+#[derive(Debug, clap::Args)]
+struct FollowUpsArgs {
+  /// Only this project's, by slug; repeat for more.
+  #[arg(long = "project", value_name = "SLUG")]
+  projects: Vec<String>,
+  /// `open`, `done` or `wont_do`; open unless given.
+  #[arg(long, default_value = "open")]
+  state: String,
+  #[command(flatten)]
+  remote: Remote,
 }
 
 #[derive(Debug, clap::Args)]
@@ -240,6 +283,8 @@ pub async fn run(args: IncidentsArgs, out: Output) -> anyhow::Result<Value> {
     IncidentsCommand::Update(args) => update(args, out).await,
     IncidentsCommand::Publish(args) => publish(args, out).await,
     IncidentsCommand::StatusUpdate(args) => status_update(args, out).await,
+    IncidentsCommand::Postmortem(args) => postmortem(args, out).await,
+    IncidentsCommand::FollowUps(args) => follow_ups(args, out).await,
     IncidentsCommand::Resolve(args) => {
       let at = locate(&args.remote, &args.project, &args.incident).await?;
       let body = json!({
@@ -554,4 +599,81 @@ async fn status_update(args: StatusUpdateArgs, out: Output) -> anyhow::Result<Va
     posted.push(result);
   }
   Ok(Value::Array(posted))
+}
+
+async fn postmortem(args: PostmortemArgs, out: Output) -> anyhow::Result<Value> {
+  let at = locate(&args.remote, &args.project, &args.incident).await?;
+  let path = format!("{}/postmortem", at.path);
+  let current = args.remote.send(Method::GET, &path, None).await?;
+  if !args.edit && args.state.is_none() {
+    out.line(format!(
+      "{} postmortem: {}",
+      at.label,
+      text(&current["state"]).replace('_', " ")
+    ));
+    out.line("");
+    out.line(text(&current["body"]));
+    return Ok(current);
+  }
+  let mut body = text(&current["body"]);
+  if args.edit {
+    let file = std::env::temp_dir().join(format!("ferricheck-postmortem-{}.md", uuid::Uuid::now_v7()));
+    std::fs::write(&file, &body)?;
+    let editor = std::env::var("VISUAL")
+      .or_else(|_| std::env::var("EDITOR"))
+      .unwrap_or_else(|_| "vi".to_owned());
+    let status = std::process::Command::new(&editor).arg(&file).status()?;
+    if !status.success() {
+      return Err(Failure::new("cancelled", format!("{editor} exited with {status}; nothing was saved")).into());
+    }
+    body = std::fs::read_to_string(&file)?;
+    std::fs::remove_file(&file).ok();
+  }
+  let state = args.state.clone().unwrap_or_else(|| match current["state"].as_str() {
+    Some("none") | None => "draft".to_owned(),
+    Some(state) => state.to_owned(),
+  });
+  let saved = args
+    .remote
+    .send(
+      Method::PUT,
+      &path,
+      Some(&json!({ "body": body, "state": state, "publicBody": current["publicBody"] })),
+    )
+    .await?;
+  out.line(format!(
+    "Saved the postmortem of {} ({}).",
+    at.label,
+    state.replace('_', " ")
+  ));
+  Ok(saved)
+}
+
+async fn follow_ups(args: FollowUpsArgs, out: Output) -> anyhow::Result<Value> {
+  let mut query: Vec<String> = args.projects.iter().map(|p| format!("project={}", encode(p))).collect();
+  query.push(format!("state={}", encode(&args.state)));
+  let page = args
+    .remote
+    .send(Method::GET, &format!("follow-ups?{}", query.join("&")), None)
+    .await?;
+  let rows: Vec<Vec<String>> = page["items"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(|f| {
+      vec![
+        format!("INC-{}", f["incidentNumber"].as_i64().unwrap_or_default()),
+        text(&f["title"]),
+        f["owner"].as_str().unwrap_or("-").to_owned(),
+        f["dueOn"].as_str().unwrap_or("-").to_owned(),
+        text(&f["state"]).replace('_', " "),
+      ]
+    })
+    .collect();
+  if rows.is_empty() {
+    out.line("No follow-ups.");
+  } else {
+    out.line(table(&["INCIDENT", "FOLLOW-UP", "OWNER", "DUE", "STATE"], &rows));
+  }
+  Ok(page)
 }

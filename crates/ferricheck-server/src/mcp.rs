@@ -335,6 +335,45 @@ pub struct PostStatusUpdate {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct WritePostmortem {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The incident's id.
+  pub id: String,
+  /// The whole document, in Markdown: summary, impact, root cause,
+  /// resolution, what went well, what we change.
+  pub body: String,
+  /// `draft`, `in_review` or `completed`.
+  pub state: String,
+  /// A short text for customers, published on the incident's status
+  /// reports by a person in the app; omit to keep what is there.
+  pub public_body: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListFollowUps {
+  /// Only these projects', by slug from `list_projects`; omit for all.
+  #[serde(default)]
+  pub projects: Vec<String>,
+  /// `open`, `done` or `wont_do`; omit for all.
+  pub state: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AddFollowUp {
+  /// The project, by slug, from `list_projects`.
+  pub project: String,
+  /// The incident's id.
+  pub id: String,
+  /// What the team will change.
+  pub title: String,
+  /// The user id of someone who reaches the project.
+  pub owner_id: Option<String>,
+  /// When it is due, as YYYY-MM-DD.
+  pub due_on: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CommentOnIncident {
   /// The project, by slug, from `list_projects`.
   pub project: String,
@@ -1062,6 +1101,22 @@ const TOOL_ROUTES: &[(&str, Method, &str)] = &[
     "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/comments",
   ),
   ("list_status_pages", Method::GET, "/api/v1/orgs/{org}/status-pages"),
+  (
+    "get_postmortem",
+    Method::GET,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem",
+  ),
+  (
+    "write_postmortem",
+    Method::PUT,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/postmortem",
+  ),
+  ("list_follow_ups", Method::GET, "/api/v1/orgs/{org}/follow-ups"),
+  (
+    "add_follow_up",
+    Method::POST,
+    "/api/v1/orgs/{org}/projects/{project}/incidents/{id}/follow-ups",
+  ),
   ("get_status_page", Method::GET, "/api/v1/orgs/{org}/status-pages/{id}"),
   (
     "publish_incident",
@@ -2033,6 +2088,127 @@ impl Mcp {
             Some(body),
           )
           .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "An incident's postmortem: its Markdown document and state (none until started, with the template as body), key timeline events, follow-ups, and the status reports its public postmortem went to.",
+    output_schema = output("Postmortem"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn get_postmortem(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<Id>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        self
+          .call(
+            &parts,
+            Method::GET,
+            &format!("{base}/incidents/{}/postmortem", p.id),
+            None,
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Write an incident's postmortem from its timeline and runs: the whole Markdown document and its state. A completed one is reopened as draft or in_review first.",
+    output_schema = output("Postmortem"),
+    annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+  )]
+  async fn write_postmortem(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<WritePostmortem>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let path = format!("{base}/incidents/{}/postmortem", p.id);
+        let public = match p.public_body {
+          Some(public) => public,
+          None => self.call(&parts, Method::GET, &path, None).await?["publicBody"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        };
+        self
+          .call(
+            &parts,
+            Method::PUT,
+            &path,
+            Some(json!({ "body": p.body, "state": p.state, "publicBody": public })),
+          )
+          .await
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Follow-ups of incidents across the projects the credentials reach: open ones first, soonest due first.",
+    output_schema = output_items("FollowUp"),
+    annotations(read_only_hint = true, open_world_hint = false)
+  )]
+  async fn list_follow_ups(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<ListFollowUps>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let org = self.org(&parts).await?;
+        let mut pairs: Vec<(&str, Option<&str>)> = vec![("state", p.state.as_deref())];
+        pairs.extend(p.projects.iter().map(|project| ("project", Some(project.as_str()))));
+        let page = self
+          .call(
+            &parts,
+            Method::GET,
+            &format!("/api/v1/orgs/{org}/follow-ups{}", query(&pairs)),
+            None,
+          )
+          .await?;
+        Ok(items(page["items"].clone()))
+      }
+      .await,
+    )
+  }
+
+  #[tool(
+    description = "Add a follow-up to an incident: something the team will change, with an owner and a due date.",
+    output_schema = output_items("FollowUp"),
+    annotations(
+      read_only_hint = false,
+      destructive_hint = false,
+      idempotent_hint = false,
+      open_world_hint = false
+    )
+  )]
+  async fn add_follow_up(
+    &self,
+    Extension(parts): Extension<http::request::Parts>,
+    Parameters(p): Parameters<AddFollowUp>,
+  ) -> CallToolResult {
+    plain(
+      async {
+        let base = self.in_project(&parts, &p.project).await?;
+        let added = self
+          .call(
+            &parts,
+            Method::POST,
+            &format!("{base}/incidents/{}/follow-ups", p.id),
+            Some(json!({ "title": p.title, "ownerId": p.owner_id, "dueOn": p.due_on })),
+          )
+          .await?;
+        Ok(items(added))
       }
       .await,
     )
@@ -3467,7 +3643,8 @@ pub const INSTRUCTIONS: &str = "ferricheck runs synthetic checks against website
   acknowledge_incident, comment_on_incident, update_incident and resolve_incident (not_an_incident for a false \
   alarm), or open one by hand with open_incident; list_org_incidents reads every project's, and both lists take \
   INC numbers in search. Tell customers with publish_incident (a status report on a page from list_status_pages, \
-  components from get_status_page) and post_status_update; comments stay internal. A \
+  components from get_status_page) and post_status_update; comments stay internal. After an incident, \
+  get_postmortem and write_postmortem draft what was learned and add_follow_up records what changes. A \
   project's alert routes (list_alert_routes) and maintenance windows (list_maintenance_windows) come with the \
   organization's, which cover every project and change only at organization level. To write a check, take location \
   ids from list_locations with its project, try the definition with test_check and wait_for_job, then \
