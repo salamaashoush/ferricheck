@@ -319,7 +319,7 @@ pub async fn list(
     Err(error) => {
       return unlisted(
         ErrorCause::Platform,
-        format!("could not fetch the suite's files: {error:#}"),
+        format!("Could not fetch the suite's files: {error:#}"),
       );
     },
   };
@@ -330,7 +330,7 @@ pub async fn list(
   };
   let dir = job_dir(ctx, job.id);
   if let Err(error) = tokio::fs::create_dir_all(&dir).await {
-    return unlisted(ErrorCause::Platform, format!("could not prepare the listing: {error}"));
+    return unlisted(ErrorCause::Platform, format!("Could not prepare the listing: {error}"));
   }
   let (ctx, container) = match sandbox {
     Some(plan) => match plan
@@ -350,7 +350,7 @@ pub async fn list(
       Err(error) => {
         return unlisted(
           ErrorCause::Platform,
-          format!("could not start the listing's sandbox: {error:#}"),
+          format!("Could not start the listing's sandbox: {error:#}"),
         );
       },
     },
@@ -396,7 +396,7 @@ pub async fn list(
     anyhow::Ok(())
   };
   if let Err(error) = uploaded.await {
-    return unlisted(ErrorCause::Platform, format!("could not upload the listing: {error:#}"));
+    return unlisted(ErrorCause::Platform, format!("Could not upload the listing: {error:#}"));
   }
   ListingOutcome {
     listing: Some(digest),
@@ -455,7 +455,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     Err(error) => {
       return Some(platform(
         started,
-        format!("could not fetch the suite's files: {error:#}"),
+        format!("Could not fetch the suite's files: {error:#}"),
         0,
       ));
     },
@@ -477,7 +477,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     tokio::fs::write(&paths.list, format!("{}\n", ids.join("\n"))).await
   };
   if let Err(error) = prepared.await {
-    return Some(platform(started, format!("could not prepare the unit: {error}"), 0));
+    return Some(platform(started, format!("Could not prepare the unit: {error}"), 0));
   }
   let platform_name = crate::exec::visual::platform_of(unit.sandbox.is_some());
   let visual = match crate::exec::visual::prepare(unit.job, unit.plane, unit.cache, &dir, platform_name).await {
@@ -485,7 +485,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
     Err(error) => {
       return Some(platform(
         started,
-        format!("could not put the unit's baselines in place: {error:#}"),
+        format!("Could not put the unit's baselines in place: {error:#}"),
         0,
       ));
     },
@@ -510,7 +510,7 @@ pub async fn run(unit: Unit<'_>) -> Option<UnitOutcome> {
       Err(error) => {
         return Some(platform(
           started,
-          format!("could not start the unit's sandbox: {error:#}"),
+          format!("Could not start the unit's sandbox: {error:#}"),
           0,
         ));
       },

@@ -59,7 +59,7 @@ async fn connect(
     let address = dialed
       .stream
       .peer_addr()
-      .map_err(|e| (FailureKind::Connect, format!("the tunnel's connection dropped: {e}")))?;
+      .map_err(|e| (FailureKind::Connect, format!("The tunnel's connection dropped: {e}")))?;
     return Ok((dialed.stream, address));
   }
   let addresses: Vec<_> = tokio::net::lookup_host((host, port))
@@ -80,7 +80,7 @@ async fn connect(
   let connect_start = Instant::now();
   let stream = TcpStream::connect(address)
     .await
-    .map_err(|e| (FailureKind::Connect, format!("could not connect to {address}: {e}")))?;
+    .map_err(|e| (FailureKind::Connect, format!("Could not connect to {address}: {e}")))?;
   let connect = elapsed_ms(connect_start);
   note(&|r| r.connect = Some(connect));
   Ok((stream, address))
@@ -130,7 +130,7 @@ async fn read_response(
       Ok(Err(e)) if response.bytes.is_empty() => {
         return Err((
           FailureKind::Connect,
-          format!("the connection failed while waiting for a response: {e}"),
+          format!("The connection failed while waiting for a response: {e}"),
         ));
       },
       // A reset after the answer arrived ends the answer, as a close would.
@@ -240,7 +240,7 @@ async fn converse(
   if !payload.is_empty() {
     match tokio::time::timeout_at(deadline, stream.write_all(payload)).await {
       Ok(Ok(())) => {},
-      Ok(Err(e)) => return Err((FailureKind::Connect, format!("could not send the payload: {e}"))),
+      Ok(Err(e)) => return Err((FailureKind::Connect, format!("Could not send the payload: {e}"))),
       Err(_) => return Err((FailureKind::Timeout, "Timed out while sending the payload".to_owned())),
     }
   }

@@ -565,7 +565,13 @@ browser slot busy takes HTTP work but no browser checks until one frees.
   late; the next one is queued on time.
 - Work that no runner at its location can run, such as a Firefox check
   where every runner reports only Chromium, is settled 30 seconds after it
-  falls due with what it needs, rather than waiting until it expires.
+  falls due with what it needs, rather than waiting until it expires. The
+  30 seconds also run from the last time a runner there changed what it
+  says it can do, so a runner restarting, or whose browser failed to launch
+  once, has them to find its browsers.
+- A runner killed outright leaves the browsers of its jobs running; the
+  next runner to start on the machine, as the same user, ends them, with
+  whatever work directory either was given.
 - A job taken away while it runs (its check deleted, its session
   ended) stops within seconds: the runner's heartbeat hears at once and
   the runner asks ferridriver to stop, killing it after five seconds.

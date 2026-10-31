@@ -495,6 +495,10 @@ impl Ferridriver {
       return container.exec(&self.dir, &self.env, "ferridriver", &self.args);
     }
     let mut command = Command::new(&self.program);
+    // A group of its own, which the browsers it launches join, so stopping
+    // the job stops them too.
+    #[cfg(unix)]
+    command.process_group(0);
     command
       .current_dir(&self.dir)
       .env_clear()
@@ -588,9 +592,14 @@ pub(crate) async fn run_child(
   let mut child = ferridriver
     .command()
     .and_then(|mut command| command.spawn())
-    .map_err(|e| platform(format!("could not start ferridriver: {e}")))?;
-  let mut stdout = child.stdout.take().ok_or_else(|| platform("no stdout".to_owned()))?;
-  let mut stderr = child.stderr.take().ok_or_else(|| platform("no stderr".to_owned()))?;
+    .map_err(|e| platform(format!("Could not start ferridriver: {e}")))?;
+  let group = ferridriver
+    .sandbox
+    .is_none()
+    .then(|| child.id().map(crate::groups::Group::track))
+    .flatten();
+  let mut stdout = child.stdout.take().ok_or_else(|| platform("No stdout".to_owned()))?;
+  let mut stderr = child.stderr.take().ok_or_else(|| platform("No stderr".to_owned()))?;
   let stop = super::STOP.try_with(Clone::clone).ok();
   let ended = {
     let read = async {
@@ -618,23 +627,32 @@ pub(crate) async fn run_child(
       stdout: tail(&String::from_utf8_lossy(&out), max_stdout),
       stderr: tail(&String::from_utf8_lossy(&err), MAX_LOG),
     }),
-    Ok((Err(error), _) | (_, Err(error))) => Err(platform(format!("ferridriver I/O failed: {error}"))),
+    Ok((Err(error), _) | (_, Err(error))) => Err(platform(format!("Ferridriver I/O failed: {error}"))),
     Err(cancelled) => {
-      stop_child(&mut child).await;
+      stop_child(&mut child, group.as_ref()).await;
       if cancelled {
-        Err(platform("the job was taken away before it finished".to_owned()))
+        Err(platform("The job was taken away before it finished".to_owned()))
       } else {
         Err((
           ErrorCause::Check,
-          format!("the browser check did not finish within {} s", limit.as_secs()),
+          format!("The browser check did not finish within {} s", limit.as_secs()),
         ))
       }
     },
   }
 }
 
-/// SIGTERM, then SIGKILL once [`super::STOP_GRACE`] has passed.
-async fn stop_child(child: &mut tokio::process::Child) {
+/// SIGTERM, then SIGKILL once [`super::STOP_GRACE`] has passed: to the
+/// whole group when there is one, so the browsers go with ferridriver.
+async fn stop_child(child: &mut tokio::process::Child, group: Option<&crate::groups::Group>) {
+  if let Some(group) = group {
+    group.terminate();
+    if tokio::time::timeout(super::STOP_GRACE, child.wait()).await.is_err() {
+      group.kill();
+      let _ = child.kill().await;
+    }
+    return;
+  }
   #[cfg(unix)]
   if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
     let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGTERM);
@@ -683,7 +701,7 @@ fn unrunnable(config: &BrowserConfig, ctx: &Context, files: &[JobFile]) -> Optio
   {
     return Some(Outcome::platform_error(
       0,
-      "the job came without the project files the check names".to_owned(),
+      "The job came without the project files the check names".to_owned(),
     ));
   }
   None
@@ -743,7 +761,7 @@ pub async fn run(
   let dir = job_dir(ctx, job);
   let settings = config_json(config, timeout, secrets, &launch).to_string();
   if let Err(error) = prepare(&dir, config, &settings, &launch.extension, files).await {
-    return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}"));
   }
   let listing = match list(ctx, &dir, secrets).await {
     Ok(listing) => listing,
@@ -755,7 +773,7 @@ pub async fn run(
   let tests: Vec<UnitTest> = listing.tests.iter().map(UnitTest::from).collect();
   let ids: Vec<&str> = tests.iter().map(|test| test.stable_id.as_str()).collect();
   if let Err(error) = tokio::fs::write(dir.join(TEST_LIST), format!("{}\n", ids.join("\n"))).await {
-    return Outcome::platform_error(elapsed_ms(started), format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(elapsed_ms(started), format!("Could not prepare the run: {error}"));
   }
   let stream_file = dir.join(STREAM);
   let command = test_command(ctx, &dir, secrets, &stream_file);
@@ -793,7 +811,7 @@ pub async fn run(
     let (cause, reason) = if finished.success {
       (ErrorCause::Platform, "ferridriver reported no results")
     } else {
-      (ErrorCause::Check, "the script could not run")
+      (ErrorCause::Check, "The script could not run")
     };
     let mut outcome = Outcome::error_from(cause, duration, format!("{reason}\n{}", first_lines(&log, 20)));
     outcome.detail.log = Some(log);
@@ -910,7 +928,7 @@ async fn list(ctx: &Context, dir: &Path, secrets: &Secrets) -> Result<Listing, B
       secrets.redact(&format!("the script could not run\n{}", listing.problems().join("\n"))),
     ))),
     Err(_) if matches!(finished.code, Some(exit::FAILED | exit::USAGE)) => {
-      Err(failed(ErrorCause::Check, "the script could not run"))
+      Err(failed(ErrorCause::Check, "The script could not run"))
     },
     Err(_) => Err(failed(
       ErrorCause::Platform,
@@ -1475,7 +1493,7 @@ fn collect(listing: &Listing, finished: &[ForwardedEvent]) -> Vec<Collected> {
 }
 
 pub(crate) async fn allowed_target(url: &str, ctx: &Context) -> Result<(), String> {
-  let parsed = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+  let parsed = url::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
   let host = parsed
     .host_str()
     .ok_or("URL has no host")?

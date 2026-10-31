@@ -6,6 +6,7 @@ pub mod client;
 pub mod egress;
 pub mod environment;
 pub mod exec;
+pub mod groups;
 pub mod health;
 pub mod sandbox;
 pub mod secrets;
@@ -510,7 +511,10 @@ pub async fn run(config: RunnerConfig, shutdown: CancellationToken) -> anyhow::R
   // it, so only sessions run as processes can be left behind.
   if runner.sandbox.is_none() {
     let runner = runner.clone();
-    tokio::spawn(async move { session::sweep(&runner.ctx).await });
+    tokio::spawn(async move {
+      groups::sweep().await;
+      session::sweep(&runner.ctx).await;
+    });
   }
   tokio::spawn({
     let runner = runner.clone();

@@ -494,8 +494,12 @@ runner is a worker in the pool its location stands for.
   capabilities (kind, browser, labels it carries all of, isolation) and no
   more browser jobs than it has free browser slots, so a browser job never
   waits on a runner holding a lease. Due work no runner at its location has
-  ever said it can run is settled 30 seconds after it fell due, with what it
-  needs: a run as a platform error, anything else called off. Settling at
+  ever said it can run is settled 30 seconds after it fell due, and 30
+  seconds after any runner there last changed what it says it can do
+  (`runners.capabilities_changed_at`, set when anything but its free slots
+  changes), with what it needs: a run as a platform error, anything else
+  called off. A runner starting again, or whose browser failed to launch
+  once, is not taken at its first word. Settling at
   enqueue instead would mean nine queueing paths, one of them a bulk
   `INSERT ... SELECT`, each reading every runner's advertisement, and would
   fail work while a runner restarts.
@@ -519,8 +523,13 @@ runner is a worker in the pool its location stands for.
   A trigger on `jobs` notifies `fc_cancel` whenever a held job is
   cancelled, requeued or deleted (a cascade from its check, project or
   location included); the replica holding the runner's heartbeat answers at
-  once with the job, and the runner sends its ferridriver child SIGTERM and
-  SIGKILL five seconds later. A job the runner lists whose lease is gone is
+  once with the job, and the runner sends its ferridriver child's process
+  group SIGTERM and SIGKILL five seconds later: each ferridriver the runner
+  starts outside a sandbox leads a group of its own, which the browsers it
+  launches join (`groups.rs`). The groups are written down under the
+  user's runtime directory, not the work directory, and a runner starting
+  ends those a runner no longer running left, whatever work directory
+  either had. A job the runner lists whose lease is gone is
   in the answer too, which is the pull fallback.
 - **Attempts and deliveries.** `attempt` counts the check's own retries;
   `delivery` counts how often the platform handed the work to a runner that

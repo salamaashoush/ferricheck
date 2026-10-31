@@ -39,6 +39,9 @@ pub(crate) struct Served {
   pub(crate) recorder: Option<super::ferridriver::Session>,
   /// Each process above, ended if the runner goes first.
   tethers: Vec<Tether>,
+  /// The process groups of the browser and the MCP server, when they run
+  /// outside a sandbox, so ending one ends what it launched.
+  groups: Vec<crate::groups::Group>,
   /// The browser's `DevTools` WebSocket, token included, as the runner
   /// reaches it.
   pub(crate) cdp_url: String,
@@ -142,6 +145,7 @@ impl Served {
       mcp: None,
       recorder: None,
       tethers: Vec::new(),
+      groups: Vec::new(),
       cdp_url: String::new(),
       inside_url: String::new(),
       endpoint: None,
@@ -245,6 +249,7 @@ impl Served {
       && let Some(pid) = pids.last()
     {
       self.tethers.push(tether::watch(*pid));
+      self.groups.push(crate::groups::Group::track(*pid));
     }
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
     let _ = tokio::fs::write(self.registry.join(CHILDREN), list.join(" ")).await;
@@ -263,7 +268,11 @@ impl Served {
       recorder.close().await;
     }
     for child in [self.mcp.take(), self.browser.take()].into_iter().flatten() {
-      stop(child).await;
+      let group = child
+        .id()
+        .and_then(|pid| self.groups.iter().position(|group| group.leader() == pid))
+        .map(|at| self.groups.swap_remove(at));
+      stop(child, group).await;
     }
     self.tethers.clear();
     let _ = tokio::fs::remove_dir_all(&self.registry).await;
@@ -279,12 +288,20 @@ async fn reached(ctx: &Context, inside: &str) -> anyhow::Result<String> {
   }
 }
 
-async fn stop(mut child: Child) {
-  if let Some(pid) = child.id() {
-    super::terminate(pid);
+async fn stop(mut child: Child, group: Option<crate::groups::Group>) {
+  match &group {
+    Some(group) => group.terminate(),
+    None => {
+      if let Some(pid) = child.id() {
+        super::terminate(pid);
+      }
+    },
   }
   if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
     tracing::warn!(pid = child.id(), "a session's process did not end; killing it");
+    if let Some(group) = &group {
+      group.kill();
+    }
     let _ = child.kill().await;
   }
 }

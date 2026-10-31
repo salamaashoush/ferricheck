@@ -80,7 +80,7 @@ pub async fn run(
   }
   .await
   {
-    return Outcome::platform_error(0, format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(0, format!("Could not prepare the run: {error}"));
   }
   let mut child = command(ctx, &dir, &Secrets::default());
   let timeout_ms = timeout.as_millis().to_string();
@@ -114,7 +114,7 @@ pub async fn run(
         .map_or_else(|| output.error.to_string(), str::to_owned);
       return Outcome::failed(
         duration,
-        secrets.redact(&format!("could not load the page: {message}")),
+        secrets.redact(&format!("Could not load the page: {message}")),
         RunDetail::default(),
       );
     },
@@ -135,7 +135,7 @@ pub async fn run(
     ..RunDetail::default()
   };
   let mut outcome = if loaded.status >= 400 {
-    Outcome::failed(duration, format!("the page answered {}", loaded.status), detail)
+    Outcome::failed(duration, format!("The page answered {}", loaded.status), detail)
   } else {
     match over_budget(config, &vitals) {
       Some(error) => Outcome::failed(duration, error, detail),

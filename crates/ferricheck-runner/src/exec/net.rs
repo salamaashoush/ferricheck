@@ -121,7 +121,7 @@ pub async fn dial(
     let connect_start = Instant::now();
     let stream = TcpStream::connect(address)
       .await
-      .map_err(|e| (FailureKind::Connect, format!("could not connect to {address}: {e}")))?;
+      .map_err(|e| (FailureKind::Connect, format!("Could not connect to {address}: {e}")))?;
     note(Event::Connected(elapsed_ms(connect_start)));
     return Ok(Dialed {
       stream,
@@ -153,12 +153,12 @@ pub async fn dial(
   if uri.scheme_str() != Some("http") {
     return Err((
       FailureKind::Runner,
-      format!("the proxy {uri} is not an http:// proxy, the only kind checks can use"),
+      format!("The proxy {uri} is not an http:// proxy, the only kind checks can use"),
     ));
   }
   let proxy_host = uri
     .host()
-    .ok_or_else(|| (FailureKind::Runner, "the proxy URL has no host".to_owned()))?
+    .ok_or_else(|| (FailureKind::Runner, "The proxy URL has no host".to_owned()))?
     .trim_matches(['[', ']']);
   let proxy_port = uri.port_u16().unwrap_or(80);
   let proxy_address = tokio::net::lookup_host((proxy_host, proxy_port))
@@ -170,14 +170,14 @@ pub async fn dial(
       )
     })?
     .next()
-    .ok_or_else(|| (FailureKind::Dns, format!("the proxy {proxy_host} has no address")))?;
+    .ok_or_else(|| (FailureKind::Dns, format!("The proxy {proxy_host} has no address")))?;
   note(Event::Resolved(elapsed_ms(started)));
   note(Event::Remote(proxy_address));
   let connect_start = Instant::now();
   let mut stream = TcpStream::connect(proxy_address).await.map_err(|e| {
     (
       FailureKind::Connect,
-      format!("could not connect to the proxy {proxy_address}: {e}"),
+      format!("Could not connect to the proxy {proxy_address}: {e}"),
     )
   })?;
   let auth = proxy.basic_auth().cloned().or_else(|| {
@@ -213,7 +213,7 @@ async fn tunnel(stream: &mut TcpStream, host: &str, port: u16, auth: Option<&Hea
     let _ = write!(request, "Proxy-Authorization: {auth}\r\n");
   }
   request.push_str("\r\n");
-  let failed = |e: std::io::Error| (FailureKind::Connect, format!("the proxy dropped the tunnel: {e}"));
+  let failed = |e: std::io::Error| (FailureKind::Connect, format!("The proxy dropped the tunnel: {e}"));
   stream.write_all(request.as_bytes()).await.map_err(failed)?;
   let mut response = Vec::new();
   let mut buf = [0_u8; 1024];
@@ -221,14 +221,14 @@ async fn tunnel(stream: &mut TcpStream, host: &str, port: u16, auth: Option<&Hea
     if response.len() > MAX_CONNECT_RESPONSE {
       return Err((
         FailureKind::Connect,
-        "the proxy's answer to CONNECT never ended".to_owned(),
+        "The proxy's answer to CONNECT never ended".to_owned(),
       ));
     }
     let n = stream.read(&mut buf).await.map_err(failed)?;
     if n == 0 {
       return Err((
         FailureKind::Connect,
-        "the proxy closed the connection instead of opening a tunnel".to_owned(),
+        "The proxy closed the connection instead of opening a tunnel".to_owned(),
       ));
     }
     response.extend_from_slice(&buf[..n]);
@@ -241,7 +241,7 @@ async fn tunnel(stream: &mut TcpStream, host: &str, port: u16, auth: Option<&Hea
   } else {
     Err((
       FailureKind::Connect,
-      format!("the proxy refused a tunnel to {authority}: {}", status_line.trim()),
+      format!("The proxy refused a tunnel to {authority}: {}", status_line.trim()),
     ))
   }
 }

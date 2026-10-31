@@ -220,7 +220,7 @@ fn failed_exchange(
   elapsed: u32,
   secrets: &Secrets,
 ) -> Outcome {
-  let (kind, message) = failure.unwrap_or((FailureKind::Runner, "the request did not complete".to_owned()));
+  let (kind, message) = failure.unwrap_or((FailureKind::Runner, "The request did not complete".to_owned()));
   let message = secrets.redact(&message);
   let detail = RunDetail {
     timings: total_timings(&exchange.hops, elapsed),
@@ -284,7 +284,7 @@ fn client_config(config: &HttpConfig, secrets: &Secrets, ctx: &Context) -> Resul
     Some(material) => ctx
       .tls
       .with_material(config.verify_tls, &material)
-      .map_err(|e| format!("the TLS settings cannot be used: {e}")),
+      .map_err(|e| format!("The TLS settings cannot be used: {e}")),
     None => Ok(ctx.tls.get(config.verify_tls)),
   }
 }
@@ -358,12 +358,12 @@ async fn follow(config: &HttpConfig, secrets: &Secrets, sending: &Sending<'_>, o
   let mut url = match url::Url::parse(&secrets.render(&config.url)) {
     Ok(url) => url,
     Err(error) => {
-      out.failure = Some((FailureKind::Runner, format!("invalid URL: {error}")));
+      out.failure = Some((FailureKind::Runner, format!("Invalid URL: {error}")));
       return;
     },
   };
   let Ok(mut method) = config.method.parse::<Method>() else {
-    out.failure = Some((FailureKind::Runner, format!("invalid method {}", config.method)));
+    out.failure = Some((FailureKind::Runner, format!("Invalid method {}", config.method)));
     return;
   };
   let mut body = config.body.as_deref().map(|b| secrets.render(b));
@@ -423,7 +423,7 @@ async fn follow(config: &HttpConfig, secrets: &Secrets, sending: &Sending<'_>, o
       Err(error) => {
         out.failure = Some((
           FailureKind::Runner,
-          secrets.redact(&format!("invalid redirect to {location}: {error}")),
+          secrets.redact(&format!("Invalid redirect to {location}: {error}")),
         ));
         return;
       },
@@ -433,7 +433,7 @@ async fn follow(config: &HttpConfig, secrets: &Secrets, sending: &Sending<'_>, o
       body = None;
     }
   }
-  out.failure = Some((FailureKind::HttpStatus, format!("more than {MAX_REDIRECTS} redirects")));
+  out.failure = Some((FailureKind::HttpStatus, format!("More than {MAX_REDIRECTS} redirects")));
 }
 
 const fn kind_of(phase: &str) -> FailureKind {

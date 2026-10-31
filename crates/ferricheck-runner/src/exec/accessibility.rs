@@ -182,7 +182,7 @@ pub async fn run(
   }
   .await
   {
-    return Outcome::platform_error(0, format!("could not prepare the run: {error}"));
+    return Outcome::platform_error(0, format!("Could not prepare the run: {error}"));
   }
   let options = json!({
     "device": config.device,
@@ -216,7 +216,7 @@ pub async fn run(
   if let Some(error) = loaded.load_error {
     return Outcome::failed(
       duration,
-      format!("could not load the page: {error}"),
+      format!("Could not load the page: {error}"),
       RunDetail::default(),
     );
   }
@@ -227,7 +227,7 @@ pub async fn run(
     loaded.url,
   );
   let judged = if loaded.status >= 400 {
-    Some(format!("the page answered {}", loaded.status))
+    Some(format!("The page answered {}", loaded.status))
   } else {
     config.judge(&audit)
   };

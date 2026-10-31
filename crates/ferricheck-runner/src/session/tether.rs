@@ -3,7 +3,8 @@
 //! left running holds its memory and whatever it was signed in to until a
 //! runner starts again on the same work directory. Each process therefore
 //! gets a watchman: a shell reading a pipe from the runner, which every
-//! death of the runner closes, ending the process when it does.
+//! death of the runner closes, ending the process, and the group it leads
+//! with the browsers in it, when it does.
 
 use std::process::Stdio;
 
@@ -35,7 +36,7 @@ pub(crate) fn watch(pid: u32) -> Tether {
   let watchman = Command::new("sh")
     .args([
       "-c",
-      r#"while read -r _; do :; done; kill -TERM "$1" 2>/dev/null"#,
+      r#"while read -r _; do :; done; kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null"#,
       "ferricheck-tether",
       &pid.to_string(),
     ])

@@ -34,7 +34,7 @@ fn resolver(config: &DnsConfig, ctx: &Context) -> Result<(TokioResolver, Option<
   let Some(server) = &config.nameserver else {
     let resolver = TokioResolver::builder_tokio()
       .and_then(hickory_resolver::ResolverBuilder::build)
-      .map_err(|e| format!("could not read the runner's resolver settings: {e}"))?;
+      .map_err(|e| format!("Could not read the runner's resolver settings: {e}"))?;
     return Ok((resolver, None));
   };
   let address =
@@ -51,7 +51,7 @@ fn resolver(config: &DnsConfig, ctx: &Context) -> Result<(TokioResolver, Option<
     TokioRuntimeProvider::default(),
   )
   .build()
-  .map_err(|e| format!("could not set up the resolver: {e}"))?;
+  .map_err(|e| format!("Could not set up the resolver: {e}"))?;
   Ok((resolver, Some(address.to_string())))
 }
 

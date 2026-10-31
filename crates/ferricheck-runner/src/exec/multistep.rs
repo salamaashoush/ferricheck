@@ -63,7 +63,7 @@ pub async fn run(
         let Some(value) = take(response, extract.source, extract.property.as_deref()) else {
           status = RunStatus::Failed;
           error = Some(format!(
-            "could not take {} from the response's {}{}",
+            "Could not take {} from the response's {}{}",
             extract.name,
             extract.source,
             extract.property.as_deref().map(|p| format!(" {p}")).unwrap_or_default()

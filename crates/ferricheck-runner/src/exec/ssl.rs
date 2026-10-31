@@ -47,7 +47,7 @@ async fn handshake(
   let config = ctx.tls.trusting(material).map_err(|e| {
     (
       FailureKind::Runner,
-      format!("the client certificate cannot be used: {e}"),
+      format!("The client certificate cannot be used: {e}"),
     )
   })?;
   let dialed = net::dial(ctx, true, host, port, &mut |event| match event {
@@ -60,7 +60,7 @@ async fn handshake(
   let stream = TlsConnector::from(config)
     .connect(server_name.clone(), dialed.stream)
     .await
-    .map_err(|e| (FailureKind::Tls, format!("the TLS handshake failed: {e}")))?;
+    .map_err(|e| (FailureKind::Tls, format!("The TLS handshake failed: {e}")))?;
   let tls = elapsed_ms(tls_start);
   note(&|r| r.tls = Some(tls));
   let (_, session) = stream.get_ref();
@@ -76,7 +76,7 @@ async fn handshake(
     .ok_or_else(|| {
       (
         FailureKind::Tls,
-        "the server presented no readable certificate".to_owned(),
+        "The server presented no readable certificate".to_owned(),
       )
     })?;
   let trusted = ctx
