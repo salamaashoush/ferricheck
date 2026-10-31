@@ -425,7 +425,7 @@ the person may make anything. It makes things in the scope the page is in:
   location…, Invite member…, New API key….
 - Connect an agent… (with Testing) opens the Connect an agent dialog in
   place: a `lg` Modal with line tabs per client (Claude Code, Cursor, VS
-  Code, Other clients), each a copyable CodeBlock. Anyone who sees Create
+  Code, ferricheck CLI, Other clients), each a copyable CodeBlock. Anyone who sees Create
   sees it; Find offers it to everyone, and both Connected agents lists
   offer it from their empty state.
 - At organization level an item that belongs to a project asks which, in a
@@ -1026,7 +1026,12 @@ what each lets the agent do with its tools ("Run test suites, including
 specs it just wrote"), the ones asked for ticked within what the
 person's role and the organization's agent policy allow. An organization
 whose policy keeps the client out says so in a `warn` InlineAlert, and
-Allow access is disabled there.
+Allow access is disabled there. A device sign-in (the CLI's `--device`)
+starts at `/device`, one Code field (prefilled from the link the CLI
+prints) and Continue to sign in; its consent screen adds the Machine and
+Code rows and a `warn` InlineAlert asking the person to check the code
+against their terminal, and ends on "Return to your terminal" rather than
+a redirect.
 
 **Auth** (sign in, sign up, password reset, email confirmation, invitation,
 and onboarding and an agent's consent screen without the showcase): the split screen, with the form column

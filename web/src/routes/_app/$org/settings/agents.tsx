@@ -134,7 +134,7 @@ function Allowed({ org, name, policy }: { org: string; name: string; policy: Pol
       <Field orientation="horizontal" className="justify-between">
         <div className="flex flex-col gap-1">
           <FieldLabel htmlFor="agents-allowed">Agents may connect</FieldLabel>
-          <FieldDescription>MCP clients, each signed in by a person here.</FieldDescription>
+          <FieldDescription>MCP clients and the ferricheck CLI, each signed in by a person here.</FieldDescription>
         </div>
         <Switch
           id="agents-allowed"
@@ -268,7 +268,7 @@ function Clients({ org, policy, known }: { org: string; policy: Policy; known: K
         onValueChange={(limit) => update({ limit })}
         columns={2}
         options={[
-          { value: "any", title: "Any client", description: "Any MCP client a person signs in." },
+          { value: "any", title: "Any client", description: "Any MCP client a person signs in, and the CLI." },
           { value: "chosen", title: "Only these clients", description: "Only the clients and hosts ticked below." },
         ]}
       />

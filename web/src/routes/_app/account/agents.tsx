@@ -30,7 +30,7 @@ function MyAgents() {
     <>
       <PageHeader
         title="Connected agents"
-        description="Coding agents you signed in, in every organization you belong to. Each acts as you, with the scopes you picked, never more than your role allows."
+        description="Coding agents and the CLI you signed in, in every organization you belong to. Each acts as you, with the scopes you picked, never more than your role allows."
       />
       <SettingsCard
         title="Your agents"
