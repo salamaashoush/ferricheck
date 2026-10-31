@@ -4239,8 +4239,14 @@ async fn tunnel_throughput_and_latency(_: PgPoolOptions, connect: PgConnectOptio
     );
     assert!(percentile(&opens, 95) < Duration::from_secs(5), "opening a connection stays quick");
 
-    let streams = streams_until(&app, &org, &tunnel, &cookie, |stream| {
+    streams_until(&app, &org, &tunnel, &cookie, |stream| {
       stream["port"] == large.port() && stream["outcome"] == "ok"
+    })
+    .await;
+    // The parallel downloads' record is written as their connections close,
+    // which may be after the large one's.
+    let streams = streams_until(&app, &org, &tunnel, &cookie, |stream| {
+      stream["port"] == each.port() && stream["streams"] == i64::try_from(PARALLEL).unwrap()
     })
     .await;
     let recorded = streams.iter().find(|stream| stream["port"] == each.port()).unwrap();
