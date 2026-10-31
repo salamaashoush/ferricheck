@@ -35,7 +35,7 @@ const MAX_CHECKS: usize = 50;
 /// A check a component follows, as the caller sees it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ComponentCheck {
+pub struct StatusComponentCheck {
   pub id: Uuid,
   pub name: String,
   pub kind: String,
@@ -47,20 +47,20 @@ pub struct ComponentCheck {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Component {
+pub struct StatusComponent {
   pub id: Uuid,
   pub name: String,
   pub description: String,
   pub group_name: String,
   /// The checks it follows in projects the caller reaches.
-  pub checks: Vec<ComponentCheck>,
+  pub checks: Vec<StatusComponentCheck>,
   /// Checks it follows in projects the caller does not reach.
   pub hidden_checks: i64,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ComponentInput {
+pub struct StatusComponentInput {
   pub name: String,
   #[serde(default)]
   pub description: String,
@@ -75,7 +75,7 @@ pub struct ComponentInput {
 /// The page's components the caller sees, in order: those following no
 /// check, and those following at least one check of a project the caller
 /// reaches (for a member, any project not waiting in deletion).
-pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid) -> ApiResult<Vec<Component>> {
+pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid) -> ApiResult<Vec<StatusComponent>> {
   let rows = sqlx::query!(
     r#"SELECT sc.id, sc.name, sc.description, sc.group_name,
               (SELECT count(*) FROM status_component_checks cc JOIN checks c ON c.id = cc.check_id
@@ -108,11 +108,11 @@ pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid)
     rows
       .into_iter()
       .filter(|row| row.all_checks == 0 || row.hidden < row.all_checks)
-      .map(|row| Component {
+      .map(|row| StatusComponent {
         checks: checks
           .iter()
           .filter(|check| check.component_id == row.id)
-          .map(|check| ComponentCheck {
+          .map(|check| StatusComponentCheck {
             id: check.id,
             name: check.name.clone(),
             kind: check.kind.clone(),
@@ -132,12 +132,12 @@ pub(crate) async fn components(state: &AppState, access: &OrgAccess, page: Uuid)
 }
 
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
-  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<Component>)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), responses((status = 200, body = Vec<StatusComponent>)))]
 async fn list_components(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
-) -> ApiResult<Json<Vec<Component>>> {
+) -> ApiResult<Json<Vec<StatusComponent>>> {
   let (_, id) = path;
   visible(&state, &access, id).await?;
   Ok(Json(components(&state, &access, id).await?))
@@ -196,7 +196,7 @@ async fn set_checks(
   Ok(())
 }
 
-fn validated(input: &ComponentInput) -> ApiResult<(String, String, String)> {
+fn validated(input: &StatusComponentInput) -> ApiResult<(String, String, String)> {
   let name = required("name", &input.name, 100)?;
   let description = input.description.trim().to_owned();
   if description.chars().count() > 500 {
@@ -211,14 +211,14 @@ fn validated(input: &ComponentInput) -> ApiResult<(String, String, String)> {
 
 /// Adds a component at the end of the page.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/status-pages/{id}/components", tag = "status-pages",
-  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = ComponentInput,
-  responses((status = 201, body = Vec<Component>)))]
+  params(("org" = String, Path), ("id" = Uuid, Path)), request_body = StatusComponentInput,
+  responses((status = 201, body = Vec<StatusComponent>)))]
 async fn create_component(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
-  Json(input): Json<ComponentInput>,
-) -> ApiResult<(StatusCode, Json<Vec<Component>>)> {
+  Json(input): Json<StatusComponentInput>,
+) -> ApiResult<(StatusCode, Json<Vec<StatusComponent>>)> {
   let (_, page) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let (name, description, group) = validated(&input)?;
@@ -275,14 +275,14 @@ async fn owned(tx: &mut Transaction<'_, Postgres>, access: &OrgAccess, page: Uui
 }
 
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components/{component}", tag = "status-pages",
-  params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)), request_body = ComponentInput,
-  responses((status = 200, body = Vec<Component>)))]
+  params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)), request_body = StatusComponentInput,
+  responses((status = 200, body = Vec<StatusComponent>)))]
 async fn update_component(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid, Uuid)>,
-  Json(input): Json<ComponentInput>,
-) -> ApiResult<Json<Vec<Component>>> {
+  Json(input): Json<StatusComponentInput>,
+) -> ApiResult<Json<Vec<StatusComponent>>> {
   let (_, page, id) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let (name, description, group) = validated(&input)?;
@@ -313,12 +313,12 @@ async fn update_component(
 
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/status-pages/{id}/components/{component}", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path), ("component" = Uuid, Path)),
-  responses((status = 200, body = Vec<Component>)))]
+  responses((status = 200, body = Vec<StatusComponent>)))]
 async fn delete_component(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid, Uuid)>,
-) -> ApiResult<Json<Vec<Component>>> {
+) -> ApiResult<Json<Vec<StatusComponent>>> {
   let (_, page, id) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let mut tx = state.db.begin().await?;
@@ -343,13 +343,13 @@ async fn delete_component(
 /// does not see keep their place after the component they followed.
 #[utoipa::path(put, path = "/api/v1/orgs/{org}/status-pages/{id}/components/order", tag = "status-pages",
   params(("org" = String, Path), ("id" = Uuid, Path)), request_body = Vec<Uuid>,
-  responses((status = 200, body = Vec<Component>)))]
+  responses((status = 200, body = Vec<StatusComponent>)))]
 async fn order_components(
   State(state): State<AppState>,
   access: OrgAccess,
   Path(path): Path<(String, Uuid)>,
   Json(order): Json<Vec<Uuid>>,
-) -> ApiResult<Json<Vec<Component>>> {
+) -> ApiResult<Json<Vec<StatusComponent>>> {
   let (_, page) = path;
   access.require(OrgAction::StatusPagesEdit)?;
   let mut tx = state.db.begin().await?;
