@@ -3,7 +3,7 @@ import { open, signUp } from "./support";
 
 test("an incident opened by hand is owned, raised and resolved with a note", async ({ page }) => {
   const org = await signUp(page, "Manual");
-  await open(page, `/${org}/default/incidents`);
+  await open(page, `/${org}/web/incidents`);
   await page.getByRole("button", { name: "Open incident" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Title").fill("Card payments fail for EU customers");

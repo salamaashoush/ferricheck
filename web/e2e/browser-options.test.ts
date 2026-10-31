@@ -3,7 +3,7 @@ import { open, signUp } from "./support";
 
 test("a browser check is throttled to a slow network and CPU", async ({ page }) => {
   const org = await signUp(page, "Throttle");
-  await open(page, `/${org}/default/checks/new`);
+  await open(page, `/${org}/web/checks/new`);
   await page.getByRole("link", { name: /^Browser/ }).click();
   await page.getByLabel("Name").fill("Checkout on a phone");
   await page.getByRole("button", { name: /^Network/ }).click();
@@ -42,18 +42,18 @@ const HAR = JSON.stringify({
 test("a browser check keeps every context option it is given", async ({ page }) => {
   const org = await signUp(page, "Context");
   const headers = { origin: new URL(page.url()).origin };
-  const file = await page.request.post(`/api/v1/orgs/${org}/projects/default/browser-files`, {
+  const file = await page.request.post(`/api/v1/orgs/${org}/projects/web/browser-files`, {
     headers,
     data: { kind: "storage_state", name: "signed-in", content: STATE },
   });
   expect(file.status()).toBe(201);
-  const archive = await page.request.post(`/api/v1/orgs/${org}/projects/default/browser-files`, {
+  const archive = await page.request.post(`/api/v1/orgs/${org}/projects/web/browser-files`, {
     headers,
     data: { kind: "har", name: "shop.har", content: HAR },
   });
   expect(archive.status()).toBe(201);
 
-  await open(page, `/${org}/default/checks/new`);
+  await open(page, `/${org}/web/checks/new`);
   await page.getByRole("link", { name: /^Browser/ }).click();
   await page.getByLabel("Name").fill("Checkout in German");
   await page.getByRole("button", { name: "Firefox", exact: true }).click();
@@ -103,7 +103,7 @@ test("a browser check keeps every context option it is given", async ({ page }) 
 
 test("browser files are added, listed with the checks using them, and replaced", async ({ page }) => {
   const org = await signUp(page, "Files");
-  await open(page, `/${org}/settings/browser-files`);
+  await open(page, `/${org}/web/settings/browser-files`);
   await expect(page.getByText("No browser files yet")).toBeVisible();
 
   await page.getByRole("button", { name: "Add file" }).click();

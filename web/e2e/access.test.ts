@@ -81,11 +81,11 @@ test("a guest made admin of one project edits it and finds nothing of another", 
   await guest.page.getByRole("button", { name: "Save changes" }).click();
   await expect(guest.page.getByRole("heading", { level: 1, name: "Checkout API" })).toBeVisible();
 
-  await open(guest.page, `/${org}/settings/projects/${storefront.id}`);
+  await open(guest.page, `/${org}/${storefront.slug}/settings/access`);
   await expect(guest.page.getByRole("button", { name: "Add people" })).toBeVisible();
 
-  for (const path of [`/${org}/${payments.slug}/checks/${theirs}`, `/${org}/settings/projects/${payments.id}`]) {
-    const response = await guest.page.goto(path);
+  for (const path of [`/${org}/${payments.slug}/checks/${theirs}`, `/${org}/${payments.slug}/settings/access`]) {
+    const response = await open(guest.page, path);
     expect(response?.status()).toBe(404);
     await expect(guest.page.getByText("Nothing here")).toBeVisible();
   }
@@ -148,7 +148,7 @@ test("a project admin changes its default access and adds someone", async ({ pag
   expect(invited.status()).toBe(201);
   const member = await join(browser, baseURL, await invitationLink(page, memberEmail), memberEmail, "Ben Example");
 
-  await open(admin.page, `/${org}/settings/projects/${storefront.id}`);
+  await open(admin.page, `/${org}/${storefront.slug}/settings/access`);
   const people = admin.page.getByRole("table", { name: "People and groups" });
   await expect(people.getByText("Ben Example")).toBeVisible();
   await expect(people.getByRole("row", { name: /Ben Example/ }).getByText("Default access")).toBeVisible();
@@ -169,8 +169,8 @@ test("a project admin changes its default access and adds someone", async ({ pag
   await expect(ben.getByText("Member here")).toBeVisible();
   await expect(ben.getByRole("combobox", { name: "Membership of Ben Example" })).toHaveText(/Viewer/);
 
-  await open(member.page, `/${org}/settings/projects/${storefront.id}`);
-  await expect(member.page.getByRole("heading", { level: 1, name: "Storefront" })).toBeVisible();
+  await open(member.page, `/${org}/${storefront.slug}/settings/access`);
+  await expect(member.page.getByRole("heading", { level: 1, name: "Access" })).toBeVisible();
   await expect(member.page.getByRole("button", { name: "Add people" })).toHaveCount(0);
   await admin.context.close();
   await member.context.close();
@@ -230,7 +230,7 @@ test("a check URL under a project the person does not reach is not found", async
     `/${org}/${payments.slug}/checks/${mine}`,
     `/${org}/${payments.slug}/checks`,
   ]) {
-    const response = await member.page.goto(path);
+    const response = await open(member.page, path);
     expect(response?.status()).toBe(404);
     await expect(member.page.getByText("Nothing here")).toBeVisible();
     await expect(member.page.getByText("Refunds")).toHaveCount(0);

@@ -32,7 +32,7 @@ test("an alert channel is edited without its secret leaving the server", async (
 
 test("a maintenance window is changed to cover a tag every day", async ({ page }) => {
   const org = await signUp(page, "Maintenance");
-  await open(page, `/${org}/default/maintenance`);
+  await open(page, `/${org}/web/maintenance`);
   // The header and the empty list both offer it.
   await page.getByRole("link", { name: "Schedule window" }).first().click();
   await page.getByLabel("Name").fill("Database upgrade");
@@ -136,7 +136,7 @@ test("a status page takes a custom domain and can be deleted", async ({ page }) 
 
 test("a dialog puts a server error that names a field under that field", async ({ page }) => {
   const org = await signUp(page, "Field errors");
-  await open(page, `/${org}/settings/browser-files`);
+  await open(page, `/${org}/web/settings/browser-files`);
   await page.getByRole("button", { name: "Add file" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("signed-in");

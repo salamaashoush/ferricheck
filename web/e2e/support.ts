@@ -12,8 +12,9 @@ export async function ready(page: Page) {
 }
 
 export async function open(page: Page, path: string) {
-  await page.goto(path);
+  const response = await page.goto(path);
   await ready(page);
+  return response;
 }
 
 /**
@@ -51,7 +52,13 @@ export const test = base.extend<{ cleanUp: void }>({
   ],
 });
 
-/** A fresh account and organization per test, so specs never share state. */
+/** The project `signUp` names first in each organization. */
+export const FIRST_PROJECT = { name: "Web", slug: "web" } as const;
+
+/**
+ * A fresh account and organization per test, so specs never share state,
+ * its first project named FIRST_PROJECT at onboarding.
+ */
 export async function signUp(page: Page, org: string) {
   const id = unique();
   await open(page, "/signup");
@@ -60,8 +67,13 @@ export async function signUp(page: Page, org: string) {
   await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await page.getByLabel("Team name").fill(`${org} ${id}`);
   await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "What are you monitoring first?" })).toBeVisible();
+  await ready(page);
+  await page.getByLabel("Name").fill(FIRST_PROJECT.name);
+  await expect(page.getByLabel("Slug")).toHaveValue(FIRST_PROJECT.slug);
+  await page.getByRole("button", { name: "Create project" }).click();
   // The signup page's own subtitle mentions monitoring a first site, so wait
-  // for something only the new organization's overview has.
+  // for something only the new project's overview has.
   await expect(page.getByLabel("Address to monitor")).toBeVisible();
   const slug = new URL(page.url()).pathname.split("/")[1]!;
   signedUp.push(slug);

@@ -1,5 +1,5 @@
 import { test, expect } from "./support";
-import { signUp } from "./support";
+import { open, signUp } from "./support";
 
 test("sign up, sign out and sign back in", async ({ page }) => {
   await signUp(page, "Auth");
@@ -23,7 +23,7 @@ test("sign up, sign out and sign back in", async ({ page }) => {
 
 test("unknown pages say so", async ({ page }) => {
   await signUp(page, "Missing");
-  const response = await page.goto("/no-such-org/checks/00000000-0000-0000-0000-000000000000");
+  const response = await open(page, "/no-such-org/checks/00000000-0000-0000-0000-000000000000");
   expect(response?.status()).toBe(404);
   await expect(page.getByText("Nothing here")).toBeVisible();
 });

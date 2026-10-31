@@ -10,7 +10,7 @@ check.metric('items in cart', 1);
 
 test("a pasted plain script runs from the form, each call a step", async ({ page }) => {
   const org = await signUp(page, "Plain");
-  await open(page, `/${org}/default/checks/new?kind=browser`);
+  await open(page, `/${org}/web/checks/new?kind=browser`);
   const style = page.getByRole("radiogroup", { name: "Script style" });
   await expect(style.getByRole("radio", { name: "Plain script" })).toBeChecked();
 
@@ -34,7 +34,7 @@ test("a pasted plain script runs from the form, each call a step", async ({ page
 
 test("the editor completes the check API and a plain script's page", async ({ page }) => {
   const org = await signUp(page, "Completion");
-  await open(page, `/${org}/default/checks/new?kind=browser`);
+  await open(page, `/${org}/web/checks/new?kind=browser`);
   const editor = page.getByLabel("Script", { exact: true });
   await editor.click();
   await page.keyboard.press("ControlOrMeta+a");
@@ -49,7 +49,7 @@ test("the editor completes the check API and a plain script's page", async ({ pa
 
 test("a metric outside its budget fails the test with the value and the bound", async ({ page }) => {
   const org = await signUp(page, "Budget");
-  await open(page, `/${org}/default/checks/new?kind=browser`);
+  await open(page, `/${org}/web/checks/new?kind=browser`);
   const editor = page.getByLabel("Script", { exact: true });
   await editor.click();
   await page.keyboard.press("ControlOrMeta+a");

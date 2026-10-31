@@ -7,7 +7,7 @@ test("a recording made in the browser becomes a check that passes", async ({ pag
   // one a fresh browser always lands on.
   const target = new URL("/login", page.url()).href;
   // Recording is one of the ways to start a check, offered beside the kinds.
-  await open(page, `/${org}/default/checks/new`);
+  await open(page, `/${org}/web/checks/new`);
   await page.getByRole("link", { name: "Record a journey" }).click();
   await page.getByLabel("Start URL").fill(target);
   await page.getByRole("button", { name: "Start recording" }).click();

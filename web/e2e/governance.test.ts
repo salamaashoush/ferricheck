@@ -94,7 +94,7 @@ test("the audit log names a check by its current name, and a deleted one as dele
   const headers = { origin: new URL(page.url()).origin };
   const [location] = (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { id: string }[];
   const create = async (name: string) => {
-    const created = await page.request.post(`/api/v1/orgs/${org}/projects/default/checks`, {
+    const created = await page.request.post(`/api/v1/orgs/${org}/projects/web/checks`, {
       headers,
       data: {
         name,
@@ -112,25 +112,25 @@ test("the audit log names a check by its current name, and a deleted one as dele
   const removed = await create("Legacy pricing");
   // A manual run is recorded by the check's id alone, with no name beside it.
   for (const id of [kept, removed]) {
-    expect(
-      (await page.request.post(`/api/v1/orgs/${org}/projects/default/checks/${id}/run`, { headers })).status(),
-    ).toBe(202);
+    expect((await page.request.post(`/api/v1/orgs/${org}/projects/web/checks/${id}/run`, { headers })).status()).toBe(
+      202,
+    );
   }
-  const renamed = await page.request.patch(`/api/v1/orgs/${org}/projects/default/checks/${kept}`, {
+  const renamed = await page.request.patch(`/api/v1/orgs/${org}/projects/web/checks/${kept}`, {
     headers,
     data: { name: "Checkout API v2" },
   });
   expect(renamed.status()).toBe(200);
-  expect(
-    (await page.request.delete(`/api/v1/orgs/${org}/projects/default/checks/${removed}`, { headers })).status(),
-  ).toBe(204);
+  expect((await page.request.delete(`/api/v1/orgs/${org}/projects/web/checks/${removed}`, { headers })).status()).toBe(
+    204,
+  );
 
   await open(page, `/${org}/settings/audit?action=check.*`);
   const runs = page.getByRole("table", { name: "Audit log" }).getByRole("row").filter({ hasText: "Ran check" });
   await expect(runs).toHaveCount(2);
   await expect(runs.getByRole("link", { name: "Checkout API v2" })).toHaveAttribute(
     "href",
-    `/${org}/default/checks/${kept}`,
+    `/${org}/web/checks/${kept}`,
   );
   await expect(runs.getByText("Deleted check", { exact: true })).toBeVisible();
   await expect(runs.getByRole("link", { name: "Check", exact: true })).toHaveCount(0);

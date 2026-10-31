@@ -5,7 +5,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   page,
 }) => {
   const org = await signUp(page, "Tunnels");
-  await open(page, `/${org}/settings/tunnels`);
+  await open(page, `/${org}/web/settings/tunnels`);
   await expect(page.getByText("No tunnels yet")).toBeVisible();
 
   await page.getByRole("button", { name: "New tunnel" }).click();
@@ -24,7 +24,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await expect(page.getByText(`FERRICHECK_TUNNEL_TOKEN=${token}`)).toBeVisible();
   await expect(page.getByText("localhost:3000, intranet.example.com:443,8000-8100")).toBeVisible();
 
-  await open(page, `/${org}/settings/tunnels`);
+  await open(page, `/${org}/web/settings/tunnels`);
   await expect(page.getByRole("link", { name: "office" })).toBeVisible();
   await expect(page.getByText("Token for office")).toHaveCount(0);
   await expect(page.getByText(token)).toHaveCount(0);
@@ -51,7 +51,7 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   expect(next).toMatch(/^fct_/);
   expect(next).not.toBe(token);
 
-  await open(page, `/${org}/default/checks/new?kind=http`);
+  await open(page, `/${org}/web/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Intranet health");
   await page.getByLabel("URL").fill("http://api.example.com:9000/health");
   // The sticky action bar covers the bottom of the viewport, where a scrolled-to control lands.
@@ -67,6 +67,6 @@ test("a tunnel is created, edited and rotated, and a check that uses it keeps it
   await page.getByRole("button", { name: "Delete", exact: true }).press("Enter");
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete tunnel" }).click();
   await expect(page.getByText("checks send their traffic through this tunnel; move them off it first")).toBeVisible();
-  await open(page, `/${org}/settings/tunnels`);
+  await open(page, `/${org}/web/settings/tunnels`);
   await expect(page.getByRole("link", { name: "office" })).toBeVisible();
 });

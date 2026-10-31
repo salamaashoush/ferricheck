@@ -14,8 +14,7 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await dialog.getByRole("button", { name: "Add variable" }).click();
   await expect(page.getByRole("table", { name: "Organization variables" }).getByText("TEAM")).toBeVisible();
 
-  await open(page, `/${org}/settings`);
-  await page.getByRole("table", { name: "Projects" }).getByRole("link").first().click();
+  await open(page, `/${org}/web/settings/variables`);
   await expect(page.getByRole("heading", { name: "Project values" })).toBeVisible();
   await page.getByRole("button", { name: "Add value to Project values" }).click();
   await dialog.getByLabel("Name", { exact: true }).fill("BASE_URL");
@@ -23,6 +22,7 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await dialog.getByRole("button", { name: "Add variable" }).click();
   await expect(page.getByRole("table", { name: "Project values" }).getByText("http://127.0.0.1:9")).toBeVisible();
 
+  await open(page, `/${org}/web/settings/environments`);
   await page.getByRole("button", { name: "Add environment" }).click();
   await dialog.getByLabel("Name", { exact: true }).fill("staging");
   await dialog.getByRole("button", { name: "Add environment" }).click();
@@ -41,7 +41,7 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await expect(staging.getByText("Secret, never shown")).toBeVisible();
   await expect(page.getByText("s3cr3t-staging")).toHaveCount(0);
 
-  await open(page, `/${org}/default/checks/new?kind=http`);
+  await open(page, `/${org}/web/checks/new?kind=http`);
   await page.getByLabel("Name").fill("Sign-in page (staging)");
   await page.getByRole("combobox", { name: "Environment" }).click();
   await page.getByRole("option", { name: "staging" }).click();
@@ -55,8 +55,7 @@ test("a check reads its environment's variables over its project's", async ({ pa
   await expect(page.getByRole("heading", { name: "Sign-in page (staging)" })).toBeVisible();
   await expect(page.getByText("in staging")).toBeVisible();
 
-  await open(page, `/${org}/settings`);
-  await page.getByRole("table", { name: "Projects" }).getByRole("link").first().click();
+  await open(page, `/${org}/web/settings/environments`);
   await page.getByRole("button", { name: "Delete staging" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete environment" }).click();
   await expect(page.getByText("1 check runs in staging")).toBeVisible();

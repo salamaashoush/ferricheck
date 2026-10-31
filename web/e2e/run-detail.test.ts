@@ -17,7 +17,7 @@ test("a failed browser run opens on its failing step, frame and requests", async
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
   const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
-  const created = await page.request.post(`${base}/projects/default/checks`, {
+  const created = await page.request.post(`${base}/projects/web/checks`, {
     headers,
     data: {
       name: "Readiness banner",
@@ -34,7 +34,7 @@ test("a failed browser run opens on its failing step, frame and requests", async
   await expect
     .poll(
       async () => {
-        const runs = (await (await page.request.get(`${base}/projects/default/checks/${check.id}/runs`)).json()) as {
+        const runs = (await (await page.request.get(`${base}/projects/web/checks/${check.id}/runs`)).json()) as {
           items: { id: string; status: string }[];
         };
         run = runs.items[0];
@@ -44,7 +44,7 @@ test("a failed browser run opens on its failing step, frame and requests", async
     )
     .toBe("failed");
 
-  await open(page, `/${org}/default/runs/${run!.id}`);
+  await open(page, `/${org}/web/runs/${run!.id}`);
   await expect(
     page.getByText("Step 2, read the banner: getByText('All systems go') was not visible after 2.00 s."),
   ).toBeVisible();
@@ -83,7 +83,7 @@ test.describe('account', () => {
   });
 });
 `;
-  const created = await page.request.post(`${base}/projects/default/checks`, {
+  const created = await page.request.post(`${base}/projects/web/checks`, {
     headers: { origin },
     data: {
       name: "Sign-in",
@@ -100,7 +100,7 @@ test.describe('account', () => {
   await expect
     .poll(
       async () => {
-        const runs = (await (await page.request.get(`${base}/projects/default/checks/${check.id}/runs`)).json()) as {
+        const runs = (await (await page.request.get(`${base}/projects/web/checks/${check.id}/runs`)).json()) as {
           items: { id: string; status: string }[];
         };
         run = runs.items[0];
@@ -110,7 +110,7 @@ test.describe('account', () => {
     )
     .toBe("failed");
 
-  await open(page, `/${org}/default/runs/${run!.id}`);
+  await open(page, `/${org}/web/runs/${run!.id}`);
   await page
     .getByRole("navigation", { name: "Run" })
     .getByRole("link", { name: /^Tests/ })
@@ -137,7 +137,7 @@ test("an HTTP run's evidence is one kind of thing per tab", async ({ page }) => 
   const headers = { origin: new URL(page.url()).origin };
   const base = `/api/v1/orgs/${org}`;
   const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
-  const created = await page.request.post(`${base}/projects/default/checks`, {
+  const created = await page.request.post(`${base}/projects/web/checks`, {
     headers,
     data: {
       name: "Readiness",
@@ -159,7 +159,7 @@ test("an HTTP run's evidence is one kind of thing per tab", async ({ page }) => 
   await expect
     .poll(
       async () => {
-        const runs = (await (await page.request.get(`${base}/projects/default/checks/${check.id}/runs`)).json()) as {
+        const runs = (await (await page.request.get(`${base}/projects/web/checks/${check.id}/runs`)).json()) as {
           items: { id: string; status: string }[];
         };
         run = runs.items[0];
@@ -169,7 +169,7 @@ test("an HTTP run's evidence is one kind of thing per tab", async ({ page }) => 
     )
     .toBe("failed");
 
-  await open(page, `/${org}/default/runs/${run!.id}`);
+  await open(page, `/${org}/web/runs/${run!.id}`);
   const tabs = page.getByRole("navigation", { name: "Run" });
   await expect(tabs.getByRole("link")).toHaveText(["Result", "Request", "Timing"]);
   await expect(page.getByRole("table").getByText("maintenance")).toBeVisible();
@@ -186,7 +186,7 @@ test("an HTTP run's evidence is one kind of thing per tab", async ({ page }) => 
   await expect(page.getByText("First byte", { exact: true })).toBeVisible();
 
   // A part this kind of run does not have is not found under the run's header.
-  await page.goto(`/${org}/default/runs/${run!.id}/certificate`);
+  await page.goto(`/${org}/web/runs/${run!.id}/certificate`);
   await expect(page.getByText("Nothing here")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Readiness" })).toBeVisible();
 });

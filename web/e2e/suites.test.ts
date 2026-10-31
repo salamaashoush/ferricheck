@@ -59,7 +59,7 @@ test("a suite run shows its verdict, a flaky test and a failure's attempts", asy
     data: manifest,
   });
   expect(named.status()).toBe(201);
-  const started = await page.request.post(`${base}/projects/default/suite-runs`, {
+  const started = await page.request.post(`${base}/projects/web/suite-runs`, {
     headers,
     data: {
       manifest: sha("sha256", manifest),
@@ -75,13 +75,13 @@ test("a suite run shows its verdict, a flaky test and a failure's attempts", asy
   await expect
     .poll(
       async () =>
-        ((await (await page.request.get(`${base}/projects/default/suite-runs/${run.id}`)).json()) as { status: string })
+        ((await (await page.request.get(`${base}/projects/web/suite-runs/${run.id}`)).json()) as { status: string })
           .status,
       { timeout: 90000 },
     )
     .toBe("failed");
 
-  await open(page, `/${org}/default/suites`);
+  await open(page, `/${org}/web/suites`);
   await expect(page.getByRole("link", { name: "feature/basket" })).toBeVisible();
   await page.getByRole("link", { name: "feature/basket" }).click();
 

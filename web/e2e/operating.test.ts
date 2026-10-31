@@ -3,16 +3,16 @@ import { open, ready, signUp } from "./support";
 
 test("a project trusts CI id tokens through a policy it can edit and delete", async ({ page }) => {
   const org = await signUp(page, "Federation");
-  await open(page, `/${org}/settings`);
-  await page.getByRole("table", { name: "Projects" }).getByRole("link").first().click();
-  await expect(page.getByRole("heading", { name: "CI trust policies" })).toBeVisible();
-  await expect(page.getByText("No trust policies")).toBeVisible();
-
+  await open(page, `/${org}/web/settings/environments`);
   await page.getByRole("button", { name: "Add environment" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("production");
   await dialog.getByRole("button", { name: "Add environment" }).click();
   await expect(page.getByText("No values of its own. Its checks read the project's.")).toBeVisible();
+
+  await open(page, `/${org}/web/settings/ci`);
+  await expect(page.getByRole("heading", { name: "CI trust policies" })).toBeVisible();
+  await expect(page.getByText("No trust policies")).toBeVisible();
 
   // A policy is a long form, on a page of its own.
   await page.getByRole("link", { name: "Add trust policy" }).click();

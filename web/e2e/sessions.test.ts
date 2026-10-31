@@ -16,7 +16,7 @@ test("a session is listed, watched, taken over, connected to and ended", async (
   const deadline = Date.now() + 60000;
   let id: string | undefined;
   while (!id) {
-    const response = await page.request.post(`${base}/projects/default/sessions`, {
+    const response = await page.request.post(`${base}/projects/web/sessions`, {
       headers,
       data: {
         locationId: local!.id,
@@ -41,7 +41,7 @@ test("a session is listed, watched, taken over, connected to and ended", async (
   }
   expect(id).toBeTruthy();
 
-  await open(page, `/${org}/default/sessions`);
+  await open(page, `/${org}/web/sessions`);
   const row = page.getByRole("link", { name: "checkout agent" });
   await expect(row).toBeVisible();
   await row.click();
@@ -53,7 +53,7 @@ test("a session is listed, watched, taken over, connected to and ended", async (
   await expect(page.getByText("You are driving the page")).toBeVisible();
 
   await page.getByRole("button", { name: "Get a connect URL" }).click();
-  await expect(page.getByText(`/sockets/sessions/${org}/default/${id}/cdp?token=fcb_`)).toBeVisible();
+  await expect(page.getByText(`/sockets/sessions/${org}/web/${id}/cdp?token=fcb_`)).toBeVisible();
 
   await page.getByRole("button", { name: "End session" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "End session" }).click();

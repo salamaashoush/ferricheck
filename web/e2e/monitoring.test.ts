@@ -3,7 +3,7 @@ import { apiHost, apiUrl, open, signUp, unique } from "./support";
 
 test("a failing check opens an incident that can be acknowledged", async ({ page }) => {
   const org = await signUp(page, "Incidents");
-  await open(page, `/${org}/default/checks/new`);
+  await open(page, `/${org}/web/checks/new`);
   await page.getByRole("link", { name: /^HTTP/ }).click();
   await page.getByLabel("Name").fill("Missing page");
   await page.getByLabel("URL").fill(`${apiUrl}/does-not-exist`);
@@ -29,7 +29,7 @@ test("quick start monitors a site in one step", async ({ page }) => {
   await page.getByRole("button", { name: "Monitor" }).click();
   await expect(page.getByRole("heading", { name: apiHost })).toBeVisible();
   await expect(page.locator("main").getByText("Passed").first()).toBeVisible();
-  await open(page, `/${org}/default/checks`);
+  await open(page, `/${org}/web/checks`);
   await expect(page.getByRole("link", { name: apiHost })).toBeVisible();
 });
 

@@ -35,7 +35,7 @@ test("a test of a browser check shows its recording in the player", async ({ pag
   const [location] = (await (await page.request.get(`${base}/locations`)).json()) as { id: string }[];
   // Saved without video, which the free plan keeps none of; a test from the
   // form records what the form asks for.
-  const created = await page.request.post(`${base}/projects/default/checks`, {
+  const created = await page.request.post(`${base}/projects/web/checks`, {
     headers,
     data: {
       name: "Banner",
@@ -48,7 +48,7 @@ test("a test of a browser check shows its recording in the player", async ({ pag
   });
   expect(created.status()).toBe(201);
   const check = (await created.json()) as { id: string };
-  await open(page, `/${org}/default/checks/${check.id}/edit`);
+  await open(page, `/${org}/web/checks/${check.id}/edit`);
   await page.getByRole("combobox", { name: "Keep a video" }).click();
   await page.getByRole("option", { name: "Every run" }).click();
   await page.getByRole("button", { name: "Run test" }).click();
@@ -98,7 +98,7 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
     data: manifest,
   });
   expect(named.ok()).toBe(true);
-  const started = await page.request.post(`${base}/projects/default/suite-runs`, {
+  const started = await page.request.post(`${base}/projects/web/suite-runs`, {
     headers,
     data: { manifest: sha("sha256", manifest), listing: sha("sha256", listing), mode: "test" },
   });
@@ -107,13 +107,13 @@ test("a suite test's recording plays in its attempt", async ({ page }) => {
   await expect
     .poll(
       async () =>
-        ((await (await page.request.get(`${base}/projects/default/suite-runs/${run.id}`)).json()) as { status: string })
+        ((await (await page.request.get(`${base}/projects/web/suite-runs/${run.id}`)).json()) as { status: string })
           .status,
       { timeout: 80000 },
     )
     .toBe("passed");
 
-  await open(page, `/${org}/default/suites/${run.id}`);
+  await open(page, `/${org}/web/suites/${run.id}`);
   await page.getByRole("link", { name: "banner" }).click();
   await scrubs(page);
 });
