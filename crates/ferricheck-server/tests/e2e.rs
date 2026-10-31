@@ -3554,9 +3554,11 @@ test('reaches the office', async ({{ page, request }}) => {{
     let run = latest_run(&app, &org, missed.body["id"].as_str().unwrap(), &cookie).await;
     assert_eq!(run["status"], "failed", "{run}");
     assert_eq!(refused_visits.load(Ordering::SeqCst), 0, "the agent refused the lab");
-    let streams = streams_until(&app, &org, &tunnel, &cookie, |stream| stream["outcome"] == "refused").await;
-    let refused = streams.iter().find(|stream| stream["outcome"] == "refused").unwrap();
-    assert_eq!(refused["port"], refused_site.port());
+    // Chromium's own background connections are refused by the tunnel's
+    // allowlist too, so the lab's refusal is found by its port.
+    let lab = |stream: &Value| stream["outcome"] == "refused" && stream["port"] == refused_site.port();
+    let streams = streams_until(&app, &org, &tunnel, &cookie, lab).await;
+    let refused = streams.iter().find(|stream| lab(stream)).unwrap();
     assert!(
       refused["error"].as_str().unwrap().contains("agent's allowlist"),
       "the agent refused it, not the control plane: {refused}"
