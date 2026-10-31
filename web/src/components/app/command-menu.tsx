@@ -1,9 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { FolderPlus, Search } from "lucide-react";
+import { FolderPlus, MapPin, Megaphone, Search } from "lucide-react";
 import type { Schemas } from "#/api/client";
-import { checksQuery, orgQuery, projectsQuery } from "#/api/queries";
+import { checksQuery, locationsQuery, orgQuery, projectsQuery, statusPagesQuery } from "#/api/queries";
 import { recentProjects, sectionIcon } from "#/components/app/nav";
 import { settingsIcon, useSettingsGroups } from "#/components/app/settings-nav";
 import { KindIcon, StatusDot, projectTone } from "#/components/app/status";
@@ -18,7 +18,7 @@ import {
 import { Kbd } from "#/components/ui/kbd";
 import { SidebarMenuButton } from "#/components/ui/sidebar";
 import { useGateRights } from "#/hooks/use-rights";
-import { SIDEBAR, allowed, entryLabel, entryPath, settingsPath } from "#/lib/navigation";
+import { FOOT, SIDEBAR, allowed, entryLabel, entryPath, settingsPath, tabPath, tabsAt } from "#/lib/navigation";
 
 /** ⌘K on a Mac, Ctrl K elsewhere; known only once the page runs in the browser. */
 function useShortcut() {
@@ -28,10 +28,11 @@ function useShortcut() {
 }
 
 /**
- * Find (⌘K or Ctrl K): the current project's checks, the projects (an
- * archived one only when searched for), the pages of the level the page is
- * at, and the settings the caller may read, from the same declaration as
- * the sidebar and the settings menus.
+ * Find (⌘K or Ctrl K): the checks of the level the page is at, the
+ * projects (an archived one only when searched for), the locations and
+ * status pages, every section and each of its tabs, and the settings the
+ * caller may read, from the same declaration as the sidebar and the
+ * settings menus. The objects load only once Find opens.
  */
 export function CommandMenu({ org, project }: { org: string; project?: Schemas["Project"] }) {
   const [open, setOpen] = useState(false);
@@ -44,7 +45,9 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const rights = useGateRights(org, slug);
   const orgSettings = useSettingsGroups("organization", org);
   const projectSettings = useSettingsGroups("project", org, slug);
-  const checks = useQuery({ ...checksQuery(org, slug ?? ""), enabled: open && Boolean(slug) });
+  const checks = useQuery({ ...checksQuery(org, slug ?? null), enabled: open });
+  const locations = useQuery({ ...locationsQuery(org), enabled: open });
+  const statusPages = useQuery({ ...statusPagesQuery(org), enabled: open });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "k" && (event.metaKey || event.ctrlKey)) {
@@ -62,8 +65,10 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
   const recent = new Set(recentProjects(projects).map((p) => p.id));
   const reachable = query.trim() ? projects : projects.filter((p) => !p.archivedAt);
   const ordered = [...reachable.filter((p) => recent.has(p.id)), ...reachable.filter((p) => !recent.has(p.id))];
-  const pages = SIDEBAR.filter((entry) => allowed(entry.gate, rights));
+  const pages = [...SIDEBAR, ...FOOT].filter((entry) => entry.key !== "settings" && allowed(entry.gate, rights));
+  const inProject = Boolean(project);
   const scope = project?.name ?? organization.name;
+  const names = new Map(projects.map((p) => [p.slug, p.name]));
   return (
     <>
       <SidebarMenuButton
@@ -83,19 +88,20 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
           if (!next) setQuery("");
         }}
       >
-        <CommandInput placeholder="Jump to a project, check or page…" value={query} onValueChange={setQuery} />
+        <CommandInput placeholder="Find a check, project, location or page…" value={query} onValueChange={setQuery} />
         <CommandList>
           <CommandEmpty>Nothing matches.</CommandEmpty>
-          {project && checks.data && checks.data.length > 0 && (
-            <CommandGroup heading={`Checks in ${project.name}`}>
+          {checks.data && checks.data.length > 0 && (
+            <CommandGroup heading={project ? `Checks in ${project.name}` : "Checks"}>
               {checks.data.map((check) => (
                 <CommandItem
                   key={check.id}
-                  value={`${check.name} ${check.tags.join(" ")}`}
-                  onSelect={() => go(`/${org}/${project.slug}/checks/${check.id}`)}
+                  value={`${check.name} ${check.projectSlug} ${check.tags.join(" ")}`}
+                  onSelect={() => go(`/${org}/${check.projectSlug}/checks/${check.id}`)}
                 >
                   <KindIcon kind={check.kind} />
-                  {check.name}
+                  <span className="flex-1 truncate">{check.name}</span>
+                  {!project && <span className="type-meta text-faint">{names.get(check.projectSlug)}</span>}
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -116,10 +122,11 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
             )}
           </CommandGroup>
           <CommandGroup heading={scope}>
-            {pages.map((entry) => {
-              const label = entryLabel(entry, Boolean(project));
-              const Icon = sectionIcon(entry.key, Boolean(project));
-              return (
+            {pages.flatMap((entry) => {
+              const label = entryLabel(entry, inProject);
+              const Icon = sectionIcon(entry.key, inProject);
+              const tabs = tabsAt(entry, inProject).filter((tab) => tab.path && allowed(tab.gate, rights));
+              return [
                 <CommandItem
                   key={entry.key}
                   value={`${scope} ${label}`}
@@ -127,10 +134,50 @@ export function CommandMenu({ org, project }: { org: string; project?: Schemas["
                 >
                   <Icon />
                   {label}
-                </CommandItem>
-              );
+                </CommandItem>,
+                ...tabs.map((tab) => (
+                  <CommandItem
+                    key={`${entry.key}/${tab.key}`}
+                    value={`${scope} ${label} ${tab.label}`}
+                    onSelect={() => go(tabPath(entry, tab, org, project?.slug))}
+                  >
+                    <Icon />
+                    <span>
+                      {label} <span className="text-faint">/</span> {tab.label}
+                    </span>
+                  </CommandItem>
+                )),
+              ];
             })}
           </CommandGroup>
+          {locations.data && locations.data.length > 0 && (
+            <CommandGroup heading="Locations">
+              {locations.data.map((location) => (
+                <CommandItem
+                  key={location.id}
+                  value={`Location ${location.name} ${location.slug}`}
+                  onSelect={() => go(`/${org}/locations/${location.id}`)}
+                >
+                  <MapPin />
+                  {location.name}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {statusPages.data && statusPages.data.length > 0 && (
+            <CommandGroup heading="Status pages">
+              {statusPages.data.map((statusPage) => (
+                <CommandItem
+                  key={statusPage.id}
+                  value={`Status page ${statusPage.title} ${statusPage.slug}`}
+                  onSelect={() => go(`/${org}/status-pages/${statusPage.id}`)}
+                >
+                  <Megaphone />
+                  {statusPage.title}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
           {project && projectSettings.length > 0 && (
             <CommandGroup heading="Project settings">
               {projectSettings

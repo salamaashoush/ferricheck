@@ -1,6 +1,8 @@
 import { useLinkProps, useLocation, useMatches, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
+  BellRing,
+  Braces,
   Cable,
   CalendarClock,
   Check,
@@ -10,12 +12,17 @@ import {
   FolderKanban,
   FolderPlus,
   KeyRound,
+  Layers,
   ListChecks,
+  Lock,
   MapPin,
   Megaphone,
   MonitorPlay,
   Plus,
+  Route as RouteIcon,
+  Siren,
   Sparkles,
+  Upload,
   UserPlus,
   Video,
 } from "lucide-react";
@@ -261,6 +268,16 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const runners = useProjectsWhere(org, "sessions.run");
   const tunnels = useProjectsWhere(org, "tunnels.edit");
   const alerts = useProjectsWhere(org, "alerts.edit");
+  const values = useProjectsWhere(org, "values.edit");
+
+  /** An item that opens a page, or a list with its create dialog (`?create=true`). */
+  const go = (key: string, label: string, icon: ReactNode, to: string, search?: Record<string, unknown>) => (
+    <DropdownMenuItem key={key} onSelect={() => navigate({ to, search })}>
+      {icon}
+      {label}
+    </DropdownMenuItem>
+  );
+  const here = project ? `/${org}/${project}` : `/${org}`;
 
   /** An item made in a project: there inside one, a submenu of projects at organization level. */
   const inProject = (
@@ -326,6 +343,13 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
             New maintenance window
           </DropdownMenuItem>
         ),
+    // A route at organization level asks in its dialog whether it covers every project or one.
+    (project ? can.project(project, "alerts.edit") : can.org("alerts.edit") || alerts.length > 0) &&
+      go("route", "New alert route…", <RouteIcon />, `${here}/alerts`, { create: true }),
+    can.org("channels.edit") &&
+      go("channel", "New channel…", <BellRing />, `/${org}/alerts/channels`, { create: true }),
+    can.org("alerts.edit") &&
+      go("policy", "New escalation policy…", <Siren />, `/${org}/alerts/escalation`, { create: true }),
   ].filter(Boolean);
   const testing = [
     inProject("New session…", <MonitorPlay />, "sessions.run", runners, (p) =>
@@ -343,6 +367,18 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
     ),
     inProject("New tunnel…", <Cable />, "tunnels.edit", tunnels, (p) =>
       navigate({ to: "/$org/$project/tunnels", params: { org, project: p }, search: { create: true } }),
+    ),
+  ].filter(Boolean);
+  const configuration = [
+    (project ? can.project(project, "values.edit") : can.org("values.edit")) &&
+      go("variable", "New variable…", <Braces />, `${here}/variables`, { create: true }),
+    (project ? can.project(project, "values.edit") : can.org("values.edit")) &&
+      go("secret", "New secret…", <Lock />, `${here}/variables/secrets`, { create: true }),
+    inProject("New environment…", <Layers />, "values.edit", values, (p) =>
+      navigate({ to: "/$org/$project/variables/environments", params: { org, project: p }, search: { create: true } }),
+    ),
+    inProject("Upload file…", <Upload />, "values.edit", values, (p) =>
+      navigate({ to: "/$org/$project/variables/files", params: { org, project: p }, search: { create: true } }),
     ),
   ].filter(Boolean);
   const organizationItems = [
@@ -392,6 +428,7 @@ function CreateMenu({ org, project }: { org: string; project?: string }) {
   const groups = [
     { label: "Monitoring", items: monitoring },
     { label: "Testing", items: testing },
+    { label: "Configuration", items: configuration },
     { label: "Organization", items: organizationItems },
   ].filter((group) => group.items.length > 0);
   if (groups.length === 0) return null;
