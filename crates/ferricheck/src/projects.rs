@@ -400,14 +400,14 @@ async fn delete(args: DeleteArgs, out: Output) -> anyhow::Result<Value> {
       .await?;
     let n = |field: &str| impact[field].as_i64().unwrap_or(0);
     out.line(format!(
-      "Deleting {} takes {} checks with {} runs and {} incidents, {} suite runs, {} sessions and recordings, \
+      "Deleting {} takes {} checks with {} runs and {} incidents, {} suite runs, {} browser sessions, \
        {} environments, {} values, {} tunnels, {} browser files and {} baselines.",
       args.project,
       n("checks"),
       n("runs"),
       n("incidents"),
       n("suiteRuns"),
-      n("sessions") + n("recordings"),
+      n("sessions"),
       n("environments"),
       n("values"),
       n("tunnels"),

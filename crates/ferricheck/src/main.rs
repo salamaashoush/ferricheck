@@ -121,12 +121,13 @@ enum Command {
   ferricheck run --project web --tunnel office
   ferricheck run --project web --tunnel")]
   Run(Box<run::RunArgs>),
-  /// Open or close a browser session on a location's runners: a remote
+  /// Open or end a browser session on a location's runners: a remote
   /// browser for a suite run where CI runs (`ferridriver test --connect`),
   /// or for an agent.
   #[command(after_help = "Examples:
   ferricheck session open --project storefront --kind cdp --location eu-west
-  ferricheck session close 0192a3b4-0000-7000-8000-000000000000 --project storefront")]
+  ferricheck session end 0192a3b4-0000-7000-8000-000000000000 --project storefront
+  ferricheck session end --all --label ci_run=1234 --project storefront")]
   Session(session::SessionArgs),
   /// Run a project's checks now, by tag, by id or all of them; with
   /// `--wait`, fail when any run fails.

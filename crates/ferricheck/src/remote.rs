@@ -69,6 +69,8 @@ pub struct ApiFailure {
   pub message: String,
   /// The whole error body.
   pub body: Value,
+  /// How long the control plane asked to be left before trying again.
+  pub retry_after: Option<Duration>,
 }
 
 impl std::fmt::Display for ApiFailure {
@@ -304,6 +306,12 @@ impl Remote {
       .context("reaching the control plane")?;
     let status = response.status();
     self.warn(response.headers());
+    let retry_after = response
+      .headers()
+      .get(reqwest::header::RETRY_AFTER)
+      .and_then(|value| value.to_str().ok())
+      .and_then(|value| value.trim().parse::<u64>().ok())
+      .map(Duration::from_secs);
     let text = response.text().await.context("reading the answer")?;
     // A proxy in front of the control plane may answer an error in HTML.
     let answer: Value = match serde_json::from_str(&text) {
@@ -312,7 +320,13 @@ impl Remote {
       Err(error) => return Err(anyhow::Error::from(error).context("reading the answer")),
     };
     if !status.is_success() {
-      return Err(failure(status, &answer).into());
+      return Err(
+        ApiFailure {
+          retry_after,
+          ..failure(status, &answer)
+        }
+        .into(),
+      );
     }
     Ok(answer)
   }
@@ -325,6 +339,7 @@ fn failure(status: StatusCode, answer: &Value) -> ApiFailure {
     code: error["code"].as_str().unwrap_or("error").to_owned(),
     message: error["message"].as_str().unwrap_or(status.as_str()).to_owned(),
     body: answer.clone(),
+    retry_after: None,
   }
 }
 

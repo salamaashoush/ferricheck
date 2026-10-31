@@ -1,0 +1,414 @@
+#![cfg(test)]
+
+//! `ferricheck session` against a control plane: `open` waits through
+//! refusals as long as it is told to, under one idempotency key, and `end
+//! --all` ends by label; and a runner killed outright takes its sessions'
+//! browsers with it.
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use ferricheck_server::config::{Role, ServerConfig, Signup};
+use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use std::sync::Mutex;
+
+const ORIGIN: &str = "http://localhost:3000";
+
+fn config(storage: &Path) -> ServerConfig {
+  ServerConfig {
+    database_url: "postgres://unused".to_owned(),
+    database_pool: 8,
+    bind: "127.0.0.1:0".parse().unwrap(),
+    public_url: ORIGIN.parse().unwrap(),
+    secret_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+    storage: format!("file://{}", storage.display()),
+    smtp_url: None,
+    mail_from: "ferricheck <alerts@example.com>".to_owned(),
+    anthropic_api_key: None,
+    ai_model: "test".to_owned(),
+    ai_url: "https://api.anthropic.com".parse().unwrap(),
+    retention_days: 90,
+    github_client_id: None,
+    github_client_secret: None,
+    google_client_id: None,
+    google_client_secret: None,
+    oauth_test_base: None,
+    vendor_test_base: None,
+    stripe_secret_key: None,
+    stripe_webhook_secret: None,
+    stripe_team_price: None,
+    stripe_api_base: "https://api.stripe.com".parse().unwrap(),
+    signup: Signup::Open,
+    trust_proxy: false,
+    auth_attempts: 20,
+    allow_private_egress: true,
+    dns_resolver: None,
+    internal_url: None,
+    recording_max_minutes: 15,
+    recording_idle_seconds: 300,
+    role: Role::All,
+    runner_image: None,
+    runner_prune_days: 7,
+    min_runner_version: None,
+    min_tunnel_version: None,
+    sandbox_image: None,
+  }
+}
+
+async fn serve(router: Router) -> SocketAddr {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+      .await
+      .unwrap();
+  });
+  address
+}
+
+async fn cli(url: &str, args: &[&str]) -> (i32, Value, String) {
+  let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
+    .args(args)
+    .args(["--output", "json"])
+    .env("FERRICHECK_URL", url)
+    .env("FERRICHECK_ORG", "acme")
+    .env("FERRICHECK_API_KEY", "fck_test")
+    .env_remove("FERRICHECK_OUTPUT")
+    .output()
+    .await
+    .expect("running ferricheck");
+  let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+  let document = serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap_or(Value::Null);
+  (
+    output.status.code().unwrap_or(-1),
+    document,
+    String::from_utf8_lossy(&output.stderr).into_owned(),
+  )
+}
+
+/// What the stand-in control plane was asked.
+#[derive(Default)]
+struct Asked {
+  opens: Vec<(Option<String>, Value)>,
+  ends: Vec<Value>,
+  refusals: usize,
+}
+
+type Shared = Arc<Mutex<Asked>>;
+
+/// A control plane that refuses `refusals` opens for want of room, asking
+/// to be left a second each time, then opens the session.
+fn stand_in(asked: Shared) -> Router {
+  Router::new()
+    .route(
+      "/api/v1/orgs/acme/locations",
+      get(|| async { Json(json!([{ "id": "0192a3b4-0000-7000-8000-00000000000a", "slug": "office" }])) }),
+    )
+    .route(
+      "/api/v1/orgs/acme/projects/web/sessions",
+      post(
+        |State(asked): State<Shared>, headers: HeaderMap, Json(body): Json<Value>| async move {
+          let mut asked = asked.lock().unwrap();
+          let key = headers
+            .get("idempotency-key")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+          asked.opens.push((key, body));
+          if asked.opens.len() <= asked.refusals {
+            return (
+              StatusCode::TOO_MANY_REQUESTS,
+              [("retry-after", "1")],
+              Json(json!({ "error": { "code": "no_capacity",
+                                    "message": "no runner at this location can start a browser session now" } })),
+            );
+          }
+          (
+            StatusCode::CREATED,
+            [("retry-after", "0")],
+            Json(
+              json!({ "id": "0192a3b4-0000-7000-8000-0000000000b1", "status": "queued", "kind": "cdp",
+                       "connect": { "endpoint": "cdp", "url": "ws://localhost/cdp?token=fcb_x",
+                                    "expiresAt": "2026-10-31T12:00:00Z" } }),
+            ),
+          )
+        },
+      ),
+    )
+    .route(
+      "/api/v1/orgs/acme/projects/web/sessions/{id}",
+      get(|UrlPath(id): UrlPath<String>| async move {
+        Json(json!({ "id": id, "status": "live", "kind": "cdp", "idleSeconds": 300 }))
+      }),
+    )
+    .route(
+      "/api/v1/orgs/acme/projects/web/sessions/end",
+      post(|State(asked): State<Shared>, Json(body): Json<Value>| async move {
+        asked.lock().unwrap().ends.push(body);
+        Json(json!({ "ended": ["0192a3b4-0000-7000-8000-0000000000b1"] }))
+      }),
+    )
+    .with_state(asked)
+}
+
+#[tokio::test]
+async fn session_open_waits_for_room_and_end_ends_by_label() {
+  let asked = Shared::default();
+  asked.lock().unwrap().refusals = 2;
+  let url = format!("http://{}", serve(stand_in(asked.clone())).await);
+  let open = [
+    "session",
+    "open",
+    "--kind",
+    "cdp",
+    "--location",
+    "office",
+    "--project",
+    "web",
+    "--detach",
+    "--label",
+    "ci_run=1234",
+    "--label",
+    "branch=main",
+    "--browser-file",
+    "signed-in",
+    "--timeout",
+    "20",
+  ];
+  let started = std::time::Instant::now();
+  let (code, document, stderr) = cli(&url, &open).await;
+  assert_eq!(code, 0, "{document} {stderr}");
+  assert_eq!(
+    document["data"]["connect"]["url"], "ws://localhost/cdp?token=fcb_x",
+    "{document}"
+  );
+  assert!(
+    started.elapsed() >= Duration::from_secs(2),
+    "it waited as long as it was asked"
+  );
+  assert!(stderr.matches("trying again in 1 s").count() == 2, "{stderr}");
+  {
+    let asked_now = asked.lock().unwrap();
+    assert_eq!(asked_now.opens.len(), 3, "two refusals, then the session");
+    let keys: Vec<&Option<String>> = asked_now.opens.iter().map(|(key, _)| key).collect();
+    assert!(
+      keys[0].is_some() && keys.iter().all(|key| *key == keys[0]),
+      "one key for every attempt: {keys:?}"
+    );
+    let body = &asked_now.opens[2].1;
+    assert_eq!(body["labels"], json!({ "ci_run": "1234", "branch": "main" }));
+    assert_eq!(body["browserFile"], "signed-in");
+    assert_eq!(body["record"], true);
+  }
+
+  // Out of time, it gives up with why.
+  asked.lock().unwrap().refusals = usize::MAX;
+  let short = [
+    "session",
+    "open",
+    "--kind",
+    "cdp",
+    "--location",
+    "office",
+    "--project",
+    "web",
+    "--detach",
+    "--timeout",
+    "2",
+  ];
+  let (code, document, _) = cli(&url, &short).await;
+  assert_ne!(code, 0, "{document}");
+  assert_eq!(document["error"]["code"], "no_capacity", "{document}");
+
+  let (code, document, stderr) = cli(
+    &url,
+    &["session", "end", "--all", "--label", "ci_run=1234", "--project", "web"],
+  )
+  .await;
+  assert_eq!(code, 0, "{document} {stderr}");
+  assert_eq!(document["data"]["ended"].as_array().unwrap().len(), 1, "{document}");
+  assert_eq!(asked.lock().unwrap().ends, [json!({ "labels": { "ci_run": "1234" } })]);
+  let (code, _, stderr) = cli(&url, &["session", "end", "--all", "--project", "web"]).await;
+  assert_ne!(code, 0, "ending everything names a label: {stderr}");
+}
+
+fn running(pid: u32) -> bool {
+  std::process::Command::new("kill")
+    .args(["-0", &pid.to_string()])
+    .stderr(std::process::Stdio::null())
+    .status()
+    .is_ok_and(|status| status.success())
+}
+
+/// `pid` and every process under it.
+fn tree(pid: u32) -> Vec<u32> {
+  let mut all = vec![pid];
+  let mut at = 0;
+  while at < all.len() {
+    let children = std::process::Command::new("pgrep")
+      .args(["-P", &all[at].to_string()])
+      .output()
+      .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+      .unwrap_or_default();
+    all.extend(children.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok()));
+    at += 1;
+  }
+  all
+}
+
+fn ferridriver() -> String {
+  std::env::var("FERRICHECK_FERRIDRIVER").unwrap_or_else(|_| "ferridriver".to_owned())
+}
+
+/// A runner killed outright, with no chance to close anything, takes its
+/// sessions' browsers and their servers with it.
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn no_browser_outlives_a_killed_runner(_: PgPoolOptions, connect: PgConnectOptions) {
+  let pool = PgPoolOptions::new()
+    .max_connections(10)
+    .connect_with(connect)
+    .await
+    .expect("connecting to the test database");
+  let scratch = std::env::temp_dir().join(format!("ferricheck-cli-sessions-{}", uuid::Uuid::now_v7()));
+  let state = ferricheck_server::AppState::new(pool.clone(), config(&scratch.join("storage"))).unwrap();
+  ferricheck_server::engine::spawn_hub(&state);
+  ferricheck_server::engine::spawn_all(&state);
+  let base = format!(
+    "http://{}",
+    serve(ferricheck_server::api::router(state.clone(), None)).await
+  );
+  let http = reqwest::Client::new();
+  let signup = http
+    .post(format!("{base}/api/v1/auth/signup"))
+    .header("origin", ORIGIN)
+    .json(
+      &json!({ "name": "Salama", "email": "salama@example.com", "password": "correct horse battery",
+                   "organization": "Acme" }),
+    )
+    .send()
+    .await
+    .unwrap();
+  let cookie = signup.headers()["set-cookie"]
+    .to_str()
+    .unwrap()
+    .split(';')
+    .next()
+    .unwrap()
+    .to_owned();
+  let org = signup.json::<Value>().await.unwrap()["organizations"][0]["slug"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let call = |method: reqwest::Method, path: String, body: Value| {
+    let (http, cookie, base) = (&http, &cookie, &base);
+    async move {
+      let response = http
+        .request(method, format!("{base}/api/v1/orgs/{path}"))
+        .header("origin", ORIGIN)
+        .header("cookie", cookie)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+      (response.status(), response.json::<Value>().await.unwrap_or(Value::Null))
+    }
+  };
+  call(
+    reqwest::Method::POST,
+    format!("{org}/projects"),
+    json!({ "name": "Web" }),
+  )
+  .await;
+  let (_, location) = call(
+    reqwest::Method::POST,
+    format!("{org}/locations"),
+    json!({ "name": "Office" }),
+  )
+  .await;
+  let location = location["id"].as_str().unwrap().to_owned();
+  let (_, runner) = call(
+    reqwest::Method::POST,
+    format!("{org}/locations/{location}/runners"),
+    json!({ "name": "runner-1" }),
+  )
+  .await;
+  let work_dir = scratch.join("runner");
+  let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ferricheck"))
+    .arg("runner")
+    .env("FERRICHECK_URL", &base)
+    .env("FERRICHECK_RUNNER_TOKEN", runner["token"].as_str().unwrap())
+    .env("FERRICHECK_RUNNER_WORK_DIR", &work_dir)
+    .env("FERRICHECK_FERRIDRIVER", ferridriver())
+    .env("FERRICHECK_ALLOW_PRIVATE_TARGETS", "true")
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .kill_on_drop(true)
+    .spawn()
+    .unwrap();
+
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+  let session = loop {
+    let (status, created) = call(
+      reqwest::Method::POST,
+      format!("{org}/projects/web/sessions"),
+      json!({ "locationId": location, "kind": "mcp" }),
+    )
+    .await;
+    if status == reqwest::StatusCode::CREATED {
+      break created["id"].as_str().unwrap().to_owned();
+    }
+    assert!(tokio::time::Instant::now() < deadline, "{created}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+  };
+  let pids = loop {
+    let (_, shown) = call(
+      reqwest::Method::GET,
+      format!("{org}/projects/web/sessions/{session}?waitSeconds=10"),
+      Value::Null,
+    )
+    .await;
+    let job: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE browser_session_id = $1::uuid")
+      .bind(&session)
+      .fetch_optional(&pool)
+      .await
+      .unwrap();
+    let listed = job
+      .and_then(|job| {
+        std::fs::read_to_string(work_dir.join("sessions").join(job.to_string()).join("children.pid")).ok()
+      })
+      .unwrap_or_default();
+    let pids: Vec<u32> = listed.split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
+    if shown["status"] == "live" && pids.len() == 2 {
+      break pids;
+    }
+    assert!(tokio::time::Instant::now() < deadline, "{shown}");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+  };
+  let processes: Vec<u32> = pids.iter().flat_map(|pid| tree(*pid)).collect();
+  assert!(processes.len() > 2, "the browser runs under its server: {processes:?}");
+  assert!(processes.iter().all(|pid| running(*pid)));
+
+  // Killed outright: nothing of it runs to close anything.
+  let runner_pid = child.id().unwrap();
+  std::process::Command::new("kill")
+    .args(["-KILL", &runner_pid.to_string()])
+    .status()
+    .unwrap();
+  child.wait().await.unwrap();
+  let gone = tokio::time::Instant::now() + Duration::from_secs(30);
+  while processes.iter().any(|pid| running(*pid)) {
+    assert!(
+      tokio::time::Instant::now() < gone,
+      "{:?} outlived the runner",
+      processes.iter().filter(|pid| running(**pid)).collect::<Vec<_>>()
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+  }
+  std::fs::remove_dir_all(&scratch).ok();
+}

@@ -1,7 +1,8 @@
 //! `ferricheck session`: a browser on one of the organization's runners,
 //! for a suite that runs where CI does but takes its browser from a pool,
 //! or for an agent. `open` prints the connect URL and keeps the session
-//! alive while it runs; `close` ends one.
+//! alive while it runs, waiting for room when the location has none; `end`
+//! ends one, or every one of the caller's carrying some labels.
 
 use std::time::Duration;
 
@@ -24,17 +25,23 @@ pub struct SessionArgs {
 enum SessionCommand {
   /// Open a browser session and print its connect URL on stdout. Keeps the
   /// session alive until interrupted, then ends it; with `--detach`, prints
-  /// and exits, leaving it to end when unused or at `session close`.
+  /// and exits, leaving it to end when unused or at `session end`. When the
+  /// location has no room, or the plan's sessions are all in use, it waits
+  /// as long as the control plane asks before trying again, until
+  /// `--timeout`.
   #[command(after_help = "Examples:
   ferricheck session open --kind cdp --location eu-west
-  ferricheck session open --kind cdp --location office --detach --output json
+  ferricheck session open --kind cdp --location office --detach --output json --label ci_run=1234
   ferricheck session open --kind mcp --location eu-west --name 'checkout agent'
-  ferricheck session open --kind cdp --location eu-west --tunnel office")]
+  ferricheck session open --kind cdp --location eu-west --tunnel office --browser-file signed-in")]
   Open(OpenArgs),
-  /// End a session: its browser closes and its connections drop.
+  /// End a session: its browser closes and its connections drop. With
+  /// `--all`, ends every open session of these credentials' carrying each
+  /// `--label`, the clean-up after a pipeline that was killed.
   #[command(after_help = "Examples:
-  ferricheck session close 0192a3b4-0000-7000-8000-000000000000")]
-  Close(CloseArgs),
+  ferricheck session end 0192a3b4-0000-7000-8000-000000000000
+  ferricheck session end --all --label ci_run=1234")]
+  End(EndArgs),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -78,16 +85,27 @@ struct OpenArgs {
   /// What the session is for, shown on the sessions page.
   #[arg(long)]
   name: Option<String>,
-  /// How long the session may go unused before it ends.
+  /// How long the session may go unused before it ends; shorter than its
+  /// time limit.
   #[arg(long, value_name = "SECONDS")]
   idle_seconds: Option<u32>,
+  /// A label to find and end the session by, `key=value`; repeatable.
+  #[arg(long = "label", value_name = "KEY=VALUE", value_parser = label)]
+  labels: Vec<(String, String)>,
+  /// One of the project's storage states for the browser to start from.
+  #[arg(long, value_name = "NAME")]
+  browser_file: Option<String>,
+  /// Keep no replay of the session.
+  #[arg(long)]
+  no_record: bool,
   /// The most the session may run, up to the plan's limit.
   #[arg(long, value_name = "SECONDS")]
   max_seconds: Option<u32>,
   /// Print the URL and exit, leaving the session open.
   #[arg(long)]
   detach: bool,
-  /// How long to wait for the browser to be ready.
+  /// How long to wait for room at the location and for the browser to be
+  /// ready.
   #[arg(long, value_name = "SECONDS", default_value_t = 60)]
   timeout: u64,
   #[command(flatten)]
@@ -95,29 +113,65 @@ struct OpenArgs {
 }
 
 #[derive(Debug, clap::Args)]
-struct CloseArgs {
+struct EndArgs {
   /// The session's id, as `open` printed it.
-  id: uuid::Uuid,
+  #[arg(required_unless_present = "all", conflicts_with = "all")]
+  id: Option<uuid::Uuid>,
+  /// Every open session of these credentials' that carries each `--label`.
+  #[arg(long, requires = "labels")]
+  all: bool,
+  /// A label the sessions carry, `key=value`; repeatable.
+  #[arg(long = "label", value_name = "KEY=VALUE", value_parser = label)]
+  labels: Vec<(String, String)>,
   #[command(flatten)]
   project: ProjectArg,
   #[command(flatten)]
   remote: Remote,
 }
 
+fn label(text: &str) -> Result<(String, String), String> {
+  text
+    .split_once('=')
+    .map(|(key, value)| (key.trim().to_owned(), value.trim().to_owned()))
+    .filter(|(key, _)| !key.is_empty())
+    .ok_or_else(|| format!("{text} is not key=value"))
+}
+
+fn labels(pairs: &[(String, String)]) -> Value {
+  Value::Object(pairs.iter().map(|(key, value)| (key.clone(), json!(value))).collect())
+}
+
 pub async fn run(args: SessionArgs, out: Output) -> anyhow::Result<Value> {
   match args.command {
     SessionCommand::Open(args) => open(args, out).await,
-    SessionCommand::Close(args) => {
+    SessionCommand::End(args) => {
       let project = args.project.resolve(&args.remote).await?;
+      if let Some(id) = args.id {
+        let ended = args
+          .remote
+          .send(
+            Method::POST,
+            &projects::path(&project, &format!("sessions/{id}/end")),
+            Some(&json!({})),
+          )
+          .await?;
+        out.line(format!("session {id} is ending"));
+        return Ok(ended);
+      }
       let ended = args
         .remote
         .send(
           Method::POST,
-          &projects::path(&project, &format!("sessions/{}/end", args.id)),
-          Some(&json!({})),
+          &projects::path(&project, "sessions/end"),
+          Some(&json!({ "labels": labels(&args.labels) })),
         )
         .await?;
-      out.line(format!("session {} is ending", args.id));
+      let count = ended["ended"].as_array().map_or(0, Vec::len);
+      out.line(match count {
+        0 => "no open session of yours carries those labels".to_owned(),
+        1 => "1 session is ending".to_owned(),
+        n => format!("{n} sessions are ending"),
+      });
       Ok(ended)
     },
   }
@@ -158,15 +212,16 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   };
   let body = json!({ "kind": args.kind.as_str(), "locationId": location, "url": args.start_url,
                      "name": args.name.as_deref().unwrap_or("ferricheck session open"),
-                     "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds, "tunnelId": tunnel });
-  let created = remote
-    .send(Method::POST, &projects::path(&project, "sessions"), Some(&body))
-    .await?;
+                     "idleSeconds": args.idle_seconds, "maxSeconds": args.max_seconds, "tunnelId": tunnel,
+                     "labels": labels(&args.labels), "browserFile": args.browser_file,
+                     "record": !args.no_record });
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout);
+  let created = admitted(remote, &projects::path(&project, "sessions"), &body, deadline).await?;
   let id = created["id"]
     .as_str()
     .context("the control plane returned no session")?
     .to_owned();
-  let session = ready(remote, &project, &id, Duration::from_secs(args.timeout)).await?;
+  let session = ready(remote, &project, &id, deadline).await?;
   let url = created["connect"]["url"].as_str().map(str::to_owned);
   match &url {
     // On stdout alone and at once, for a script reading the first line
@@ -175,7 +230,7 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
     _ => {},
   }
   eprintln!(
-    "session {id} in {project} is ready ({}); end it with `ferricheck session close {id} --project {project}`",
+    "session {id} in {project} is ready ({}); end it with `ferricheck session end {id} --project {project}`",
     args.kind.as_str()
   );
   let mut answer = session;
@@ -186,9 +241,41 @@ async fn open(args: OpenArgs, out: Output) -> anyhow::Result<Value> {
   keep(remote, &project, &id, &answer).await
 }
 
+/// Opens the session, asking again whenever the control plane answers
+/// that it has no room now, after as long as it says to wait, until
+/// `deadline`. One key covers every attempt, so a retry whose first
+/// answer was lost holds one place of the quota.
+async fn admitted(remote: &Remote, path: &str, body: &Value, deadline: tokio::time::Instant) -> anyhow::Result<Value> {
+  let key = uuid::Uuid::now_v7().to_string();
+  loop {
+    match remote.send_keyed(Method::POST, path, body, &key).await {
+      Ok(created) => return Ok(created),
+      Err(error) => {
+        let Some(refused) = error
+          .downcast_ref::<crate::remote::ApiFailure>()
+          .filter(|failure| failure.status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+        else {
+          return Err(error);
+        };
+        let wait = refused.retry_after.unwrap_or(Duration::from_secs(10));
+        if tokio::time::Instant::now() + wait > deadline {
+          return Err(
+            Failure::new(
+              "no_capacity",
+              format!("{}; gave up waiting after --timeout", refused.message),
+            )
+            .into(),
+          );
+        }
+        eprintln!("{}; trying again in {} s", refused.message, wait.as_secs());
+        tokio::time::sleep(wait).await;
+      },
+    }
+  }
+}
+
 /// Waits for the session's browser, failing with why it did not start.
-async fn ready(remote: &Remote, project: &str, id: &str, timeout: Duration) -> anyhow::Result<Value> {
-  let deadline = tokio::time::Instant::now() + timeout;
+async fn ready(remote: &Remote, project: &str, id: &str, deadline: tokio::time::Instant) -> anyhow::Result<Value> {
   loop {
     let session = remote
       .send(
@@ -198,7 +285,7 @@ async fn ready(remote: &Remote, project: &str, id: &str, timeout: Duration) -> a
       )
       .await?;
     match session["status"].as_str() {
-      Some("active") => return Ok(session),
+      Some("live") => return Ok(session),
       Some("queued" | "starting") if tokio::time::Instant::now() < deadline => {},
       Some("queued" | "starting") => {
         let _ = remote
